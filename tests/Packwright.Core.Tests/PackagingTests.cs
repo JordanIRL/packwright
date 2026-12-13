@@ -38,6 +38,25 @@ public class PackagingTests
     }
 
     [Fact]
+    public async Task ProjectLoadedFromDiskBuilds()
+    {
+        var folder = TestPaths.NewTempDirectory();
+        var msi = Path.Combine(folder, Path.GetFileName(TestPaths.Msi));
+        File.Copy(TestPaths.Msi, msi);
+        var project = ProjectFactory.CreateFromInstaller(msi, "Packaging team", "Contoso IT");
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "contosoagent", Description = "Contoso Agent" });
+        project.Experience.InstallWelcome.DeferDeadline = new DateTime(2027, 1, 31, 18, 0, 0);
+        var path = Path.Combine(folder, "Contoso Agent.pwproj");
+        ProjectSerializer.Save(project, path);
+        var loaded = ProjectSerializer.Load(path);
+
+        var result = await PackageBuilder.BuildAsync(loaded, new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = Path.Combine(folder, "Output") });
+
+        Assert.True(File.Exists(result.IntuneWinFile));
+        Assert.True(File.Exists(Path.Combine(result.IntunePath, "IntuneApp.json")));
+    }
+
+    [Fact]
     public async Task BuildProducesPackageIntuneAndSandboxOutput()
     {
         var project = GeneratorTests.RichProject();

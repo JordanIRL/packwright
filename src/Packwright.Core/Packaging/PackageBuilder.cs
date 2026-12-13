@@ -1,11 +1,8 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.Extensions.Logging.Abstractions;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
-using SvRooij.ContentPrep;
-using SvRooij.ContentPrep.Models;
 
 namespace Packwright.Core.Packaging;
 
@@ -187,10 +184,7 @@ public static partial class PackageBuilder
 
     public static async Task<string> CreateIntuneWinAsync(string packageDir, string outputDir, string name, CancellationToken ct)
     {
-        var setup = Path.Combine(packageDir, IntuneArtifacts.SetupFile);
-        var packager = new Packager(NullLogger<Packager>.Instance);
-        await packager.CreatePackage(packageDir, setup, outputDir, new ApplicationDetails { Name = name, SetupFile = IntuneArtifacts.SetupFile }, ct).ConfigureAwait(false);
-        return Path.Combine(outputDir, Path.GetFileNameWithoutExtension(setup) + ".intunewin");
+        return await IntuneWinPacker.CreateAsync(packageDir, IntuneArtifacts.SetupFile, outputDir, name, ct).ConfigureAwait(false);
     }
 
     private static string IntuneReadme(PackageProject project, string intunewinName, string? detectionFile)

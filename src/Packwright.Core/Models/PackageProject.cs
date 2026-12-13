@@ -109,6 +109,15 @@ public partial class AppInfo : ObservableObject
     [ObservableProperty] public partial string Name { get; set; } = string.Empty;
     [ObservableProperty] public partial string Version { get; set; } = string.Empty;
     [ObservableProperty] public partial string Architecture { get; set; } = "x64";
+
+    partial void OnArchitectureChanged(string value)
+    {
+        if (value is null)
+        {
+            Architecture = "x64";
+        }
+    }
+
     [ObservableProperty] public partial string Language { get; set; } = "EN";
     [ObservableProperty] public partial string Revision { get; set; } = "01";
     [ObservableProperty] public partial string ScriptVersion { get; set; } = "1.0.0";

@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.9.0</Version>
+    <Company>Packwright</Company>
+    <Product>Packwright</Product>
+    <Copyright>Copyright (c) 2026 Packwright contributors</Copyright>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}" Name="Contoso Agent 2.4.1 (x64)" Language="1033" Version="2.4.1" Manufacturer="Contoso Ltd." UpgradeCode="{1A2B3C4D-5E6F-4A8B-9C0D-1E2F3A4B5C6D}">
+    <Package InstallerVersion="200" Compressed="yes" Platform="x64" Description="Contoso Agent installer" Comments="Test fixture" Manufacturer="Contoso Ltd." />
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes" />
+    <Property Id="ARPURLINFOABOUT" Value="https://contoso.example/agent" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Contoso Agent">
+          <Component Id="MainFile" Guid="{9E8D7C6B-5A49-4382-9170-6F5E4D3C2B1A}" Win64="yes">
+            <File Id="AgentTxt" Name="agent.txt" Source="agent.txt" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="MainFile" /></Feature>
+  </Product>
+</Wix>

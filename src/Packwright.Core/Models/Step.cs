@@ -1,0 +1,144 @@
+using System.Text.Json.Serialization;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Packwright.Core.Models;
+
+/// <summary>
+/// One action in a deployment phase. The <see cref="Type"/> refers to a step definition in the
+/// step catalog; <see cref="Values"/> holds the user's input for each of the definition's fields.
+/// </summary>
+public partial class Step : ObservableObject
+{
+    public Step()
+    {
+        Condition.PropertyChanged += OnConditionPropertyChanged;
+    }
+
+    public Step(string type, IDictionary<string, string>? values = null)
+        : this()
+    {
+        Type = type;
+        if (values is not null)
+        {
+            foreach (var kv in values)
+            {
+                Values[kv.Key] = kv.Value;
+            }
+        }
+    }
+
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    [ObservableProperty] public partial string Type { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool Enabled { get; set; } = true;
+
+    /// <summary>Free text shown as a comment above the generated code.</summary>
+    [ObservableProperty] public partial string Note { get; set; } = string.Empty;
+
+    /// <summary>When true, a failure is logged as a warning and the deployment continues.</summary>
+    [ObservableProperty] public partial bool ContinueOnError { get; set; }
+
+    [ObservableProperty] public partial StepCondition Condition { get; set; } = new();
+
+    private Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
+
+    public Dictionary<string, string> Values
+    {
+        get => _values;
+        set => _values = new Dictionary<string, string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    }
+
+    public string Get(string key) => Values.TryGetValue(key, out var v) ? v : string.Empty;
+
+    public bool GetBool(string key) => bool.TryParse(Get(key), out var b) && b;
+
+    public bool Has(string key) => !string.IsNullOrWhiteSpace(Get(key));
+
+    public void Set(string key, string? value)
+    {
+        var normalized = value ?? string.Empty;
+        if (Values.TryGetValue(key, out var existing) && existing == normalized)
+        {
+            return;
+        }
+
+        if (normalized.Length == 0)
+        {
+            Values.Remove(key);
+        }
+        else
+        {
+            Values[key] = normalized;
+        }
+
+        OnPropertyChanged(nameof(Values));
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Raised whenever any field value changes.</summary>
+    public event EventHandler? Changed;
+
+    public Step Clone()
+    {
+        var copy = new Step(Type, Values)
+        {
+            Enabled = Enabled,
+            Note = Note,
+            ContinueOnError = ContinueOnError,
+            Condition = Condition.Clone(),
+        };
+        return copy;
+    }
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is not nameof(Values))
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    partial void OnConditionChanged(StepCondition oldValue, StepCondition newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.PropertyChanged -= OnConditionPropertyChanged;
+        }
+
+        newValue.PropertyChanged += OnConditionPropertyChanged;
+    }
+
+    private void OnConditionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        => Changed?.Invoke(this, EventArgs.Empty);
+}
+
+public enum ConditionKind
+{
+    Always,
+    ApplicationInstalled,
+    FileExists,
+    FolderExists,
+    RegistryKeyExists,
+    RegistryValueExists,
+    ProcessRunning,
+    OperatingSystem64Bit,
+    UserLoggedOn,
+    Expression,
+}
+
+/// <summary>An optional guard that decides whether a step runs.</summary>
+public partial class StepCondition : ObservableObject
+{
+    [ObservableProperty] public partial ConditionKind Kind { get; set; } = ConditionKind.Always;
+    [ObservableProperty] public partial string Value { get; set; } = string.Empty;
+    [ObservableProperty] public partial string Value2 { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool Negate { get; set; }
+
+    [JsonIgnore]
+    public bool IsActive => Kind != ConditionKind.Always;
+
+    partial void OnKindChanged(ConditionKind value) => OnPropertyChanged(nameof(IsActive));
+
+    public StepCondition Clone() => new() { Kind = Kind, Value = Value, Value2 = Value2, Negate = Negate };
+}

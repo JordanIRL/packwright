@@ -1,0 +1,1182 @@
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
+
+namespace Packwright.Core.Catalog;
+
+/// <summary>
+/// Every step type Packwright offers. Parameter names are checked against the PSAppDeployToolkit
+/// command catalog (see <see cref="PsadtCommandCatalog"/>) by the unit tests.
+/// </summary>
+public static class StepCatalog
+{
+    private static readonly string[] PriorityClasses = ["", "Normal", "Idle", "High", "RealTime", "BelowNormal", "AboveNormal"];
+    private static readonly string[] WindowStyles = ["", "Normal", "Hidden", "Minimized", "Maximized"];
+    private static readonly string[] DialogPositions = ["", "Default", "TopLeft", "Top", "TopRight", "TopCenter", "Center", "BottomLeft", "Bottom", "BottomRight", "BottomCenter"];
+    private static readonly string[] Alignments = ["", "Left", "Center", "Right"];
+    private static readonly string[] RegistryTypes = ["", "String", "ExpandString", "DWord", "QWord", "MultiString", "Binary"];
+    private static readonly string[] EnvironmentTargets = ["Machine", "User", "Process"];
+
+    private static readonly Dictionary<string, StepDefinition> ById;
+
+    public static IReadOnlyList<StepDefinition> All { get; }
+
+    static StepCatalog()
+    {
+        All = Build();
+        ById = All.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static StepDefinition? Find(string id) => ById.TryGetValue(id, out var d) ? d : null;
+
+    public static StepDefinition Get(string id) => Find(id) ?? throw new KeyNotFoundException($"Unknown step type '{id}'.");
+
+    /// <summary>Creates a step pre-filled with the definition's default values.</summary>
+    public static Step Create(string id, IDictionary<string, string>? values = null)
+    {
+        var def = Get(id);
+        var step = new Step(id);
+        foreach (var f in def.Fields.Where(f => !string.IsNullOrEmpty(f.DefaultValue)))
+        {
+            step.Values[f.Name] = f.DefaultValue;
+        }
+
+        if (values is not null)
+        {
+            foreach (var kv in values)
+            {
+                step.Values[kv.Key] = kv.Value;
+            }
+        }
+
+        return step;
+    }
+
+    // ---------------------------------------------------------------- field helpers
+
+    private static FieldDefinition Text(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string defaultValue = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Text, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultValue };
+
+    private static FieldDefinition Multi(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.MultiLine, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+
+    private static FieldDefinition PathF(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Path, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+
+    private static FieldDefinition Reg(string name, string label, string help = "", bool required = false, string placeholder = "HKLM:\\SOFTWARE\\Vendor\\App", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.RegistryPath, Help = help, Required = required, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+
+    private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Parameter = parameter == "" ? name : parameter };
+
+    private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false)
+        => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty };
+
+    private static FieldDefinition Choice(string name, string label, string[] choices, string help = "", bool required = false, bool advanced = false, string defaultValue = "", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Choice, Choices = choices, Help = help, Required = required, Advanced = advanced, DefaultValue = defaultValue, Parameter = parameter == "" ? name : parameter };
+
+    private static FieldDefinition List(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.List, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+
+    private static FieldDefinition Int(string name, string label, string help = "", bool advanced = false, string? parameter = "", string placeholder = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Integer, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder };
+
+    private static FieldDefinition Seconds(string name, string label, string help = "", bool advanced = true, string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Seconds, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = "seconds" };
+
+    private static FieldDefinition GuidF(string name, string label, string help = "", bool advanced = false, string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Guid, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = "{00000000-0000-0000-0000-000000000000}" };
+
+    private static FieldDefinition CodeF(string name, string label, string help = "", bool required = false, bool advanced = false, string? parameter = "", string placeholder = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Code, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder };
+
+    private static FieldDefinition[] ExitCodeFields() =>
+    [
+        new() { Name = "SuccessExitCodes", Label = "Success exit codes", Kind = FieldKind.IntList, Parameter = "SuccessExitCodes", Advanced = true, Placeholder = "0, 1707", Help = "Replaces the success codes defined for the session (AppSuccessExitCodes)." },
+        new() { Name = "RebootExitCodes", Label = "Reboot exit codes", Kind = FieldKind.IntList, Parameter = "RebootExitCodes", Advanced = true, Placeholder = "1641, 3010", Help = "Replaces the reboot codes defined for the session (AppRebootExitCodes)." },
+        new() { Name = "IgnoreExitCodes", Label = "Ignore exit codes", Kind = FieldKind.CsvStrings, Parameter = "IgnoreExitCodes", Advanced = true, Placeholder = "1, 2 or *", Help = "Exit codes that are logged but never treated as a failure. Use * to ignore all." },
+    ];
+
+    private static string Name(Step s, string key) => System.IO.Path.GetFileName(s.Get(key).Replace('\\', '/'));
+
+    private static string FirstLine(string value) => value.Split('\n').FirstOrDefault()?.Trim() ?? string.Empty;
+
+    private static string Truncate(string value, int max = 70) => value.Length <= max ? value : value[..(max - 1)] + "…";
+
+    // ---------------------------------------------------------------- catalog
+
+    private static List<StepDefinition> Build() =>
+    [
+        // ============================================================ Install & uninstall
+        new()
+        {
+            Id = "msi",
+            Title = "Windows Installer (MSI)",
+            Category = StepCategories.Install,
+            Icon = "package",
+            Command = "Start-ADTMsiProcess",
+            Description = "Install, uninstall, repair or patch with msiexec. Logging, silent switches and 'already installed' checks are handled by the toolkit.",
+            Keywords = "msiexec msi mst transform product code",
+            Fields =
+            [
+                Choice("Action", "Action", ["Install", "Uninstall", "Repair", "Patch", "ActiveSetup"], required: true, defaultValue: "Install", help: "What msiexec should do."),
+                File("FilePath", "MSI file", [".msi", ".msp"], help: "A file name is looked up in the package Files folder. Leave empty and use Product code to target an installed product."),
+                GuidF("ProductCode", "Product code", help: "Uninstall or repair an installed product by its product code instead of a file."),
+                List("Transforms", "Transforms (.mst)", help: "One per line. File names are looked up next to the MSI."),
+                Text("AdditionalArgumentList", "Extra properties", placeholder: "PROPERTY=Value OTHER=1", help: "Appended to the toolkit's default msiexec arguments (REBOOT=ReallySuppress /QN)."),
+                Text("ArgumentList", "Replace default arguments", advanced: true, help: "Replaces the default msiexec arguments from config.psd1 entirely."),
+                List("Patches", "Patches (.msp)", advanced: true, help: "One per line. Applied during the install."),
+                Text("LogFileName", "Log file name", advanced: true, help: "Overrides the generated msiexec log file name."),
+                Choice("RepairMode", "Repair mode", ["", "Repair", "Reinstall"], advanced: true, help: "Repair runs /f, Reinstall runs a full reinstall."),
+                Switch("RepairFromSource", "Repair from source", advanced: true),
+                Switch("SkipMSIAlreadyInstalledCheck", "Skip 'already installed' check", advanced: true),
+                Switch("IncludeUpdatesAndHotfixes", "Include updates and hotfixes", advanced: true, help: "Also match updates when resolving the product code."),
+                Switch("SecureArgumentList", "Hide arguments in the log", advanced: true),
+                Switch("NoWait", "Don't wait for msiexec to finish", advanced: true),
+                PathF("WorkingDirectory", "Working directory", advanced: true),
+                Choice("PriorityClass", "Process priority", PriorityClasses, advanced: true),
+                .. ExitCodeFields(),
+            ],
+            Summarize = s =>
+            {
+                var target = s.Has("FilePath") ? Name(s, "FilePath") : s.Has("ProductCode") ? s.Get("ProductCode") : "(choose an MSI)";
+                var mst = Ps.SplitList(s.Get("Transforms")).Select(System.IO.Path.GetFileName).ToList();
+                return $"{s.Get("Action").DefaultIfEmpty("Install")} {target}" + (mst.Count > 0 ? $" with {string.Join(", ", mst)}" : string.Empty);
+            },
+        },
+        new()
+        {
+            Id = "exe",
+            Title = "Run installer or program",
+            Category = StepCategories.Install,
+            Icon = "play",
+            Command = "Start-ADTProcess",
+            Description = "Run a setup.exe, script or any program and check its exit code.",
+            Keywords = "exe setup execute process start silent switches",
+            Fields =
+            [
+                File("FilePath", "Program", [".exe", ".cmd", ".bat", ".ps1", ".vbs"], required: true, help: "A file name is looked up in the package Files folder. Full paths and variables such as $envProgramFiles also work."),
+                Text("ArgumentList", "Arguments", placeholder: "/S", help: "Command-line arguments, for example the installer's silent switches."),
+                PathF("WorkingDirectory", "Working directory", advanced: true, help: "Defaults to the package Files folder."),
+                Choice("WindowStyle", "Window style", WindowStyles, advanced: true, help: "Can't be combined with 'No window'."),
+                Switch("CreateNoWindow", "No window", advanced: true, help: "Run console programs without a window and capture their output in the log."),
+                Switch("UseShellExecute", "Use shell execute", advanced: true),
+                Switch("WaitForMsiExec", "Wait for other MSI installs first", advanced: true),
+                Seconds("MsiExecWaitTime", "Max wait for msiexec", help: "Used with 'Wait for other MSI installs first'."),
+                Seconds("Timeout", "Timeout", help: "Stop waiting after this many seconds."),
+                Switch("NoTerminateOnTimeout", "Leave the process running on timeout", advanced: true),
+                Switch("WaitForChildProcesses", "Wait for child processes", advanced: true, help: "Useful for bootstrappers that start the real installer and exit."),
+                Switch("KillChildProcessesWithParent", "Kill child processes with parent", advanced: true),
+                Switch("SecureArgumentList", "Hide arguments in the log", advanced: true),
+                Switch("NoWait", "Don't wait for the program to finish", advanced: true),
+                Choice("PriorityClass", "Process priority", PriorityClasses, advanced: true),
+                .. ExitCodeFields(),
+            ],
+            Summarize = s => $"Run {Name(s, "FilePath").DefaultIfEmpty("(choose a program)")} {s.Get("ArgumentList")}".Trim(),
+        },
+        new()
+        {
+            Id = "exe-user",
+            Title = "Run program as the signed-in user",
+            Category = StepCategories.Install,
+            Icon = "person",
+            Command = "Start-ADTProcessAsUser",
+            Description = "Run something in the context of the user who is signed in, for example per-user configuration.",
+            Keywords = "user context hkcu per-user as user",
+            Fields =
+            [
+                PathF("FilePath", "Program", required: true, help: "Use a full path or a toolkit variable; the user can't see the package's temporary folder."),
+                Text("ArgumentList", "Arguments"),
+                PathF("WorkingDirectory", "Working directory", advanced: true),
+                Text("Username", "User (DOMAIN\\user)", advanced: true, help: "Defaults to the active console user."),
+                Choice("WindowStyle", "Window style", WindowStyles, advanced: true),
+                Switch("CreateNoWindow", "No window", advanced: true),
+                Switch("UseHighestAvailableToken", "Use highest available token", advanced: true),
+                Switch("InheritEnvironmentVariables", "Inherit environment variables", advanced: true),
+                Switch("ExpandEnvironmentVariables", "Expand environment variables", advanced: true),
+                Switch("WaitForChildProcesses", "Wait for child processes", advanced: true),
+                Seconds("Timeout", "Timeout"),
+                Switch("NoWait", "Don't wait for the program to finish", advanced: true),
+                .. ExitCodeFields(),
+            ],
+            Summarize = s => $"Run {Name(s, "FilePath").DefaultIfEmpty("(program)")} as the user {s.Get("ArgumentList")}".Trim(),
+        },
+        new()
+        {
+            Id = "msp",
+            Title = "Apply MSI patch (MSP)",
+            Category = StepCategories.Install,
+            Icon = "bandage",
+            Command = "Start-ADTMspProcess",
+            Description = "Apply a Windows Installer patch if the product it targets is installed.",
+            Keywords = "patch msp update",
+            Fields =
+            [
+                File("FilePath", "Patch file", [".msp"], required: true),
+                Text("AdditionalArgumentList", "Extra properties", placeholder: "PROPERTY=Value"),
+                Text("LogFileName", "Log file name", advanced: true),
+                Switch("SecureArgumentList", "Hide arguments in the log", advanced: true),
+                Switch("NoWait", "Don't wait for msiexec to finish", advanced: true),
+                .. ExitCodeFields(),
+            ],
+            Summarize = s => $"Apply patch {Name(s, "FilePath").DefaultIfEmpty("(choose an MSP)")}",
+        },
+        new()
+        {
+            Id = "uninstall-app",
+            Title = "Uninstall application by name",
+            Category = StepCategories.Install,
+            Icon = "trash",
+            Command = "Uninstall-ADTApplication",
+            Description = "Find installed apps in 'Installed apps' by name or product code and uninstall them silently. Ideal for removing older versions before an upgrade.",
+            Keywords = "remove uninstall old version upgrade cleanup",
+            Fields =
+            [
+                List("Name", "Application name", placeholder: "Contoso Agent", help: "One per line. Matched against the display name in Installed apps."),
+                Choice("NameMatch", "Match", ["", "Contains", "Exact", "Wildcard", "Regex"], help: "Contains is the default."),
+                List("ProductCode", "Product codes", advanced: true, help: "One per line. Use instead of, or together with, the name."),
+                Choice("ApplicationType", "Installer type", ["", "All", "MSI", "EXE"], help: "Limit to MSI or EXE based installs."),
+                Text("ArgumentList", "Uninstaller arguments", placeholder: "/S", help: "Silent switches for EXE uninstallers (for MSI, replaces the default arguments)."),
+                Text("AdditionalArgumentList", "Additional arguments", advanced: true),
+                CodeF("FilterScript", "Filter script", advanced: true, placeholder: "$_.Publisher -match 'Contoso'", help: "A Where-Object style filter evaluated for each installed app ($_)."),
+                Switch("IncludeUpdatesAndHotfixes", "Include updates and hotfixes", advanced: true),
+                Text("LoggingOptions", "msiexec logging options", advanced: true, placeholder: "/L*V"),
+                Text("LogFileName", "Log file name", advanced: true),
+                Switch("WaitForChildProcesses", "Wait for child processes", advanced: true),
+                .. ExitCodeFields(),
+            ],
+            Summarize = s =>
+            {
+                var names = Ps.SplitList(s.Get("Name")).ToList();
+                var codes = Ps.SplitList(s.Get("ProductCode")).ToList();
+                var what = names.Count > 0 ? string.Join(", ", names.Select(n => $"\"{n}\"")) : codes.Count > 0 ? string.Join(", ", codes) : s.Has("FilterScript") ? "apps matching a filter" : "(choose an app)";
+                var type = s.Get("ApplicationType") is { Length: > 0 } t and not "All" ? $" ({t})" : string.Empty;
+                return $"Uninstall {what}{type}";
+            },
+        },
+        new()
+        {
+            Id = "msix-install",
+            Title = "Provision MSIX / AppX package",
+            Category = StepCategories.Install,
+            Icon = "box",
+            Description = "Provision an MSIX or AppX package for every user on the device (Add-AppxProvisionedPackage).",
+            Keywords = "msix appx appxbundle store provisioned",
+            Fields =
+            [
+                File("PackagePath", "Package", [".msix", ".msixbundle", ".appx", ".appxbundle"], required: true, parameter: null),
+                List("Dependencies", "Dependency packages", help: "One file name per line, from the Files folder.", parameter: null),
+                File("LicensePath", "Licence file", [".xml"], help: "Leave empty to provision without a licence (-SkipLicense).", parameter: null),
+            ],
+            Summarize = s => $"Provision {Name(s, "PackagePath").DefaultIfEmpty("(choose a package)")} for all users",
+            Emit = s =>
+            {
+                var lines = new List<string>
+                {
+                    $"$appxParams = @{{ Online = $true; PackagePath = {FilesPath(s.Get("PackagePath"))} }}",
+                };
+                var deps = Ps.SplitList(s.Get("Dependencies")).ToList();
+                if (deps.Count > 0)
+                {
+                    lines.Add($"$appxParams.DependencyPackagePath = @({string.Join(", ", deps.Select(FilesPath))})");
+                }
+
+                lines.Add(s.Has("LicensePath")
+                    ? $"$appxParams.LicensePath = {FilesPath(s.Get("LicensePath"))}"
+                    : "$appxParams.SkipLicense = $true");
+                lines.Add($"Write-ADTLogEntry -Message \"Provisioning package [$($appxParams.PackagePath)].\"");
+                lines.Add("$null = Add-AppxProvisionedPackage @appxParams");
+                return lines;
+            },
+        },
+        new()
+        {
+            Id = "msix-remove",
+            Title = "Remove MSIX / AppX package",
+            Category = StepCategories.Install,
+            Icon = "trash",
+            Description = "Remove a provisioned package and uninstall it for every user.",
+            Keywords = "msix appx remove deprovision store",
+            Fields =
+            [
+                Text("PackageName", "Package name", required: true, placeholder: "Contoso.App", parameter: null, help: "The package identity name, without version or publisher ID."),
+            ],
+            Summarize = s => $"Remove package {s.Get("PackageName").DefaultIfEmpty("(name)")} for all users",
+            Emit = s =>
+            {
+                var name = Ps.Quote(s.Get("PackageName"));
+                return
+                [
+                    $"Write-ADTLogEntry -Message \"Removing package [{s.Get("PackageName").Replace("\"", "`\"")}] for all users.\"",
+                    $"Get-AppxProvisionedPackage -Online | Where-Object {{ $_.DisplayName -eq {name} }} | ForEach-Object {{ $null = Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -AllUsers }}",
+                    $"Get-AppxPackage -AllUsers -Name {name} | Remove-AppxPackage -AllUsers",
+                ];
+            },
+        },
+        new()
+        {
+            Id = "msu",
+            Title = "Install Windows updates (MSU) from folder",
+            Category = StepCategories.Install,
+            Icon = "download",
+            Command = "Install-ADTMSUpdates",
+            Description = "Install every .msu and .msp in a folder that isn't already installed.",
+            Keywords = "kb hotfix msu update",
+            Fields =
+            [
+                PathF("Directory", "Folder", required: true, placeholder: "$($adtSession.DirFiles)\\Updates"),
+            ],
+            Summarize = s => $"Install updates from {s.Get("Directory").DefaultIfEmpty("(folder)")}",
+        },
+
+        // ============================================================ Files & folders
+        new()
+        {
+            Id = "copy-file",
+            Title = "Copy files",
+            Category = StepCategories.Files,
+            Icon = "copy",
+            Command = "Copy-ADTFile",
+            Description = "Copy files or folders, for example configuration files from SupportFiles to Program Files.",
+            Keywords = "copy file folder robocopy",
+            Fields =
+            [
+                List("Path", "Source", required: true, placeholder: "$($adtSession.DirSupportFiles)\\settings.xml", help: "One per line. Wildcards are allowed."),
+                PathF("Destination", "Destination folder", required: true, placeholder: "$envProgramFiles\\Contoso"),
+                Switch("Recurse", "Include sub-folders"),
+                Switch("Flatten", "Flatten folder structure", advanced: true),
+                Switch("ContinueFileCopyOnError", "Keep copying if a file fails", advanced: true),
+                Choice("FileCopyMode", "Copy engine", ["", "Native", "Robocopy"], advanced: true),
+                Text("RobocopyParams", "Robocopy parameters", advanced: true, help: "Replaces the default robocopy parameters."),
+                Text("RobocopyAdditionalParams", "Extra robocopy parameters", advanced: true),
+            ],
+            Summarize = s => $"Copy {string.Join(", ", Ps.SplitList(s.Get("Path")).Select(System.IO.Path.GetFileName)).DefaultIfEmpty("(files)")} to {s.Get("Destination").DefaultIfEmpty("(destination)")}",
+        },
+        new()
+        {
+            Id = "remove-file",
+            Title = "Delete files",
+            Category = StepCategories.Files,
+            Icon = "trash",
+            Command = "Remove-ADTFile",
+            Description = "Delete files, for example leftover shortcuts or logs.",
+            Keywords = "delete remove file shortcut lnk",
+            Fields =
+            [
+                List("Path", "Files", required: true, placeholder: "$envCommonDesktop\\Contoso.lnk", help: "One per line. Wildcards are allowed."),
+                Switch("Recurse", "Include sub-folders"),
+            ],
+            Summarize = s => $"Delete {string.Join(", ", Ps.SplitList(s.Get("Path"))).DefaultIfEmpty("(files)")}",
+        },
+        new()
+        {
+            Id = "new-folder",
+            Title = "Create folder",
+            Category = StepCategories.Files,
+            Icon = "folder-add",
+            Command = "New-ADTFolder",
+            Description = "Create a folder (and any missing parents).",
+            Keywords = "mkdir directory create folder",
+            Fields = [PathF("LiteralPath", "Folder", required: true, placeholder: "$envProgramData\\Contoso")],
+            Summarize = s => $"Create folder {s.Get("LiteralPath").DefaultIfEmpty("(path)")}",
+        },
+        new()
+        {
+            Id = "remove-folder",
+            Title = "Delete folder",
+            Category = StepCategories.Files,
+            Icon = "folder-remove",
+            Command = "Remove-ADTFolder",
+            Description = "Delete a folder and its contents.",
+            Keywords = "rmdir delete remove directory folder",
+            Fields =
+            [
+                PathF("Path", "Folder", required: true, placeholder: "$envProgramFiles\\Contoso"),
+                Switch("DisableRecursion", "Only delete if empty of sub-folders", advanced: true),
+            ],
+            Summarize = s => $"Delete folder {s.Get("Path").DefaultIfEmpty("(path)")}",
+        },
+        new()
+        {
+            Id = "copy-to-profiles",
+            Title = "Copy files to every user profile",
+            Category = StepCategories.Files,
+            Icon = "people",
+            Command = "Copy-ADTFileToUserProfiles",
+            Description = "Copy files into each user's profile (AppData, Desktop, ...), including the default profile for new users.",
+            Keywords = "appdata user profile per-user config",
+            Fields =
+            [
+                List("Path", "Source", required: true, placeholder: "$($adtSession.DirSupportFiles)\\config.json"),
+                Text("Destination", "Destination (inside the profile)", placeholder: "Contoso\\App"),
+                Choice("BasePath", "Profile location", ["", "Profile", "AppData", "LocalAppData", "Desktop", "Documents", "StartMenu", "Temp", "OneDrive", "OneDriveCommercial"], defaultValue: "AppData"),
+                Switch("Recurse", "Include sub-folders"),
+                Switch("Flatten", "Flatten folder structure", advanced: true),
+                Switch("ExcludeDefaultUser", "Skip the default profile", advanced: true),
+                List("ExcludeNTAccount", "Skip these accounts", advanced: true, placeholder: "CONTOSO\\svc-account"),
+                Switch("IncludeSystemProfiles", "Include system profiles", advanced: true),
+                Switch("IncludeServiceProfiles", "Include service profiles", advanced: true),
+                Switch("ContinueFileCopyOnError", "Keep copying if a file fails", advanced: true),
+            ],
+            Summarize = s => $"Copy {string.Join(", ", Ps.SplitList(s.Get("Path")).Select(System.IO.Path.GetFileName)).DefaultIfEmpty("(files)")} to each user's {s.Get("BasePath").DefaultIfEmpty("profile")}" + (s.Has("Destination") ? $"\\{s.Get("Destination")}" : string.Empty),
+        },
+        new()
+        {
+            Id = "remove-from-profiles",
+            Title = "Delete files from every user profile",
+            Category = StepCategories.Files,
+            Icon = "people",
+            Command = "Remove-ADTFileFromUserProfiles",
+            Description = "Delete files from each user's profile. Paths are relative to the profile root.",
+            Keywords = "appdata user profile cleanup",
+            Fields =
+            [
+                List("Path", "Paths inside the profile", required: true, placeholder: "AppData\\Roaming\\Contoso"),
+                Switch("Recurse", "Include sub-folders"),
+                Switch("ExcludeDefaultUser", "Skip the default profile", advanced: true),
+                List("ExcludeNTAccount", "Skip these accounts", advanced: true),
+            ],
+            Summarize = s => $"Delete {string.Join(", ", Ps.SplitList(s.Get("Path"))).DefaultIfEmpty("(paths)")} from every profile",
+        },
+        new()
+        {
+            Id = "permissions",
+            Title = "Set file or folder permissions",
+            Category = StepCategories.Files,
+            Icon = "shield",
+            Command = "Set-ADTItemPermission",
+            Description = "Grant or remove NTFS permissions on a file or folder.",
+            Keywords = "acl ntfs permission rights icacls",
+            Fields =
+            [
+                PathF("LiteralPath", "File or folder", required: true, placeholder: "$envProgramData\\Contoso"),
+                List("User", "Users or groups", required: true, placeholder: "BUILTIN\\Users", help: "One per line. Names or SIDs such as *S-1-5-32-545."),
+                Choice("Permission", "Permission", ["FullControl", "Modify", "ReadAndExecute", "Read", "Write", "ListDirectory", "Traverse"], required: true, defaultValue: "Modify"),
+                Choice("PermissionType", "Allow or deny", ["", "Allow", "Deny"]),
+                Choice("Inheritance", "Inheritance", ["", "None", "ContainerInherit", "ObjectInherit", "ContainerInherit,ObjectInherit"], defaultValue: "ContainerInherit,ObjectInherit"),
+                Choice("Propagation", "Propagation", ["", "None", "NoPropagateInherit", "InheritOnly"], advanced: true),
+                Choice("Method", "Method", ["", "AddAccessRule", "SetAccessRule", "ResetAccessRule", "RemoveAccessRule", "RemoveAccessRuleAll", "RemoveAccessRuleSpecific"], advanced: true),
+            ],
+            Summarize = s => $"Grant {s.Get("Permission").DefaultIfEmpty("access")} on {s.Get("LiteralPath").DefaultIfEmpty("(path)")} to {string.Join(", ", Ps.SplitList(s.Get("User"))).DefaultIfEmpty("(users)")}",
+        },
+
+        // ============================================================ Registry
+        new()
+        {
+            Id = "set-reg",
+            Title = "Set registry value",
+            Category = StepCategories.Registry,
+            Icon = "registry",
+            Command = "Set-ADTRegistryKey",
+            Description = "Create a key, or set a value under it. Leave the value name empty to just create the key.",
+            Keywords = "registry hklm reg add key value dword",
+            Fields =
+            [
+                Reg("LiteralPath", "Key", required: true),
+                Text("Name", "Value name", placeholder: "DisableUpdates"),
+                Text("Value", "Data", placeholder: "1"),
+                Choice("Type", "Type", RegistryTypes, defaultValue: "String"),
+                Switch("Wow6432Node", "Use the 32-bit registry view (WOW6432Node)", advanced: true),
+                Text("SID", "User SID", advanced: true, help: "Write to this user's hive instead of HKCU."),
+            ],
+            Summarize = s => s.Has("Name")
+                ? $"Set {s.Get("LiteralPath")}\\{s.Get("Name")} = {s.Get("Value")} ({s.Get("Type").DefaultIfEmpty("String")})"
+                : $"Create key {s.Get("LiteralPath").DefaultIfEmpty("(key)")}",
+            Emit = s => [CommandLine("Set-ADTRegistryKey", RegistryParameters(s, includeValue: true))],
+        },
+        new()
+        {
+            Id = "remove-reg",
+            Title = "Delete registry key or value",
+            Category = StepCategories.Registry,
+            Icon = "registry",
+            Command = "Remove-ADTRegistryKey",
+            Description = "Delete a registry value, or a whole key when no value name is given.",
+            Keywords = "registry delete remove reg",
+            Fields =
+            [
+                Reg("LiteralPath", "Key", required: true),
+                Text("Name", "Value name", help: "Leave empty to delete the key."),
+                Switch("Recurse", "Delete sub-keys too"),
+                Switch("Wow6432Node", "Use the 32-bit registry view (WOW6432Node)", advanced: true),
+                Text("SID", "User SID", advanced: true),
+            ],
+            Summarize = s => s.Has("Name") ? $"Delete value {s.Get("LiteralPath")}\\{s.Get("Name")}" : $"Delete key {s.Get("LiteralPath").DefaultIfEmpty("(key)")}",
+        },
+        new()
+        {
+            Id = "set-reg-allusers",
+            Title = "Set registry value for every user (HKCU)",
+            Category = StepCategories.Registry,
+            Icon = "people",
+            Description = "Write an HKEY_CURRENT_USER value into every user's hive, including the default profile for new users.",
+            Keywords = "hkcu current user all users registry per-user",
+            Fields =
+            [
+                Reg("LiteralPath", "Key (under HKCU)", required: true, placeholder: "HKCU\\Software\\Contoso\\App", parameter: null),
+                Text("Name", "Value name", parameter: null),
+                Text("Value", "Data", parameter: null),
+                Choice("Type", "Type", RegistryTypes, defaultValue: "String", parameter: null),
+            ],
+            Summarize = s => $"For every user: set {s.Get("LiteralPath")}\\{s.Get("Name")} = {s.Get("Value")}",
+            Emit = s =>
+            [
+                "Invoke-ADTAllUsersRegistryAction -ScriptBlock {",
+                "    " + CommandLine("Set-ADTRegistryKey", [("SID", "$_.SID"), .. RegistryParameters(s, includeValue: true)]),
+                "}",
+            ],
+        },
+        new()
+        {
+            Id = "remove-reg-allusers",
+            Title = "Delete registry value for every user (HKCU)",
+            Category = StepCategories.Registry,
+            Icon = "people",
+            Description = "Delete an HKEY_CURRENT_USER key or value from every user's hive.",
+            Keywords = "hkcu current user all users registry cleanup",
+            Fields =
+            [
+                Reg("LiteralPath", "Key (under HKCU)", required: true, placeholder: "HKCU\\Software\\Contoso\\App", parameter: null),
+                Text("Name", "Value name", parameter: null, help: "Leave empty to delete the key."),
+                Switch("Recurse", "Delete sub-keys too", parameter: null),
+            ],
+            Summarize = s => $"For every user: delete {s.Get("LiteralPath")}" + (s.Has("Name") ? $"\\{s.Get("Name")}" : string.Empty),
+            Emit = s =>
+            {
+                var p = new List<(string, string)> { ("SID", "$_.SID"), ("LiteralPath", Ps.Quote(s.Get("LiteralPath"))) };
+                if (s.Has("Name"))
+                {
+                    p.Add(("Name", Ps.Quote(s.Get("Name"))));
+                }
+
+                if (s.GetBool("Recurse"))
+                {
+                    p.Add(("Recurse", string.Empty));
+                }
+
+                return ["Invoke-ADTAllUsersRegistryAction -ScriptBlock {", "    " + CommandLine("Remove-ADTRegistryKey", p), "}"];
+            },
+        },
+
+        // ============================================================ Shortcuts
+        new()
+        {
+            Id = "new-shortcut",
+            Title = "Create shortcut",
+            Category = StepCategories.Shortcuts,
+            Icon = "link",
+            Command = "New-ADTShortcut",
+            Description = "Create a Start menu or desktop shortcut (.lnk or .url).",
+            Keywords = "lnk start menu desktop icon shortcut",
+            Fields =
+            [
+                PathF("LiteralPath", "Shortcut file", required: true, placeholder: "$envCommonStartMenuPrograms\\Contoso\\Contoso App.lnk"),
+                PathF("TargetPath", "Target", required: true, placeholder: "$envProgramFiles\\Contoso\\App.exe"),
+                Text("Arguments", "Arguments"),
+                PathF("WorkingDirectory", "Start in"),
+                PathF("IconLocation", "Icon file", advanced: true),
+                Int("IconIndex", "Icon index", advanced: true),
+                Text("Description", "Comment", advanced: true),
+                Choice("WindowStyle", "Run", ["", "Normal", "Maximized", "Minimized"], advanced: true),
+                Switch("RunAsAdmin", "Run as administrator", advanced: true),
+                Text("Hotkey", "Shortcut key", advanced: true, placeholder: "CTRL+ALT+F"),
+            ],
+            Summarize = s => $"Create shortcut {Name(s, "LiteralPath").DefaultIfEmpty("(name)")} → {s.Get("TargetPath").DefaultIfEmpty("(target)")}",
+        },
+        new()
+        {
+            Id = "set-shortcut",
+            Title = "Change existing shortcut",
+            Category = StepCategories.Shortcuts,
+            Icon = "link",
+            Command = "Set-ADTShortcut",
+            Description = "Update the target, arguments or icon of an existing shortcut.",
+            Keywords = "lnk modify shortcut",
+            Fields =
+            [
+                PathF("LiteralPath", "Shortcut file", required: true),
+                PathF("TargetPath", "Target"),
+                Text("Arguments", "Arguments"),
+                PathF("WorkingDirectory", "Start in"),
+                PathF("IconLocation", "Icon file", advanced: true),
+                Int("IconIndex", "Icon index", advanced: true),
+                Text("Description", "Comment", advanced: true),
+                Choice("WindowStyle", "Run", ["", "Normal", "Maximized", "Minimized", "DontChange"], advanced: true),
+                Switch("RunAsAdmin", "Run as administrator", advanced: true),
+                Text("Hotkey", "Shortcut key", advanced: true),
+            ],
+            Summarize = s => $"Update shortcut {Name(s, "LiteralPath").DefaultIfEmpty("(shortcut)")}",
+        },
+
+        // ============================================================ Services
+        new()
+        {
+            Id = "stop-service",
+            Title = "Stop service",
+            Category = StepCategories.Services,
+            Icon = "stop",
+            Command = "Stop-ADTServiceAndDependencies",
+            Description = "Stop a Windows service and the services that depend on it.",
+            Keywords = "service stop sc",
+            Fields =
+            [
+                Text("Name", "Service name", required: true, placeholder: "ContosoAgent"),
+                Switch("SkipDependentServices", "Leave dependent services running", advanced: true),
+                Seconds("PendingStatusWait", "Wait for pending status"),
+            ],
+            Summarize = s => $"Stop service {s.Get("Name").DefaultIfEmpty("(name)")}",
+        },
+        new()
+        {
+            Id = "start-service",
+            Title = "Start service",
+            Category = StepCategories.Services,
+            Icon = "play",
+            Command = "Start-ADTServiceAndDependencies",
+            Description = "Start a Windows service and the services it depends on.",
+            Keywords = "service start sc",
+            Fields =
+            [
+                Text("Name", "Service name", required: true, placeholder: "ContosoAgent"),
+                Switch("SkipDependentServices", "Don't start dependent services", advanced: true),
+                Seconds("PendingStatusWait", "Wait for pending status"),
+            ],
+            Summarize = s => $"Start service {s.Get("Name").DefaultIfEmpty("(name)")}",
+        },
+        new()
+        {
+            Id = "service-startmode",
+            Title = "Set service start type",
+            Category = StepCategories.Services,
+            Icon = "gear",
+            Command = "Set-ADTServiceStartMode",
+            Description = "Change how a service starts, for example disable an updater service.",
+            Keywords = "service startup disabled automatic manual",
+            Fields =
+            [
+                Text("Service", "Service name", required: true, placeholder: "ContosoUpdater"),
+                Choice("StartMode", "Start type", ["Automatic", "Automatic (Delayed Start)", "Manual", "Disabled", "Boot", "System"], required: true, defaultValue: "Disabled"),
+            ],
+            Summarize = s => $"Set {s.Get("Service").DefaultIfEmpty("(service)")} to {s.Get("StartMode")}",
+        },
+
+        // ============================================================ System
+        new()
+        {
+            Id = "set-env",
+            Title = "Set environment variable",
+            Category = StepCategories.System,
+            Icon = "variable",
+            Command = "Set-ADTEnvironmentVariable",
+            Description = "Create or update a machine or user environment variable.",
+            Keywords = "env path variable setx",
+            Fields =
+            [
+                Text("Variable", "Name", required: true, placeholder: "CONTOSO_HOME"),
+                Text("Value", "Value", required: true),
+                Choice("Target", "Scope", EnvironmentTargets, defaultValue: "Machine"),
+            ],
+            Summarize = s => $"Set %{s.Get("Variable")}% = {s.Get("Value")} ({s.Get("Target").DefaultIfEmpty("Machine")})",
+        },
+        new()
+        {
+            Id = "remove-env",
+            Title = "Remove environment variable",
+            Category = StepCategories.System,
+            Icon = "variable",
+            Command = "Remove-ADTEnvironmentVariable",
+            Description = "Delete a machine or user environment variable.",
+            Keywords = "env variable delete",
+            Fields =
+            [
+                Text("Variable", "Name", required: true),
+                Choice("Target", "Scope", EnvironmentTargets, defaultValue: "Machine"),
+            ],
+            Summarize = s => $"Remove %{s.Get("Variable")}% ({s.Get("Target").DefaultIfEmpty("Machine")})",
+        },
+        new()
+        {
+            Id = "active-setup",
+            Title = "Active Setup (run once per user)",
+            Category = StepCategories.System,
+            Icon = "people",
+            Command = "Set-ADTActiveSetup",
+            Description = "Run a command once for every user the next time they sign in. Classic way to apply per-user settings from a system install.",
+            Keywords = "active setup stubpath per-user once logon",
+            Fields =
+            [
+                PathF("StubExePath", "Command or script", required: true, placeholder: "$envProgramFiles\\Contoso\\UserSetup.exe", help: ".exe, .vbs, .cmd, .bat, .ps1 and .js are supported."),
+                Text("Arguments", "Arguments"),
+                Text("Version", "Version", advanced: true, help: "Increase to make the command run again for everyone."),
+                Text("Locale", "Locale", advanced: true),
+                Switch("Wow6432Node", "Register in the 32-bit view", advanced: true),
+                Switch("NoExecuteForCurrentUser", "Don't run now for the signed-in user", advanced: true),
+                Switch("DisableActiveSetup", "Register disabled", advanced: true),
+                Switch("PurgeActiveSetupKey", "Remove this Active Setup entry instead", advanced: true, help: "Use in uninstall to remove the registration."),
+            ],
+            Summarize = s => s.GetBool("PurgeActiveSetupKey") ? "Remove Active Setup entry" : $"Active Setup: {Name(s, "StubExePath").DefaultIfEmpty("(command)")} {s.Get("Arguments")}".Trim(),
+        },
+        new()
+        {
+            Id = "register-dll",
+            Title = "Register DLL",
+            Category = StepCategories.System,
+            Icon = "puzzle",
+            Command = "Register-ADTDll",
+            Description = "Register a COM DLL with regsvr32.",
+            Keywords = "regsvr32 com dll register",
+            Fields = [PathF("FilePath", "DLL", required: true)],
+            Summarize = s => $"Register {Name(s, "FilePath").DefaultIfEmpty("(dll)")}",
+        },
+        new()
+        {
+            Id = "unregister-dll",
+            Title = "Unregister DLL",
+            Category = StepCategories.System,
+            Icon = "puzzle",
+            Command = "Unregister-ADTDll",
+            Description = "Unregister a COM DLL with regsvr32 /u.",
+            Keywords = "regsvr32 com dll unregister",
+            Fields = [PathF("FilePath", "DLL", required: true)],
+            Summarize = s => $"Unregister {Name(s, "FilePath").DefaultIfEmpty("(dll)")}",
+        },
+        new()
+        {
+            Id = "ini-set",
+            Title = "Set INI value",
+            Category = StepCategories.System,
+            Icon = "document",
+            Command = "Set-ADTIniValue",
+            Description = "Write a key in an INI file section.",
+            Keywords = "ini config file",
+            Fields =
+            [
+                PathF("FilePath", "INI file", required: true),
+                Text("Section", "Section", required: true),
+                Text("Key", "Key", required: true),
+                Text("Value", "Value", required: true),
+                Switch("Force", "Create the file if it doesn't exist", advanced: true),
+            ],
+            Summarize = s => $"Set [{s.Get("Section")}] {s.Get("Key")}={s.Get("Value")} in {Name(s, "FilePath")}",
+        },
+        new()
+        {
+            Id = "ini-remove",
+            Title = "Remove INI value",
+            Category = StepCategories.System,
+            Icon = "document",
+            Command = "Remove-ADTIniValue",
+            Description = "Delete a key from an INI file section.",
+            Keywords = "ini config file",
+            Fields =
+            [
+                PathF("FilePath", "INI file", required: true),
+                Text("Section", "Section", required: true),
+                Text("Key", "Key", required: true),
+            ],
+            Summarize = s => $"Remove [{s.Get("Section")}] {s.Get("Key")} from {Name(s, "FilePath")}",
+        },
+        new()
+        {
+            Id = "edge-extension-add",
+            Title = "Add Microsoft Edge extension",
+            Category = StepCategories.System,
+            Icon = "globe",
+            Command = "Add-ADTEdgeExtension",
+            Description = "Force-install or allow an Edge extension through policy.",
+            Keywords = "edge browser extension policy",
+            Fields =
+            [
+                Text("ExtensionID", "Extension ID", required: true),
+                Text("UpdateUrl", "Update URL", required: true, defaultValue: "https://edge.microsoft.com/extensionwebstorebase/v1/crx"),
+                Choice("InstallationMode", "Mode", ["force_installed", "normal_installed", "allowed", "blocked", "removed"], required: true, defaultValue: "force_installed"),
+                Text("MinimumVersionRequired", "Minimum version", advanced: true),
+            ],
+            Summarize = s => $"Edge extension {s.Get("ExtensionID")} ({s.Get("InstallationMode")})",
+        },
+        new()
+        {
+            Id = "edge-extension-remove",
+            Title = "Remove Microsoft Edge extension",
+            Category = StepCategories.System,
+            Icon = "globe",
+            Command = "Remove-ADTEdgeExtension",
+            Description = "Remove an extension previously added through policy.",
+            Keywords = "edge browser extension",
+            Fields = [Text("ExtensionID", "Extension ID", required: true)],
+            Summarize = s => $"Remove Edge extension {s.Get("ExtensionID")}",
+        },
+        new()
+        {
+            Id = "update-desktop",
+            Title = "Refresh desktop and environment",
+            Category = StepCategories.System,
+            Icon = "refresh",
+            Command = "Update-ADTDesktop",
+            Description = "Refresh icons and environment variables for the desktop and Explorer.",
+            Keywords = "refresh explorer icons",
+            Summarize = _ => "Refresh desktop",
+        },
+        new()
+        {
+            Id = "update-group-policy",
+            Title = "Update Group Policy",
+            Category = StepCategories.System,
+            Icon = "refresh",
+            Command = "Update-ADTGroupPolicy",
+            Description = "Run gpupdate for the computer and user.",
+            Keywords = "gpupdate policy",
+            Summarize = _ => "Update Group Policy",
+        },
+
+        // ============================================================ User interface
+        new()
+        {
+            Id = "prompt",
+            Title = "Show message",
+            Category = StepCategories.UserInterface,
+            Icon = "chat",
+            Command = "Show-ADTInstallationPrompt",
+            Description = "Show a message to the user with up to three buttons. Skipped automatically in silent deployments.",
+            Keywords = "message prompt dialog notify",
+            Fields =
+            [
+                Multi("Message", "Message", required: true),
+                Text("ButtonRightText", "Right button", defaultValue: "OK"),
+                Text("ButtonMiddleText", "Middle button", advanced: true),
+                Text("ButtonLeftText", "Left button", advanced: true),
+                Choice("MessageAlignment", "Text alignment", Alignments, advanced: true),
+                Choice("Icon", "Icon (Classic dialogs only)", ["", "Application", "Asterisk", "Error", "Exclamation", "Hand", "Information", "Question", "Shield", "Warning", "WinLogo"], advanced: true),
+                Choice("WindowLocation", "Position", DialogPositions, advanced: true),
+                Switch("NoWait", "Continue without waiting for the user", help: "The message stays on screen while the deployment carries on."),
+                Switch("PersistPrompt", "Keep the message centred on screen", advanced: true),
+                Switch("MinimizeWindows", "Minimise other windows", advanced: true),
+                Switch("NoExitOnTimeout", "Don't fail the deployment if the message times out", advanced: true),
+                Switch("NotTopMost", "Not always on top", advanced: true),
+                Switch("AllowMove", "Let the user move the message", advanced: true),
+            ],
+            Summarize = s => $"Show message \"{Truncate(FirstLine(s.Get("Message")), 60)}\"",
+        },
+        new()
+        {
+            Id = "progress",
+            Title = "Show or update progress",
+            Category = StepCategories.UserInterface,
+            Icon = "progress",
+            Command = "Show-ADTInstallationProgress",
+            Description = "Show the progress window, or change its text while long steps run.",
+            Keywords = "progress status message",
+            Fields =
+            [
+                Text("StatusMessage", "Message", placeholder: "Installing Contoso App. Please wait..."),
+                Text("StatusMessageDetail", "Detail", placeholder: "This window will close automatically."),
+                new() { Name = "StatusBarPercentage", Label = "Percent complete", Kind = FieldKind.Number, Parameter = "StatusBarPercentage", Advanced = true, Placeholder = "0-100" },
+                Choice("MessageAlignment", "Text alignment", Alignments, advanced: true),
+                Choice("WindowLocation", "Position", DialogPositions, advanced: true),
+                Switch("NotTopMost", "Not always on top", advanced: true),
+                Switch("AllowMove", "Let the user move the window", advanced: true),
+            ],
+            Summarize = s => s.Has("StatusMessage") ? $"Progress: \"{Truncate(s.Get("StatusMessage"), 60)}\"" : "Show progress (default message)",
+        },
+        new()
+        {
+            Id = "close-progress",
+            Title = "Close progress window",
+            Category = StepCategories.UserInterface,
+            Icon = "progress",
+            Command = "Close-ADTInstallationProgress",
+            Description = "Hide the progress window, for example before showing your own dialog.",
+            Keywords = "progress close hide",
+            Summarize = _ => "Close progress window",
+        },
+        new()
+        {
+            Id = "balloon",
+            Title = "Show notification",
+            Category = StepCategories.UserInterface,
+            Icon = "bell",
+            Command = "Show-ADTBalloonTip",
+            Description = "Show a small notification near the clock.",
+            Keywords = "balloon toast notification tray",
+            Fields =
+            [
+                Text("BalloonTipText", "Text", required: true),
+                Choice("BalloonTipIcon", "Icon", ["", "Info", "Warning", "Error", "None"]),
+                Int("BalloonTipTime", "Show for (ms)", advanced: true, placeholder: "10000"),
+            ],
+            Summarize = s => $"Notify \"{Truncate(s.Get("BalloonTipText"), 60)}\"",
+        },
+        new()
+        {
+            Id = "dialog-box",
+            Title = "Ask a question (dialog box)",
+            Category = StepCategories.UserInterface,
+            Icon = "question",
+            Command = "Show-ADTDialogBox",
+            Description = "Show a standard Windows dialog box. Combine with a custom script step to act on the answer stored in $dialogResult.",
+            Keywords = "messagebox yes no question",
+            Fields =
+            [
+                Multi("Text", "Text", required: true),
+                Choice("Buttons", "Buttons", ["", "Ok", "OkCancel", "AbortRetryIgnore", "YesNoCancel", "YesNo", "RetryCancel", "CancelTryContinue"]),
+                Choice("DefaultButton", "Default button", ["", "First", "Second", "Third"], advanced: true),
+                Choice("Icon", "Icon", ["", "None", "Stop", "Question", "Exclamation", "Information"]),
+                Switch("NotTopMost", "Not always on top", advanced: true),
+            ],
+            Summarize = s => $"Ask \"{Truncate(FirstLine(s.Get("Text")), 60)}\"",
+            Emit = s => ["$dialogResult = " + CommandLine("Show-ADTDialogBox", DefaultParameters(Get("dialog-box"), s))],
+        },
+        new()
+        {
+            Id = "restart-prompt",
+            Title = "Ask to restart",
+            Category = StepCategories.UserInterface,
+            Icon = "restart",
+            Command = "Show-ADTInstallationRestartPrompt",
+            Description = "Ask the user to restart, with an optional countdown.",
+            Keywords = "reboot restart prompt countdown",
+            Fields =
+            [
+                Int("CountdownSeconds", "Countdown (seconds)", placeholder: "600"),
+                Int("CountdownNoHideSeconds", "Can't be minimised for the last (seconds)", placeholder: "60"),
+                Switch("NoCountdown", "No countdown", help: "Let the user restart when they're ready."),
+                Switch("SilentRestart", "Restart without asking in silent mode", advanced: true),
+                Int("SilentCountdownSeconds", "Silent restart delay (seconds)", advanced: true),
+                Choice("WindowLocation", "Position", DialogPositions, advanced: true),
+                Switch("NotTopMost", "Not always on top", advanced: true),
+                Switch("AllowMove", "Let the user move the window", advanced: true),
+            ],
+            Summarize = s => s.GetBool("NoCountdown") ? "Ask to restart (no countdown)" : $"Ask to restart ({s.Get("CountdownSeconds").DefaultIfEmpty("default")} s countdown)",
+        },
+        new()
+        {
+            Id = "block-apps",
+            Title = "Block apps from starting",
+            Category = StepCategories.UserInterface,
+            Icon = "block",
+            Command = "Block-ADTAppExecution",
+            Description = "Stop the user from starting the listed programs until the deployment ends. The welcome dialog can do this for you.",
+            Keywords = "block execution prevent launch",
+            Fields = [List("Processes", "Processes", required: true, placeholder: "winword", help: "One per line, without .exe.")],
+            Summarize = s => $"Block {string.Join(", ", Ps.SplitList(s.Get("Processes"))).DefaultIfEmpty("(processes)")}",
+        },
+        new()
+        {
+            Id = "unblock-apps",
+            Title = "Unblock apps",
+            Category = StepCategories.UserInterface,
+            Icon = "block",
+            Command = "Unblock-ADTAppExecution",
+            Description = "Lift an earlier block. The toolkit also does this when the deployment ends.",
+            Keywords = "unblock execution",
+            Summarize = _ => "Unblock apps",
+        },
+
+        // ============================================================ Logging & scripting
+        new()
+        {
+            Id = "log",
+            Title = "Write to log",
+            Category = StepCategories.Scripting,
+            Icon = "note",
+            Command = "Write-ADTLogEntry",
+            Description = "Add a line to the deployment log.",
+            Keywords = "log write message",
+            Fields =
+            [
+                Text("Message", "Message", required: true),
+                Choice("Severity", "Severity", ["", "Success", "Info", "Warning", "Error"]),
+                Text("Source", "Source", advanced: true),
+            ],
+            Summarize = s => $"Log \"{Truncate(s.Get("Message"), 60)}\"",
+        },
+        new()
+        {
+            Id = "custom",
+            Title = "Custom PowerShell",
+            Category = StepCategories.Scripting,
+            Icon = "code",
+            Description = "Any PowerShell you need. All toolkit functions and variables ($adtSession, $envProgramFiles, ...) are available.",
+            Keywords = "script code powershell custom",
+            Fields = [CodeF("Script", "PowerShell", required: true, parameter: null, placeholder: "# Your code here")],
+            Summarize = s => s.Has("Script") ? Truncate(FirstLine(s.Get("Script").TrimStart('#', ' ')), 70) : "Custom PowerShell",
+            Emit = s => s.Get("Script").Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd()).ToList(),
+        },
+    ];
+
+    // ---------------------------------------------------------------- generation helpers
+
+    private static string DefaultIfEmpty(this string value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
+
+    /// <summary>
+    /// The toolkit looks up bare file names in the Files folder itself, but files in a sub-folder need the
+    /// full path. Bare names stay as they are; relative paths are expanded against $adtSession.DirFiles.
+    /// </summary>
+    public static string PackageFileArgument(string value)
+    {
+        var trimmed = value.Trim();
+        if ((trimmed.Contains('\\') || trimmed.Contains('/'))
+            && !trimmed.Contains('$') && !System.IO.Path.IsPathRooted(trimmed) && !trimmed.StartsWith("\\\\", StringComparison.Ordinal)
+            && !(trimmed.Length > 1 && trimmed[1] == ':'))
+        {
+            return Ps.DoubleQuote($"$($adtSession.DirFiles)\\{trimmed.Replace('/', '\\').TrimStart('\\')}");
+        }
+
+        return Ps.Quote(trimmed);
+    }
+
+    /// <summary>Path expression for a file shipped in the Files folder.</summary>
+    internal static string FilesPath(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "''";
+        }
+
+        if (value.Contains('$') || System.IO.Path.IsPathRooted(value) || value.StartsWith("\\\\", StringComparison.Ordinal))
+        {
+            return Ps.Quote(value);
+        }
+
+        return Ps.DoubleQuote($"$($adtSession.DirFiles)\\{value.TrimStart('\\', '/')}");
+    }
+
+    private static IEnumerable<(string, string)> RegistryParameters(Step s, bool includeValue)
+    {
+        yield return ("LiteralPath", Ps.Quote(s.Get("LiteralPath")));
+        if (s.Has("Name"))
+        {
+            yield return ("Name", Ps.Quote(s.Get("Name")));
+        }
+
+        if (includeValue && (s.Has("Name") || s.Has("Value")))
+        {
+            var type = s.Get("Type");
+            var value = s.Get("Value");
+            yield return ("Value", FormatRegistryValue(type, value));
+            if (!string.IsNullOrEmpty(type))
+            {
+                yield return ("Type", type);
+            }
+        }
+
+        if (s.GetBool("Wow6432Node"))
+        {
+            yield return ("Wow6432Node", string.Empty);
+        }
+
+        if (s.Has("SID"))
+        {
+            yield return ("SID", Ps.Quote(s.Get("SID")));
+        }
+    }
+
+    private static string FormatRegistryValue(string type, string value)
+    {
+        switch (type)
+        {
+            case "DWord" or "QWord":
+                var trimmed = value.Trim();
+                if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) || long.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _))
+                {
+                    return trimmed.Length == 0 ? "0" : trimmed;
+                }
+
+                return Ps.Quote(value);
+            case "MultiString":
+                var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                return $"@({string.Join(", ", parts.Select(Ps.Quote))})";
+            case "Binary":
+                var bytes = value.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(b => b.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? b : "0x" + b);
+                return $"([byte[]]@({string.Join(", ", bytes)}))";
+            default:
+                return Ps.Quote(value);
+        }
+    }
+
+    /// <summary>Formats a command call on one line. An empty value means a switch.</summary>
+    public static string CommandLine(string command, IEnumerable<(string Name, string Value)> parameters)
+    {
+        var parts = new List<string> { command };
+        foreach (var (name, value) in parameters)
+        {
+            parts.Add(value.Length == 0 ? $"-{name}" : $"-{name} {value}");
+        }
+
+        return string.Join(' ', parts);
+    }
+
+    /// <summary>Builds the parameter list for a standard command step from its field values.</summary>
+    public static List<(string Name, string Value)> DefaultParameters(StepDefinition def, Step step)
+    {
+        var result = new List<(string, string)>();
+        foreach (var field in def.Fields)
+        {
+            if (field.Parameter is null || !field.IsVisible(step.Get))
+            {
+                continue;
+            }
+
+            var raw = step.Get(field.Name);
+            var formatted = FormatValue(field, raw);
+            if (formatted is null)
+            {
+                continue;
+            }
+
+            result.Add((field.Parameter, formatted));
+        }
+
+        return result;
+    }
+
+    /// <summary>Converts a raw field value into a PowerShell argument. Null means "omit the parameter".</summary>
+    public static string? FormatValue(FieldDefinition field, string raw)
+    {
+        switch (field.Kind)
+        {
+            case FieldKind.Switch:
+                return bool.TryParse(raw, out var on) && on ? string.Empty : null;
+        }
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        switch (field.Kind)
+        {
+            case FieldKind.Integer:
+                return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, inv, out var i) ? i.ToString(inv) : null;
+            case FieldKind.Number:
+                return double.TryParse(raw.Trim(), System.Globalization.NumberStyles.Float, inv, out var d) ? Ps.Number(d) : null;
+            case FieldKind.Seconds:
+                return int.TryParse(raw.Trim(), out var sec) ? Ps.TimeSpanFromSeconds(sec) : null;
+            case FieldKind.Minutes:
+                return int.TryParse(raw.Trim(), out var min) ? Ps.TimeSpanFromMinutes(min) : null;
+            case FieldKind.List:
+                var items = Ps.SplitList(raw).ToList();
+                return items.Count == 0 ? null : Ps.QuoteList(items);
+            case FieldKind.IntList:
+                var ints = Ps.SplitCsv(raw).ToList();
+                return ints.Count == 0 ? null : Ps.IntList(ints);
+            case FieldKind.CsvStrings:
+                var csv = Ps.SplitCsv(raw).ToList();
+                return csv.Count == 0 ? null : Ps.QuoteList(csv);
+            case FieldKind.Guid:
+                return Ps.Guid(raw);
+            case FieldKind.Code:
+                var body = raw.Replace("\r\n", "\n").Trim();
+                return body.Contains('\n') ? $"{{\n{string.Join('\n', body.Split('\n').Select(l => "    " + l))}\n}}" : $"{{ {body} }}";
+            case FieldKind.MultiLine:
+                return Ps.QuoteMessage(raw.Replace("\r\n", "\n"));
+            case FieldKind.Choice:
+                return Ps.Quote(raw.Trim());
+            case FieldKind.PackageFile:
+                return PackageFileArgument(raw);
+            default:
+                return Ps.Quote(raw.Trim());
+        }
+    }
+}

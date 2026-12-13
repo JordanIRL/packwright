@@ -1,0 +1,160 @@
+using System.Collections.ObjectModel;
+using System.Text.Json.Serialization;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Packwright.Core.Models;
+
+public enum DetectionKind
+{
+    /// <summary>MSI product code (optionally with a version check).</summary>
+    Msi,
+
+    /// <summary>A file or folder on disk.</summary>
+    File,
+
+    /// <summary>A registry key or value.</summary>
+    Registry,
+
+    /// <summary>A generated script that looks for the app in the Windows "Installed apps" (Uninstall) registry keys.</summary>
+    UninstallEntry,
+
+    /// <summary>A custom PowerShell detection script.</summary>
+    Script,
+}
+
+public enum FileDetectionType
+{
+    Exists,
+    DoesNotExist,
+    Version,
+    Size,
+    DateModified,
+    DateCreated,
+}
+
+public enum RegistryDetectionType
+{
+    Exists,
+    DoesNotExist,
+    String,
+    Integer,
+    Version,
+}
+
+public enum ComparisonOperator
+{
+    Equal,
+    NotEqual,
+    GreaterThanOrEqual,
+    GreaterThan,
+    LessThanOrEqual,
+    LessThan,
+}
+
+public partial class DetectionRule : ObservableObject
+{
+    [ObservableProperty] public partial DetectionKind Kind { get; set; } = DetectionKind.Msi;
+
+    // MSI
+    [ObservableProperty] public partial string ProductCode { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool CheckProductVersion { get; set; }
+    [ObservableProperty] public partial string ProductVersion { get; set; } = string.Empty;
+
+    // File / Registry shared
+    [ObservableProperty] public partial string Path { get; set; } = string.Empty;
+    [ObservableProperty] public partial string Item { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool Check32BitOn64System { get; set; }
+    [ObservableProperty] public partial FileDetectionType FileType { get; set; } = FileDetectionType.Exists;
+    [ObservableProperty] public partial RegistryDetectionType RegistryType { get; set; } = RegistryDetectionType.Exists;
+    [ObservableProperty] public partial ComparisonOperator Operator { get; set; } = ComparisonOperator.GreaterThanOrEqual;
+    [ObservableProperty] public partial string Value { get; set; } = string.Empty;
+
+    // Uninstall entry
+    [ObservableProperty] public partial string DisplayName { get; set; } = string.Empty;
+    [ObservableProperty] public partial string MinimumVersion { get; set; } = string.Empty;
+    [ObservableProperty] public partial string PublisherFilter { get; set; } = string.Empty;
+
+    // Script
+    [ObservableProperty] public partial string Script { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool RunAs32Bit { get; set; }
+    [ObservableProperty] public partial bool EnforceSignatureCheck { get; set; }
+
+    [JsonIgnore]
+    public bool IsScriptBased => Kind is DetectionKind.Script or DetectionKind.UninstallEntry;
+
+    [JsonIgnore]
+    public string Summary => Kind switch
+    {
+        DetectionKind.Msi => $"MSI product code {ProductCode}" + (CheckProductVersion && !string.IsNullOrWhiteSpace(ProductVersion) ? $" {OperatorText(Operator)} {ProductVersion}" : string.Empty),
+        DetectionKind.File => FileType switch
+        {
+            FileDetectionType.Exists => $"{JoinPath(Path, Item)} exists",
+            FileDetectionType.DoesNotExist => $"{JoinPath(Path, Item)} does not exist",
+            _ => $"{JoinPath(Path, Item)} {FileType.ToString().ToLowerInvariant()} {OperatorText(Operator)} {Value}",
+        },
+        DetectionKind.Registry => RegistryType switch
+        {
+            RegistryDetectionType.Exists => $"{Path}{(string.IsNullOrWhiteSpace(Item) ? string.Empty : $" [{Item}]")} exists",
+            RegistryDetectionType.DoesNotExist => $"{Path}{(string.IsNullOrWhiteSpace(Item) ? string.Empty : $" [{Item}]")} does not exist",
+            _ => $"{Path} [{Item}] {OperatorText(Operator)} {Value}",
+        },
+        DetectionKind.UninstallEntry => $"Installed apps entry \"{DisplayName}\"" + (string.IsNullOrWhiteSpace(MinimumVersion) ? string.Empty : $", version {OperatorText(Operator)} {MinimumVersion}"),
+        DetectionKind.Script => "Custom detection script",
+        _ => Kind.ToString(),
+    };
+
+    public static string OperatorText(ComparisonOperator op) => op switch
+    {
+        ComparisonOperator.Equal => "=",
+        ComparisonOperator.NotEqual => "≠",
+        ComparisonOperator.GreaterThanOrEqual => "≥",
+        ComparisonOperator.GreaterThan => ">",
+        ComparisonOperator.LessThanOrEqual => "≤",
+        ComparisonOperator.LessThan => "<",
+        _ => op.ToString(),
+    };
+
+    private static string JoinPath(string folder, string item)
+        => string.IsNullOrWhiteSpace(item) ? folder : folder.TrimEnd('\\') + "\\" + item;
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is not (nameof(Summary) or nameof(IsScriptBased)))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(Summary)));
+            if (e.PropertyName == nameof(Kind))
+            {
+                base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(IsScriptBased)));
+            }
+        }
+    }
+}
+
+public partial class DetectionSettings : ObservableObject
+{
+    [ObservableProperty] public partial ObservableCollection<DetectionRule> Rules { get; set; } = [];
+    [ObservableProperty] public partial RequirementSettings Requirements { get; set; } = new();
+}
+
+public partial class RequirementSettings : ObservableObject
+{
+    /// <summary>x64, x86, arm64, x64x86 or AllWithARM64.</summary>
+    [ObservableProperty] public partial string Architecture { get; set; } = "x64";
+
+    /// <summary>Minimum Windows release using the IntuneWin32App naming (e.g. W10_22H2).</summary>
+    [ObservableProperty] public partial string MinimumWindowsRelease { get; set; } = "W10_22H2";
+
+    [ObservableProperty] public partial int? MinimumFreeDiskSpaceMB { get; set; }
+    [ObservableProperty] public partial int? MinimumMemoryMB { get; set; }
+    [ObservableProperty] public partial int? MinimumProcessors { get; set; }
+    [ObservableProperty] public partial int? MinimumCpuSpeedMHz { get; set; }
+
+    public static readonly string[] Architectures = ["x64", "x86", "arm64", "x64x86", "AllWithARM64"];
+
+    public static readonly string[] WindowsReleases =
+    [
+        "W10_1607", "W10_1703", "W10_1709", "W10_1803", "W10_1809", "W10_1903", "W10_1909", "W10_2004",
+        "W10_20H2", "W10_21H1", "W10_21H2", "W10_22H2", "W11_21H2", "W11_22H2",
+    ];
+}

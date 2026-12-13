@@ -68,7 +68,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     public string SelectedReportWhen => SelectedReport switch
     {
         null => string.Empty,
-        { Finished: { } f } => $"Finished {PackageWorkflow.When(f)} on {SelectedReport.Windows}",
+        { Finished: { } f } => $"Finished {PackageWorkflow.When(f)} in Windows Sandbox on {SelectedReport.WindowsText}",
         { StoppedEarly: true } => $"Stopped {PackageWorkflow.When(new DateTimeOffset(SelectedReport.LastSignUtc, TimeSpan.Zero))} without finishing. Windows Sandbox was closed, or Windows stopped it. Run the test again to get full results.",
         _ => "Still running in Windows Sandbox",
     };

@@ -48,8 +48,15 @@ public static class SandboxPrep
 
         function Initialize-Sandbox
         {
+            param
+            (
+                # Windows version and build of the PC running the sandbox, as Packwright saw it.
+                [System.String]$HostWindows = ''
+            )
+
             $info = [ordered]@{
                 windows = ''
+                host = [System.String]$HostWindows
                 user = [string]$env:USERNAME
                 isSandbox = ($env:USERNAME -eq 'WDAGUtilityAccount')
                 isAdmin = $false

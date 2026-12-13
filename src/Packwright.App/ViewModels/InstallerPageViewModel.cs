@@ -699,10 +699,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
                 "NotPresent" => "This Windows doesn't have the Smart App Control check that slows packages down.",
                 _ => string.Empty,
             });
-            if (sandbox.Windows.Length > 0)
-            {
-                parts.Add($"Windows {sandbox.Windows}.");
-            }
+            parts.Add(sandbox.WindowsText(Core.Packaging.WindowsBuild.ThisPc()));
 
             return string.Join(" ", parts.Where(p => p.Length > 0));
         }

@@ -87,6 +87,7 @@ public static class SandboxConfig
             returnCodes = project.Intune.ReturnCodes.Select(r => new { code = r.Code, type = r.Type }).ToList(),
             logPath = project.Toolkit.LogPath.Trim(),
             sandboxCheck = new { msi = SandboxPrep.CheckMsiFileName, productCode = SandboxPrep.CheckProductCode },
+            hostWindows = WindowsBuild.ThisPc()?.ToString() ?? string.Empty,
         };
         return JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
     }
@@ -379,7 +380,7 @@ public static class SandboxConfig
         {
             Write-Host 'Getting Windows Sandbox ready to install apps' -ForegroundColor Cyan
             . (Join-Path -Path $PSScriptRoot -ChildPath 'Prepare-Sandbox.ps1')
-            $report.sandbox = Initialize-Sandbox
+            $report.sandbox = Initialize-Sandbox -HostWindows ([System.String]$config.hostWindows)
             Save-Report
             $sandboxReady = $true
             if ($config.sandboxCheck)

@@ -58,6 +58,10 @@ public sealed class TestReport
     /// <summary>What the test found out about Windows Sandbox before running the package.</summary>
     public SandboxInfo? Sandbox { get; set; }
 
+    /// <summary>Which Windows the test ran on, for one line.</summary>
+    [JsonIgnore]
+    public string WindowsText => Sandbox?.WindowsShortText(WindowsBuild.ThisPc()) is { Length: > 0 } text ? text : Windows;
+
     [JsonIgnore] public string Folder { get; set; } = string.Empty;
 
     /// <summary>When results.json was last written.</summary>

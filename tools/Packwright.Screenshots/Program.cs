@@ -532,7 +532,7 @@ internal static class SampleResults
           "finished": true,
           "stopReason": "",
           "current": null,
-          "sandbox": { "windows": "24H2, build 26100.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
+          "sandbox": { "windows": "24H2, build 26100.4652", "host": "26H2, build 26300.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
                        "msiLogging": true, "internet": "Reachable", "webView2": "",
                        "selfTest": { "outcome": "Passed", "installSeconds": 7.4, "uninstallSeconds": 4.1, "exitCode": 0, "detail": "" } },
           "attempts": [

@@ -773,9 +773,9 @@ public static partial class SwitchProbe
                 $counters = $seen
                 if ($cpu -ge 0.25 -or $io -ge 512KB)
                 {
-                    foreach ($name in @($movers.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First 3 | ForEach-Object { $_.Key }))
+                    foreach ($mover in @($movers.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First 3 | ForEach-Object { $_.Key }))
                     {
-                        if (-not $busyWith.Contains($name)) { $busyWith.Add($name) }
+                        if (-not $busyWith.Contains($mover)) { $busyWith.Add($mover) }
                     }
                 }
                 if ($busyWith.Count -gt 0 -or $firstCheck) { $lastActive = $now; $lastBusyWith = $busyWith -join ', ' }

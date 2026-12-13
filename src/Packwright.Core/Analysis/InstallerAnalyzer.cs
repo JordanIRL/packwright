@@ -365,7 +365,35 @@ public static class InstallerAnalyzer
             r.ContainsMsi = true;
         }
 
+        AddMentionedSwitches(r, pe, s);
         KnownInstallers.Apply(r);
+        SwitchSuggestions.Order(r);
+    }
+
+    /// <summary>Lists the switches the installer's own text mentions, such as the usage message many installers carry.</summary>
+    private static void AddMentionedSwitches(InstallerAnalysis r, PeInfo? pe, ScanResult s)
+    {
+        var mentions = SwitchText.FromBinary([s.Ascii, s.Unicode], r.FileName, pe?.Get("OriginalFilename") ?? string.Empty, pe?.Get("InternalName") ?? string.Empty);
+        if (!mentions.Any)
+        {
+            return;
+        }
+
+        r.MentionedSwitches = [.. mentions.Switches];
+        r.Evidence.Add($"Its own text mentions {SwitchText.List(mentions.Switches)}.");
+        var example = mentions.Lines.FirstOrDefault() ?? string.Empty;
+        if (example.Length > 120)
+        {
+            example = example[..117].TrimEnd() + "...";
+        }
+
+        var reason = string.IsNullOrWhiteSpace(example)
+            ? "The installer's own text mentions these switches."
+            : $"The installer's own text mentions these switches: \"{example}\"";
+        if (SwitchText.Suggest(mentions, SwitchSource.InstallerText, reason) is { } candidate)
+        {
+            SwitchSuggestions.Add(r, candidate, "The installer's own text mentions the same switches.");
+        }
     }
 
     /// <summary>Switches to try, in order, when the framework isn't recognised.</summary>
@@ -454,6 +482,14 @@ public static class InstallerAnalyzer
                     "NSIS switches are case-sensitive: use /S, not /s. /D=path must be the last argument and unquoted.");
             }
 
+            return;
+        }
+
+        if (Has(s, "TrolleyExpress"))
+        {
+            Set(InstallerFramework.CitrixSetup, Confidence.High, "/silent", "/silent /uninstall",
+                "It contains TrolleyExpress, the name of Citrix's setup engine.",
+                "Citrix setup takes its options after /silent as NAME=value, for example /silent AutoUpdateCheck=disabled. Read its help to see them all.");
             return;
         }
 
@@ -563,6 +599,18 @@ public static class InstallerAnalyzer
             return;
         }
 
+        if (description.Contains("Wextract", StringComparison.OrdinalIgnoreCase) || Has(s, "Win32 Cabinet Self-Extractor") || (Has(s, "POSTRUNPROGRAM") && Has(s, "RUNPROGRAM") && Has(s, "CABINET")))
+        {
+            Set(InstallerFramework.IExpress, Confidence.Medium, "/Q", string.Empty,
+                description.Contains("Wextract", StringComparison.OrdinalIgnoreCase)
+                    ? "Its version details name Wextract, the IExpress self-extractor."
+                    : FirstNonEmpty(Found("Win32 Cabinet Self-Extractor"), "It carries the CABINET and RUNPROGRAM resources IExpress writes."),
+                "IExpress unpacks files and runs the program its author chose. /Q hides IExpress's own prompts, not the program's.",
+                "To see what it runs, unpack it with /C /T:\"C:\\Temp\\Unpacked\" and package the inner installer if it has its own switches.");
+            Alternative("Quiet, never restart", "/Q /R:N", string.Empty, "Hides IExpress's prompts and stops it restarting the computer.");
+            return;
+        }
+
         if (Has(s, "WinRAR SFX") || Has(s, "WinRAR self-extracting"))
         {
             Set(InstallerFramework.WinRarSfx, Confidence.Medium, "/S", string.Empty, FirstNonEmpty(Found("WinRAR SFX"), Found("WinRAR self-extracting")),
@@ -577,14 +625,8 @@ public static class InstallerAnalyzer
             return;
         }
 
-        var generic = description + " " + (pe?.Get("ProductName") ?? string.Empty);
         Set(InstallerFramework.Generic, Confidence.Low, "/S", "/S",
-            "No installer framework markers were found.",
-            "The installer framework wasn't recognised. Test the suggested switches in Windows Sandbox, or check the vendor's deployment guide.");
-        if (generic.Contains("setup", StringComparison.OrdinalIgnoreCase) || generic.Contains("install", StringComparison.OrdinalIgnoreCase))
-        {
-            r.Notes.Add("Many installers list their switches when run with /? or /help.");
-        }
+            "No installer framework markers were found.");
     }
 
     private static string FirstNonEmpty(params string[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;

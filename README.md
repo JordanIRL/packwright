@@ -10,11 +10,19 @@ Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an
 
 ![A package's overview, with its stage and the next step](docs/images/overview.png)
 
-**Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
+**Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam, Citrix's setup engine, IExpress and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
 
-**Finds silent switches.** The Installer page shows how Packwright recognised the installer and how sure it is, and suggests switches with the reason for each, most likely first. It knows the switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Git, Java and VLC. To check them, the switch finder tries each set in Windows Sandbox until one installs without asking anything. It gives a busy installer the time it needs, stops one that waits for an answer and takes a screenshot of it, and removes anything a failed attempt left behind before trying the next. It then checks the uninstall the app registers, and fills in the switches, uninstall and detection rule from the set that worked. Progress shows on the Installer page while it runs.
+**Finds silent switches without installing anything.** The Installer page reads the switches from the installer and from what is already known about it, and shows where it looked and what each place said:
 
-![Switch suggestions and switch finder results for an NSIS installer](docs/images/installer.png)
+- **Installer type.** The marks the tool that built the installer leaves in the file, mapped to the switches that tool always accepts.
+- **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC.
+- **Text inside the installer.** Usage messages many installers carry, such as `/silent` or `/quiet` with their explanation.
+- **The winget community catalogue.** The switches winget uses for the app, read from its manifest in the microsoft/winget-pkgs repository, for the installer's own version when it's listed and matched by SHA-256 when it's the exact same file. Checked automatically when the page opens.
+- **The installer's own help.** On Windows, one click starts the installer with `/?` for a few seconds, without administrator rights, reads the switches it lists and closes it.
+
+Suggestions are ordered by how much their source can be trusted, and switches several sources agree on are shown once with each source. Windows Sandbox is an optional extra check: it installs the app in a throwaway copy of Windows with each set of switches until one works, then checks the uninstall and fills in the detection rule.
+
+![Where Packwright looked for an installer's silent switches, with the help text the installer listed](docs/images/installer.png)
 
 **Imports the packages you already have.** Open an `Invoke-AppDeployToolkit.ps1` from toolkit 4 or a `Deploy-Application.ps1` from toolkit 3. Toolkit 3 functions are mapped to their 4.1 equivalents. Anything that can't be turned into a step is kept as PowerShell and marked for you to check.
 

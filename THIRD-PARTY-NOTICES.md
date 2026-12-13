@@ -15,6 +15,7 @@ Packwright uses the following software, fonts and icons. Full licence texts are 
 | CommunityToolkit.Mvvm | MIT | © .NET Foundation and Contributors | https://github.com/CommunityToolkit/dotnet |
 | System.Management.Automation (PowerShell SDK) | MIT | © Microsoft Corporation | https://github.com/PowerShell/PowerShell |
 | OpenMcdf | MPL 2.0 | © Federico Blaseotto, Jeremy Powell | https://github.com/openmcdf/openmcdf |
+| YamlDotNet | MIT | © Antoine Aubry and contributors | https://github.com/aaubry/YamlDotNet |
 | .NET runtime and libraries | MIT | © .NET Foundation and Contributors | https://github.com/dotnet/runtime |
 
 OpenMcdf is used unmodified as a library. Its source is available from the project link above under the Mozilla Public License 2.0.
@@ -28,6 +29,10 @@ The command list in `src/Packwright.Core/Resources/psadt-commands-4.1.8.json` de
 The test fixtures in `tests/Packwright.Core.Tests/Fixtures` include unmodified files from the PSAppDeployToolkit 4.1.8 template and the 3.10.2 `Deploy-Application.ps1` template, under the same licence.
 
 Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team.
+
+## winget community repository
+
+Packwright reads manifests from the winget community repository (https://github.com/microsoft/winget-pkgs), © Microsoft Corporation and contributors, MIT licence, when it looks up an app's switches. It doesn't ship them. The test fixtures in `tests/Packwright.Core.Tests/Fixtures/Winget` are two unmodified manifests from that repository.
 
 ## Used only for development
 

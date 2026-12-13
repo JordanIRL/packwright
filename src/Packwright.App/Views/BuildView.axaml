@@ -1,0 +1,227 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Packwright.App.ViewModels"
+             xmlns:pk="using:Packwright.Core.Packaging"
+             xmlns:c="using:Packwright.App.Controls"
+             x:Class="Packwright.App.Views.BuildView"
+             x:DataType="vm:BuildPageViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="IssueRow" x:DataType="vm:ValidationIssueView">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,0,0,2">
+                <c:LucideIcon NameKey="{Binding Icon}" Classes.error="{Binding IsError}" Classes.warning="{Binding IsWarning}" Margin="0,2,12,0" VerticalAlignment="Top" />
+                <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" Text="{Binding Message}" VerticalAlignment="Center" />
+                <Border Grid.Column="2" Classes="chip" Margin="12,0,8,0">
+                    <TextBlock Text="{Binding AreaName}" />
+                </Border>
+                <Button Grid.Column="3" Classes="link" Content="Fix" VerticalAlignment="Center"
+                        Command="{Binding $parent[UserControl].((vm:BuildPageViewModel)DataContext).GoToCommand}" CommandParameter="{Binding}" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <ScrollViewer>
+        <StackPanel Margin="40,4,40,48" MaxWidth="940" HorizontalAlignment="Left" Spacing="20">
+
+            <!-- Checks -->
+            <Border Classes="card">
+                <StackPanel Spacing="14">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <Panel Margin="0,0,12,0" VerticalAlignment="Center">
+                            <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" IsVisible="{Binding IsClean}" />
+                            <c:LucideIcon NameKey="circle-x" Width="22" Height="22" Classes="error" IsVisible="{Binding HasErrors}" />
+                            <c:LucideIcon NameKey="triangle-alert" Width="22" Height="22" Classes="warning" IsVisible="{Binding HasWarningsOnlyState}" />
+                        </Panel>
+                        <TextBlock Grid.Column="1" Classes="h3" Text="{Binding CheckHeadline}" VerticalAlignment="Center" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding Errors}" ItemTemplate="{StaticResource IssueRow}" IsVisible="{Binding HasErrors}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                    <ItemsControl ItemsSource="{Binding Warnings}" ItemTemplate="{StaticResource IssueRow}" IsVisible="{Binding HasWarnings}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                    <TextBlock Classes="help" Margin="0" IsVisible="{Binding IsClean}"
+                               Text="The script is valid PowerShell, every toolkit call uses real parameters, and the files are in place." />
+                </StackPanel>
+            </Border>
+
+            <!-- Build -->
+            <Border Classes="card">
+                <StackPanel Spacing="18">
+                    <TextBlock Classes="h3" Text="Build" />
+
+                    <Border Classes="notice warning" IsVisible="{Binding !HasToolkits}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="body" FontSize="13.5" VerticalAlignment="Center"
+                                       Text="Packwright needs a copy of PSAppDeployToolkit to build with. Add one in Settings, from GitHub or a downloaded zip." />
+                            <Button Grid.Column="1" Margin="12,0,0,0" Command="{Binding GetToolkitCommand}">Add a toolkit version</Button>
+                        </Grid>
+                    </Border>
+
+                    <Grid ColumnDefinitions="220,20,*">
+                        <StackPanel>
+                            <TextBlock Classes="label" Text="PSAppDeployToolkit version" />
+                            <ComboBox ItemsSource="{Binding Toolkits}" SelectedItem="{Binding SelectedToolkit}" IsEnabled="{Binding HasToolkits}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="pk:ToolkitInfo">
+                                        <TextBlock Text="{Binding Display}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Classes="label" Text="Output folder" />
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Border Classes="sunken" Padding="10,7" CornerRadius="6">
+                                    <TextBlock Classes="code" Text="{Binding OutputDisplay}" TextTrimming="PathSegmentEllipsis" VerticalAlignment="Center" />
+                                </Border>
+                                <Button Grid.Column="1" Margin="8,0,0,0" Command="{Binding ChooseOutputFolderCommand}">Change</Button>
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Spacing="8">
+                        <CheckBox IsChecked="{Binding CreateIntuneWin}" Content="Create the .intunewin file for Intune" />
+                        <CheckBox IsChecked="{Binding CreateSandboxFiles}" Content="Add Windows Sandbox test files" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Classes="primary" Command="{Binding BuildCommand}" Padding="18,9">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="hammer" />
+                                <TextBlock Text="Build package" />
+                            </StackPanel>
+                        </Button>
+                        <Button Command="{Binding CancelBuildCommand}" IsVisible="{Binding IsBuilding}">Stop</Button>
+                        <ProgressBar IsIndeterminate="True" Width="160" VerticalAlignment="Center" IsVisible="{Binding IsBuilding}" />
+                    </StackPanel>
+
+                    <Border Classes="notice error" IsVisible="{Binding HasBuildError}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:LucideIcon NameKey="circle-x" Classes="error" Margin="0,1,10,0" VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" Text="{Binding BuildError}" />
+                        </Grid>
+                    </Border>
+
+                    <Border Classes="codeblock" MaxHeight="200" IsVisible="{Binding HasLog}">
+                        <ScrollViewer>
+                            <ItemsControl ItemsSource="{Binding Log}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <TextBlock Classes="code" Text="{Binding}" TextWrapping="Wrap" Margin="0,1" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Result -->
+            <Border Classes="card" IsVisible="{Binding HasResult}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" Margin="0,0,12,0" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Classes="h3" Text="{Binding ResultHeadline}" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Command="{Binding OpenOutputCommand}" CommandParameter="Output">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="folder-open" />
+                                <TextBlock Text="Open output folder" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,16,*">
+                        <Button Classes="row" VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{DynamicResource SunkenBrush}" Command="{Binding OpenOutputCommand}" CommandParameter="Package">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <c:LucideIcon NameKey="package" Width="20" Height="20" Classes="accent" Margin="0,2,12,0" VerticalAlignment="Top" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Text="Package" FontWeight="Medium" />
+                                    <TextBlock Classes="caption" Text="The toolkit, your files and the script. Run Invoke-AppDeployToolkit.exe to deploy." TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                        <Button Grid.Column="2" Classes="row" VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{DynamicResource SunkenBrush}" Command="{Binding OpenOutputCommand}" CommandParameter="Intune">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <c:LucideIcon NameKey="cloud-upload" Width="20" Height="20" Classes="accent" Margin="0,2,12,0" VerticalAlignment="Top" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock FontWeight="Medium">
+                                        <Run Text="Intune" /><Run Text="   " /><Run Text="{Binding IntuneWinSize}" FontWeight="Normal" Foreground="{DynamicResource SlateBrush}" />
+                                    </TextBlock>
+                                    <TextBlock Classes="caption" Text="{Binding IntuneWinName}" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasIntuneWin}" />
+                                    <TextBlock Classes="caption" Text="Detection script, app definition and Publish-IntuneApp.ps1 to upload it." TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding Result.Warnings, FallbackValue={x:Null}}" IsVisible="{Binding HasResultWarnings}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                                    <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
+                                    <TextBlock Grid.Column="1" Classes="body" FontSize="13" Text="{Binding}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Test -->
+            <Border Classes="card" IsVisible="{Binding HasResult}">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="h3" Text="Test" />
+                        <TextBlock Classes="help" Margin="0" Text="{Binding SandboxHint}" />
+                    </StackPanel>
+                    <WrapPanel>
+                        <Button Margin="0,0,8,8" Command="{Binding TestInSandboxCommand}" CommandParameter="Install" IsEnabled="{Binding CanUseSandbox}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="shield-check" />
+                                <TextBlock Text="Install in Sandbox" />
+                            </StackPanel>
+                        </Button>
+                        <Button Margin="0,0,8,8" Command="{Binding TestInSandboxCommand}" CommandParameter="InstallUninstall" IsEnabled="{Binding CanUseSandbox}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="repeat" />
+                                <TextBlock Text="Install, then uninstall" />
+                            </StackPanel>
+                        </Button>
+                        <Button Margin="0,0,8,8" Command="{Binding TestInSandboxCommand}" CommandParameter="Interactive" IsEnabled="{Binding CanUseSandbox}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="monitor" />
+                                <TextBlock Text="Try it with dialogs" />
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="ghost" Margin="0,0,8,8" Command="{Binding OpenTestLogsCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="scroll-text" />
+                                <TextBlock Text="Open test logs" />
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+
+                    <StackPanel Spacing="10" IsVisible="{Binding IsWindows}">
+                        <Border Classes="divider" />
+                        <StackPanel Spacing="3">
+                            <TextBlock Classes="label" Margin="0" Text="Run on this computer" />
+                            <TextBlock Classes="help" Margin="0" Text="Runs as an administrator with every dialog showing. Changes are real, so use a test machine." />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Command="{Binding RunHereCommand}" CommandParameter="Install" IsEnabled="{Binding !IsTesting}">Install</Button>
+                            <Button Command="{Binding RunHereCommand}" CommandParameter="Uninstall" IsEnabled="{Binding !IsTesting}">Uninstall</Button>
+                            <Button Command="{Binding RunHereCommand}" CommandParameter="Repair" IsEnabled="{Binding !IsTesting}">Repair</Button>
+                            <ProgressBar IsIndeterminate="True" Width="120" VerticalAlignment="Center" IsVisible="{Binding IsTesting}" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Border Classes="notice accent" IsVisible="{Binding HasTestResult}">
+                        <TextBlock Classes="body" FontSize="13.5" Text="{Binding TestResult}" />
+                    </Border>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

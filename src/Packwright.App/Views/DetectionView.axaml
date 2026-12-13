@@ -1,0 +1,269 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Packwright.App.ViewModels"
+             xmlns:m="using:Packwright.Core.Models"
+             xmlns:cv="using:Packwright.App.Converters"
+             xmlns:c="using:Packwright.App.Controls"
+             x:Class="Packwright.App.Views.DetectionView"
+             x:DataType="vm:DetectionPageViewModel">
+    <ScrollViewer>
+        <StackPanel Margin="40,4,40,48" MaxWidth="980" HorizontalAlignment="Left" Spacing="20">
+
+            <Border Classes="notice" Classes.error="{Binding HasErrorIssues}" Classes.warning="{Binding HasWarningIssuesOnly}" IsVisible="{Binding HasIssues}">
+                <ItemsControl ItemsSource="{Binding Issues}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ValidationIssueView">
+                            <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                                <c:LucideIcon NameKey="{Binding Icon}" Classes.error="{Binding IsError}" Classes.warning="{Binding IsWarning}" Margin="0,1,10,0" VerticalAlignment="Top" />
+                                <TextBlock Grid.Column="1" Classes="body" FontSize="13" Text="{Binding Message}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+
+            <Grid ColumnDefinitions="300,20,*">
+                <!-- Rules -->
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="h3" Text="Rules" />
+                    <Border Classes="card" Padding="6" IsVisible="{Binding HasRules}">
+                        <ListBox ItemsSource="{Binding Rules}" SelectedItem="{Binding SelectedRule}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:DetectionRuleViewModel">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <c:LucideIcon NameKey="{Binding Icon}" Width="17" Height="17" Margin="0,2,12,0" VerticalAlignment="Top" Foreground="{DynamicResource SlateBrush}" />
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="{Binding Title}" FontWeight="Medium" />
+                                            <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <c:LucideIcon Grid.Column="2" NameKey="circle-x" Classes="error" IsVisible="{Binding HasProblems}" Margin="8,2,0,0" VerticalAlignment="Top" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+                    <TextBlock Classes="caption" Text="Add a rule" Margin="2,6,0,0" />
+                    <ItemsControl ItemsSource="{Binding RuleKinds}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RuleKindOption">
+                                <Button Classes="row" Margin="0,0,0,2" ToolTip.Tip="{Binding Description}"
+                                        Command="{Binding $parent[UserControl].((vm:DetectionPageViewModel)DataContext).AddRuleCommand}" CommandParameter="{Binding}">
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <c:LucideIcon NameKey="plus" Width="15" Height="15" Classes="accent" />
+                                        <TextBlock Text="{Binding Title}" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Spacing="6" IsVisible="{Binding CanDetectFromInstaller}" Margin="0,8,0,0">
+                        <TextBlock Classes="caption" Text="Replace the rules with what an installer says" Margin="2,0,0,0" TextWrapping="Wrap" />
+                        <ItemsControl ItemsSource="{Binding Installers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="m:PackageFile">
+                                    <Button Classes="row" Command="{Binding $parent[UserControl].((vm:DetectionPageViewModel)DataContext).DetectFromInstallerCommand}" CommandParameter="{Binding}">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <c:LucideIcon NameKey="scan-search" Width="15" Height="15" Classes="accent" />
+                                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Selected rule -->
+                <StackPanel Grid.Column="2" Spacing="20">
+                    <Border Classes="card" IsVisible="{Binding !HasRules}">
+                        <StackPanel Spacing="8" Margin="0,8">
+                            <c:LucideIcon NameKey="scan-search" Width="28" Height="28" StrokeWidth="1.5" Classes="muted" HorizontalAlignment="Left" />
+                            <TextBlock Classes="h3" Text="No detection rules yet" />
+                            <TextBlock Classes="body muted" Text="Intune needs at least one rule to tell whether the app is installed. Add one on the left. For MSI installers, the product code is the most reliable choice." />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="card" IsVisible="{Binding HasSelection}">
+                        <StackPanel Spacing="16" DataContext="{Binding SelectedRule}" x:DataType="vm:DetectionRuleViewModel">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="3">
+                                    <TextBlock Classes="h3" Text="{Binding Title}" />
+                                    <TextBlock Classes="help" Margin="0" Text="{Binding KindOption.Description}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Classes="icon danger" VerticalAlignment="Top" ToolTip.Tip="Remove this rule"
+                                        Command="{Binding $parent[UserControl].((vm:DetectionPageViewModel)DataContext).RemoveRuleCommand}" CommandParameter="{Binding}">
+                                    <c:LucideIcon NameKey="trash" />
+                                </Button>
+                            </Grid>
+                            <Border Classes="notice error" IsVisible="{Binding HasProblems}">
+                                <TextBlock Classes="body" FontSize="13" Text="{Binding ProblemText}" />
+                            </Border>
+
+                            <!-- MSI -->
+                            <StackPanel Spacing="14" IsVisible="{Binding IsMsi}">
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Product code" />
+                                    <TextBox Classes="code" Text="{Binding Rule.ProductCode}" PlaceholderText="{}{00000000-0000-0000-0000-000000000000}" />
+                                </StackPanel>
+                                <CheckBox IsChecked="{Binding Rule.CheckProductVersion}" Content="Also check the version" />
+                                <Grid ColumnDefinitions="*,16,*" IsVisible="{Binding Rule.CheckProductVersion}">
+                                    <ComboBox ItemsSource="{Binding Operators}" SelectedItem="{Binding SelectedOperator}" />
+                                    <TextBox Grid.Column="2" Classes="code" Text="{Binding Rule.ProductVersion}" PlaceholderText="2.4.1" />
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- Installed apps entry -->
+                            <StackPanel Spacing="14" IsVisible="{Binding IsUninstallEntry}">
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Name in Installed apps" />
+                                    <TextBox Text="{Binding Rule.DisplayName}" PlaceholderText="Fabrikam Notes*" />
+                                    <TextBlock Classes="help" Text="Use * as a wildcard, for example to ignore the version in the name." />
+                                </StackPanel>
+                                <Grid ColumnDefinitions="*,16,*">
+                                    <StackPanel>
+                                        <TextBlock Classes="label" Text="Version check" />
+                                        <ComboBox ItemsSource="{Binding Operators}" SelectedItem="{Binding SelectedOperator}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="label" Text="Version" />
+                                        <TextBox Classes="code" Text="{Binding Rule.MinimumVersion}" PlaceholderText="Any version" />
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Publisher" />
+                                    <TextBox Text="{Binding Rule.PublisherFilter}" PlaceholderText="Any publisher" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- File -->
+                            <StackPanel Spacing="14" IsVisible="{Binding IsFile}">
+                                <Grid ColumnDefinitions="*,16,200">
+                                    <StackPanel>
+                                        <TextBlock Classes="label" Text="Folder" />
+                                        <TextBox Classes="code" Text="{Binding Rule.Path}" PlaceholderText="%ProgramFiles%\Contoso" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="label" Text="File or folder" />
+                                        <TextBox Classes="code" Text="{Binding Rule.Item}" PlaceholderText="agent.exe" />
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Check" />
+                                    <ComboBox ItemsSource="{Binding FileTypes}" SelectedItem="{Binding SelectedFileType}" />
+                                </StackPanel>
+                                <Grid ColumnDefinitions="*,16,*" IsVisible="{Binding NeedsComparison}">
+                                    <StackPanel>
+                                        <TextBlock Classes="label" Text="Comparison" />
+                                        <ComboBox ItemsSource="{Binding Operators}" SelectedItem="{Binding SelectedOperator}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="label" Text="{Binding ValueLabel}" />
+                                        <TextBox Classes="code" Text="{Binding Rule.Value}" PlaceholderText="{Binding ValuePlaceholder}" />
+                                    </StackPanel>
+                                </Grid>
+                                <CheckBox IsChecked="{Binding Rule.Check32BitOn64System}" Content="Look in the 32-bit locations on 64-bit Windows" />
+                            </StackPanel>
+
+                            <!-- Registry -->
+                            <StackPanel Spacing="14" IsVisible="{Binding IsRegistry}">
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Key" />
+                                    <TextBox Classes="code" Text="{Binding Rule.Path}" PlaceholderText="HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Agent" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Value name" />
+                                    <TextBox Classes="code" Text="{Binding Rule.Item}" PlaceholderText="Leave empty to check the key itself" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Check" />
+                                    <ComboBox ItemsSource="{Binding RegistryTypes}" SelectedItem="{Binding SelectedRegistryType}" />
+                                </StackPanel>
+                                <Grid ColumnDefinitions="*,16,*" IsVisible="{Binding NeedsComparison}">
+                                    <StackPanel>
+                                        <TextBlock Classes="label" Text="Comparison" />
+                                        <ComboBox ItemsSource="{Binding Operators}" SelectedItem="{Binding SelectedOperator}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Classes="label" Text="{Binding ValueLabel}" />
+                                        <TextBox Classes="code" Text="{Binding Rule.Value}" PlaceholderText="{Binding ValuePlaceholder}" />
+                                    </StackPanel>
+                                </Grid>
+                                <CheckBox IsChecked="{Binding Rule.Check32BitOn64System}" Content="Look in the 32-bit registry on 64-bit Windows" />
+                            </StackPanel>
+
+                            <!-- Script -->
+                            <StackPanel Spacing="12" IsVisible="{Binding IsScript}">
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Script" />
+                                    <TextBox Classes="code" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" MinHeight="220"
+                                             VerticalContentAlignment="Top" Text="{Binding Rule.Script}" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                                    <TextBlock Classes="help" Text="Write something to the output and exit with 0 when the app is installed. Write nothing when it isn't." />
+                                </StackPanel>
+                                <CheckBox IsChecked="{Binding Rule.RunAs32Bit}" Content="Run as a 32-bit process" />
+                                <CheckBox IsChecked="{Binding Rule.EnforceSignatureCheck}" Content="Require a signed script" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Spacing="8" IsVisible="{Binding HasScriptPreview}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel>
+                                <TextBlock Classes="label" Margin="0" Text="Detection script Packwright writes" />
+                                <TextBlock Classes="help" Margin="0,3,0,0" Text="Checks both 64-bit and 32-bit Installed apps entries." />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="ghost" Command="{Binding CopyScriptCommand}" VerticalAlignment="Top">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:LucideIcon NameKey="copy" Width="14" Height="14" />
+                                    <TextBlock Text="Copy" FontSize="13" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <Border Classes="codeblock" MaxHeight="320">
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto">
+                                <SelectableTextBlock Classes="code" Text="{Binding ScriptPreview}" />
+                            </ScrollViewer>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Requirements -->
+                    <Border Classes="card">
+                        <StackPanel Spacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="h3" Text="Requirements" />
+                                <TextBlock Classes="help" Margin="0" Text="Intune installs the app only on devices that meet these." />
+                            </StackPanel>
+                            <Grid ColumnDefinitions="*,16,*">
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Architecture" />
+                                    <ComboBox ItemsSource="{Binding Architectures}" SelectedItem="{Binding SelectedArchitecture}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Classes="label" Text="Minimum Windows version" />
+                                    <ComboBox ItemsSource="{Binding WindowsReleases}" SelectedItem="{Binding SelectedWindowsRelease}" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,16,*,16,*,16,*">
+                                <StackPanel>
+                                    <TextBlock Classes="label" Text="Free disk (MB)" />
+                                    <TextBox Text="{Binding Requirements.MinimumFreeDiskSpaceMB, Converter={x:Static cv:NullableIntConverter.Instance}}" PlaceholderText="Any" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Classes="label" Text="Memory (MB)" />
+                                    <TextBox Text="{Binding Requirements.MinimumMemoryMB, Converter={x:Static cv:NullableIntConverter.Instance}}" PlaceholderText="Any" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Classes="label" Text="Processors" />
+                                    <TextBox Text="{Binding Requirements.MinimumProcessors, Converter={x:Static cv:NullableIntConverter.Instance}}" PlaceholderText="Any" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="6">
+                                    <TextBlock Classes="label" Text="CPU speed (MHz)" />
+                                    <TextBox Text="{Binding Requirements.MinimumCpuSpeedMHz, Converter={x:Static cv:NullableIntConverter.Instance}}" PlaceholderText="Any" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

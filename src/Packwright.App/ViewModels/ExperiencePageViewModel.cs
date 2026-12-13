@@ -1,0 +1,480 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
+
+namespace Packwright.App.ViewModels;
+
+/// <summary>Closing apps, welcome and deferral, progress, completion and restart, and dialog branding.</summary>
+public sealed partial class ExperiencePageViewModel : PageViewModel
+{
+    private readonly MainWindowViewModel _main;
+    private readonly ProjectSession _session;
+
+    public ExperiencePageViewModel(MainWindowViewModel main, ProjectSession session)
+    {
+        _main = main;
+        _session = session;
+        Welcome = new WelcomeEditorViewModel(Experience.InstallWelcome);
+        Preview = new WelcomePreviewViewModel();
+        Processes.CollectionChanged += (_, _) => RefreshPreview();
+        RefreshPreview();
+    }
+
+    public override string Title => "User experience";
+
+    public override string Subtitle => "What people see while the package runs: closing apps, deferrals, progress and restarts.";
+
+    public override string Icon => "app-window";
+
+    public PackageProject Project => _session.Project;
+
+    public UserExperience Experience => _session.Project.Experience;
+
+    public ToolkitOptions Toolkit => _session.Project.Toolkit;
+
+    public ObservableCollection<ProcessToClose> Processes => Experience.ProcessesToClose;
+
+    public bool HasProcesses => Processes.Count > 0;
+
+    [ObservableProperty] public partial string NewProcessName { get; set; } = string.Empty;
+
+    public IReadOnlyList<DeploymentType> DeploymentTypes { get; } = [DeploymentType.Install, DeploymentType.Uninstall, DeploymentType.Repair];
+
+    [ObservableProperty] public partial DeploymentType SelectedType { get; set; } = DeploymentType.Install;
+
+    [ObservableProperty] public partial WelcomeEditorViewModel Welcome { get; set; }
+
+    public ProgressOptions Progress => Experience.GetProgress(SelectedType);
+
+    public bool IsInstall => SelectedType == DeploymentType.Install;
+
+    public CompletionPromptOptions Completion => Experience.CompletionPrompt;
+
+    public RestartPromptOptions Restart => Experience.RestartPrompt;
+
+    public WelcomePreviewViewModel Preview { get; }
+
+    public IReadOnlyList<string> DialogStyles => ToolkitOptions.DialogStyles;
+
+    public IReadOnlyList<ChoiceItem> Languages { get; } = ToolkitOptions.Languages
+        .Select(l => new ChoiceItem(l, l.Length == 0 ? "Match Windows" : CultureName(l)))
+        .ToList();
+
+    public ChoiceItem? SelectedLanguage
+    {
+        get => Languages.FirstOrDefault(l => string.Equals(l.Value, Toolkit.LanguageOverride, StringComparison.OrdinalIgnoreCase)) ?? Languages[0];
+        set
+        {
+            if (value is not null)
+            {
+                Toolkit.LanguageOverride = value.Value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool IsFluent => !string.Equals(Toolkit.DialogStyle, "Classic", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The accent colour as #RRGGBB, stored by the toolkit as 0xAARRGGBB.</summary>
+    public string AccentColor
+    {
+        get => ToHex(Toolkit.FluentAccentColor);
+        set
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                Toolkit.FluentAccentColor = string.Empty;
+            }
+            else if (TryParseColor(text, out var color))
+            {
+                Toolkit.FluentAccentColor = $"0x{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+            }
+            else
+            {
+                return;
+            }
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(AccentBrush));
+            RefreshPreview();
+        }
+    }
+
+    public IBrush AccentBrush => TryParseColor(ToHex(Toolkit.FluentAccentColor), out var c) ? new SolidColorBrush(c) : new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
+
+    public IReadOnlyList<string> AccentSwatches { get; } = ["#0078D4", "#1E6B5A", "#4A4FB5", "#A4262C", "#CA5010", "#5C2E91", "#038387", "#393939"];
+
+    public string WelcomeCall
+    {
+        get
+        {
+            var parameters = ScriptGenerator.WelcomeParameters(Project, SelectedType);
+            if (Experience.GetWelcome(SelectedType).Mode == WelcomeMode.Never)
+            {
+                return "# The welcome dialog isn't shown.";
+            }
+
+            var parts = parameters.Select(p => p.Value.Length == 0 ? $"-{p.Name}" : $"-{p.Name} {p.Value}");
+            return "Show-ADTInstallationWelcome " + string.Join(' ', parts);
+        }
+    }
+
+    partial void OnSelectedTypeChanged(DeploymentType value)
+    {
+        Welcome = new WelcomeEditorViewModel(Experience.GetWelcome(value));
+        OnPropertyChanged(nameof(Progress));
+        OnPropertyChanged(nameof(IsInstall));
+        RefreshPreview();
+    }
+
+    public override void OnShown() => RefreshPreview();
+
+    public override void OnProjectChanged() => RefreshPreview();
+
+    private void RefreshPreview()
+    {
+        Preview.Update(Project, SelectedType);
+        OnPropertyChanged(nameof(WelcomeCall));
+        OnPropertyChanged(nameof(HasProcesses));
+        OnPropertyChanged(nameof(IsFluent));
+        OnPropertyChanged(nameof(AccentBrush));
+    }
+
+    [RelayCommand]
+    private void AddProcess()
+    {
+        var names = (NewProcessName ?? string.Empty).Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var raw in names)
+        {
+            var name = ScriptGenerator.NormalizeProcessName(raw);
+            if (name.Length > 0 && !Processes.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                Processes.Add(new ProcessToClose { Name = name });
+            }
+        }
+
+        NewProcessName = string.Empty;
+    }
+
+    [RelayCommand]
+    private void RemoveProcess(ProcessToClose process) => Processes.Remove(process);
+
+    [RelayCommand]
+    private void UseSwatch(string hex) => AccentColor = hex;
+
+    [RelayCommand]
+    private async Task BrowseAsset(string which)
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose an image", Services.Dialogs.Images);
+        if (path is null)
+        {
+            return;
+        }
+
+        switch (which)
+        {
+            case "Logo":
+                Toolkit.LogoPath = path;
+                break;
+            case "LogoDark":
+                Toolkit.LogoDarkPath = path;
+                break;
+            case "Banner":
+                Toolkit.BannerPath = path;
+                break;
+        }
+
+        RefreshPreview();
+    }
+
+    [RelayCommand]
+    private void ClearAsset(string which)
+    {
+        switch (which)
+        {
+            case "Logo":
+                Toolkit.LogoPath = string.Empty;
+                break;
+            case "LogoDark":
+                Toolkit.LogoDarkPath = string.Empty;
+                break;
+            case "Banner":
+                Toolkit.BannerPath = string.Empty;
+                break;
+        }
+
+        RefreshPreview();
+    }
+
+    [RelayCommand]
+    private async Task CopyWelcomeCall()
+    {
+        await _main.Dialogs.CopyTextAsync(WelcomeCall);
+        _main.ShowToast("Copied the welcome dialog call.");
+    }
+
+    private static string CultureName(string code)
+    {
+        try
+        {
+            return $"{CultureInfo.GetCultureInfo(code).EnglishName} ({code})";
+        }
+        catch (CultureNotFoundException)
+        {
+            return code;
+        }
+    }
+
+    internal static string ToHex(string toolkitColor)
+    {
+        var text = (toolkitColor ?? string.Empty).Trim();
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && text.Length == 10)
+        {
+            return "#" + text[4..].ToUpperInvariant();
+        }
+
+        return text;
+    }
+
+    internal static bool TryParseColor(string text, out Color color)
+    {
+        color = default;
+        text = text.Trim();
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        if (!text.StartsWith('#') && text.Length is 6 or 8 && text.All(Uri.IsHexDigit))
+        {
+            text = "#" + text;
+        }
+
+        return Color.TryParse(text, out color);
+    }
+}
+
+/// <summary>Welcome dialog settings for one deployment type, with the mode as separate choices for radio buttons.</summary>
+public sealed partial class WelcomeEditorViewModel : ObservableObject
+{
+    public WelcomeEditorViewModel(WelcomeOptions options)
+    {
+        Options = options;
+        options.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(WelcomeOptions.Mode))
+            {
+                OnPropertyChanged(nameof(IsAlways));
+                OnPropertyChanged(nameof(IsWhenAppsToClose));
+                OnPropertyChanged(nameof(IsNever));
+                OnPropertyChanged(nameof(IsShown));
+            }
+            else if (e.PropertyName is nameof(WelcomeOptions.AllowDefer) or nameof(WelcomeOptions.AllowDeferOnlyWhenAppsOpen) or nameof(WelcomeOptions.Silent))
+            {
+                OnPropertyChanged(nameof(CanDefer));
+                OnPropertyChanged(nameof(IsInteractive));
+            }
+            else if (e.PropertyName == nameof(WelcomeOptions.DeferDeadline))
+            {
+                OnPropertyChanged(nameof(DeadlineDate));
+                OnPropertyChanged(nameof(DeadlineTime));
+                OnPropertyChanged(nameof(HasDeadline));
+            }
+        };
+    }
+
+    public WelcomeOptions Options { get; }
+
+    public bool IsAlways
+    {
+        get => Options.Mode == WelcomeMode.Always;
+        set
+        {
+            if (value)
+            {
+                Options.Mode = WelcomeMode.Always;
+            }
+        }
+    }
+
+    public bool IsWhenAppsToClose
+    {
+        get => Options.Mode == WelcomeMode.WhenAppsToClose;
+        set
+        {
+            if (value)
+            {
+                Options.Mode = WelcomeMode.WhenAppsToClose;
+            }
+        }
+    }
+
+    public bool IsNever
+    {
+        get => Options.Mode == WelcomeMode.Never;
+        set
+        {
+            if (value)
+            {
+                Options.Mode = WelcomeMode.Never;
+            }
+        }
+    }
+
+    public bool IsShown => Options.Mode != WelcomeMode.Never;
+
+    public bool IsInteractive => !Options.Silent;
+
+    public bool CanDefer => !Options.Silent && (Options.AllowDefer || Options.AllowDeferOnlyWhenAppsOpen);
+
+    public bool HasDeadline
+    {
+        get => Options.DeferDeadline is not null;
+        set
+        {
+            if (value && Options.DeferDeadline is null)
+            {
+                Options.DeferDeadline = DateTime.Today.AddDays(14).AddHours(17);
+            }
+            else if (!value)
+            {
+                Options.DeferDeadline = null;
+            }
+        }
+    }
+
+    public DateTime? DeadlineDate
+    {
+        get => Options.DeferDeadline?.Date;
+        set
+        {
+            if (value is { } v)
+            {
+                var time = Options.DeferDeadline?.TimeOfDay ?? TimeSpan.FromHours(17);
+                Options.DeferDeadline = v.Date + time;
+            }
+        }
+    }
+
+    public TimeSpan? DeadlineTime
+    {
+        get => Options.DeferDeadline?.TimeOfDay;
+        set
+        {
+            if (value is { } t)
+            {
+                var date = Options.DeferDeadline?.Date ?? DateTime.Today.AddDays(14);
+                Options.DeferDeadline = date + t;
+            }
+        }
+    }
+}
+
+/// <summary>An approximation of the toolkit's Fluent welcome dialog, built from the project and the toolkit's English strings.</summary>
+public sealed partial class WelcomePreviewViewModel : ObservableObject
+{
+    [ObservableProperty] public partial bool IsVisible { get; set; } = true;
+
+    [ObservableProperty] public partial string AppTitle { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string Subtitle { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string Message { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string CustomMessage { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial IReadOnlyList<string> Apps { get; set; } = [];
+
+    [ObservableProperty] public partial string PrimaryButton { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial bool ShowDefer { get; set; }
+
+    [ObservableProperty] public partial string DeferralText { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string CountdownText { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial IBrush Accent { get; set; } = new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
+
+    [ObservableProperty] public partial string NotShownReason { get; set; } = string.Empty;
+
+    public bool HasApps => Apps.Count > 0;
+
+    public bool HasCustomMessage => CustomMessage.Length > 0;
+
+    public bool HasDeferral => DeferralText.Length > 0;
+
+    public bool HasCountdown => CountdownText.Length > 0;
+
+    partial void OnAppsChanged(IReadOnlyList<string> value) => OnPropertyChanged(nameof(HasApps));
+
+    partial void OnCustomMessageChanged(string value) => OnPropertyChanged(nameof(HasCustomMessage));
+
+    partial void OnDeferralTextChanged(string value) => OnPropertyChanged(nameof(HasDeferral));
+
+    partial void OnCountdownTextChanged(string value) => OnPropertyChanged(nameof(HasCountdown));
+
+    public void Update(PackageProject project, DeploymentType type)
+    {
+        var ux = project.Experience;
+        var welcome = ux.GetWelcome(type);
+        var processes = ux.ProcessesToClose.Where(p => !string.IsNullOrWhiteSpace(p.Name)).ToList();
+        var verb = type switch
+        {
+            DeploymentType.Install => ("Install", "installation", "App Installation"),
+            DeploymentType.Uninstall => ("Uninstall", "uninstallation", "App Uninstallation"),
+            _ => ("Repair", "repair", "App Repair"),
+        };
+
+        IsVisible = welcome.Mode == WelcomeMode.Always || (welcome.Mode == WelcomeMode.WhenAppsToClose && processes.Count > 0);
+        NotShownReason = welcome.Mode == WelcomeMode.Never
+            ? "The welcome dialog is turned off for this deployment type."
+            : "The welcome dialog appears only when one of the listed apps is running. Add apps to close to see it here.";
+        if (welcome.Silent)
+        {
+            IsVisible = false;
+            NotShownReason = "Apps are closed without asking, so no dialog appears.";
+        }
+
+        var title = !string.IsNullOrWhiteSpace(project.App.InstallTitle) ? project.App.InstallTitle : project.App.DisplayTitle;
+        AppTitle = string.IsNullOrWhiteSpace(title) ? "Application name" : title;
+        var company = string.IsNullOrWhiteSpace(project.Toolkit.CompanyName) ? "PSAppDeployToolkit" : project.Toolkit.CompanyName;
+        Subtitle = $"{company} - {verb.Item3}";
+        Apps = processes.Select(p => string.IsNullOrWhiteSpace(p.Description) ? p.Name : p.Description).ToList();
+        Message = processes.Count > 0
+            ? "Please save your work before continuing as the following applications will be closed automatically."
+            : $"Please select {verb.Item1} to continue with the {verb.Item2}.";
+        CustomMessage = ux.WelcomeCustomMessage.Trim();
+        PrimaryButton = processes.Count > 0 ? $"Close Apps & {verb.Item1}" : verb.Item1;
+        var canDefer = welcome.AllowDefer || (welcome.AllowDeferOnlyWhenAppsOpen && processes.Count > 0);
+        ShowDefer = canDefer;
+        var deferral = new List<string>();
+        if (canDefer && welcome.DeferTimes is > 0)
+        {
+            deferral.Add($"Remaining Deferrals: {welcome.DeferTimes}");
+        }
+
+        if (canDefer && welcome.DeferDeadline is { } deadline)
+        {
+            deferral.Add($"Deferral Deadline: {deadline:g}");
+        }
+        else if (canDefer && welcome.DeferDays is > 0)
+        {
+            deferral.Add($"Deferral Deadline: {DateTime.Now.AddDays(welcome.DeferDays.Value):g}");
+        }
+
+        DeferralText = string.Join("\n", deferral);
+        var countdown = welcome.ForceCloseProcessesCountdown is > 0 && processes.Count > 0 ? welcome.ForceCloseProcessesCountdown
+            : welcome.CloseProcessesCountdown is > 0 && processes.Count > 0 ? welcome.CloseProcessesCountdown
+            : canDefer && welcome.ForceCountdown is > 0 ? welcome.ForceCountdown
+            : null;
+        CountdownText = countdown is { } seconds ? $"Automatic Start Countdown  {TimeSpan.FromSeconds(seconds):hh\\:mm\\:ss}" : string.Empty;
+        Accent = ExperiencePageViewModel.TryParseColor(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), out var c)
+            ? new SolidColorBrush(c)
+            : new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
+    }
+}

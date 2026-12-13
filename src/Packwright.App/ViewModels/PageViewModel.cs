@@ -1,0 +1,23 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Packwright.App.ViewModels;
+
+/// <summary>A page shown in the main area.</summary>
+public abstract partial class PageViewModel : ObservableObject
+{
+    public abstract string Title { get; }
+
+    public abstract string Subtitle { get; }
+
+    public abstract string Icon { get; }
+
+    /// <summary>Called each time the page is shown.</summary>
+    public virtual void OnShown()
+    {
+    }
+
+    /// <summary>Called when the project changed in the background (debounced).</summary>
+    public virtual void OnProjectChanged()
+    {
+    }
+}

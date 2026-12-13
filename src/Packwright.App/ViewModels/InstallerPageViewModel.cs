@@ -618,7 +618,74 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     /// <summary>The run is still going: it hasn't finished and wrote its progress in the last few minutes.</summary>
     public bool IsReportRunning => Report is { Finished: false, Current: not null } && DateTime.UtcNow - _reportTime < TimeSpan.FromMinutes(3);
 
-    public bool ReportFoundNothing => Report is { Attempts.Count: > 0 } && Report.Best is null && !IsReportRunning;
+    public bool ReportFoundNothing => Report is { Attempts.Count: > 0 } && Report.Best is null && !IsReportRunning && !SandboxFailed;
+
+    /// <summary>The run's small test package didn't install, so the sandbox itself is the problem.</summary>
+    public bool SandboxFailed => Report?.Sandbox?.SelfTest is { Works: false, Outcome: not "Missing" } && !IsReportRunning;
+
+    public bool ShowsFailureIcon => ReportFoundNothing || SandboxFailed;
+
+    public bool HasSandboxInfo => Report?.Sandbox is not null;
+
+    public bool SandboxWorks => Report?.Sandbox?.SelfTest is { Works: true } && !SandboxHasWarnings;
+
+    public bool SandboxHasProblem => HasSandboxInfo && !SandboxWorks && !SandboxFailed && SandboxHasWarnings;
+
+    public string SandboxIcon => SandboxWorks ? "circle-check" : SandboxFailed ? "circle-x" : SandboxHasWarnings ? "triangle-alert" : "monitor";
+
+    public string SandboxTitle => Report?.Sandbox is not { } sandbox ? string.Empty
+        : sandbox.SelfTest is null
+            ? IsReportRunning && Report.Current?.Phase is "Checking Windows Sandbox" or "Getting Windows Sandbox ready" ? "Checking Windows Sandbox" : "Windows Sandbox"
+            : sandbox.SelfTest.Works ? "Windows Sandbox can install apps" : sandbox.SelfTest.Outcome == "Missing" ? "Windows Sandbox" : "Windows Sandbox couldn't install a test package";
+
+    public string SandboxDetail
+    {
+        get
+        {
+            if (Report?.Sandbox is not { } sandbox)
+            {
+                return string.Empty;
+            }
+
+            var parts = new List<string>();
+            if (sandbox.SelfTest is { Text.Length: > 0 } test)
+            {
+                parts.Add(test.Text);
+            }
+
+            parts.Add(sandbox.SmartAppControl switch
+            {
+                "TurnedOff" or "TurnedOffNotRefreshed" or "AlreadyOff" => "The Smart App Control check that makes packages wait for minutes in Windows Sandbox is off.",
+                "NotPresent" => "This Windows doesn't have the Smart App Control check that slows packages down.",
+                _ => string.Empty,
+            });
+            if (sandbox.Windows.Length > 0)
+            {
+                parts.Add($"Windows {sandbox.Windows}.");
+            }
+
+            return string.Join(" ", parts.Where(p => p.Length > 0));
+        }
+    }
+
+    public IReadOnlyList<string> SandboxWarnings => Report?.Sandbox?.Warnings.ToList() ?? [];
+
+    public bool SandboxHasWarnings => SandboxWarnings.Count > 0;
+
+    /// <summary>While running: the newest process, which is usually the package being installed.</summary>
+    public string RunningNow => IsReportRunning ? Report?.Current?.RunningText ?? string.Empty : string.Empty;
+
+    public bool HasRunningNow => RunningNow.Length > 0;
+
+    /// <summary>While running: the last line an installer wrote to its log.</summary>
+    public string LatestLogLine => IsReportRunning && Report?.Current?.LastLog is { Line.Length: > 0 } log ? $"{log.File}: {log.Line}" : string.Empty;
+
+    public bool HasLatestLogLine => LatestLogLine.Length > 0;
+
+    /// <summary>Folder the run copied the installers' logs into.</summary>
+    public string? LogsFolder => Report is { Folder.Length: > 0 } r && Directory.Exists(Path.Combine(r.Folder, "Logs")) ? Path.Combine(r.Folder, "Logs") : null;
+
+    public bool HasLogs => LogsFolder is not null;
 
     public bool ShowsStartingNotice => IsWaitingForFinder && Report is null;
 
@@ -627,6 +694,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             ? string.IsNullOrWhiteSpace(current.Install) ? $"Trying {current.Label}" : $"Trying {current.Install}"
             : Report.Best is { } best
                 ? best.Removed ? $"{SwitchesText(best.Install)} installs and uninstalls without asking anything" : $"{SwitchesText(best.Install)} installs without asking anything"
+                : SandboxFailed ? "Windows Sandbox couldn't install apps, so no switches were tried"
                 : Report.Attempts.Count == 0 ? "The switch finder didn't get to try any switches" : "None of the switches installed silently";
 
     public string ReportDetail
@@ -644,12 +712,19 @@ public sealed partial class InstallerPageViewModel : PageViewModel
                 return current.Text + done;
             }
 
+            if (SandboxFailed)
+            {
+                return $"Checked {Core.Workflow.PackageWorkflow.When(new DateTimeOffset(Report.Started))}. The problem is Windows Sandbox on this PC, not the installer or its switches.";
+            }
+
             var tried = $"Tried {Core.Workflow.PackageWorkflow.Plural(Report.Attempts.Count, "set")} of switches {Core.Workflow.PackageWorkflow.When(new DateTimeOffset(Report.Started))}.";
             return string.IsNullOrWhiteSpace(Report.StopReason) ? tried : $"{tried} {Report.StopReason}";
         }
     }
 
-    public string NothingFoundHelp => "Look at the screenshots to see what each installer was waiting for. The vendor's documentation or support site usually lists the switches; type them into the install switches above and run the finder again.";
+    public string NothingFoundHelp => "Look at the screenshots to see what each installer was waiting for, and at what was running when an attempt was stopped. The logs hold what the installer and Windows Installer wrote. The vendor's documentation or support site usually lists the switches; type them into the install switches above and run the finder again.";
+
+    public string SandboxFailedHelp => "Open the logs to see what Windows Installer reported. Restarting the PC often clears a stuck Windows Sandbox; if it doesn't, turn Windows Sandbox off and on again in Windows Features.";
 
     private static string SwitchesText(string install) => string.IsNullOrWhiteSpace(install) ? "The installer without switches" : install;
 
@@ -671,6 +746,15 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ReportFoundNothing));
         OnPropertyChanged(nameof(ReportHeadline));
         OnPropertyChanged(nameof(ReportDetail));
+        foreach (var name in new[]
+        {
+            nameof(SandboxFailed), nameof(ShowsFailureIcon), nameof(HasSandboxInfo), nameof(SandboxWorks), nameof(SandboxHasProblem), nameof(SandboxIcon),
+            nameof(SandboxTitle), nameof(SandboxDetail), nameof(SandboxWarnings), nameof(SandboxHasWarnings), nameof(RunningNow),
+            nameof(HasRunningNow), nameof(LatestLogLine), nameof(HasLatestLogLine), nameof(LogsFolder), nameof(HasLogs),
+        })
+        {
+            OnPropertyChanged(name);
+        }
     }
 
     private void RefreshReport()
@@ -793,6 +877,15 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         _main.ShowToast(attempt.Attempt.Apps.Any()
             ? "Using the tested switches, with the uninstall and detection rule they revealed."
             : "Using the tested switches.");
+    }
+
+    [RelayCommand]
+    private void OpenLogs()
+    {
+        if (LogsFolder is { } folder)
+        {
+            Shell.OpenFolder(folder);
+        }
     }
 
     [RelayCommand]
@@ -963,6 +1056,15 @@ public sealed class SwitchAttemptViewModel(InstallerPageViewModel owner, SwitchA
     public string Prerequisites => HasPrerequisites ? "Prerequisites it installed: " + string.Join(", ", Attempt.Prerequisites.Select(a => a.Title)) : string.Empty;
 
     public bool HasPrerequisites => Attempt.Prerequisites.Any();
+
+    /// <summary>For a stopped attempt: what was running then, which is usually what it was stuck on.</summary>
+    public string StuckOn => HasStuckOn ? $"Was running: {Attempt.StuckOn}" : string.Empty;
+
+    public bool HasStuckOn => !Attempt.Installed && !string.IsNullOrWhiteSpace(Attempt.StuckOn);
+
+    public string LastLog => HasLastLog ? $"Last log line, {Attempt.LastLog!.File}: {Attempt.LastLog.Line}" : string.Empty;
+
+    public bool HasLastLog => !Attempt.Installed && Attempt.LastLog is { Line.Length: > 0 };
 
     public string? ScreenshotPath => string.IsNullOrWhiteSpace(Attempt.Screenshot) ? null : Path.Combine(folder, Attempt.Screenshot);
 

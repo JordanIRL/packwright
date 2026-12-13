@@ -53,6 +53,8 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Results of a full lifecycle test in Windows Sandbox](docs/images/test-results.png)
 
+**Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. While a run goes, Packwright shows what's running and the last line written to the installer's log; afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
+
 **Reads the logs.** Opens toolkit logs in CMTrace or legacy format and Intune Management Extension logs. Filter by severity, source or text, jump between problems, follow a log as it's written, and see the exit code and what it means.
 
 ![A toolkit log with errors and warnings highlighted](docs/images/logs-dark.png)
@@ -85,7 +87,7 @@ Save your work as a `.pwproj` project file. Files inside the project's folder ar
 | --- | --- |
 | `Package` | The toolkit with your `Invoke-AppDeployToolkit.ps1`, your files in `Files` and `SupportFiles`, and your toolkit settings. Run `Invoke-AppDeployToolkit.exe` to deploy. |
 | `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. |
-| `Sandbox` | `Test-Lifecycle.wsb`, `Test-InstallUninstall.wsb`, `Test-Install.wsb`, `Test-Interactive.wsb`, the script they run and the detection test. Each test writes its results and logs to `Sandbox\Results`. |
+| `Sandbox` | `Test-Lifecycle.wsb`, `Test-InstallUninstall.wsb`, `Test-Install.wsb`, `Test-Interactive.wsb`, the scripts they run, the detection test and the small package that checks the sandbox can install apps. Each test writes its results and logs to `Sandbox\Results`. |
 
 To publish, run the script from the `Intune` folder:
 

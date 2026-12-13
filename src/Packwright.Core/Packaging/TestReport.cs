@@ -27,7 +27,10 @@ public sealed class TestRun
     public string Run { get; set; } = string.Empty;
     public string DeploymentType { get; set; } = string.Empty;
     public string DeployMode { get; set; } = string.Empty;
-    public int ExitCode { get; set; }
+    /// <summary>Exit code, or null when the package was still running at the time limit and was stopped.</summary>
+    public int? ExitCode { get; set; }
+
+    /// <summary>success, softReboot, hardReboot, retry, failed or timedOut.</summary>
     public string Result { get; set; } = string.Empty;
     public double Seconds { get; set; }
 }
@@ -47,6 +50,9 @@ public sealed class TestReport
     public List<TestCheck> Checks { get; set; } = [];
     public List<string> Leftovers { get; set; } = [];
     public List<string> Logs { get; set; } = [];
+
+    /// <summary>What the test found out about Windows Sandbox before running the package.</summary>
+    public SandboxInfo? Sandbox { get; set; }
 
     [JsonIgnore] public string Folder { get; set; } = string.Empty;
 

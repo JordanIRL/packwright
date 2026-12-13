@@ -1,0 +1,1 @@
+Packwright installs this file to check that Windows Sandbox can install apps, then removes it.

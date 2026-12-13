@@ -361,12 +361,16 @@
                         <Grid ColumnDefinitions="Auto,*,Auto">
                             <Panel Margin="0,0,12,0" VerticalAlignment="Top">
                                 <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" IsVisible="{Binding HasBestAttempt}" />
-                                <c:LucideIcon NameKey="circle-x" Width="22" Height="22" Classes="error" IsVisible="{Binding ReportFoundNothing}" />
+                                <c:LucideIcon NameKey="circle-x" Width="22" Height="22" Classes="error" IsVisible="{Binding ShowsFailureIcon}" />
                                 <c:LucideIcon NameKey="loader-circle" Width="22" Height="22" Classes="accent" IsVisible="{Binding IsReportRunning}" />
                             </Panel>
                             <StackPanel Grid.Column="1" Spacing="2">
                                 <TextBlock Classes="h3" Text="{Binding ReportHeadline}" TextWrapping="Wrap" />
                                 <TextBlock Classes="caption" Text="{Binding ReportDetail}" TextWrapping="Wrap" />
+                                <TextBlock Classes="caption" Text="{Binding RunningNow}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                           Margin="0,4,0,0" IsVisible="{Binding HasRunningNow}" />
+                                <TextBlock Classes="code caption" Text="{Binding LatestLogLine}" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding LatestLogLine}" IsVisible="{Binding HasLatestLogLine}" />
                                 <ProgressBar IsIndeterminate="True" MaxWidth="320" HorizontalAlignment="Left" Margin="0,8,0,0" IsVisible="{Binding IsReportRunning}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Top">
@@ -383,6 +387,32 @@
                         </Grid>
                         <TextBlock Classes="help" Margin="0" Text="Using the results sets the install switches, the uninstall the app registered, and a detection rule based on its entry in Installed apps." IsVisible="{Binding HasBestAttempt}" />
                         <TextBlock Classes="help" Margin="0" Text="{Binding NothingFoundHelp}" IsVisible="{Binding ReportFoundNothing}" />
+                        <TextBlock Classes="help" Margin="0" Text="{Binding SandboxFailedHelp}" IsVisible="{Binding SandboxFailed}" />
+
+                        <Border Classes="sunken" CornerRadius="8" Padding="14,12" IsVisible="{Binding HasSandboxInfo}">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <c:LucideIcon NameKey="{Binding SandboxIcon}" Classes.success="{Binding SandboxWorks}" Classes.warning="{Binding SandboxHasProblem}"
+                                              Classes.error="{Binding SandboxFailed}" Margin="0,2,12,0" VerticalAlignment="Top" />
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Classes="body" FontWeight="Medium" Text="{Binding SandboxTitle}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Text="{Binding SandboxDetail}" TextWrapping="Wrap" />
+                                    <ItemsControl ItemsSource="{Binding SandboxWarnings}" IsVisible="{Binding SandboxHasWarnings}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="x:String">
+                                                <TextBlock Classes="caption warning" Text="{Binding}" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                                <Button Grid.Column="2" Classes="ghost" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding HasLogs}"
+                                        Command="{Binding OpenLogsCommand}" ToolTip.Tip="The logs the installers and Windows Installer wrote in the sandbox">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:LucideIcon NameKey="scroll-text" />
+                                        <TextBlock Text="Open the logs" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
 
                         <ItemsControl ItemsSource="{Binding Attempts}">
                             <ItemsControl.ItemsPanel>
@@ -400,6 +430,10 @@
                                                 <TextBlock Classes="caption" Text="{Binding UninstallOutcome}" TextWrapping="Wrap" IsVisible="{Binding ShowsUninstall}" />
                                                 <TextBlock Classes="caption" Text="{Binding Apps}" TextWrapping="Wrap" IsVisible="{Binding HasApps}" />
                                                 <TextBlock Classes="caption" Text="{Binding Prerequisites}" TextWrapping="Wrap" IsVisible="{Binding HasPrerequisites}" />
+                                                <TextBlock Classes="caption" Text="{Binding StuckOn}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding StuckOn}" IsVisible="{Binding HasStuckOn}" />
+                                                <TextBlock Classes="code caption" Text="{Binding LastLog}" TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding LastLog}" IsVisible="{Binding HasLastLog}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" VerticalAlignment="Top">
                                                 <Button Classes="ghost" IsVisible="{Binding HasScreenshot}" ToolTip.Tip="See what the installer was showing"

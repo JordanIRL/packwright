@@ -61,6 +61,12 @@ public sealed class SwitchAttempt
     /// <summary>Screenshot file name, relative to the results folder.</summary>
     public string Screenshot { get; set; } = string.Empty;
 
+    /// <summary>For an attempt that was stopped: the newest process still running then, with its command line.</summary>
+    public string StuckOn { get; set; } = string.Empty;
+
+    /// <summary>For an attempt that was stopped: the last line written to the newest installer log.</summary>
+    public InstallerLogLine? LastLog { get; set; }
+
     public List<InstalledAppEntry> NewApps { get; set; } = [];
 
     public string UninstallCommand { get; set; } = string.Empty;
@@ -88,12 +94,16 @@ public sealed class SwitchAttempt
         "Failed" when Crashed => $"The installer crashed after {SwitchProbe.Duration(Seconds)} (exit code {SwitchProbe.ExitCodeText(ExitCode)})",
         "Failed" => $"Failed with exit code {SwitchProbe.ExitCodeText(ExitCode)} after {SwitchProbe.Duration(Seconds)}",
         "WaitingForInput" => string.IsNullOrWhiteSpace(Window) ? "Stopped: a window was waiting for an answer" : $"Stopped: \"{Window}\" was waiting for an answer",
+        "Stalled" when StuckOnName.Length > 0 => $"Stopped after {SwitchProbe.Duration(Seconds)}: {StuckOnName} did nothing for several minutes",
         "Stalled" => $"Stopped after {SwitchProbe.Duration(Seconds)}: nothing happened for several minutes",
         "TimedOut" => $"Stopped after {SwitchProbe.Duration(Seconds)} without finishing",
         "Skipped" => $"Skipped after {SwitchProbe.Duration(Seconds)}",
         "FailedToStart" => "The installer couldn't be started",
         _ => Outcome,
     };
+
+    /// <summary>The program name from <see cref="StuckOn"/>.</summary>
+    [JsonIgnore] public string StuckOnName => SwitchProbe.ProgramName(StuckOn);
 
     [JsonIgnore]
     public string UninstallOutcomeText => UninstallOutcome switch
@@ -122,15 +132,147 @@ public sealed class SwitchProbeStatus
     /// <summary>The installer used the processor or disk in the last few seconds.</summary>
     public bool Busy { get; set; }
 
-    /// <summary>What was busy: Windows Installer, or the names of the processes doing the most work.</summary>
+    /// <summary>What was busy: the names of the processes doing the most work, or the log being written.</summary>
     public string BusyWith { get; set; } = string.Empty;
 
+    /// <summary>How long nothing has happened.</summary>
+    public double QuietSeconds { get; set; }
+
+    /// <summary>Windows Installer is in the middle of installing a package, busy or not.</summary>
+    public bool WindowsInstaller { get; set; }
+
+    /// <summary>The processes started since the attempt began, newest first.</summary>
+    public List<RunningProcess> Running { get; set; } = [];
+
+    /// <summary>The last line written to the newest installer log.</summary>
+    public InstallerLogLine? LastLog { get; set; }
+
     [JsonIgnore]
-    public string Text => Phase == "Waiting for Windows Installer"
-        ? $"Waiting {SwitchProbe.Duration(Seconds)} for Windows Installer to finish an earlier install."
-        : $"{Phase} for {SwitchProbe.Duration(Seconds)}" + (Busy
+    public string Text => Phase switch
+    {
+        "Waiting for Windows Installer" => $"Waiting {SwitchProbe.Duration(Seconds)} for Windows Installer to finish an earlier install.",
+        "Getting Windows Sandbox ready" => "Getting Windows Sandbox ready to install apps.",
+        "Checking Windows Sandbox" => $"Checking that Windows Sandbox can install apps, with a small test package ({SwitchProbe.Duration(Seconds)} so far).",
+        _ => $"{Phase} for {SwitchProbe.Duration(Seconds)}" + (Busy
             ? string.IsNullOrWhiteSpace(BusyWith) ? ", and it's still busy." : $". Still busy: {BusyWith}."
-            : ", waiting to see whether anything else happens.");
+            : QuietSeconds >= 60
+                ? $". Nothing has happened for {SwitchProbe.Duration(QuietSeconds)}."
+                : ", waiting to see whether anything else happens."),
+    };
+
+    /// <summary>The newest process, which is usually the package being installed, or empty.</summary>
+    [JsonIgnore]
+    public string RunningText => Running.Count == 0
+        ? string.Empty
+        : Running[0].QuietSeconds >= 60
+            ? $"Running now: {Running[0].Title}, which has done nothing for {SwitchProbe.Duration(Running[0].QuietSeconds)}"
+            : $"Running now: {Running[0].Title}";
+}
+
+/// <summary>A process that was running during an attempt.</summary>
+public sealed class RunningProcess
+{
+    public string Name { get; set; } = string.Empty;
+    public string CommandLine { get; set; } = string.Empty;
+
+    /// <summary>How long it has used no processor time or disk.</summary>
+    public double QuietSeconds { get; set; }
+
+    /// <summary>The name, with the command line's arguments when they say more.</summary>
+    [JsonIgnore]
+    public string Title
+    {
+        get
+        {
+            var arguments = SwitchProbe.Arguments(CommandLine);
+            return arguments.Length == 0 ? Name : $"{Name} {arguments}";
+        }
+    }
+}
+
+/// <summary>The last line an installer wrote to its log.</summary>
+public sealed class InstallerLogLine
+{
+    public string File { get; set; } = string.Empty;
+    public string Line { get; set; } = string.Empty;
+    public DateTimeOffset? At { get; set; }
+}
+
+/// <summary>What the switch finder found out about Windows Sandbox before trying the installer.</summary>
+public sealed class SandboxInfo
+{
+    /// <summary>Windows version and build, such as "24H2, build 26100.4652".</summary>
+    public string Windows { get; set; } = string.Empty;
+
+    public string User { get; set; } = string.Empty;
+    public bool IsSandbox { get; set; }
+    public bool IsAdmin { get; set; }
+
+    /// <summary>TurnedOff, TurnedOffNotRefreshed, AlreadyOff, NotPresent, NotSandbox or "Failed: reason".</summary>
+    public string SmartAppControl { get; set; } = string.Empty;
+
+    public bool MsiLogging { get; set; }
+
+    /// <summary>Reachable or "NotReachable: reason".</summary>
+    public string Internet { get; set; } = string.Empty;
+
+    /// <summary>Version of the Edge WebView2 Runtime in the sandbox, or empty when it isn't there.</summary>
+    public string WebView2 { get; set; } = string.Empty;
+
+    public SandboxSelfTest? SelfTest { get; set; }
+
+    [JsonIgnore] public bool InternetReachable => Internet == "Reachable";
+
+    [JsonIgnore] public bool SlowCheckStillOn => SmartAppControl.StartsWith("Failed", StringComparison.Ordinal);
+
+    /// <summary>Things about the sandbox that can make installers fail or wait, in plain language.</summary>
+    [JsonIgnore]
+    public IEnumerable<string> Warnings
+    {
+        get
+        {
+            if (SlowCheckStillOn)
+            {
+                yield return "Packwright couldn't turn off the Smart App Control check, so each Windows Installer package may wait several minutes.";
+            }
+
+            if (!string.IsNullOrEmpty(Internet) && !InternetReachable)
+            {
+                yield return "The sandbox couldn't reach the internet. Installers that download prerequisites, such as WebView2 or .NET, will fail or wait.";
+            }
+
+            if (IsSandbox && !IsAdmin)
+            {
+                yield return "The script wasn't running as an administrator, so installs for all users may fail.";
+            }
+        }
+    }
+}
+
+/// <summary>The small package installed and removed to check that the sandbox can install apps.</summary>
+public sealed class SandboxSelfTest
+{
+    /// <summary>Passed, Slow, Failed, TimedOut, NotRegistered or Missing.</summary>
+    public string Outcome { get; set; } = string.Empty;
+
+    public double? InstallSeconds { get; set; }
+    public double? UninstallSeconds { get; set; }
+    public int? ExitCode { get; set; }
+    public string Detail { get; set; } = string.Empty;
+
+    [JsonIgnore] public bool Works => Outcome is "Passed" or "Slow";
+
+    [JsonIgnore]
+    public string Text => Outcome switch
+    {
+        "Passed" => $"A test package installed in {SwitchProbe.Duration(InstallSeconds ?? 0)} and was removed in {SwitchProbe.Duration(UninstallSeconds ?? 0)}.",
+        "Slow" => $"A test package took {SwitchProbe.Duration(InstallSeconds ?? 0)} to install, so every package will be slow in this sandbox.",
+        "Failed" when !string.IsNullOrWhiteSpace(Detail) => $"A test package couldn't be installed: {Detail}",
+        "Failed" => $"A test package failed to install with exit code {SwitchProbe.ExitCodeText(ExitCode)}.",
+        "TimedOut" => "A test package didn't finish installing in 10 minutes.",
+        "NotRegistered" => "A test package installed but didn't appear in Installed apps.",
+        _ => string.Empty,
+    };
 }
 
 /// <summary>Results of a switch finder run in Windows Sandbox.</summary>
@@ -147,6 +289,9 @@ public sealed class SwitchProbeReport
 
     /// <summary>The attempt in progress, while the run is going.</summary>
     public SwitchProbeStatus? Current { get; set; }
+
+    /// <summary>What the run found out about Windows Sandbox before trying the installer.</summary>
+    public SandboxInfo? Sandbox { get; set; }
 
     public List<SwitchAttempt> Attempts { get; set; } = [];
 
@@ -204,6 +349,7 @@ public static partial class SwitchProbe
             idleWindowSeconds,
             quietSeconds,
             prerequisitePattern = PrerequisitePattern,
+            sandboxCheck = new { msi = SandboxPrep.CheckMsiFileName, productCode = SandboxPrep.CheckProductCode },
             candidates = candidates
                 .Where(c => c.Source != SwitchSource.Tested)
                 .DistinctBy(c => c.Install)
@@ -212,6 +358,7 @@ public static partial class SwitchProbe
         };
         File.WriteAllText(Path.Combine(outputDir, "candidates.json"), JsonSerializer.Serialize(config, JsonOptions), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(outputDir, "Find-Switches.ps1"), Script, new UTF8Encoding(true));
+        SandboxPrep.WriteTo(outputDir);
 
         File.Delete(Path.Combine(outputDir, SkipFileName));
         var wsb = new XElement("Configuration",
@@ -284,6 +431,43 @@ public static partial class SwitchProbe
 
     /// <summary>Asks a running switch finder to skip the attempt in progress.</summary>
     public static void RequestSkip(string outputDir) => File.WriteAllText(Path.Combine(outputDir, SkipFileName), string.Empty);
+
+    /// <summary>The program at the start of "name command line", such as "msiexec.exe" from "msiexec.exe /i x.msi".</summary>
+    public static string ProgramName(string text)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.StartsWith('"'))
+        {
+            var end = trimmed.IndexOf('"', 1);
+            return end < 0 ? trimmed.Trim('"') : trimmed[1..end];
+        }
+
+        var match = ProgramNameRegex().Match(trimmed);
+        return match.Success ? match.Groups[1].Value : trimmed.Split(' ', 2)[0];
+    }
+
+    /// <summary>A command line without the program it starts.</summary>
+    public static string Arguments(string commandLine)
+    {
+        var line = commandLine.Trim();
+        if (line.StartsWith('"'))
+        {
+            var end = line.IndexOf('"', 1);
+            return end < 0 ? string.Empty : line[(end + 1)..].Trim();
+        }
+
+        var match = ProgramNameRegex().Match(line);
+        if (match.Success)
+        {
+            return line[match.Length..].Trim();
+        }
+
+        var space = line.IndexOf(' ');
+        return space < 0 ? string.Empty : line[(space + 1)..].Trim();
+    }
+
+    [GeneratedRegex(@"^(.+?\.(?:exe|com|bat|cmd))(?=\s|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex ProgramNameRegex();
 
     /// <summary>A length of time as people say it: seconds under two minutes, then minutes.</summary>
     public static string Duration(double seconds) => seconds < 120
@@ -494,8 +678,12 @@ public static partial class SwitchProbe
         for several minutes, or at the time limit, so slow installers are given the time they need. Anything a stopped
         attempt left installed is removed before the next one starts.
 
+        Before the first attempt, the sandbox is made fit for installing apps (see Prepare-Sandbox.ps1) and a tiny test
+        package is installed and removed, to show that the sandbox itself can install apps.
+
         Results are written to Results\<time>\switches.json as the run goes, with a screenshot of any window that was
-        waiting. Creating a file named skip next to this script skips the attempt in progress.
+        waiting, what was running when an attempt was stopped, and the logs installers wrote, in Results\<time>\Logs.
+        Creating a file named skip next to this script skips the attempt in progress.
         #>
         [CmdletBinding()]
         param ()
@@ -518,9 +706,24 @@ public static partial class SwitchProbe
             started = (Get-Date).ToString('o')
             finished = $false
             stopReason = ''
+            sandbox = $null
             current = $null
             attempts = [System.Collections.Generic.List[System.Object]]::new()
         }
+
+        . (Join-Path -Path $PSScriptRoot -ChildPath 'Prepare-Sandbox.ps1')
+        $runStart = Get-Date
+        $logsDir = Join-Path -Path $resultsDir -ChildPath 'Logs'
+        $null = New-Item -Path $logsDir -ItemType Directory -Force
+        try { $null = Start-Transcript -LiteralPath (Join-Path -Path $logsDir -ChildPath 'Packwright transcript.txt') -Force } catch { }
+        $copiedLogs = @{}
+        $quietSeconds = [System.Int32]$config.quietSeconds
+
+        # Started by Windows itself rather than by an installer, so their work says nothing about the install.
+        $ignoredProcesses = @('WmiPrvSE.exe', 'conhost.exe', 'taskhostw.exe', 'backgroundTaskHost.exe', 'RuntimeBroker.exe', 'SearchProtocolHost.exe', 'SearchFilterHost.exe', 'CompatTelRunner.exe', 'audiodg.exe', 'msedge.exe', 'msedgewebview2.exe')
+
+        # Windows Installer and Windows servicing do an installer's work in processes of their own.
+        $installerServices = @('msiexec.exe', 'TrustedInstaller.exe', 'TiWorker.exe', 'drvinst.exe')
 
         # A crash dialog would hold a failed installer open, so Windows Error Reporting stays quiet in this sandbox.
         foreach ($name in 'DontShowUI', 'Disabled')
@@ -668,6 +871,13 @@ public static partial class SwitchProbe
             }
         }
 
+        function Format-CommandLine([System.String]$Text)
+        {
+            $line = ([string]$Text).Trim()
+            if ($line.Length -gt 240) { $line = $line.Substring(0, 237) + '...' }
+            return $line
+        }
+
         function Invoke-Watched
         {
             param (
@@ -690,13 +900,20 @@ public static partial class SwitchProbe
             }
             catch
             {
-                return [pscustomobject]@{ outcome = 'FailedToStart'; exitCode = $null; seconds = 0; window = $_.Exception.Message; screenshot = '' }
+                return [pscustomobject]@{ outcome = 'FailedToStart'; exitCode = $null; seconds = 0; window = $_.Exception.Message; screenshot = ''; stuckOn = ''; lastLog = $null }
             }
 
             # Every process the installer starts, by id and creation time, so a reused id isn't mistaken for one of them.
             $members = @{ $process.Id = $process.StartTime }
             $since = $start.AddSeconds(-2)
             $counters = @{}
+            $moved = @{}
+            $running = @()
+            $logBytes = -1
+            $logState = $null
+            $lastLog = $null
+            $msiBusy = $false
+            $nextLogCopy = (Get-Date).AddSeconds(60)
             $lastActive = Get-Date
             $exitedAt = $null
             $exitCode = $null
@@ -717,7 +934,7 @@ public static partial class SwitchProbe
                     $exitCode = $process.ExitCode
                 }
 
-                $all = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, CreationDate, Name, KernelModeTime, UserModeTime, ReadTransferCount, WriteTransferCount, OtherTransferCount -ErrorAction SilentlyContinue)
+                $all = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, CreationDate, Name, CommandLine, KernelModeTime, UserModeTime, ReadTransferCount, WriteTransferCount, OtherTransferCount -ErrorAction SilentlyContinue)
                 foreach ($p in $all)
                 {
                     $id = [System.Int32]$p.ProcessId
@@ -744,15 +961,26 @@ public static partial class SwitchProbe
 
                 $alive = @($all | Where-Object { $members.ContainsKey([System.Int32]$_.ProcessId) -and ($null -eq $exitedAt -or [System.Int32]$_.ProcessId -ne $process.Id) })
 
-                # Busy means Windows Installer is running an install, a process started, or the installer's processes
-                # and Windows Installer used a noticeable amount of processor time or disk between two checks.
+                # Watched: the installer's processes, anything started since it began, and Windows Installer and servicing,
+                # which do an installer's work in processes of their own.
+                $watched = @($all | Where-Object {
+                    $id = [System.Int32]$_.ProcessId
+                    $id -ne $PID -and $ignoredProcesses -notcontains $_.Name -and (
+                        ($members.ContainsKey($id) -and ($null -eq $exitedAt -or $id -ne $process.Id)) -or
+                        ($null -ne $_.CreationDate -and $_.CreationDate -ge $since) -or
+                        $installerServices -contains $_.Name)
+                })
+
+                # Busy means a process started, the watched processes used a noticeable amount of processor time or disk
+                # between two checks, or an installer log grew. Windows Installer merely being in the middle of an install
+                # doesn't count: a package that waits on something holds it while nothing happens.
                 $busyWith = [System.Collections.Generic.List[System.String]]::new()
-                if (Test-MsiBusy) { $busyWith.Add('Windows Installer') }
+                $msiBusy = Test-MsiBusy
                 $seen = @{}
                 $cpu = 0.0
                 $io = 0.0
                 $movers = @{}
-                foreach ($p in @($alive) + @($all | Where-Object { $_.Name -eq 'msiexec.exe' -and -not $members.ContainsKey([System.Int32]$_.ProcessId) }))
+                foreach ($p in $watched)
                 {
                     $key = '{0}|{1}' -f $p.ProcessId, $p.CreationDate
                     $c = ([System.Double]$p.KernelModeTime + [System.Double]$p.UserModeTime) / 1e7
@@ -761,10 +989,12 @@ public static partial class SwitchProbe
                     if (-not $counters.ContainsKey($key))
                     {
                         if ($counters.Count -gt 0 -and -not $busyWith.Contains("$($p.Name) started")) { $busyWith.Add("$($p.Name) started") }
+                        $moved[$key] = $now
                         continue
                     }
                     $dc = $c - $counters[$key][0]
                     $db = $b - $counters[$key][1]
+                    if ($dc -ge 0.05 -or $db -ge 64KB) { $moved[$key] = $now }
                     $cpu += $dc
                     $io += $db
                     $movers[[string]$p.Name] = [System.Double]$movers[[string]$p.Name] + $dc + $db / 2MB
@@ -778,6 +1008,19 @@ public static partial class SwitchProbe
                         if (-not $busyWith.Contains($mover)) { $busyWith.Add($mover) }
                     }
                 }
+
+                $logState = Get-LogState -Since $start
+                if ($logBytes -ge 0 -and $logState.bytes -ne $logBytes -and $null -ne $logState.newest) { $busyWith.Add("writing $($logState.newest.Name)") }
+                $logBytes = $logState.bytes
+
+                # What's running now, newest first: usually the package being installed is the newest.
+                $running = @($watched | Where-Object { $null -ne $_.CreationDate -and $_.CreationDate -ge $since -and -not ($_.Name -eq 'msiexec.exe' -and [string]$_.CommandLine -match '\s/V\s*$') } |
+                    Sort-Object -Property CreationDate -Descending | Select-Object -First 5 | ForEach-Object {
+                        $key = '{0}|{1}' -f $_.ProcessId, $_.CreationDate
+                        $quiet = if ($moved.ContainsKey($key)) { ($now - $moved[$key]).TotalSeconds } else { 0 }
+                        [ordered]@{ name = [string]$_.Name; commandLine = (Format-CommandLine -Text $_.CommandLine); quietSeconds = [System.Math]::Round($quiet) }
+                    })
+
                 if ($busyWith.Count -gt 0 -or $firstCheck) { $lastActive = $now; $lastBusyWith = $busyWith -join ', ' }
                 $idle = ($now - $lastActive).TotalSeconds
                 if (Test-Path -LiteralPath $skipPath)
@@ -795,15 +1038,26 @@ public static partial class SwitchProbe
 
                 if ($now -ge $nextSave)
                 {
-                    $report.current = [ordered]@{ label = $Label; install = $Arguments; phase = $Phase; seconds = [System.Math]::Round($seconds); busy = ($idle -lt 10); busyWith = $(if ($idle -lt 10) { $lastBusyWith } else { '' }) }
+                    $lastLog = Get-LastLogLine -File $logState.newest
+                    $report.current = [ordered]@{
+                        label = $Label; install = $Arguments; phase = $Phase; seconds = [System.Math]::Round($seconds)
+                        busy = ($idle -lt 10); busyWith = $(if ($idle -lt 10) { $lastBusyWith } else { '' }); quietSeconds = [System.Math]::Round($idle)
+                        windowsInstaller = $msiBusy; running = $running; lastLog = $lastLog
+                    }
                     Save-Report
                     $nextSave = $now.AddSeconds(10)
                 }
                 if ($now -ge $nextNote)
                 {
                     $state = if ($idle -lt 10) { "busy: $lastBusyWith" } else { "nothing happening for $([System.Math]::Round($idle)) s" }
-                    Write-Host "    $Phase for $([System.Math]::Round($seconds / 60)) min, $state" -ForegroundColor DarkGray
+                    $newest = if ($running.Count -gt 0) { ", running $($running[0].name)" } else { '' }
+                    Write-Host "    $Phase for $([System.Math]::Round($seconds / 60)) min, $state$newest" -ForegroundColor DarkGray
                     $nextNote = $now.AddSeconds(60)
+                }
+                if ($now -ge $nextLogCopy)
+                {
+                    Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs
+                    $nextLogCopy = $now.AddSeconds(60)
                 }
 
                 $stopped = $null
@@ -833,7 +1087,7 @@ public static partial class SwitchProbe
                 {
                     $stopped = 'WaitingForInput'
                 }
-                elseif ($visible.Count -eq 0 -and $idle -ge $config.quietSeconds)
+                elseif ($visible.Count -eq 0 -and $idle -ge $quietSeconds)
                 {
                     $stopped = 'Stalled'
                 }
@@ -842,15 +1096,18 @@ public static partial class SwitchProbe
                 if ($null -ne $stopped)
                 {
                     $shot = Save-Screenshot -Path (Join-Path -Path $resultsDir -ChildPath "$Name.png")
+                    $stuckOn = if ($running.Count -gt 0) { ('{0} {1}' -f $running[0].name, $running[0].commandLine).Trim() } else { '' }
+                    $lastLog = Get-LastLogLine -File $(if ($null -ne $logState) { $logState.newest } else { $null })
+                    Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs
                     $ids = @($alive | ForEach-Object { [System.Int32]$_.ProcessId })
                     if (-not $process.HasExited) { $ids = @($process.Id) + $ids }
                     Stop-Processes -Ids $ids
-                    return [pscustomobject]@{ outcome = $stopped; exitCode = $null; seconds = [System.Math]::Round($seconds); window = $window; screenshot = $shot }
+                    return [pscustomobject]@{ outcome = $stopped; exitCode = $null; seconds = [System.Math]::Round($seconds); window = $window; screenshot = $shot; stuckOn = $stuckOn; lastLog = $lastLog }
                 }
             }
 
             if ($null -eq $exitCode) { $exitCode = $process.ExitCode }
-            return [pscustomobject]@{ outcome = 'Finished'; exitCode = $exitCode; seconds = [System.Math]::Round(((Get-Date) - $start).TotalSeconds); window = ''; screenshot = '' }
+            return [pscustomobject]@{ outcome = 'Finished'; exitCode = $exitCode; seconds = [System.Math]::Round(((Get-Date) - $start).TotalSeconds); window = ''; screenshot = ''; stuckOn = ''; lastLog = $null }
         }
 
         function Split-Command([System.String]$Command)
@@ -933,11 +1190,38 @@ public static partial class SwitchProbe
         }
 
         Write-Host 'Packwright switch finder' -ForegroundColor Green
-        Write-Host 'Each set of switches is given as long as the installer stays busy, so a large installer can take 10 to 20 minutes.'
+        Write-Host 'Getting Windows Sandbox ready to install apps'
+        $report.current = [ordered]@{ label = 'Windows Sandbox'; install = ''; phase = 'Getting Windows Sandbox ready'; seconds = 0; busy = $true }
         Save-Report
+        $report.sandbox = Initialize-Sandbox
+        Write-Host "    Windows $($report.sandbox.windows). Smart App Control check: $($report.sandbox.smartAppControl). Internet: $($report.sandbox.internet)." -ForegroundColor DarkGray
+
+        # If the slow check is still on, each package can wait minutes with nothing happening.
+        if ([string]$report.sandbox.smartAppControl -like 'Failed*') { $quietSeconds = [System.Math]::Max($quietSeconds, 900) }
+
+        if ($config.sandboxCheck)
+        {
+            Write-Host 'Checking that it can install apps, with a small test package'
+            $checkStart = Get-Date
+            $report.current = [ordered]@{ label = 'Windows Sandbox'; install = ''; phase = 'Checking Windows Sandbox'; seconds = 0; busy = $true }
+            Save-Report
+            $report.sandbox.selfTest = Test-SandboxInstall -MsiPath (Join-Path -Path $PSScriptRoot -ChildPath $config.sandboxCheck.msi) -ProductCode $config.sandboxCheck.productCode -OnWait {
+                $report.current.seconds = [System.Math]::Round(((Get-Date) - $checkStart).TotalSeconds)
+                Save-Report
+            }
+            $check = $report.sandbox.selfTest
+            Write-Host "    $($check.outcome): installed in $($check.installSeconds) s, removed in $($check.uninstallSeconds) s" -ForegroundColor DarkGray
+            if (@('Passed', 'Slow', 'Missing') -notcontains $check.outcome)
+            {
+                $report.stopReason = 'Windows Sandbox couldn''t install a small test package, so the installer wasn''t tried.'
+            }
+        }
+        $report.current = $null
+        Save-Report
+        Write-Host 'Each set of switches is given as long as the installer stays busy, so a large installer can take 10 to 20 minutes.'
 
         $index = 0
-        foreach ($candidate in $config.candidates)
+        foreach ($candidate in $(if ($report.stopReason) { @() } else { $config.candidates }))
         {
             $index++
             Write-Host ''
@@ -962,9 +1246,11 @@ public static partial class SwitchProbe
             $attempt = [ordered]@{
                 label = $candidate.label; install = $candidate.install; uninstall = $candidate.uninstall
                 outcome = $outcome; exitCode = $run.exitCode; seconds = $run.seconds; window = $run.window; screenshot = $run.screenshot
+                stuckOn = $run.stuckOn; lastLog = $run.lastLog
                 newApps = $newApps; uninstallCommand = ''; uninstallOutcome = 'NotTried'; uninstallExitCode = $null
             }
             $report.attempts.Add($attempt)
+            Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs
             Save-Report
             Write-Host "    $outcome$(if ($null -ne $run.exitCode) { ", exit code $($run.exitCode)" })"
 
@@ -993,10 +1279,13 @@ public static partial class SwitchProbe
             }
         }
 
+        Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs
+        Save-InstallerEvents -Since $runStart -Destination $logsDir
         $report.current = $null
         $report.finished = $true
         Save-Report
         Write-Host ''
         Write-Host 'Finished. Packwright reads the results from the Results folder. You can close Windows Sandbox.' -ForegroundColor Green
+        try { Stop-Transcript | Out-Null } catch { }
         """;
 }

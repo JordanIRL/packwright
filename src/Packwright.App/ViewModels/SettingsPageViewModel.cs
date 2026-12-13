@@ -110,6 +110,17 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public override void OnShown() => RefreshToolkits();
 
+    /// <summary>Downloads the newest stable toolkit release and adds it to the library.</summary>
+    public async Task<ToolkitInfo> DownloadLatestAsync(IProgress<double>? progress = null)
+    {
+        var releases = await ToolkitLibrary.GetReleasesAsync(Http);
+        var release = releases.FirstOrDefault(r => !r.IsPrerelease) ?? releases.FirstOrDefault()
+            ?? throw new InvalidOperationException("GitHub lists no toolkit release with a v4 template.");
+        var info = await _main.Toolkits.DownloadAsync(Http, release, progress);
+        RefreshToolkits();
+        return info;
+    }
+
     private void RefreshToolkits()
     {
         Toolkits.Clear();

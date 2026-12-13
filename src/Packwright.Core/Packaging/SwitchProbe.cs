@@ -20,6 +20,26 @@ public sealed class InstalledAppEntry
     public string InstallLocation { get; set; } = string.Empty;
     public bool WindowsInstaller { get; set; }
     public string ProductCode { get; set; } = string.Empty;
+
+    /// <summary>A shared runtime the installer added, such as Visual C++ or .NET, rather than the app itself.</summary>
+    public bool Prerequisite { get; set; }
+
+    [JsonIgnore] public bool IsPrerequisite => Prerequisite || SwitchProbe.IsPrerequisite(DisplayName);
+
+    [JsonIgnore]
+    public string Title
+    {
+        get
+        {
+            var version = DisplayVersion.Trim();
+            while (version.EndsWith(".0", StringComparison.Ordinal) && version.Count(c => c == '.') > 1)
+            {
+                version = version[..^2];
+            }
+
+            return version.Length == 0 || DisplayName.Contains(version, StringComparison.OrdinalIgnoreCase) ? DisplayName : $"{DisplayName} {DisplayVersion}";
+        }
+    }
 }
 
 /// <summary>One set of switches tried by the switch finder.</summary>
@@ -29,7 +49,7 @@ public sealed class SwitchAttempt
     public string Install { get; set; } = string.Empty;
     public string Uninstall { get; set; } = string.Empty;
 
-    /// <summary>Installed, NoChange, Failed, WaitingForInput, TimedOut or FailedToStart.</summary>
+    /// <summary>Installed, NoChange, Failed, WaitingForInput, Stalled, TimedOut or FailedToStart.</summary>
     public string Outcome { get; set; } = string.Empty;
 
     public int? ExitCode { get; set; }
@@ -45,7 +65,7 @@ public sealed class SwitchAttempt
 
     public string UninstallCommand { get; set; } = string.Empty;
 
-    /// <summary>Removed, StillInstalled, Failed, WaitingForInput, TimedOut, NotTried.</summary>
+    /// <summary>Removed, StillInstalled, Failed, WaitingForInput, Stalled, TimedOut, NotTried.</summary>
     public string UninstallOutcome { get; set; } = "NotTried";
 
     public int? UninstallExitCode { get; set; }
@@ -53,14 +73,23 @@ public sealed class SwitchAttempt
     [JsonIgnore] public bool Installed => Outcome == "Installed";
     [JsonIgnore] public bool Removed => UninstallOutcome == "Removed";
 
+    /// <summary>The installer ended with a Windows or .NET error code rather than an exit code of its own.</summary>
+    [JsonIgnore] public bool Crashed => ExitCode is < 0 and var code && unchecked((uint)code) >= 0xC0000000;
+
+    [JsonIgnore] public IEnumerable<InstalledAppEntry> Apps => NewApps.Where(a => !a.IsPrerequisite);
+
+    [JsonIgnore] public IEnumerable<InstalledAppEntry> Prerequisites => NewApps.Where(a => a.IsPrerequisite);
+
     [JsonIgnore]
     public string OutcomeText => Outcome switch
     {
-        "Installed" => $"Installed silently in {Seconds:0} s",
-        "NoChange" => $"Finished with exit code {ExitCode}, but nothing appeared in Installed apps",
-        "Failed" => $"Failed with exit code {ExitCode}",
+        "Installed" => $"Installed silently in {SwitchProbe.Duration(Seconds)}",
+        "NoChange" => $"Finished with exit code {SwitchProbe.ExitCodeText(ExitCode)}, but the app didn't appear in Installed apps",
+        "Failed" when Crashed => $"The installer crashed after {SwitchProbe.Duration(Seconds)} (exit code {SwitchProbe.ExitCodeText(ExitCode)})",
+        "Failed" => $"Failed with exit code {SwitchProbe.ExitCodeText(ExitCode)} after {SwitchProbe.Duration(Seconds)}",
         "WaitingForInput" => string.IsNullOrWhiteSpace(Window) ? "Stopped: a window was waiting for an answer" : $"Stopped: \"{Window}\" was waiting for an answer",
-        "TimedOut" => $"Stopped after {Seconds:0} s without finishing",
+        "Stalled" => $"Stopped after {SwitchProbe.Duration(Seconds)}: nothing happened for several minutes",
+        "TimedOut" => $"Stopped after {SwitchProbe.Duration(Seconds)} without finishing",
         "FailedToStart" => "The installer couldn't be started",
         _ => Outcome,
     };
@@ -69,12 +98,32 @@ public sealed class SwitchAttempt
     public string UninstallOutcomeText => UninstallOutcome switch
     {
         "Removed" => "Uninstalled silently",
-        "StillInstalled" => $"Uninstall finished with exit code {UninstallExitCode}, but the app is still installed",
-        "Failed" => $"Uninstall failed with exit code {UninstallExitCode}",
+        "StillInstalled" => $"Uninstall finished with exit code {SwitchProbe.ExitCodeText(UninstallExitCode)}, but the app is still installed",
+        "Failed" => $"Uninstall failed with exit code {SwitchProbe.ExitCodeText(UninstallExitCode)}",
         "WaitingForInput" => "Uninstall stopped: a window was waiting for an answer",
-        "TimedOut" => "Uninstall didn't finish in time",
+        "Stalled" or "TimedOut" => "Uninstall didn't finish",
         _ => "Uninstall not tried",
     };
+}
+
+/// <summary>What the switch finder is doing right now.</summary>
+public sealed class SwitchProbeStatus
+{
+    public string Label { get; set; } = string.Empty;
+    public string Install { get; set; } = string.Empty;
+
+    /// <summary>Installing, Uninstalling, Cleaning up or Waiting for Windows Installer.</summary>
+    public string Phase { get; set; } = string.Empty;
+
+    public double Seconds { get; set; }
+
+    /// <summary>The installer used the processor or disk in the last few seconds.</summary>
+    public bool Busy { get; set; }
+
+    [JsonIgnore]
+    public string Text => Phase == "Waiting for Windows Installer"
+        ? $"Waiting {SwitchProbe.Duration(Seconds)} for Windows Installer to finish an earlier install."
+        : $"{Phase} for {SwitchProbe.Duration(Seconds)}" + (Busy ? ", and it's still busy." : ", waiting to see whether anything else happens.");
 }
 
 /// <summary>Results of a switch finder run in Windows Sandbox.</summary>
@@ -82,6 +131,16 @@ public sealed class SwitchProbeReport
 {
     public string Installer { get; set; } = string.Empty;
     public DateTime Started { get; set; }
+
+    /// <summary>The run has ended; no more attempts will be added.</summary>
+    public bool Finished { get; set; }
+
+    /// <summary>Why the run ended before every set of switches was tried, if it did.</summary>
+    public string StopReason { get; set; } = string.Empty;
+
+    /// <summary>The attempt in progress, while the run is going.</summary>
+    public SwitchProbeStatus? Current { get; set; }
+
     public List<SwitchAttempt> Attempts { get; set; } = [];
 
     /// <summary>Folder the report was read from.</summary>
@@ -109,8 +168,23 @@ public static partial class SwitchProbe
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
+    /// <summary>
+    /// Display names of shared runtimes that installers add as prerequisites. They stay installed between attempts
+    /// and are never taken for the app itself.
+    /// </summary>
+    public const string PrerequisitePattern =
+        @"^(Microsoft Visual C\+\+ |Microsoft \.NET|Microsoft Windows Desktop Runtime|Microsoft ASP\.NET|Microsoft Edge WebView2|Microsoft Windows App Runtime|Windows App Runtime|Microsoft Visual Studio 20\d\d Tools for Office Runtime|Microsoft Visual Studio Tools for Applications)";
+
+    [GeneratedRegex(PrerequisitePattern, RegexOptions.IgnoreCase)]
+    private static partial Regex PrerequisiteRegex();
+
+    public static bool IsPrerequisite(string displayName) => PrerequisiteRegex().IsMatch(displayName);
+
     /// <summary>Writes the switch finder into <paramref name="outputDir"/> and returns the path of the .wsb file.</summary>
-    public static string Write(string installerPath, IEnumerable<SwitchCandidate> candidates, string outputDir, string productName = "", int timeoutSeconds = 900, int idleWindowSeconds = 45)
+    /// <param name="maxMinutes">Longest an attempt may run, however busy the installer is.</param>
+    /// <param name="idleWindowSeconds">How long a window may sit with nothing happening before it counts as waiting for an answer.</param>
+    /// <param name="quietSeconds">How long an installer may show nothing and do nothing before it counts as stuck.</param>
+    public static string Write(string installerPath, IEnumerable<SwitchCandidate> candidates, string outputDir, string productName = "", int maxMinutes = 60, int idleWindowSeconds = 30, int quietSeconds = 300)
     {
         Directory.CreateDirectory(outputDir);
         Directory.CreateDirectory(Path.Combine(outputDir, "Results"));
@@ -118,8 +192,10 @@ public static partial class SwitchProbe
         {
             installer = Path.GetFileName(installerPath),
             productName,
-            timeoutSeconds,
+            timeoutSeconds = maxMinutes * 60,
             idleWindowSeconds,
+            quietSeconds,
+            prerequisitePattern = PrerequisitePattern,
             candidates = candidates
                 .Where(c => c.Source != SwitchSource.Tested)
                 .DistinctBy(c => c.Install)
@@ -132,6 +208,7 @@ public static partial class SwitchProbe
         var wsb = new XElement("Configuration",
             new XElement("VGpu", "Enable"),
             new XElement("Networking", "Enable"),
+            new XElement("MemoryInMB", SandboxConfig.MemoryInMB()),
             new XElement("MappedFolders",
                 new XElement("MappedFolder",
                     new XElement("HostFolder", ToWindowsPath(Path.GetDirectoryName(Path.GetFullPath(installerPath))!)),
@@ -147,6 +224,24 @@ public static partial class SwitchProbe
         File.WriteAllText(wsbPath, wsb.ToString(), new UTF8Encoding(false));
         return wsbPath;
     }
+
+    /// <summary>A length of time as people say it: seconds under two minutes, then minutes.</summary>
+    public static string Duration(double seconds) => seconds < 120
+        ? $"{Math.Max(0, Math.Round(seconds)):0} s"
+        : $"{Math.Round(seconds / 60):0} min";
+
+    /// <summary>An exit code with what it means, for the codes installers commonly end with.</summary>
+    public static string ExitCodeText(int? code) => code switch
+    {
+        null => "unknown",
+        1602 or 1223 => $"{code}, cancelled",
+        1603 => "1603, a fatal error during installation",
+        1618 => "1618, another installation was in progress",
+        unchecked((int)0xE0434352) => "0xE0434352, a .NET error",
+        unchecked((int)0xC0000005) => "0xC0000005, an access violation",
+        < 0 => $"0x{unchecked((uint)code.Value):X8}",
+        _ => code.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
 
     /// <summary>Reads the newest report in <paramref name="outputDir"/>\Results, or null when there is none.</summary>
     public static SwitchProbeReport? ReadLatest(string outputDir)
@@ -220,7 +315,7 @@ public static partial class SwitchProbe
         }
 
         var name = DetectionName(entry);
-        var isMsi = entry.WindowsInstaller || !string.IsNullOrEmpty(entry.ProductCode);
+        var isMsi = entry.WindowsInstaller;
         var uninstall = project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");
         if (uninstall is null)
         {
@@ -257,13 +352,14 @@ public static partial class SwitchProbe
     /// <summary>The Installed apps entry most likely to be the app itself.</summary>
     public static InstalledAppEntry? MainEntry(SwitchAttempt attempt, string productName)
     {
-        if (attempt.NewApps.Count == 0)
+        var apps = attempt.Apps.ToList();
+        if (apps.Count == 0)
         {
             return null;
         }
 
         var words = productName.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return attempt.NewApps
+        return apps
             .OrderByDescending(a => words.Count(w => a.DisplayName.Contains(w, StringComparison.OrdinalIgnoreCase)))
             .ThenBy(a => a.WindowsInstaller ? 1 : 0)
             .First();
@@ -330,21 +426,56 @@ public static partial class SwitchProbe
         Finds the silent switches of an installer in Windows Sandbox.
 
         .DESCRIPTION
-        Tries each set of switches in candidates.json in turn. A set works when the installer finishes without
-        showing a window that waits for an answer and the app appears in Installed apps. The uninstall the app
-        registers is then tried, so the next set starts from a clean system. Results are written to
-        Results\<time>\switches.json, with a screenshot of any window that was waiting.
+        Tries each set of switches in candidates.json in turn, each on a clean system. A set works when the installer
+        finishes without a window waiting for an answer and the app appears in Installed apps. The run stops at the
+        first set that works and then tests the uninstall the app registers.
+
+        An attempt is stopped only when a window sits waiting with nothing happening, when nothing at all has happened
+        for several minutes, or at the time limit, so slow installers are given the time they need. Anything a stopped
+        attempt left installed is removed before the next one starts.
+
+        Results are written to Results\<time>\switches.json as the run goes, with a screenshot of any window that was
+        waiting.
         #>
         [CmdletBinding()]
         param ()
 
         $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
         $config = Get-Content -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'candidates.json') -Raw | ConvertFrom-Json
         $installer = Join-Path -Path 'C:\Installer' -ChildPath $config.installer
         $resultsDir = Join-Path -Path $PSScriptRoot -ChildPath "Results\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
         $null = New-Item -Path $resultsDir -ItemType Directory -Force
+        $reportPath = Join-Path -Path $resultsDir -ChildPath 'switches.json'
         $successCodes = @(0, 3010, 1641)
-        $report = [ordered]@{ installer = $config.installer; started = (Get-Date).ToString('o'); attempts = [System.Collections.Generic.List[System.Object]]::new() }
+        $pollSeconds = 2
+        $report = [ordered]@{
+            installer = $config.installer
+            started = (Get-Date).ToString('o')
+            finished = $false
+            stopReason = ''
+            current = $null
+            attempts = [System.Collections.Generic.List[System.Object]]::new()
+        }
+
+        # A crash dialog would hold a failed installer open, so Windows Error Reporting stays quiet in this sandbox.
+        foreach ($name in 'DontShowUI', 'Disabled')
+        {
+            try { $null = New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' -Name $name -Value 1 -PropertyType DWord -Force } catch { }
+        }
+
+        # Screenshots cover the whole screen only when this process works in real pixels.
+        try
+        {
+            Add-Type -Namespace Packwright -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+            $null = [Packwright.Native]::SetProcessDPIAware()
+        }
+        catch { }
+
+        function Save-Report
+        {
+            try { $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $reportPath -Encoding UTF8 } catch { }
+        }
 
         function Get-InstalledApps
         {
@@ -356,6 +487,7 @@ public static partial class SwitchProbe
             foreach ($path in $paths)
             {
                 Get-ItemProperty -Path $path -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } | ForEach-Object {
+                    $windowsInstaller = [bool]$_.WindowsInstaller
                     [pscustomobject]@{
                         key = $_.PSPath -replace '^.*::', ''
                         displayName = [string]$_.DisplayName
@@ -364,32 +496,61 @@ public static partial class SwitchProbe
                         uninstallString = [string]$_.UninstallString
                         quietUninstallString = [string]$_.QuietUninstallString
                         installLocation = [string]$_.InstallLocation
-                        windowsInstaller = [bool]$_.WindowsInstaller
-                        productCode = $(if ($_.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') { $_.PSChildName } else { '' })
+                        windowsInstaller = $windowsInstaller
+                        productCode = $(if ($windowsInstaller -and $_.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') { $_.PSChildName } else { '' })
+                        prerequisite = [bool]([string]$_.DisplayName -match $config.prerequisitePattern)
                     }
                 }
             }
         }
 
-        function Get-ProcessTree([System.Int32]$RootId)
+        function Test-AppPresent([System.String]$Key)
         {
-            $all = @(Get-CimInstance -ClassName Win32_Process | Select-Object -Property ProcessId, ParentProcessId)
-            $ids = [System.Collections.Generic.List[System.Int32]]::new()
-            $ids.Add($RootId)
-            do
+            return @(Get-InstalledApps | Where-Object { $_.key -eq $Key }).Count -gt 0
+        }
+
+        function Test-Goal([System.String]$Goal, [System.Object[]]$Keys)
+        {
+            $apps = @(Get-InstalledApps)
+            if ($Goal -eq 'Install')
             {
-                $added = $false
-                foreach ($process in $all)
-                {
-                    if ($ids.Contains([System.Int32]$process.ParentProcessId) -and -not $ids.Contains([System.Int32]$process.ProcessId))
-                    {
-                        $ids.Add([System.Int32]$process.ProcessId)
-                        $added = $true
-                    }
-                }
+                return @($apps | Where-Object { -not $_.prerequisite -and $Keys -notcontains $_.key }).Count -gt 0
             }
-            while ($added)
-            return $ids
+            return @($apps | Where-Object { $Keys -contains $_.key }).Count -eq 0
+        }
+
+        function Test-MsiBusy
+        {
+            try
+            {
+                $mutex = [System.Threading.Mutex]::OpenExisting('Global\_MSIExecute')
+                $mutex.Dispose()
+                return $true
+            }
+            catch
+            {
+                return $false
+            }
+        }
+
+        function Wait-MsiIdle([System.Int32]$Seconds, [System.String]$Label)
+        {
+            $start = Get-Date
+            $nextSave = $start
+            while (Test-MsiBusy)
+            {
+                $seconds = ((Get-Date) - $start).TotalSeconds
+                if ($seconds -ge $Seconds) { return $false }
+                if ((Get-Date) -ge $nextSave)
+                {
+                    if ($seconds -lt 1) { Write-Host '    Waiting for Windows Installer to finish' -ForegroundColor DarkGray }
+                    $report.current = [ordered]@{ label = $Label; install = ''; phase = 'Waiting for Windows Installer'; seconds = [System.Math]::Round($seconds); busy = $true }
+                    Save-Report
+                    $nextSave = (Get-Date).AddSeconds(10)
+                }
+                Start-Sleep -Seconds $pollSeconds
+            }
+            return $true
         }
 
         function Save-Screenshot([System.String]$Path)
@@ -412,8 +573,26 @@ public static partial class SwitchProbe
             }
         }
 
-        function Invoke-Attempt([System.String]$FilePath, [System.String]$Arguments, [System.String]$Name)
+        function Stop-Processes([System.Int32[]]$Ids)
         {
+            foreach ($id in $Ids)
+            {
+                & taskkill.exe /PID $id /T /F 2>&1 | Out-Null
+            }
+        }
+
+        function Invoke-Watched
+        {
+            param (
+                [System.String]$FilePath,
+                [System.String]$Arguments,
+                [System.String]$Name,
+                [System.String]$Label,
+                [System.String]$Phase,
+                [System.String]$Goal,
+                [System.Object[]]$Keys
+            )
+
             $start = Get-Date
             try
             {
@@ -427,48 +606,130 @@ public static partial class SwitchProbe
                 return [pscustomobject]@{ outcome = 'FailedToStart'; exitCode = $null; seconds = 0; window = $_.Exception.Message; screenshot = '' }
             }
 
-            $visibleSince = $null
-            $cpuAtVisible = 0
+            # Every process the installer starts, by id and creation time, so a reused id isn't mistaken for one of them.
+            $members = @{ $process.Id = $process.StartTime }
+            $since = $start.AddSeconds(-2)
+            $counters = @{}
+            $lastActive = Get-Date
+            $exitedAt = $null
+            $exitCode = $null
             $window = ''
+            $nextSave = Get-Date
+            $nextNote = (Get-Date).AddSeconds(60)
+
             while ($true)
             {
-                Start-Sleep -Seconds 3
-                $tree = Get-ProcessTree -RootId $process.Id
-                $running = @(Get-Process -Id $tree -ErrorAction SilentlyContinue)
-                if ($process.HasExited -and $running.Count -eq 0) { break }
-
-                $seconds = ((Get-Date) - $start).TotalSeconds
-                $visible = @($running | Where-Object { $_.MainWindowHandle -ne [System.IntPtr]::Zero -and $_.MainWindowTitle })
-                $cpu = ($running | Measure-Object -Property CPU -Sum).Sum
-                if ($visible.Count -gt 0)
+                Start-Sleep -Seconds $pollSeconds
+                $now = Get-Date
+                $seconds = ($now - $start).TotalSeconds
+                if ($null -eq $exitedAt -and $process.HasExited)
                 {
-                    if ($null -eq $visibleSince)
-                    {
-                        $visibleSince = Get-Date
-                        $cpuAtVisible = $cpu
-                        $window = $visible[0].MainWindowTitle
-                    }
-                    elseif (((Get-Date) - $visibleSince).TotalSeconds -ge $config.idleWindowSeconds -and ($cpu - $cpuAtVisible) -lt 2)
-                    {
-                        $shot = Save-Screenshot -Path (Join-Path -Path $resultsDir -ChildPath "$Name.png")
-                        & taskkill.exe /PID $process.Id /T /F 2>&1 | Out-Null
-                        return [pscustomobject]@{ outcome = 'WaitingForInput'; exitCode = $null; seconds = [System.Math]::Round($seconds); window = $window; screenshot = $shot }
-                    }
-                }
-                else
-                {
-                    $visibleSince = $null
+                    $exitedAt = $now
+                    $exitCode = $process.ExitCode
                 }
 
-                if ($seconds -ge $config.timeoutSeconds)
+                $all = @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, CreationDate, Name, KernelModeTime, UserModeTime, ReadTransferCount, WriteTransferCount, OtherTransferCount -ErrorAction SilentlyContinue)
+                foreach ($p in $all)
+                {
+                    $id = [System.Int32]$p.ProcessId
+                    if ($members.ContainsKey($id) -and $null -ne $p.CreationDate -and [System.Math]::Abs(($p.CreationDate - $members[$id]).TotalSeconds) -gt 1)
+                    {
+                        $members.Remove($id)
+                    }
+                }
+                do
+                {
+                    $added = $false
+                    foreach ($p in $all)
+                    {
+                        $id = [System.Int32]$p.ProcessId
+                        $parent = [System.Int32]$p.ParentProcessId
+                        if (-not $members.ContainsKey($id) -and $null -ne $p.CreationDate -and $p.CreationDate -ge $since -and $members.ContainsKey($parent) -and $p.CreationDate -ge $members[$parent].AddSeconds(-1))
+                        {
+                            $members[$id] = $p.CreationDate
+                            $added = $true
+                        }
+                    }
+                }
+                while ($added)
+
+                $alive = @($all | Where-Object { $members.ContainsKey([System.Int32]$_.ProcessId) -and ($null -eq $exitedAt -or [System.Int32]$_.ProcessId -ne $process.Id) })
+
+                # Busy means the installer's processes, or Windows Installer working for it, used the processor or disk.
+                $active = Test-MsiBusy
+                $seen = @{}
+                foreach ($p in @($alive) + @($all | Where-Object { $_.Name -eq 'msiexec.exe' }))
+                {
+                    $key = '{0}|{1}' -f $p.ProcessId, $p.CreationDate
+                    $work = ([System.Double]$p.KernelModeTime + [System.Double]$p.UserModeTime) / 1e7 + ([System.Double]$p.ReadTransferCount + [System.Double]$p.WriteTransferCount + [System.Double]$p.OtherTransferCount) / 4MB
+                    $seen[$key] = $work
+                    if (-not $counters.ContainsKey($key) -or $work - $counters[$key] -ge 0.1) { $active = $true }
+                }
+                $counters = $seen
+                if ($active) { $lastActive = $now }
+                $idle = ($now - $lastActive).TotalSeconds
+
+                $visible = @()
+                if ($alive.Count -gt 0)
+                {
+                    $visible = @(Get-Process -Id ($alive | ForEach-Object { [System.Int32]$_.ProcessId }) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [System.IntPtr]::Zero -and $_.MainWindowTitle })
+                }
+                if ($visible.Count -gt 0) { $window = $visible[0].MainWindowTitle }
+
+                if ($now -ge $nextSave)
+                {
+                    $report.current = [ordered]@{ label = $Label; install = $Arguments; phase = $Phase; seconds = [System.Math]::Round($seconds); busy = ($idle -lt 10) }
+                    Save-Report
+                    $nextSave = $now.AddSeconds(10)
+                }
+                if ($now -ge $nextNote)
+                {
+                    $state = if ($idle -lt 10) { 'busy' } else { "nothing happening for $([System.Math]::Round($idle)) s" }
+                    Write-Host "    $Phase for $([System.Math]::Round($seconds / 60)) min, $state" -ForegroundColor DarkGray
+                    $nextNote = $now.AddSeconds(60)
+                }
+
+                $stopped = $null
+                if ($null -ne $exitedAt)
+                {
+                    if ($alive.Count -eq 0) { break }
+
+                    # The installer has ended but left processes running, often the app it started. Stop once they're quiet.
+                    if ($idle -ge 15 -or ($now - $exitedAt).TotalSeconds -ge 600)
+                    {
+                        if ($visible.Count -gt 0 -and -not (Test-Goal -Goal $Goal -Keys $Keys))
+                        {
+                            $stopped = 'WaitingForInput'
+                        }
+                        else
+                        {
+                            Stop-Processes -Ids @($alive | ForEach-Object { [System.Int32]$_.ProcessId })
+                            break
+                        }
+                    }
+                }
+                elseif ($visible.Count -gt 0 -and $idle -ge $config.idleWindowSeconds)
+                {
+                    $stopped = 'WaitingForInput'
+                }
+                elseif ($visible.Count -eq 0 -and $idle -ge $config.quietSeconds)
+                {
+                    $stopped = 'Stalled'
+                }
+
+                if ($null -eq $stopped -and $seconds -ge $config.timeoutSeconds) { $stopped = 'TimedOut' }
+                if ($null -ne $stopped)
                 {
                     $shot = Save-Screenshot -Path (Join-Path -Path $resultsDir -ChildPath "$Name.png")
-                    & taskkill.exe /PID $process.Id /T /F 2>&1 | Out-Null
-                    return [pscustomobject]@{ outcome = 'TimedOut'; exitCode = $null; seconds = [System.Math]::Round($seconds); window = $window; screenshot = $shot }
+                    $ids = @($alive | ForEach-Object { [System.Int32]$_.ProcessId })
+                    if (-not $process.HasExited) { $ids = @($process.Id) + $ids }
+                    Stop-Processes -Ids $ids
+                    return [pscustomobject]@{ outcome = $stopped; exitCode = $null; seconds = [System.Math]::Round($seconds); window = $window; screenshot = $shot }
                 }
             }
 
-            return [pscustomobject]@{ outcome = 'Finished'; exitCode = $process.ExitCode; seconds = [System.Math]::Round(((Get-Date) - $start).TotalSeconds); window = ''; screenshot = '' }
+            if ($null -eq $exitCode) { $exitCode = $process.ExitCode }
+            return [pscustomobject]@{ outcome = 'Finished'; exitCode = $exitCode; seconds = [System.Math]::Round(((Get-Date) - $start).TotalSeconds); window = ''; screenshot = '' }
         }
 
         function Split-Command([System.String]$Command)
@@ -477,6 +738,7 @@ public static partial class SwitchProbe
             if ($c.StartsWith('"'))
             {
                 $end = $c.IndexOf('"', 1)
+                if ($end -lt 0) { return @($c.Trim('"'), '') }
                 return @($c.Substring(1, $end - 1), $c.Substring($end + 1).Trim())
             }
             $match = [System.Text.RegularExpressions.Regex]::Match($c, '\.exe(\s|$)', 'IgnoreCase')
@@ -487,73 +749,132 @@ public static partial class SwitchProbe
             return @($c, '')
         }
 
+        function Join-Arguments([System.String]$First, [System.String]$Second)
+        {
+            $tokens = [System.Collections.Generic.List[System.String]]::new()
+            foreach ($text in $First, $Second)
+            {
+                foreach ($token in [System.Text.RegularExpressions.Regex]::Matches([string]$text, '"[^"]*"|\S+'))
+                {
+                    if (-not ($tokens | Where-Object { $_ -eq $token.Value })) { $tokens.Add($token.Value) }
+                }
+            }
+            return ($tokens -join ' ')
+        }
+
+        function Get-UninstallCommands($App, $Candidate)
+        {
+            $commands = [System.Collections.Generic.List[System.String]]::new()
+            $code = $App.productCode
+            if (-not $code -and $App.uninstallString -match '(?i)msiexec(\.exe)?"?\s.*?(\{[0-9A-F-]{36}\})') { $code = $Matches[2] }
+            if ($code) { $commands.Add("msiexec.exe /x $code /qn /norestart") }
+            if ($App.quietUninstallString) { $commands.Add($App.quietUninstallString) }
+            if ($App.uninstallString -and -not ($App.uninstallString -match '(?i)msiexec'))
+            {
+                $parts = Split-Command -Command $App.uninstallString
+                foreach ($extra in @($Candidate.uninstall) + @($config.candidates | ForEach-Object { $_.uninstall }))
+                {
+                    $command = ('"{0}" {1}' -f $parts[0], (Join-Arguments -First $parts[1] -Second $extra)).Trim()
+                    if (-not $commands.Contains($command)) { $commands.Add($command) }
+                }
+            }
+            return @($commands | Select-Object -First 4)
+        }
+
+        function Invoke-Uninstall($App, $Candidate, [System.String]$Name, [System.String]$Label, [System.String]$Phase)
+        {
+            $first = $null
+            $n = 0
+            foreach ($command in (Get-UninstallCommands -App $App -Candidate $Candidate))
+            {
+                $n++
+                if (-not (Wait-MsiIdle -Seconds 600 -Label $Label)) { break }
+                Write-Host "    $Phase $($App.displayName): $command" -ForegroundColor DarkCyan
+                $parts = Split-Command -Command $command
+                $run = Invoke-Watched -FilePath $parts[0] -Arguments $parts[1] -Name "$Name-$n" -Label $Label -Phase $Phase -Goal 'Uninstall' -Keys @($App.key)
+                $null = Wait-MsiIdle -Seconds 600 -Label $Label
+                $gone = -not (Test-AppPresent -Key $App.key)
+                $outcome = if ($run.outcome -ne 'Finished') { $run.outcome } elseif (-not $gone) { 'StillInstalled' } elseif ($successCodes -contains $run.exitCode) { 'Removed' } else { 'Failed' }
+                $result = [pscustomobject]@{ command = $command; outcome = $outcome; exitCode = $run.exitCode }
+                if ($outcome -eq 'Removed') { return $result }
+                if ($null -eq $first) { $first = $result }
+                if ($gone) { break }
+            }
+            if ($null -eq $first) { return [pscustomobject]@{ command = ''; outcome = 'NotTried'; exitCode = $null } }
+            return $first
+        }
+
+        function Select-MainApp($Apps)
+        {
+            $words = @(([string]$config.productName) -split '\s+' | Where-Object { $_ })
+            $score = { $name = $_.displayName; @($words | Where-Object { $name.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count }
+            return $Apps | Sort-Object -Property @{ Expression = $score; Descending = $true }, @{ Expression = { [System.Int32]$_.windowsInstaller }; Descending = $false } | Select-Object -First 1
+        }
+
+        Write-Host 'Packwright switch finder' -ForegroundColor Green
+        Write-Host 'Each set of switches is given as long as the installer stays busy, so a large installer can take 10 to 20 minutes.'
+        Save-Report
+
         $index = 0
         foreach ($candidate in $config.candidates)
         {
             $index++
+            Write-Host ''
             Write-Host "[$index/$($config.candidates.Count)] Trying $($candidate.label): $($candidate.install)" -ForegroundColor Cyan
+            if (-not (Wait-MsiIdle -Seconds 600 -Label $candidate.label))
+            {
+                $report.stopReason = 'Windows Installer stayed busy with an earlier attempt, so the remaining switches weren''t tried.'
+                break
+            }
+
             $before = @(Get-InstalledApps | ForEach-Object { $_.key })
-            $run = Invoke-Attempt -FilePath $installer -Arguments $candidate.install -Name "attempt-$index"
+            $run = Invoke-Watched -FilePath $installer -Arguments $candidate.install -Name "attempt-$index" -Label $candidate.label -Phase 'Installing' -Goal 'Install' -Keys $before
+            $null = Wait-MsiIdle -Seconds 600 -Label $candidate.label
             $newApps = @(Get-InstalledApps | Where-Object { $before -notcontains $_.key })
+            $appsAdded = @($newApps | Where-Object { -not $_.prerequisite })
+            $outcome = $run.outcome
+            if ($outcome -eq 'Finished')
+            {
+                $outcome = if ($successCodes -notcontains $run.exitCode) { 'Failed' } elseif ($appsAdded.Count -gt 0) { 'Installed' } else { 'NoChange' }
+            }
+
             $attempt = [ordered]@{
                 label = $candidate.label; install = $candidate.install; uninstall = $candidate.uninstall
-                outcome = $run.outcome; exitCode = $run.exitCode; seconds = $run.seconds; window = $run.window; screenshot = $run.screenshot
+                outcome = $outcome; exitCode = $run.exitCode; seconds = $run.seconds; window = $run.window; screenshot = $run.screenshot
                 newApps = $newApps; uninstallCommand = ''; uninstallOutcome = 'NotTried'; uninstallExitCode = $null
             }
+            $report.attempts.Add($attempt)
+            Save-Report
+            Write-Host "    $outcome$(if ($null -ne $run.exitCode) { ", exit code $($run.exitCode)" })"
 
-            if ($run.outcome -eq 'Finished')
+            if ($outcome -eq 'Installed')
             {
-                $attempt.outcome = if ($successCodes -contains $run.exitCode) { if ($newApps.Count -gt 0) { 'Installed' } else { 'NoChange' } } else { 'Failed' }
+                $main = Select-MainApp -Apps $appsAdded
+                $result = Invoke-Uninstall -App $main -Candidate $candidate -Name "attempt-$index-uninstall" -Label $candidate.label -Phase 'Uninstalling'
+                $attempt.uninstallCommand = $result.command
+                $attempt.uninstallOutcome = $result.outcome
+                $attempt.uninstallExitCode = $result.exitCode
+                Write-Host "    Uninstall: $($result.outcome)"
+                break
             }
 
-            foreach ($app in $newApps)
+            # Remove anything this attempt left installed, so the next one starts from a clean system.
+            $left = @(Get-InstalledApps | Where-Object { -not $_.prerequisite -and $before -notcontains $_.key })
+            foreach ($app in $left)
             {
-                if (@(Get-InstalledApps | Where-Object { $_.key -eq $app.key }).Count -eq 0)
-                {
-                    continue
-                }
-
-                if ($app.productCode)
-                {
-                    $command = "msiexec.exe /x $($app.productCode) /qn /norestart"
-                }
-                elseif ($app.quietUninstallString)
-                {
-                    $command = $app.quietUninstallString
-                }
-                elseif ($app.uninstallString)
-                {
-                    $parts = Split-Command -Command $app.uninstallString
-                    $arguments = if ($candidate.uninstall) { $candidate.uninstall } else { $parts[1] }
-                    $command = ('"{0}" {1}' -f $parts[0], $arguments).Trim()
-                }
-                else
-                {
-                    continue
-                }
-
-                if (-not $attempt.uninstallCommand) { $attempt.uninstallCommand = $command }
-                Write-Host "    Uninstalling $($app.displayName): $command" -ForegroundColor DarkCyan
-                $parts = Split-Command -Command $command
-                $result = Invoke-Attempt -FilePath $parts[0] -Arguments $parts[1] -Name "attempt-$index-uninstall"
-                $stillThere = @(Get-InstalledApps | Where-Object { $_.key -eq $app.key }).Count -gt 0
-                if ($attempt.uninstallOutcome -in 'NotTried', 'Removed')
-                {
-                    $attempt.uninstallExitCode = $result.exitCode
-                    $attempt.uninstallOutcome = switch ($result.outcome)
-                    {
-                        'Finished' { if ($stillThere) { 'StillInstalled' } elseif ($successCodes -contains $result.exitCode) { 'Removed' } else { 'Failed' } }
-                        default { $result.outcome }
-                    }
-                }
+                $null = Invoke-Uninstall -App $app -Candidate $candidate -Name "attempt-$index-cleanup" -Label $candidate.label -Phase 'Cleaning up'
             }
-
-            $report.attempts.Add([pscustomobject]$attempt)
-            $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path -Path $resultsDir -ChildPath 'switches.json') -Encoding UTF8
-            Write-Host "    $($attempt.outcome)$(if ($attempt.uninstallOutcome -ne 'NotTried') { ", uninstall: $($attempt.uninstallOutcome)" })"
-            if ($attempt.outcome -eq 'Installed' -and $attempt.uninstallOutcome -eq 'Removed') { break }
+            $still = @(Get-InstalledApps | Where-Object { -not $_.prerequisite -and $before -notcontains $_.key })
+            if ($still.Count -gt 0)
+            {
+                $report.stopReason = "$($still[0].displayName) was left installed by this attempt and couldn't be removed, so the remaining switches weren't tried on a clean system."
+                break
+            }
         }
 
+        $report.current = $null
+        $report.finished = $true
+        Save-Report
         Write-Host ''
         Write-Host 'Finished. Packwright reads the results from the Results folder. You can close Windows Sandbox.' -ForegroundColor Green
         """;

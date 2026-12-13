@@ -264,10 +264,22 @@ var exePath = Path.Combine(exeDir, "Fabrikam Notes.pwproj");
 ProjectSerializer.Save(exeProject, exePath);
 var finder = Path.Combine(exeDir, "Output", "Switch finder");
 SampleResults.WriteSwitches(finder, exeProject.Files[0].Analysis!);
+SampleResults.WriteSwitchesRunning(Path.Combine(work, "Running finder"));
 vm.OpenSession(ProjectSerializer.Load(exePath), exePath);
 ShowPage<InstallerPageViewModel>();
 vm.Toast = null;
 Tall(1700, () => Shoot("installer-exe"));
+
+// The same page while the switch finder is still running.
+Directory.Move(Path.Combine(finder, "Results"), Path.Combine(work, "Finished results"));
+Directory.Move(Path.Combine(work, "Running finder", "Results"), Path.Combine(finder, "Results"));
+ShowPage<OverviewPageViewModel>();
+ShowPage<InstallerPageViewModel>();
+Tall(1700, () => Shoot("installer-exe-running"));
+Directory.Delete(Path.Combine(finder, "Results"), true);
+Directory.Move(Path.Combine(work, "Finished results"), Path.Combine(finder, "Results"));
+ShowPage<OverviewPageViewModel>();
+ShowPage<InstallerPageViewModel>();
 ShowPage<OverviewPageViewModel>();
 Shoot("overview-new");
 
@@ -381,11 +393,37 @@ internal static class SampleResults
         {
           "installer": "{{analysis.FileName}}",
           "started": "{{DateTime.Now.AddMinutes(-6):o}}",
+          "finished": true,
+          "stopReason": "",
+          "current": null,
           "attempts": [
-            { "label": "Without switches", "install": "", "uninstall": "", "outcome": "WaitingForInput", "exitCode": null, "seconds": 45, "window": "Fabrikam Notes Setup", "screenshot": "", "newApps": [], "uninstallOutcome": "NotTried" },
-            { "label": "NSIS", "install": "{{first}}", "uninstall": "/S", "outcome": "Installed", "exitCode": 0, "seconds": 14, "window": "", "screenshot": "",
-              "newApps": [ { "key": "Fabrikam Notes", "displayName": "Fabrikam Notes 5.2.0", "displayVersion": "5.2.0", "publisher": "Fabrikam", "uninstallString": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\"", "quietUninstallString": "", "installLocation": "C:\\Program Files\\Fabrikam Notes", "windowsInstaller": false, "productCode": "" } ],
+            { "label": "Without switches", "install": "", "uninstall": "", "outcome": "WaitingForInput", "exitCode": null, "seconds": 32, "window": "Fabrikam Notes Setup", "screenshot": "", "newApps": [], "uninstallOutcome": "NotTried" },
+            { "label": "NSIS", "install": "{{first}}", "uninstall": "/S", "outcome": "Installed", "exitCode": 0, "seconds": 74, "window": "", "screenshot": "",
+              "newApps": [
+                { "key": "Fabrikam Notes", "displayName": "Fabrikam Notes 5.2.0", "displayVersion": "5.2.0", "publisher": "Fabrikam", "uninstallString": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\"", "quietUninstallString": "", "installLocation": "C:\\Program Files\\Fabrikam Notes", "windowsInstaller": false, "productCode": "", "prerequisite": false },
+                { "key": "VC", "displayName": "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.51.36231", "displayVersion": "14.51.36231.0", "publisher": "Microsoft Corporation", "uninstallString": "", "quietUninstallString": "", "installLocation": "", "windowsInstaller": false, "productCode": "", "prerequisite": true }
+              ],
               "uninstallCommand": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\" /S", "uninstallOutcome": "Removed", "uninstallExitCode": 0 }
+          ]
+        }
+        """;
+        File.WriteAllText(Path.Combine(folder, "switches.json"), json);
+    }
+
+    /// <summary>A switch finder run that is still going.</summary>
+    public static void WriteSwitchesRunning(string finderDir)
+    {
+        var folder = Path.Combine(finderDir, "Results", "20261213-131718");
+        Directory.CreateDirectory(folder);
+        var json = $$"""
+        {
+          "installer": "FabrikamNotes-5.2.0-setup.exe",
+          "started": "{{DateTime.Now.AddMinutes(-9):o}}",
+          "finished": false,
+          "stopReason": "",
+          "current": { "label": "NSIS", "install": "/S", "phase": "Installing", "seconds": 372, "busy": true },
+          "attempts": [
+            { "label": "Without switches", "install": "", "uninstall": "", "outcome": "WaitingForInput", "exitCode": null, "seconds": 32, "window": "Fabrikam Notes Setup", "screenshot": "", "newApps": [], "uninstallOutcome": "NotTried" }
           ]
         }
         """;

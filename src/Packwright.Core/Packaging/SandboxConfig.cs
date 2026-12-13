@@ -93,6 +93,7 @@ public static class SandboxConfig
         var doc = new XElement("Configuration",
             new XElement("VGpu", "Enable"),
             new XElement("Networking", "Enable"),
+            new XElement("MemoryInMB", MemoryInMB()),
             new XElement("MappedFolders",
                 new XElement("MappedFolder",
                     new XElement("HostFolder", ToWindowsPath(packageDir)),
@@ -105,6 +106,17 @@ public static class SandboxConfig
             new XElement("LogonCommand",
                 new XElement("Command", $"powershell.exe -ExecutionPolicy Bypass -NoProfile -File {SandboxToolsFolder}\\Run-Test.ps1 -Scenario {scenario}")));
         return doc.ToString();
+    }
+
+    /// <summary>
+    /// Memory to give Windows Sandbox: half of this computer's memory, between 4 GB (the sandbox's own default) and
+    /// 8 GB. Installers run noticeably faster with more than the default.
+    /// </summary>
+    public static int MemoryInMB(long? totalBytes = null)
+    {
+        var total = totalBytes ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        var half = total / 2 / (1024 * 1024);
+        return (int)Math.Clamp(half, 4096, 8192);
     }
 
     private static string ToWindowsPath(string path) => OperatingSystem.IsWindows() ? Path.GetFullPath(path) : path;

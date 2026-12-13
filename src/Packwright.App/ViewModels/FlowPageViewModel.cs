@@ -100,13 +100,57 @@ public sealed partial class FlowPageViewModel : PageViewModel
     {
         RefreshToolkitActions();
         RefreshProblems();
+
+        // Other pages (such as the installer's switches) can change step values while this page is hidden.
+        foreach (var step in Phases.SelectMany(p => p.Steps))
+        {
+            step.OnValuesChanged();
+        }
+
+        OnPropertyChanged(nameof(Flowchart));
     }
 
     public override void OnProjectChanged()
     {
         RefreshToolkitActions();
         RefreshProblems();
+        if (ShowFlowchart)
+        {
+            OnPropertyChanged(nameof(Flowchart));
+        }
     }
+
+    /// <summary>Shows what the deployment does on a device as a flowchart instead of the list of steps.</summary>
+    [ObservableProperty] public partial bool ShowFlowchart { get; set; }
+
+    public bool ShowSteps
+    {
+        get => !ShowFlowchart;
+        set
+        {
+            if (value)
+            {
+                ShowFlowchart = false;
+            }
+        }
+    }
+
+    partial void OnShowFlowchartChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowSteps));
+        OnPropertyChanged(nameof(Flowchart));
+    }
+
+    public IReadOnlyList<FlowchartNodeViewModel> Flowchart => ShowFlowchart
+        ? FlowchartNodeViewModel.From(Core.Workflow.DeploymentFlowchart.Build(_session.Project, Type))
+        : [];
+
+    public string FlowchartHint => Type switch
+    {
+        DeploymentType.Install => "What happens on a device when Intune installs the package, including what people see and every way it can end.",
+        DeploymentType.Uninstall => "What happens on a device when the package is removed, including what people see and every way it can end.",
+        _ => "What happens on a device when the package is repaired, including what people see and every way it can end.",
+    };
 
     public void Select(Step step)
     {

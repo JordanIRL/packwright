@@ -172,7 +172,7 @@ public static partial class PackageBuilder
 
         if (options.CreateSandboxFiles)
         {
-            SandboxConfig.Write(packageDir, sandboxDir);
+            SandboxConfig.Write(project, packageDir, sandboxDir);
             Report("Wrote Windows Sandbox test files");
         }
 

@@ -60,7 +60,7 @@
                             </Grid>
                         </StackPanel>
                     </Grid>
-                    <Grid ColumnDefinitions="*,16,*">
+                    <Grid ColumnDefinitions="*,16,*" Classes="advanced">
                         <StackPanel>
                             <TextBlock Classes="label" Text="Information link" />
                             <TextBox Text="{Binding Intune.InformationUrl}" PlaceholderText="https://" />
@@ -70,7 +70,7 @@
                             <TextBox Text="{Binding Intune.PrivacyUrl}" PlaceholderText="https://" />
                         </StackPanel>
                     </Grid>
-                    <Grid ColumnDefinitions="*,16,*">
+                    <Grid ColumnDefinitions="*,16,*" Classes="advanced">
                         <StackPanel>
                             <TextBlock Classes="label" Text="Developer" />
                             <TextBox Text="{Binding Intune.Developer}" />
@@ -80,7 +80,7 @@
                             <TextBox Text="{Binding Intune.Owner}" />
                         </StackPanel>
                     </Grid>
-                    <Grid ColumnDefinitions="*,16,*">
+                    <Grid ColumnDefinitions="*,16,*" Classes="advanced">
                         <StackPanel>
                             <TextBlock Classes="label" Text="Scope tags" />
                             <TextBox Text="{Binding Intune.ScopeTags}" PlaceholderText="Default" />
@@ -106,16 +106,6 @@
                             <ComboBox ItemsSource="{Binding InstallExperiences}" SelectedItem="{Binding SelectedInstallExperience}" />
                         </StackPanel>
                         <StackPanel Grid.Column="2">
-                            <TextBlock Classes="label" Text="Dialogs" />
-                            <ComboBox ItemsSource="{Binding DeployModes}" SelectedItem="{Binding SelectedDeployMode}" />
-                        </StackPanel>
-                    </Grid>
-                    <Grid ColumnDefinitions="*,16,*">
-                        <StackPanel>
-                            <TextBlock Classes="label" Text="Restarts" />
-                            <ComboBox ItemsSource="{Binding RestartBehaviors}" SelectedItem="{Binding SelectedRestartBehavior}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
                             <TextBlock Classes="label" Text="Time limit" />
                             <Grid ColumnDefinitions="120,Auto">
                                 <NumericUpDown Value="{Binding MaxRuntime}" Minimum="10" Maximum="1440" Increment="10" FormatString="0" />
@@ -123,10 +113,20 @@
                             </Grid>
                         </StackPanel>
                     </Grid>
+                    <Grid ColumnDefinitions="*,16,*" Classes="advanced">
+                        <StackPanel>
+                            <TextBlock Classes="label" Text="Dialogs" />
+                            <ComboBox ItemsSource="{Binding DeployModes}" SelectedItem="{Binding SelectedDeployMode}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Classes="label" Text="Restarts" />
+                            <ComboBox ItemsSource="{Binding RestartBehaviors}" SelectedItem="{Binding SelectedRestartBehavior}" />
+                        </StackPanel>
+                    </Grid>
                     <CheckBox IsChecked="{Binding Intune.AllowAvailableUninstall}" Content="Let people uninstall it from the Company Portal" />
 
-                    <Border Classes="divider" />
-                    <StackPanel Spacing="6">
+                    <Border Classes="divider advanced" />
+                    <StackPanel Spacing="6" Classes="advanced">
                         <TextBlock Classes="label" Margin="0" Text="Install command" />
                         <Border Classes="codeblock" Padding="12,9">
                             <Grid ColumnDefinitions="*,Auto">
@@ -138,7 +138,7 @@
                         </Border>
                         <TextBox Classes="code" Text="{Binding Intune.InstallCommandOverride}" PlaceholderText="Use a different install command" />
                     </StackPanel>
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="6" Classes="advanced">
                         <TextBlock Classes="label" Margin="0" Text="Uninstall command" />
                         <Border Classes="codeblock" Padding="12,9">
                             <Grid ColumnDefinitions="*,Auto">
@@ -153,7 +153,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="card">
+            <Border Classes="card advanced">
                 <StackPanel Spacing="14">
                     <Grid ColumnDefinitions="*,Auto,Auto">
                         <StackPanel Spacing="3">

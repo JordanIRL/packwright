@@ -1,18 +1,45 @@
 # Packwright
 
-Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an installer, shape what happens before, during and after the install, and build a package that is checked, ready for Intune and easy to test.
+Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an installer, shape what happens before, during and after the install, and build a package that is checked, ready for Intune and easy to test. You don't need to have packaged an app before: each package has a guide to what's left to do, and settings start with recommended defaults.
 
-![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
+![Every package on one board, by whether it's being set up, built, tested or published](docs/images/apps.png)
 
 ## What it does
 
-**Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
+**Guides you through each package.** The Apps board shows every package in the folders you keep them in, sorted by whether it's being set up, ready to build, built, tested or published. Each package's overview lists the steps from installer to Intune, marks what's done and what needs attention, and opens the page where the next step is done. Pages show the settings most packages need; turn on **Advanced settings** to see every toolkit option.
+
+![A package's overview, with its stage and the next step](docs/images/overview.png)
+
+**Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam, Citrix's setup engine, IExpress and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
+
+**Finds silent switches without installing anything.** The Installer page reads the switches from the installer and from what is already known about it, and shows where it looked and what each place said:
+
+- **Installer type.** The marks the tool that built the installer leaves in the file, mapped to the switches that tool always accepts.
+- **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC.
+- **Text inside the installer.** Usage messages many installers carry, such as `/silent` or `/quiet` with their explanation.
+- **The winget community catalogue.** The switches winget uses for the app, read from its manifest in the microsoft/winget-pkgs repository, for the installer's own version when it's listed and matched by SHA-256 when it's the exact same file. Checked automatically when the page opens.
+- **The installer's own help.** On Windows, one click starts the installer with `/?` for a few seconds, without administrator rights, reads the switches it lists and closes it.
+- **Files packed inside the installer.** Bootstrappers that carry their payload in cabinets, as Citrix Workspace's does, are unpacked offline (MSZIP and LZX), and the usage text inside them is read for the silent switches.
+
+Suggestions are ordered by how much their source can be trusted, and switches several sources agree on are shown once with each source. Windows Sandbox is an optional extra check: it installs the app in a throwaway copy of Windows with each set of switches until one works, then checks the uninstall and fills in the detection rule.
+
+![Where Packwright looked for an installer's silent switches, with the help text the installer listed](docs/images/installer.png)
+
+**Lists the options an installer takes, in plain words.** Besides its silent switches, an installer often takes choices such as which plug-ins to install. Packwright reads them from the files packed inside it, without running it: the usage text its setup program shows, the options its setup code checks (for example `/InstallMSTeamsPlugin=Y` and `InstallZoomPlugin=N` in Citrix Workspace's setup, which its help leaves out), and the settings of the MSI packages it carries, with their defaults. Each option is a list to pick from, such as "Microsoft Teams plug-in: Install (Y) or Don't install (N)", and whatever you pick is added to the install switches.
+
+![Options read from the files packed inside an installer, each with a list to pick from](docs/images/installer-options.png)
 
 **Imports the packages you already have.** Open an `Invoke-AppDeployToolkit.ps1` from toolkit 4 or a `Deploy-Application.ps1` from toolkit 3. Toolkit 3 functions are mapped to their 4.1 equivalents. Anything that can't be turned into a step is kept as PowerShell and marked for you to check.
 
 **Shows the whole route.** Install, uninstall and repair each run in three phases: before, during and after. The toolkit's own dialogs sit on the route where they appear. Add steps from 45 kinds of action, including MSI and EXE installs, patches, MSIX, files, folders, permissions, registry values for the machine and for every user, shortcuts, services, environment variables, Active Setup, INI files, Edge extensions, dialogs and restarts. Reorder steps, run them only when an app, file, folder, registry key or process is present, or write your own PowerShell.
 
-**Designs what people see.** Choose the apps to close, when the welcome dialog appears, how many times and until when people can defer, countdowns, the progress message, the completion message and restart prompts. A preview shows the dialog as people will see it.
+![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
+
+**Draws the deployment as a flowchart.** Switch any install, uninstall or repair to its flowchart to see what happens on a device from start to finish: the questions the toolkit asks, the dialogs people see, every step in order, and each way it can end, such as being put off for later or stopping with an error, with its exit code.
+
+![The install as a flowchart, with the defer and error branches](docs/images/flowchart.png)
+
+**Designs what people see.** Pick how much people see: install quietly, ask people to close the app, let people put it off, or always ask first. With advanced settings, choose exactly when the welcome dialog appears, how many times and until when people can defer, countdowns, the progress message, the completion message and restart prompts. A preview shows the dialog as people will see it.
 
 ![Apps to close, deferrals and a preview of the welcome dialog](docs/images/user-experience.png)
 
@@ -22,7 +49,13 @@ Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.
 
-**Builds and tests.** Builds the package from the toolkit template, writes the `.intunewin` file, and creates Windows Sandbox configurations to test an install, an install followed by an uninstall, or an interactive session.
+**Builds and tests.** Builds the package from the toolkit template, writes the `.intunewin` file, and creates Windows Sandbox tests. The full lifecycle test installs, installs again over itself, repairs and uninstalls, and checks each exit code, the run time against Intune's limit, errors in the toolkit log, whether Intune's detection rule finds the app, the app's entry in Installed apps, shortcuts, pending restarts and anything the uninstall leaves behind. Results appear on **Build & test** as the test runs, and each package remembers when it was built, tested and published.
+
+![Results of a full lifecycle test in Windows Sandbox](docs/images/test-results.png)
+
+**Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. While a run goes, Packwright shows what's running and the last line written to the installer's log; afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
+
+![The Sandbox check while it runs: the test package installed, what's running now and the last line of the installer's log](docs/images/sandbox-check.png)
 
 **Reads the logs.** Opens toolkit logs in CMTrace or legacy format and Intune Management Extension logs. Filter by severity, source or text, jump between problems, follow a log as it's written, and see the exit code and what it means.
 
@@ -43,12 +76,10 @@ Packwright builds with PSAppDeployToolkit 4.1. Add a toolkit version from **Sett
 ## Getting started
 
 1. Open **Settings** and select **Download from GitHub** to add the latest toolkit.
-2. On **Start**, choose or drop your installer.
-3. Check **Install**, **Uninstall** and **Repair**. Select a step to change it, or select **Add step**.
-4. Set the apps to close, deferrals and messages on **User experience**.
-5. Check the rules on **Detection** and the settings on **Intune**.
-6. On **Build & test**, select **Build package**.
-7. Test the package in Windows Sandbox, then open its log from **Logs**.
+2. On **Start**, choose or drop your installer. The package opens on its **Overview**.
+3. Work through the steps the overview lists. Each opens the page where it's done, and **Next** at the bottom of each page moves on to the following one.
+4. On **Build & test**, select **Build package**, then run the full lifecycle test in Windows Sandbox.
+5. Publish to Intune with the publish script, then select **Mark as published**.
 
 Save your work as a `.pwproj` project file. Files inside the project's folder are saved with relative paths, so the folder can be moved or shared.
 
@@ -58,7 +89,7 @@ Save your work as a `.pwproj` project file. Files inside the project's folder ar
 | --- | --- |
 | `Package` | The toolkit with your `Invoke-AppDeployToolkit.ps1`, your files in `Files` and `SupportFiles`, and your toolkit settings. Run `Invoke-AppDeployToolkit.exe` to deploy. |
 | `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. |
-| `Sandbox` | `Test-Install.wsb`, `Test-InstallUninstall.wsb`, `Test-Interactive.wsb` and the script they run. Logs are written back to `Sandbox\Logs`. |
+| `Sandbox` | `Test-Lifecycle.wsb`, `Test-InstallUninstall.wsb`, `Test-Install.wsb`, `Test-Interactive.wsb`, the scripts they run, the detection test and the small package that checks the sandbox can install apps. Each test writes its results and logs to `Sandbox\Results`. |
 
 To publish, run the script from the `Intune` folder:
 
@@ -76,14 +107,14 @@ dotnet test
 dotnet run --project src/Packwright.App
 ```
 
-To create a self-contained build:
+To create a build that runs without .NET installed:
 
 ```shell
-dotnet publish src/Packwright.App -c Release -r win-x64 --self-contained -o publish/win-x64
-dotnet publish src/Packwright.App -c Release -r osx-arm64 --self-contained -o publish/osx-arm64
+dotnet publish src/Packwright.App -c Release -r win-x64 -o publish/win-x64
+dotnet publish src/Packwright.App -c Release -r osx-arm64 -o publish/osx-arm64
 ```
 
-Use `win-arm64` or `osx-x64` for those platforms.
+Use `win-arm64` or `osx-x64` for those platforms. Each build is the single Packwright program with its licences beside it.
 
 ## Project layout
 

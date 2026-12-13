@@ -1,0 +1,118 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Packwright.Core.Packaging;
+
+/// <summary>One check made during a package test.</summary>
+public sealed class TestCheck
+{
+    public string Id { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>passed, warning, failed, skipped or info.</summary>
+    public string Status { get; set; } = string.Empty;
+
+    public string Detail { get; set; } = string.Empty;
+    public string Run { get; set; } = string.Empty;
+
+    [JsonIgnore] public bool IsPassed => Status == "passed";
+    [JsonIgnore] public bool IsWarning => Status == "warning";
+    [JsonIgnore] public bool IsFailed => Status == "failed";
+    [JsonIgnore] public bool IsNeutral => Status is "skipped" or "info";
+}
+
+/// <summary>One run of the package during a test.</summary>
+public sealed class TestRun
+{
+    public string Run { get; set; } = string.Empty;
+    public string DeploymentType { get; set; } = string.Empty;
+    public string DeployMode { get; set; } = string.Empty;
+    /// <summary>Exit code, or null when the package was still running at the time limit and was stopped.</summary>
+    public int? ExitCode { get; set; }
+
+    /// <summary>success, softReboot, hardReboot, retry, failed or timedOut.</summary>
+    public string Result { get; set; } = string.Empty;
+    public double Seconds { get; set; }
+}
+
+/// <summary>Results written by Run-Test.ps1 in Windows Sandbox.</summary>
+public sealed class TestReport
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    public string Scenario { get; set; } = string.Empty;
+    public string AppName { get; set; } = string.Empty;
+    public DateTimeOffset? Started { get; set; }
+    public DateTimeOffset? Finished { get; set; }
+    public string Computer { get; set; } = string.Empty;
+    public string Windows { get; set; } = string.Empty;
+    public List<TestRun> Runs { get; set; } = [];
+    public List<TestCheck> Checks { get; set; } = [];
+    public List<string> Leftovers { get; set; } = [];
+    public List<string> Logs { get; set; } = [];
+
+    /// <summary>What the test found out about Windows Sandbox before running the package.</summary>
+    public SandboxInfo? Sandbox { get; set; }
+
+    [JsonIgnore] public string Folder { get; set; } = string.Empty;
+
+    [JsonIgnore] public bool IsFinished => Finished is not null;
+    [JsonIgnore] public int PassedCount => Checks.Count(c => c.IsPassed);
+    [JsonIgnore] public int WarningCount => Checks.Count(c => c.IsWarning);
+    [JsonIgnore] public int FailedCount => Checks.Count(c => c.IsFailed);
+    [JsonIgnore] public bool Succeeded => IsFinished && FailedCount == 0;
+
+    [JsonIgnore]
+    public TestScenario? ScenarioValue => Enum.TryParse<TestScenario>(Scenario, out var s) ? s : null;
+
+    [JsonIgnore]
+    public string Title => ScenarioValue is { } s ? SandboxConfig.Title(s) : Scenario;
+
+    [JsonIgnore]
+    public string Summary => !IsFinished
+        ? $"Running: {Checks.Count} checks so far"
+        : FailedCount > 0
+            ? $"{FailedCount} failed, {WarningCount} {(WarningCount == 1 ? "warning" : "warnings")}, {PassedCount} passed"
+            : WarningCount > 0
+                ? $"Passed with {WarningCount} {(WarningCount == 1 ? "warning" : "warnings")}"
+                : $"All {PassedCount} checks passed";
+
+    /// <summary>"Full lifecycle, 3 Dec 14:05", for picking an earlier test.</summary>
+    [JsonIgnore]
+    public string ListLabel => (Finished ?? Started) is { } t ? $"{Title}, {t.ToLocalTime():d MMM HH:mm}" : Title;
+
+    public static TestReport? Read(string file)
+    {
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var report = JsonSerializer.Deserialize<TestReport>(stream, JsonOptions);
+            if (report is not null)
+            {
+                report.Folder = Path.GetDirectoryName(file) ?? string.Empty;
+            }
+
+            return report;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Reports in <paramref name="sandboxDir"/>\Results, newest first.</summary>
+    public static IReadOnlyList<TestReport> ReadAll(string sandboxDir)
+    {
+        var results = Path.Combine(sandboxDir, "Results");
+        if (!Directory.Exists(results))
+        {
+            return [];
+        }
+
+        return Directory.EnumerateFiles(results, "results.json", SearchOption.AllDirectories)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .Select(Read)
+            .OfType<TestReport>()
+            .ToList();
+    }
+}

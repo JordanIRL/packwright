@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{3B6E2F41-8C2D-4A7B-9E15-6D0C4F2A8B91}" Name="Contoso Workspace Plug-ins" Language="1033" Version="4.2.0" Manufacturer="Contoso Ltd." UpgradeCode="{C4D7A1E2-5B3F-4E69-8A20-1F7B9C3D5E64}">
+    <Package InstallerVersion="200" Compressed="yes" Platform="x64" Description="Contoso Workspace plug-ins" Comments="Test fixture" Manufacturer="Contoso Ltd." />
+    <Media Id="1" Cabinet="plugins.cab" EmbedCab="yes" />
+    <Property Id="ENABLE_SCREEN_SHARING" Value="TRUE" />
+    <Property Id="PLUGIN_CACHE_DIR" Value="%LOCALAPPDATA%\Contoso\Cache" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Contoso Workspace">
+          <Component Id="MainFile" Guid="{8A1F3C5E-7B2D-4F69-A0C4-E6D8B2F1A357}" Win64="yes">
+            <File Id="ReadMe" Name="eula.txt" Source="eula.txt" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="MainFile" /></Feature>
+  </Product>
+</Wix>

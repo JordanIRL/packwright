@@ -21,6 +21,12 @@ public sealed class AppSettings
 
     public List<string> RecentLogs { get; set; } = [];
 
+    /// <summary>Folders scanned for package projects on the Apps board.</summary>
+    public List<string> PackageFolders { get; set; } = [];
+
+    /// <summary>Shows every setting instead of the essentials.</summary>
+    public bool ShowAdvanced { get; set; }
+
     [JsonIgnore]
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packwright");
 

@@ -21,8 +21,48 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Welcome = new WelcomeEditorViewModel(Experience.InstallWelcome);
         Preview = new WelcomePreviewViewModel();
         Processes.CollectionChanged += (_, _) => RefreshPreview();
+        Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
+        UiPreferences.Current.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(UiPreferences.ShowAdvanced) && !UiPreferences.Current.ShowAdvanced)
+            {
+                SelectedType = DeploymentType.Install;
+            }
+        };
         RefreshPreview();
     }
+
+    /// <summary>Ready-made choices for the install's welcome dialog.</summary>
+    public IReadOnlyList<PresetOptionViewModel> Presets { get; }
+
+    /// <summary>The preset the install's welcome settings match, or null for settings made some other way.</summary>
+    public PresetOptionViewModel? SelectedPreset
+    {
+        get => ExperiencePresets.Match(Experience.InstallWelcome) is { } match ? Presets.First(p => p.Preset == match) : null;
+        set
+        {
+            if (value is null || value == SelectedPreset)
+            {
+                return;
+            }
+
+            ExperiencePresets.Apply(Experience.InstallWelcome, value.Preset);
+            if (SelectedType == DeploymentType.Install)
+            {
+                Welcome = new WelcomeEditorViewModel(Experience.InstallWelcome);
+            }
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsCustomPreset));
+            RefreshPreview();
+        }
+    }
+
+    public bool IsCustomPreset => SelectedPreset is null;
+
+    public string AppsToCloseHint => HasProcesses
+        ? "These choices apply when one of the apps above is open."
+        : "Add the app's process name above so Packwright knows what to close. Without it, the app is never closed and nothing appears.";
 
     public override string Title => "User experience";
 
@@ -138,6 +178,9 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     private void RefreshPreview()
     {
+        OnPropertyChanged(nameof(SelectedPreset));
+        OnPropertyChanged(nameof(IsCustomPreset));
+        OnPropertyChanged(nameof(AppsToCloseHint));
         Preview.Update(Project, SelectedType);
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
@@ -477,4 +520,16 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             ? new SolidColorBrush(c)
             : new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
     }
+}
+
+/// <summary>A ready-made choice for how much people see.</summary>
+public sealed class PresetOptionViewModel(ExperiencePreset preset)
+{
+    public ExperiencePreset Preset { get; } = preset;
+
+    public string Title => ExperiencePresets.Title(Preset);
+
+    public string Description => ExperiencePresets.Description(Preset);
+
+    public bool IsRecommended => Preset == ExperiencePresets.Recommended;
 }

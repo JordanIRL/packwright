@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Strings>
+  <String>
+    <Key>WindowTitle</Key>
+    <Value>Contoso Workspace setup</Value>
+  </String>
+  <String>
+    <Key>UsageText</Key>
+    <Value><![CDATA[Contoso Workspace setup
+
+Usage: ContosoWorkspaceSetup.exe [options]
+
+  /help                  Shows this help
+  /silent                Installs without showing anything
+  /noreboot              Doesn't restart the computer after installing
+  /includeSSO            Includes the single sign-on component
+  /UpdateChannel         Gets updates from the stable channel (stable) or the preview channel (preview)
+  /EnableTelemetry       Sends (true) or doesn't send (false) usage data to Contoso [defaults to true]
+  /log <file>            Writes a setup log to the given file
+
+MSI properties can be added to the command line and are passed on to the packages inside:
+
+  ContosoWorkspaceSetup.exe /silent INSTALLDIR="C:\Program Files\Contoso Workspace"
+  ContosoWorkspaceSetup.exe /silent STARTMENUFOLDER=Contoso DESKTOPSHORTCUT=Yes [defaults to Yes]
+]]></Value>
+  </String>
+</Strings>

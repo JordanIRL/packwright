@@ -1,0 +1,70 @@
+using Packwright.Core.Catalog;
+using Packwright.Core.Models;
+
+namespace Packwright.Core.Analysis;
+
+/// <summary>Reads and changes the silent switches a project uses for its installer.</summary>
+public static class InstallerSwitches
+{
+    /// <summary>The installer the project was built around, when it has one.</summary>
+    public static PackageFile? MainInstaller(PackageProject project) =>
+        project.Files.FirstOrDefault(f => f.Analysis is { Kind: not InstallerKind.Unknown and not InstallerKind.Archive });
+
+    /// <summary>The install step that runs <paramref name="installer"/>.</summary>
+    public static Step? InstallStep(PackageProject project, PackageFile installer) =>
+        project.Install.Main.FirstOrDefault(s => s.Type == "exe" && IsSameFile(s.Get("FilePath"), installer));
+
+    /// <summary>The uninstall step that removes the app by its Installed apps entry.</summary>
+    public static Step? UninstallStep(PackageProject project) =>
+        project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");
+
+    /// <summary>Uses a set of switches for the install, repair and uninstall steps.</summary>
+    public static void Use(PackageProject project, PackageFile installer, SwitchCandidate candidate)
+    {
+        SetInstallArguments(project, installer, candidate.Install);
+        if (UninstallStep(project) is { } uninstall
+            && !string.Equals(uninstall.Get("ApplicationType"), "MSI", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(candidate.Uninstall))
+        {
+            uninstall.Set("ArgumentList", candidate.Uninstall);
+        }
+
+        if (installer.Analysis is { } analysis)
+        {
+            analysis.SilentInstallArgs = candidate.Install;
+            analysis.SilentUninstallArgs = candidate.Uninstall;
+        }
+    }
+
+    /// <summary>Sets the install switches on every step that runs the installer, in install and repair.</summary>
+    public static void SetInstallArguments(PackageProject project, PackageFile installer, string arguments)
+    {
+        foreach (var flow in new[] { project.Install, project.Repair })
+        {
+            foreach (var step in flow.Main.Where(s => s.Type == "exe" && IsSameFile(s.Get("FilePath"), installer)))
+            {
+                step.Set("ArgumentList", arguments);
+            }
+        }
+    }
+
+    /// <summary>Adds the step that runs the installer when the install has none.</summary>
+    public static Step EnsureInstallStep(PackageProject project, PackageFile installer)
+    {
+        if (InstallStep(project, installer) is { } existing)
+        {
+            return existing;
+        }
+
+        var step = StepCatalog.Create("exe", new Dictionary<string, string>
+        {
+            ["FilePath"] = installer.RelativeTarget,
+            ["ArgumentList"] = installer.Analysis?.SilentInstallArgs ?? string.Empty,
+        });
+        project.Install.Main.Insert(0, step);
+        return step;
+    }
+
+    internal static bool IsSameFile(string stepPath, PackageFile file) =>
+        string.Equals(Path.GetFileName(stepPath.Replace('\\', '/')), file.FileName, StringComparison.OrdinalIgnoreCase);
+}

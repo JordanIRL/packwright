@@ -49,7 +49,7 @@
             </Border>
 
             <!-- Build -->
-            <Border Classes="card">
+            <Border x:Name="BuildCard" Classes="card">
                 <StackPanel Spacing="18">
                     <TextBlock Classes="h3" Text="Build" />
 
@@ -170,40 +170,52 @@
             </Border>
 
             <!-- Test -->
-            <Border Classes="card" IsVisible="{Binding HasResult}">
+            <Border x:Name="TestCard" Classes="card" IsVisible="{Binding ShowTestCard}">
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="3">
-                        <TextBlock Classes="h3" Text="Test" />
+                        <TextBlock Classes="h3" Text="Test in Windows Sandbox" />
                         <TextBlock Classes="help" Margin="0" Text="{Binding SandboxHint}" />
                     </StackPanel>
+
+                    <Border Classes="notice warning" IsVisible="{Binding NeedsRebuildForTests}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" TextWrapping="Wrap"
+                                       Text="The package has changed since it was built. Build it again first so the test uses your changes." />
+                        </Grid>
+                    </Border>
+
+                    <ListBox Classes="choices" ItemsSource="{Binding Scenarios}" SelectedItem="{Binding SelectedScenario}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TestScenarioOption">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{Binding Title}" FontWeight="Medium" />
+                                    <TextBlock Classes="caption" Text="{Binding Description}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
                     <WrapPanel>
-                        <Button Margin="0,0,8,8" Command="{Binding TestInSandboxCommand}" CommandParameter="Install" IsEnabled="{Binding CanUseSandbox}">
+                        <Button Classes="primary" Margin="0,0,8,0" Command="{Binding RunTestCommand}" IsEnabled="{Binding CanUseSandbox}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:LucideIcon NameKey="shield-check" />
-                                <TextBlock Text="Install in Sandbox" />
+                                <TextBlock Text="Run the test" />
                             </StackPanel>
                         </Button>
-                        <Button Margin="0,0,8,8" Command="{Binding TestInSandboxCommand}" CommandParameter="InstallUninstall" IsEnabled="{Binding CanUseSandbox}">
+                        <Button Classes="ghost" Command="{Binding OpenTestFolderCommand}" IsEnabled="{Binding HasSandboxFiles}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <c:LucideIcon NameKey="repeat" />
-                                <TextBlock Text="Install, then uninstall" />
-                            </StackPanel>
-                        </Button>
-                        <Button Margin="0,0,8,8" Command="{Binding TestInSandboxCommand}" CommandParameter="Interactive" IsEnabled="{Binding CanUseSandbox}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <c:LucideIcon NameKey="monitor" />
-                                <TextBlock Text="Try it with dialogs" />
-                            </StackPanel>
-                        </Button>
-                        <Button Classes="ghost" Margin="0,0,8,8" Command="{Binding OpenTestLogsCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <c:LucideIcon NameKey="scroll-text" />
-                                <TextBlock Text="Open test logs" />
+                                <c:LucideIcon NameKey="folder-open" />
+                                <TextBlock Text="Open the test folder" />
                             </StackPanel>
                         </Button>
                     </WrapPanel>
 
-                    <StackPanel Spacing="10" IsVisible="{Binding IsWindows}">
+                    <Border Classes="notice accent" IsVisible="{Binding HasTestResult}">
+                        <TextBlock Classes="body" FontSize="13.5" Text="{Binding TestResult}" TextWrapping="Wrap" />
+                    </Border>
+
+                    <StackPanel Spacing="10" IsVisible="{Binding CanRunHere}">
                         <Border Classes="divider" />
                         <StackPanel Spacing="3">
                             <TextBlock Classes="label" Margin="0" Text="Run on this computer" />
@@ -216,10 +228,122 @@
                             <ProgressBar IsIndeterminate="True" Width="120" VerticalAlignment="Center" IsVisible="{Binding IsTesting}" />
                         </StackPanel>
                     </StackPanel>
+                </StackPanel>
+            </Border>
 
-                    <Border Classes="notice accent" IsVisible="{Binding HasTestResult}">
-                        <TextBlock Classes="body" FontSize="13.5" Text="{Binding TestResult}" />
+            <!-- Test results -->
+            <Border x:Name="ResultsCard" Classes="card" IsVisible="{Binding HasReports}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Panel Margin="0,0,12,0" VerticalAlignment="Top">
+                            <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" IsVisible="{Binding SelectedReportPassed}" />
+                            <c:LucideIcon NameKey="triangle-alert" Width="22" Height="22" Classes="warning" IsVisible="{Binding SelectedReportWarned}" />
+                            <c:LucideIcon NameKey="circle-x" Width="22" Height="22" Classes="error" IsVisible="{Binding SelectedReportFailed}" />
+                            <c:LucideIcon NameKey="loader-circle" Width="22" Height="22" Classes="accent" IsVisible="{Binding SelectedReportRunning}" />
+                        </Panel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Classes="h3" Text="{Binding SelectedReportHeadline}" TextWrapping="Wrap" />
+                            <TextBlock Classes="caption" Text="{Binding SelectedReportWhen}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="12,0,0,0">
+                            <ComboBox ItemsSource="{Binding Reports}" SelectedItem="{Binding SelectedReport}" IsVisible="{Binding HasManyReports}" MinWidth="200">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="pk:TestReport">
+                                        <TextBlock Text="{Binding ListLabel}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <Button Classes="ghost" Command="{Binding OpenReportLogCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="scroll-text" />
+                                    <TextBlock Text="Open the log" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding SelectedRuns}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TestRunView">
+                                <Border Classes="sunken" CornerRadius="8" Padding="12,8" Margin="0,0,8,8" MinWidth="150">
+                                    <StackPanel Spacing="1">
+                                        <TextBlock Text="{Binding Title}" FontWeight="Medium" FontSize="13.5" />
+                                        <TextBlock Classes="caption" Text="{Binding Detail}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <ItemsControl ItemsSource="{Binding SelectedChecks}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TestCheckView">
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <c:LucideIcon NameKey="{Binding Icon}" Classes.success="{Binding IsPassed}" Classes.warning="{Binding IsWarning}" Classes.error="{Binding IsFailed}" Classes.muted="{Binding IsNeutral}"
+                                                  Margin="0,2,12,0" VerticalAlignment="Top" />
+                                    <StackPanel Grid.Column="1" Spacing="1">
+                                        <TextBlock Text="{Binding Title}" FontWeight="Medium" FontSize="13.5" TextWrapping="Wrap" />
+                                        <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Expander Header="Left behind after uninstall" IsVisible="{Binding SelectedHasLeftovers}" HorizontalAlignment="Stretch">
+                        <Border Classes="codeblock" MaxHeight="220">
+                            <ScrollViewer>
+                                <SelectableTextBlock Classes="code" Text="{Binding SelectedLeftoversText}" />
+                            </ScrollViewer>
+                        </Border>
+                    </Expander>
+                </StackPanel>
+            </Border>
+
+            <!-- Publish -->
+            <Border x:Name="PublishCard" Classes="card" IsVisible="{Binding ShowPublishCard}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <c:LucideIcon NameKey="badge-check" Width="22" Height="22" Classes="success" Margin="0,0,12,0" VerticalAlignment="Top" IsVisible="{Binding IsPublished}" />
+                        <StackPanel Grid.Column="1" Spacing="3">
+                            <TextBlock Classes="h3" Text="Publish to Intune" />
+                            <TextBlock Classes="help" Margin="0" Text="{Binding PublishState}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Classes="body" FontSize="13.5" TextWrapping="Wrap"
+                               Text="Open PowerShell in the Intune folder and run Publish-IntuneApp.ps1. It signs in to Microsoft Graph and uploads the .intunewin file with its name, commands, return codes and detection rule. Then mark the package as published so the Apps board moves it along." />
+                    <Border Classes="codeblock">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <SelectableTextBlock Classes="code" Text="{Binding PublishCommandText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="ghost" Margin="10,0,0,0" Command="{Binding CopyPublishCommandCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:LucideIcon NameKey="copy" Width="14" Height="14" />
+                                    <TextBlock Text="Copy" FontSize="13" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
                     </Border>
+                    <WrapPanel>
+                        <Button Margin="0,0,8,0" Command="{Binding OpenIntuneFolderCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="folder-open" />
+                                <TextBlock Text="Open the Intune folder" />
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="primary" Margin="0,0,8,0" Command="{Binding MarkPublishedCommand}" IsVisible="{Binding !IsPublished}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="badge-check" />
+                                <TextBlock Text="Mark as published" />
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="ghost" Command="{Binding MarkNotPublishedCommand}" IsVisible="{Binding IsPublished}">Mark as not published</Button>
+                    </WrapPanel>
                 </StackPanel>
             </Border>
         </StackPanel>

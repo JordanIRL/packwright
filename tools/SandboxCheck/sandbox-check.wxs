@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{5C0F4D2A-7E1B-4B8C-9A63-2F1E0D9C8B71}" Name="Packwright Sandbox Check" Language="1033" Version="1.0.0" Manufacturer="Packwright" UpgradeCode="{0E7A3B95-61C4-4D2F-8B1A-93C5E7F20D48}">
+    <Package InstallerVersion="500" Compressed="yes" Description="Packwright Sandbox Check" Comments="Installed and removed by Packwright to check that Windows Sandbox can install apps." Manufacturer="Packwright" />
+    <Media Id="1" Cabinet="check.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Packwright Sandbox Check">
+          <Component Id="CheckFile" Guid="{B4E1C6D8-2A7F-4F35-9D02-6C8E1A3B5F97}" Win64="yes">
+            <File Id="CheckTxt" Name="check.txt" Source="check.txt" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="CheckFile" /></Feature>
+  </Product>
+</Wix>

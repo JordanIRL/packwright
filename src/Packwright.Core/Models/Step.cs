@@ -141,4 +141,25 @@ public partial class StepCondition : ObservableObject
     partial void OnKindChanged(ConditionKind value) => OnPropertyChanged(nameof(IsActive));
 
     public StepCondition Clone() => new() { Kind = Kind, Value = Value, Value2 = Value2, Negate = Negate };
+
+    /// <summary>The condition in plain words, for example "Only if Contoso Agent is installed".</summary>
+    public string Describe()
+    {
+        if (!IsActive)
+        {
+            return string.Empty;
+        }
+
+        var text = Kind switch
+        {
+            ConditionKind.ApplicationInstalled => $"{Value} is installed",
+            ConditionKind.RegistryValueExists => $"{Value}\\{Value2} exists",
+            ConditionKind.ProcessRunning => $"{Value} is running",
+            ConditionKind.OperatingSystem64Bit => "Windows is 64-bit",
+            ConditionKind.UserLoggedOn => "someone is signed in",
+            ConditionKind.Expression => Value,
+            _ => $"{Value} exists",
+        };
+        return (Negate ? "Unless " : "Only if ") + text;
+    }
 }

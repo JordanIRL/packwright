@@ -50,6 +50,14 @@ public partial class ReturnCodeEntry : ObservableObject
     /// <summary>success, softReboot, hardReboot, retry or failed.</summary>
     [ObservableProperty] public partial string Type { get; set; } = "success";
 
+    partial void OnTypeChanged(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            Type = "success";
+        }
+    }
+
     [ObservableProperty] public partial string Note { get; set; } = string.Empty;
 
     public static readonly string[] Types = ["success", "softReboot", "hardReboot", "retry", "failed"];

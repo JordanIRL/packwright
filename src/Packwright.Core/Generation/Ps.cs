@@ -25,6 +25,7 @@ public static partial class Ps
 
     public static string SingleQuote(string value)
     {
+        value ??= string.Empty;
         var sb = new StringBuilder(value.Length + 2);
         sb.Append('\'');
         foreach (var c in value)

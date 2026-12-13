@@ -16,7 +16,6 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="OpenMcdf" Version="3.4.0" />
-    <PackageReference Include="SvRooij.ContentPrep" Version="0.4.2" />
     <PackageReference Include="System.Management.Automation" Version="7.6.11" />
   </ItemGroup>
 

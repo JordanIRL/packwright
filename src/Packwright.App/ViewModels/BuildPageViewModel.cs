@@ -321,9 +321,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string CheckHeadline => HasErrors
         ? (Errors.Count == 1 ? "1 problem stops the build" : $"{Errors.Count} problems stop the build")
-        : HasWarnings
-            ? (Warnings.Count == 1 ? "Ready to build, with 1 warning" : $"Ready to build, with {Warnings.Count} warnings")
-            : "Ready to build";
+        : !HasToolkits
+            ? (HasWarnings ? "The package checks out, with warnings. Download the toolkit to build it." : "The package checks out. Download the toolkit to build it.")
+            : HasWarnings
+                ? (Warnings.Count == 1 ? "Ready to build, with 1 warning" : $"Ready to build, with {Warnings.Count} warnings")
+                : "Ready to build";
 
     /// <summary>The resolved output folder, or null when the project hasn't been saved and the folder is relative.</summary>
     public string? OutputPath
@@ -456,6 +458,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             ?? Toolkits.FirstOrDefault();
         _loadingToolkits = false;
         OnPropertyChanged(nameof(HasToolkits));
+        OnPropertyChanged(nameof(CheckHeadline));
     }
 
     private bool CanBuild() => !IsBuilding && SelectedToolkit is not null && !HasErrors;
@@ -556,8 +559,40 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(OutputDisplay));
     }
 
+    [ObservableProperty] public partial bool IsGettingToolkit { get; set; }
+
+    [ObservableProperty] public partial string ToolkitMessage { get; set; } = string.Empty;
+
+    public bool HasToolkitMessage => ToolkitMessage.Length > 0;
+
+    partial void OnToolkitMessageChanged(string value) => OnPropertyChanged(nameof(HasToolkitMessage));
+
+    /// <summary>Downloads the newest toolkit from GitHub in one go, so a first build needs no trip to Settings.</summary>
     [RelayCommand]
-    private void GetToolkit() => _main.Navigate<SettingsPageViewModel>();
+    private async Task GetToolkit()
+    {
+        IsGettingToolkit = true;
+        ToolkitMessage = "Downloading PSAppDeployToolkit from GitHub...";
+        try
+        {
+            var progress = new Progress<double>(p => ToolkitMessage = $"Downloading PSAppDeployToolkit from GitHub... {p * 100:N0}%");
+            var info = await _main.SettingsPage.DownloadLatestAsync(progress);
+            ToolkitMessage = string.Empty;
+            RefreshToolkits();
+            _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
+        }
+        catch (Exception ex)
+        {
+            ToolkitMessage = $"The download didn't work ({ex.Message}). Add the toolkit from a downloaded zip in Settings instead.";
+        }
+        finally
+        {
+            IsGettingToolkit = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenToolkitSettings() => _main.Navigate<SettingsPageViewModel>();
 
     [RelayCommand]
     private void GoTo(ValidationIssueView issue) => _main.GoTo(issue.Issue);

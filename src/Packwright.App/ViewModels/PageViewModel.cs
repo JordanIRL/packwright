@@ -21,6 +21,11 @@ public abstract partial class PageViewModel : ObservableObject
     {
     }
 
+    /// <summary>Called when advanced settings are shown or hidden while the page is open.</summary>
+    public virtual void OnAdvancedChanged()
+    {
+    }
+
     /// <summary>Called when the project changed in the background (debounced).</summary>
     public virtual void OnProjectChanged()
     {

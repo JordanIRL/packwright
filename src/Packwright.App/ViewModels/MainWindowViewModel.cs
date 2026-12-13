@@ -35,12 +35,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            if (SelectedNav is { AdvancedOnly: true } && !Ui.ShowAdvanced)
+            if (SelectedNav is { AdvancedOnly: true, HasErrors: false } && !Ui.ShowAdvanced)
             {
                 Navigate<OverviewPageViewModel>();
             }
 
             RaiseNavigationChanged();
+            CurrentPage?.OnAdvancedChanged();
         };
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
@@ -116,6 +117,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNextItem));
         OnPropertyChanged(nameof(NextTitle));
         OnPropertyChanged(nameof(ShowsAdvancedToggle));
+        RefreshVisibility();
         var value = newValue;
         value?.Page.OnShown();
     }
@@ -139,10 +141,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             NavItems.Add(new NavItem(new OverviewPageViewModel(this, s), NavGroup.Package));
             NavItems.Add(new NavItem(new InstallerPageViewModel(this, s), NavGroup.Package));
             NavItems.Add(new NavItem(new ApplicationPageViewModel(this, s), NavGroup.Package, IssueArea.Application));
-            NavItems.Add(new NavItem(new FilesPageViewModel(this, s), NavGroup.Package, IssueArea.Files));
+            NavItems.Add(new NavItem(new FilesPageViewModel(this, s), NavGroup.Package, IssueArea.Files) { AdvancedOnly = true });
             NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Install), NavGroup.Package, IssueArea.Install));
             NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Uninstall), NavGroup.Package, IssueArea.Uninstall));
-            NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Repair), NavGroup.Package, IssueArea.Repair));
+            NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Repair), NavGroup.Package, IssueArea.Repair) { AdvancedOnly = true });
             NavItems.Add(new NavItem(new ExperiencePageViewModel(this, s), NavGroup.Package, IssueArea.Experience));
             NavItems.Add(new NavItem(new DetectionPageViewModel(this, s), NavGroup.Package, IssueArea.Detection));
             NavItems.Add(new NavItem(new IntunePageViewModel(this, s), NavGroup.Package, IssueArea.Intune));
@@ -182,7 +184,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public string NextTitle => NextItem is { } next ? $"Next: {next.Title}" : string.Empty;
 
-    private IEnumerable<NavItem> VisibleItems => NavItems.Where(n => !n.AdvancedOnly || Ui.ShowAdvanced);
+    /// <summary>
+    /// The pages in the rail. Pages most packages never need, such as Files and Repair, show with advanced settings,
+    /// or when they have a problem to fix.
+    /// </summary>
+    private IEnumerable<NavItem> VisibleItems => NavItems.Where(n => !n.AdvancedOnly || Ui.ShowAdvanced || n.HasErrors || n == SelectedNav);
+
+    private string _visibleSignature = string.Empty;
+
+    /// <summary>Updates the rail when a page appears or disappears from it.</summary>
+    private void RefreshVisibility()
+    {
+        var signature = string.Join(',', VisibleItems.Select(n => n.Title));
+        if (signature != _visibleSignature)
+        {
+            _visibleSignature = signature;
+            RaiseNavigationChanged();
+        }
+    }
 
     [RelayCommand]
     private void GoNext()
@@ -349,6 +368,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
+        RefreshVisibility();
         StatusText = s.ErrorCount == 0 && s.WarningCount == 0
             ? "Ready to build"
             : $"{Plural(s.ErrorCount, "problem")} to fix, {Plural(s.WarningCount, "warning")}";
@@ -445,6 +465,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (await OpenSessionAsync(project, null))
             {
                 Navigate<OverviewPageViewModel>();
+                NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()?.StartChecks();
                 var analysis = project.Files.FirstOrDefault()?.Analysis;
                 ShowToast(analysis is null ? $"Added {Path.GetFileName(path)}." : $"Recognised {analysis.FrameworkDisplayName}. Steps and detection are filled in.");
             }

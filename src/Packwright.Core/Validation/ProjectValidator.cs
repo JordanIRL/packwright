@@ -295,6 +295,9 @@ public static class ProjectValidator
                 case DetectionKind.Msi when r.CheckProductVersion && !IsVersion(r.ProductVersion):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"MSI version '{r.ProductVersion}' must look like 1.2.3.", Target: r));
                     break;
+                case DetectionKind.File when r.Path.Contains('$'):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Intune can't read toolkit variables such as $envProgramFiles in '{r.Path}'. Use Windows variables such as %ProgramFiles% instead.", Target: r));
+                    break;
                 case DetectionKind.File when string.IsNullOrWhiteSpace(r.Path) || string.IsNullOrWhiteSpace(r.Item):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "File rules need both a folder and a file or folder name.", Target: r));
                     break;

@@ -44,6 +44,10 @@ public sealed class TestReport
     public string AppName { get; set; } = string.Empty;
     public DateTimeOffset? Started { get; set; }
     public DateTimeOffset? Finished { get; set; }
+
+    /// <summary>When the test last saved its results. A test that is still running saves at least every 30 seconds.</summary>
+    public DateTimeOffset? Heartbeat { get; set; }
+
     public string Computer { get; set; } = string.Empty;
     public string Windows { get; set; } = string.Empty;
     public List<TestRun> Runs { get; set; } = [];
@@ -55,6 +59,25 @@ public sealed class TestReport
     public SandboxInfo? Sandbox { get; set; }
 
     [JsonIgnore] public string Folder { get; set; } = string.Empty;
+
+    /// <summary>When results.json was last written.</summary>
+    [JsonIgnore] public DateTime WrittenUtc { get; set; }
+
+    /// <summary>How long an unfinished test can go without saving before it counts as stopped.</summary>
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(5);
+
+    /// <summary>The last sign of life from the test.</summary>
+    [JsonIgnore]
+    public DateTime LastSignUtc => Heartbeat is { } h && h.UtcDateTime > WrittenUtc ? h.UtcDateTime : WrittenUtc;
+
+    /// <summary>
+    /// True when the test never finished and has stopped saving, for example because Windows Sandbox was closed.
+    /// </summary>
+    public bool StoppedEarlyAt(DateTime utcNow) => !IsFinished && WrittenUtc != default && utcNow - LastSignUtc > StaleAfter;
+
+    [JsonIgnore] public bool StoppedEarly => StoppedEarlyAt(DateTime.UtcNow);
+
+    [JsonIgnore] public bool IsRunning => !IsFinished && !StoppedEarly;
 
     [JsonIgnore] public bool IsFinished => Finished is not null;
     [JsonIgnore] public int PassedCount => Checks.Count(c => c.IsPassed);
@@ -70,7 +93,7 @@ public sealed class TestReport
 
     [JsonIgnore]
     public string Summary => !IsFinished
-        ? $"Running: {Checks.Count} checks so far"
+        ? StoppedEarly ? $"Stopped before finishing, {Checks.Count} {(Checks.Count == 1 ? "check" : "checks")} done" : $"Running: {Checks.Count} checks so far"
         : FailedCount > 0
             ? $"{FailedCount} failed, {WarningCount} {(WarningCount == 1 ? "warning" : "warnings")}, {PassedCount} passed"
             : WarningCount > 0
@@ -90,6 +113,7 @@ public sealed class TestReport
             if (report is not null)
             {
                 report.Folder = Path.GetDirectoryName(file) ?? string.Empty;
+                report.WrittenUtc = File.GetLastWriteTimeUtc(file);
             }
 
             return report;

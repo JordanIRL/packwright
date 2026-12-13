@@ -11,7 +11,18 @@ public static class IntuneArtifacts
 {
     public const string SetupFile = "Invoke-AppDeployToolkit.exe";
 
-    private static readonly HashSet<int> ModuleDefaultReturnCodes = [0, 1707, 3010, 1641, 1618];
+    /// <summary>
+    /// The return codes the IntuneWin32App module gives every app it creates, with their meaning. The publish script
+    /// can only add codes to these.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<int, string> ModuleDefaultReturnCodes = new Dictionary<int, string>
+    {
+        [0] = "success",
+        [1707] = "success",
+        [3010] = "softReboot",
+        [1641] = "hardReboot",
+        [1618] = "retry",
+    };
 
     public static string InstallCommand(PackageProject project) =>
         !string.IsNullOrWhiteSpace(project.Intune.InstallCommandOverride)
@@ -302,7 +313,7 @@ public static class IntuneArtifacts
         L($"$requirementRule = New-IntuneWin32AppRequirementRule {string.Join(' ', req)}");
         L();
 
-        var extraCodes = i.ReturnCodes.Where(c => !ModuleDefaultReturnCodes.Contains(c.Code)).ToList();
+        var extraCodes = i.ReturnCodes.Where(c => !ModuleDefaultReturnCodes.ContainsKey(c.Code)).ToList();
         L("$appParams = @{");
         L("    FilePath = $packagePath");
         L($"    DisplayName = {Ps.SingleQuote(name)}");
@@ -386,31 +397,31 @@ public static class IntuneArtifacts
             case DetectionKind.Msi:
                 var msi = $"New-IntuneWin32AppDetectionRuleMSI -ProductCode {Ps.SingleQuote(NormalizeGuid(r.ProductCode))}";
                 return r.CheckProductVersion && !string.IsNullOrWhiteSpace(r.ProductVersion)
-                    ? $"{msi} -ProductVersionOperator {op} -ProductVersion {Ps.SingleQuote(r.ProductVersion)}"
+                    ? $"{msi} -ProductVersionOperator {op} -ProductVersion {Ps.SingleQuote(r.ProductVersion.Trim())}"
                     : msi;
             case DetectionKind.File:
                 var bitness = r.Check32BitOn64System ? " -Check32BitOn64System $true" : string.Empty;
-                var common = $"-Path {Ps.SingleQuote(r.Path)} -FileOrFolder {Ps.SingleQuote(r.Item)}{bitness}";
+                var common = $"-Path {Ps.SingleQuote(r.Path.Trim())} -FileOrFolder {Ps.SingleQuote(r.Item.Trim())}{bitness}";
                 return r.FileType switch
                 {
                     FileDetectionType.Exists => $"New-IntuneWin32AppDetectionRuleFile -Existence {common} -DetectionType 'exists'",
                     FileDetectionType.DoesNotExist => $"New-IntuneWin32AppDetectionRuleFile -Existence {common} -DetectionType 'doesNotExist'",
-                    FileDetectionType.Version => $"New-IntuneWin32AppDetectionRuleFile -Version {common} -Operator {op} -VersionValue {Ps.SingleQuote(r.Value)}",
-                    FileDetectionType.Size => $"New-IntuneWin32AppDetectionRuleFile -Size {common} -Operator {op} -SizeInMBValue {Ps.SingleQuote(r.Value)}",
-                    FileDetectionType.DateModified => $"New-IntuneWin32AppDetectionRuleFile -DateModified {common} -Operator {op} -DateTimeValue ([System.DateTime]{Ps.SingleQuote(r.Value)})",
-                    _ => $"New-IntuneWin32AppDetectionRuleFile -DateCreated {common} -Operator {op} -DateTimeValue ([System.DateTime]{Ps.SingleQuote(r.Value)})",
+                    FileDetectionType.Version => $"New-IntuneWin32AppDetectionRuleFile -Version {common} -Operator {op} -VersionValue {Ps.SingleQuote(r.Value.Trim())}",
+                    FileDetectionType.Size => $"New-IntuneWin32AppDetectionRuleFile -Size {common} -Operator {op} -SizeInMBValue {Ps.SingleQuote(r.Value.Trim())}",
+                    FileDetectionType.DateModified => $"New-IntuneWin32AppDetectionRuleFile -DateModified {common} -Operator {op} -DateTimeValue ([System.DateTime]{Ps.SingleQuote(r.Value.Trim())})",
+                    _ => $"New-IntuneWin32AppDetectionRuleFile -DateCreated {common} -Operator {op} -DateTimeValue ([System.DateTime]{Ps.SingleQuote(r.Value.Trim())})",
                 };
             case DetectionKind.Registry:
                 var key = $"-KeyPath {Ps.SingleQuote(IntuneRegistryPath(r.Path))}";
-                var value = string.IsNullOrWhiteSpace(r.Item) ? string.Empty : $" -ValueName {Ps.SingleQuote(r.Item)}";
+                var value = string.IsNullOrWhiteSpace(r.Item) ? string.Empty : $" -ValueName {Ps.SingleQuote(r.Item.Trim())}";
                 var bits = r.Check32BitOn64System ? " -Check32BitOn64System $true" : string.Empty;
                 return r.RegistryType switch
                 {
                     RegistryDetectionType.Exists => $"New-IntuneWin32AppDetectionRuleRegistry -Existence {key}{value}{bits} -DetectionType 'exists'",
                     RegistryDetectionType.DoesNotExist => $"New-IntuneWin32AppDetectionRuleRegistry -Existence {key}{value}{bits} -DetectionType 'doesNotExist'",
                     RegistryDetectionType.String => $"New-IntuneWin32AppDetectionRuleRegistry -StringComparison {key}{value}{bits} -StringComparisonOperator {op} -StringComparisonValue {Ps.SingleQuote(r.Value)}",
-                    RegistryDetectionType.Integer => $"New-IntuneWin32AppDetectionRuleRegistry -IntegerComparison {key}{value}{bits} -IntegerComparisonOperator {op} -IntegerComparisonValue {Ps.SingleQuote(r.Value)}",
-                    _ => $"New-IntuneWin32AppDetectionRuleRegistry -VersionComparison {key}{value}{bits} -VersionComparisonOperator {op} -VersionComparisonValue {Ps.SingleQuote(r.Value)}",
+                    RegistryDetectionType.Integer => $"New-IntuneWin32AppDetectionRuleRegistry -IntegerComparison {key}{value}{bits} -IntegerComparisonOperator {op} -IntegerComparisonValue {Ps.SingleQuote(r.Value.Trim())}",
+                    _ => $"New-IntuneWin32AppDetectionRuleRegistry -VersionComparison {key}{value}{bits} -VersionComparisonOperator {op} -VersionComparisonValue {Ps.SingleQuote(r.Value.Trim())}",
                 };
             default:
                 var script = $"New-IntuneWin32AppDetectionRuleScript -ScriptFile (Join-Path -Path $PSScriptRoot -ChildPath {Ps.SingleQuote(scriptFile ?? "Detection.ps1")})";

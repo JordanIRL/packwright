@@ -107,7 +107,7 @@ public static partial class InstallerContents
                             }
                         }
                     },
-                    progress is null ? null : new Progress<CabinetProgress>(p => progress.Report(new OptionScanProgress("Unpacking", p.Done, p.Total))),
+                    progress is null ? null : new RelayProgress<CabinetProgress>(p => progress.Report(new OptionScanProgress("Unpacking", p.Done, p.Total))),
                     cancellationToken);
             }
         }
@@ -390,4 +390,13 @@ public static partial class InstallerContents
         {
         }
     }
+}
+
+/// <summary>
+/// Passes progress straight on, on the thread that reports it. Progress&lt;T&gt; would queue each report on the thread
+/// pool, so reports could arrive out of order or after the work has finished.
+/// </summary>
+internal sealed class RelayProgress<T>(Action<T> report) : IProgress<T>
+{
+    public void Report(T value) => report(value);
 }

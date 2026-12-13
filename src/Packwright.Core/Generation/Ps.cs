@@ -43,16 +43,30 @@ public static partial class Ps
         return sb.ToString();
     }
 
-    public static string DoubleQuote(string value)
+    public static string DoubleQuote(string value) => DoubleQuote(value, literal: false);
+
+    /// <summary>
+    /// A double-quoted string. With <paramref name="literal"/>, every <c>$</c> and backtick is escaped so the text stays
+    /// exactly as typed; otherwise variable references such as <c>$envProgramFiles</c> or <c>$($adtSession.AppName)</c>
+    /// expand, and only a <c>$</c> that can't start one (such as in "$5") is escaped.
+    /// </summary>
+    public static string DoubleQuote(string value, bool literal)
     {
         var sb = new StringBuilder(value.Length + 2);
         sb.Append('"');
-        foreach (var c in value)
+        for (var i = 0; i < value.Length; i++)
         {
+            var c = value[i];
             switch (c)
             {
                 case '"' or '“' or '”' or '„':
                     sb.Append('`').Append(c);
+                    break;
+                case '`' when literal:
+                    sb.Append("``");
+                    break;
+                case '$' when literal || !StartsVariable(value, i + 1):
+                    sb.Append("`$");
                     break;
                 case '\n':
                     sb.Append("`n");
@@ -72,7 +86,13 @@ public static partial class Ps
         return sb.ToString();
     }
 
-    /// <summary>Quotes a multi-line message. Line breaks become `n inside a double-quoted string.</summary>
+    private static bool StartsVariable(string value, int index) =>
+        index < value.Length && (value[index] is '{' or '(' or '_' || char.IsAsciiLetter(value[index]));
+
+    /// <summary>
+    /// Quotes a message. One line without variable references stays a literal single-quoted string; line breaks become
+    /// `n inside a double-quoted string, which expands variable references only when the message has some.
+    /// </summary>
     public static string QuoteMessage(string? value)
     {
         value ??= string.Empty;
@@ -81,9 +101,14 @@ public static partial class Ps
             return Quote(value);
         }
 
-        // Escape literal $ that are not variable references so the message stays exactly as typed.
-        return DoubleQuote(value);
+        return DoubleQuote(value, literal: !ContainsVariable(value));
     }
+
+    /// <summary>
+    /// A value for a .psd1 data file, such as strings.psd1. Data files can't reference variables, so the value is always
+    /// a single-quoted literal; line breaks stay as they are inside it.
+    /// </summary>
+    public static string DataString(string? value) => SingleQuote((value ?? string.Empty).Replace("\r\n", "\n").Replace("\n", "\r\n"));
 
     public static IEnumerable<string> SplitList(string? value) =>
         (value ?? string.Empty)

@@ -65,7 +65,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string SelectedReportHeadline => SelectedReport is null ? string.Empty : $"{SelectedReport.Title}: {SelectedReport.Summary}";
 
-    public string SelectedReportWhen => SelectedReport?.Finished is { } f ? $"Finished {PackageWorkflow.When(f)} on {SelectedReport.Windows}" : SelectedReport is null ? string.Empty : "Still running in Windows Sandbox";
+    public string SelectedReportWhen => SelectedReport switch
+    {
+        null => string.Empty,
+        { Finished: { } f } => $"Finished {PackageWorkflow.When(f)} on {SelectedReport.Windows}",
+        { StoppedEarly: true } => $"Stopped {PackageWorkflow.When(new DateTimeOffset(SelectedReport.LastSignUtc, TimeSpan.Zero))} without finishing. Windows Sandbox was closed, or Windows stopped it. Run the test again to get full results.",
+        _ => "Still running in Windows Sandbox",
+    };
 
     public bool SelectedReportFailed => SelectedReport is { IsFinished: true, FailedCount: > 0 };
 
@@ -73,7 +79,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool SelectedReportWarned => SelectedReport is { Succeeded: true, WarningCount: > 0 };
 
-    public bool SelectedReportRunning => SelectedReport is { IsFinished: false };
+    public bool SelectedReportRunning => SelectedReport is { IsRunning: true };
 
     /// <summary>The Sandbox folder of the current build, or of the last build recorded in the project.</summary>
     public string? SandboxPath
@@ -123,6 +129,20 @@ public sealed partial class BuildPageViewModel : PageViewModel
             || reports.Zip(Reports).Any(p => p.First.Folder != p.Second.Folder || p.First.Checks.Count != p.Second.Checks.Count || p.First.IsFinished != p.Second.IsFinished);
         if (!changed)
         {
+            // Keep the time each running test last saved, so one that stops saving shows as stopped.
+            foreach (var (fresh, shown) in reports.Zip(Reports))
+            {
+                shown.Heartbeat = fresh.Heartbeat;
+                shown.WrittenUtc = fresh.WrittenUtc;
+            }
+
+            if (SelectedReport is { IsFinished: false })
+            {
+                OnPropertyChanged(nameof(SelectedReportHeadline));
+                OnPropertyChanged(nameof(SelectedReportWhen));
+                OnPropertyChanged(nameof(SelectedReportRunning));
+            }
+
             return;
         }
 

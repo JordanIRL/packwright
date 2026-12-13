@@ -265,7 +265,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     public string FinderHint => !InstallerFileExists && HasInstaller
         ? "The installer file isn't where the project expects it, so the switch finder can't use it. Check the Files page."
         : Shell.IsSandboxAvailable
-            ? "Packwright starts a clean copy of Windows, tries each set of switches below and watches for any window that waits for an answer. It also checks that the app uninstalls. Nothing changes on this computer."
+            ? "Packwright starts a clean copy of Windows and tries the switches below in order until one installs without asking anything, then checks that the app uninstalls. A busy installer is given the time it needs, so a large one can take 10 to 20 minutes. Nothing changes on this computer."
             : Shell.IsWindows
                 ? "Windows Sandbox isn't turned on. Turn on the Windows Sandbox feature in Windows Features, restart, and try again."
                 : "Windows Sandbox runs on Windows. Packwright writes the switch finder to a folder; open Find-Switches.wsb from it on a Windows PC with Windows Sandbox. Results appear here when the folder is back.";
@@ -282,26 +282,61 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public SwitchAttemptViewModel? BestAttempt => Attempts.FirstOrDefault(a => a.IsBest);
 
-    public bool HasBestAttempt => BestAttempt is not null;
+    public bool HasBestAttempt => BestAttempt is not null && !IsReportRunning;
 
-    public bool ReportFoundNothing => Report is { Attempts.Count: > 0 } && Report.Best is null;
+    /// <summary>The run is still going: it hasn't finished and wrote its progress in the last few minutes.</summary>
+    public bool IsReportRunning => Report is { Finished: false, Current: not null } && DateTime.UtcNow - _reportTime < TimeSpan.FromMinutes(3);
+
+    public bool ReportFoundNothing => Report is { Attempts.Count: > 0 } && Report.Best is null && !IsReportRunning;
+
+    public bool ShowsStartingNotice => IsWaitingForFinder && Report is null;
 
     public string ReportHeadline => Report is null ? string.Empty
-        : Report.Best is { } best
-            ? best.Removed ? $"{best.Install} installs and uninstalls without asking anything" : $"{best.Install} installs without asking anything"
-            : Report.Attempts.Count == 0 ? "The switch finder is running" : "None of the switches installed silently";
+        : IsReportRunning && Report.Current is { } current
+            ? string.IsNullOrWhiteSpace(current.Install) ? $"Trying {current.Label}" : $"Trying {current.Install}"
+            : Report.Best is { } best
+                ? best.Removed ? $"{SwitchesText(best.Install)} installs and uninstalls without asking anything" : $"{SwitchesText(best.Install)} installs without asking anything"
+                : Report.Attempts.Count == 0 ? "The switch finder didn't get to try any switches" : "None of the switches installed silently";
 
-    public string ReportDetail => Report is null ? string.Empty
-        : $"Tried {Core.Workflow.PackageWorkflow.Plural(Report.Attempts.Count, "set")} of switches {Core.Workflow.PackageWorkflow.When(new DateTimeOffset(Report.Started))}.";
+    public string ReportDetail
+    {
+        get
+        {
+            if (Report is null)
+            {
+                return string.Empty;
+            }
+
+            if (IsReportRunning && Report.Current is { } current)
+            {
+                var done = Report.Attempts.Count == 0 ? string.Empty : $" {Core.Workflow.PackageWorkflow.Plural(Report.Attempts.Count, "set")} of switches tried so far.";
+                return current.Text + done;
+            }
+
+            var tried = $"Tried {Core.Workflow.PackageWorkflow.Plural(Report.Attempts.Count, "set")} of switches {Core.Workflow.PackageWorkflow.When(new DateTimeOffset(Report.Started))}.";
+            return string.IsNullOrWhiteSpace(Report.StopReason) ? tried : $"{tried} {Report.StopReason}";
+        }
+    }
 
     public string NothingFoundHelp => "Look at the screenshots to see what each installer was waiting for. The vendor's documentation or support site usually lists the switches; type them into the install switches above and run the finder again.";
 
-    partial void OnReportChanged(SwitchProbeReport? value)
+    private static string SwitchesText(string install) => string.IsNullOrWhiteSpace(install) ? "The installer without switches" : install;
+
+    partial void OnReportChanged(SwitchProbeReport? value) => RaiseReportProperties();
+
+    partial void OnIsWaitingForFinderChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowsStartingNotice));
+    }
+
+    private void RaiseReportProperties()
     {
         OnPropertyChanged(nameof(Attempts));
         OnPropertyChanged(nameof(HasReport));
         OnPropertyChanged(nameof(BestAttempt));
         OnPropertyChanged(nameof(HasBestAttempt));
+        OnPropertyChanged(nameof(IsReportRunning));
+        OnPropertyChanged(nameof(ShowsStartingNotice));
         OnPropertyChanged(nameof(ReportFoundNothing));
         OnPropertyChanged(nameof(ReportHeadline));
         OnPropertyChanged(nameof(ReportDetail));
@@ -312,21 +347,41 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         var folder = FinderFolder;
         var report = Directory.Exists(folder) ? SwitchProbe.ReadLatest(folder) : null;
         var time = report is null ? DateTime.MinValue : File.GetLastWriteTimeUtc(Path.Combine(report.Folder, "switches.json"));
-        if (time == _reportTime && (report is null) == (Report is null))
+
+        // While a new run starts, the results of the previous one stay out of the way.
+        if (IsWaitingForFinder && report is not null && time < _finderStartedUtc)
         {
+            report = null;
+            time = DateTime.MinValue;
+        }
+
+        // A report caught half-written is skipped; the next check reads it whole.
+        if (report is null && Report is not null && time == DateTime.MinValue && Directory.Exists(folder) && !IsWaitingForFinder)
+        {
+            return;
+        }
+
+        if (time == _reportTime && report?.Folder == Report?.Folder)
+        {
+            // Nothing new, but a run that stopped writing is no longer shown as running.
+            if (Report is { Finished: false } && !IsReportRunning)
+            {
+                RaiseReportProperties();
+            }
+
             return;
         }
 
         _reportTime = time;
         Report = report;
-        if (report is { Attempts.Count: > 0 } && IsWaitingForFinder && (report.Best is not null || report.Attempts.Count >= CandidateCountWhenStarted))
+        if (report is not null && IsWaitingForFinder && (report.Finished || report.Best is not null && !IsReportRunning))
         {
             IsWaitingForFinder = false;
             _main.ShowToast(report.Best is null ? "The switch finder finished without finding silent switches." : "The switch finder found silent switches.");
         }
     }
 
-    private int CandidateCountWhenStarted { get; set; }
+    private DateTime _finderStartedUtc;
 
     [RelayCommand]
     private async Task FindSwitches()
@@ -345,9 +400,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
                 candidates.Insert(0, new SwitchCandidate { Label = "Your switches", Install = current, Uninstall = UninstallArguments, Source = SwitchSource.Common });
             }
 
-            CandidateCountWhenStarted = candidates.Count(c => c.Source != SwitchSource.Tested);
             var wsb = SwitchProbe.Write(Project.ResolvePath(f.SourcePath), candidates, FinderFolder, Project.App.Name);
+            _finderStartedUtc = DateTime.UtcNow.AddSeconds(-5);
             IsWaitingForFinder = true;
+            RefreshReport();
             _finderTimer.Start();
             if (Shell.IsSandboxAvailable)
             {
@@ -383,7 +439,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         InstallerSwitches.EnsureInstallStep(Project, f);
         SwitchProbe.Apply(Project, f, attempt.Attempt);
         _main.RefreshPagesAfterBulkChange();
-        _main.ShowToast(attempt.Attempt.NewApps.Count > 0
+        _main.ShowToast(attempt.Attempt.Apps.Any()
             ? "Using the tested switches, with the uninstall and detection rule they revealed."
             : "Using the tested switches.");
     }
@@ -494,10 +550,13 @@ public sealed class SwitchAttemptViewModel(InstallerPageViewModel owner, SwitchA
 
     public string Icon => IsSuccess ? "circle-check" : IsPartial ? "triangle-alert" : "circle-x";
 
-    public string Apps => Attempt.NewApps.Count == 0 ? string.Empty : "Added to Installed apps: " + string.Join(", ", Attempt.NewApps.Select(a =>
-        string.IsNullOrWhiteSpace(a.DisplayVersion) || a.DisplayName.Contains(a.DisplayVersion, StringComparison.OrdinalIgnoreCase) ? a.DisplayName : $"{a.DisplayName} {a.DisplayVersion}"));
+    public string Apps => HasApps ? "Added to Installed apps: " + string.Join(", ", Attempt.Apps.Select(a => a.Title)) : string.Empty;
 
-    public bool HasApps => Attempt.NewApps.Count > 0;
+    public bool HasApps => Attempt.Apps.Any();
+
+    public string Prerequisites => HasPrerequisites ? "Prerequisites it installed: " + string.Join(", ", Attempt.Prerequisites.Select(a => a.Title)) : string.Empty;
+
+    public bool HasPrerequisites => Attempt.Prerequisites.Any();
 
     public string? ScreenshotPath => string.IsNullOrWhiteSpace(Attempt.Screenshot) ? null : Path.Combine(folder, Attempt.Screenshot);
 

@@ -191,10 +191,10 @@
                         </Button>
                     </WrapPanel>
 
-                    <Border Classes="notice accent" IsVisible="{Binding IsWaitingForFinder}">
+                    <Border Classes="notice accent" IsVisible="{Binding ShowsStartingNotice}">
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Classes="body" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"
-                                       Text="Waiting for Windows Sandbox. Each set of switches can take a few minutes; results appear here as they finish." />
+                                       Text="Starting Windows Sandbox. Progress appears here once it's running, usually within a couple of minutes." />
                             <ProgressBar Grid.Column="1" IsIndeterminate="True" Width="100" Margin="16,0,0,0" VerticalAlignment="Center" />
                         </Grid>
                     </Border>
@@ -205,10 +205,12 @@
                             <Panel Margin="0,0,12,0" VerticalAlignment="Top">
                                 <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" IsVisible="{Binding HasBestAttempt}" />
                                 <c:LucideIcon NameKey="circle-x" Width="22" Height="22" Classes="error" IsVisible="{Binding ReportFoundNothing}" />
+                                <c:LucideIcon NameKey="loader-circle" Width="22" Height="22" Classes="accent" IsVisible="{Binding IsReportRunning}" />
                             </Panel>
                             <StackPanel Grid.Column="1" Spacing="2">
                                 <TextBlock Classes="h3" Text="{Binding ReportHeadline}" TextWrapping="Wrap" />
-                                <TextBlock Classes="caption" Text="{Binding ReportDetail}" />
+                                <TextBlock Classes="caption" Text="{Binding ReportDetail}" TextWrapping="Wrap" />
+                                <ProgressBar IsIndeterminate="True" MaxWidth="320" HorizontalAlignment="Left" Margin="0,8,0,0" IsVisible="{Binding IsReportRunning}" />
                             </StackPanel>
                             <Button Grid.Column="2" Classes="primary" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding HasBestAttempt}"
                                     Command="{Binding UseAttemptCommand}" CommandParameter="{Binding BestAttempt}">Use these results</Button>
@@ -231,6 +233,7 @@
                                                 <TextBlock Classes="caption" Text="{Binding Outcome}" TextWrapping="Wrap" />
                                                 <TextBlock Classes="caption" Text="{Binding UninstallOutcome}" TextWrapping="Wrap" IsVisible="{Binding ShowsUninstall}" />
                                                 <TextBlock Classes="caption" Text="{Binding Apps}" TextWrapping="Wrap" IsVisible="{Binding HasApps}" />
+                                                <TextBlock Classes="caption" Text="{Binding Prerequisites}" TextWrapping="Wrap" IsVisible="{Binding HasPrerequisites}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" VerticalAlignment="Top">
                                                 <Button Classes="ghost" IsVisible="{Binding HasScreenshot}" ToolTip.Tip="See what the installer was showing"

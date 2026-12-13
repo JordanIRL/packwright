@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
@@ -119,7 +120,106 @@ public class SwitchProbeTests
         Assert.Contains("/S", File.ReadAllText(Path.Combine(output, "candidates.json")));
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(File.ReadAllText(Path.Combine(output, "Find-Switches.ps1"))));
         Assert.Contains("C:\\Installer", File.ReadAllText(wsb));
+        Assert.Contains("<MemoryInMB>", File.ReadAllText(wsb));
+
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "candidates.json")));
+        Assert.Equal(3600, config.RootElement.GetProperty("timeoutSeconds").GetInt32());
+        Assert.Equal(300, config.RootElement.GetProperty("quietSeconds").GetInt32());
+        Assert.Equal(SwitchProbe.PrerequisitePattern, config.RootElement.GetProperty("prerequisitePattern").GetString());
     }
+
+    [Fact]
+    public void ARunInProgressShowsWhatItIsDoing()
+    {
+        var output = TestPaths.NewTempDirectory();
+        var folder = Path.Combine(output, "Results", "20261213-131718");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "switches.json"),
+            """
+            {
+              "installer": "CitrixWorkspaceFullInstaller_x64.exe",
+              "started": "2026-12-13T13:17:18+00:00",
+              "finished": false,
+              "stopReason": "",
+              "current": { "label": "Citrix Workspace", "install": "/silent", "phase": "Installing", "seconds": 372, "busy": true },
+              "attempts": []
+            }
+            """);
+
+        var report = SwitchProbe.ReadLatest(output)!;
+
+        Assert.False(report.Finished);
+        Assert.Equal("/silent", report.Current!.Install);
+        Assert.Equal("Installing for 6 min, and it's still busy.", report.Current.Text);
+    }
+
+    [Fact]
+    public void PrerequisitesAreNotTakenForTheAppAndCrashesAreNamed()
+    {
+        var attempt = new SwitchAttempt
+        {
+            Install = "/quiet /norestart",
+            Outcome = "Failed",
+            ExitCode = -532462766,
+            Seconds = 203,
+            NewApps =
+            [
+                new InstalledAppEntry { Key = "a", DisplayName = "Microsoft Windows Desktop Runtime 10.0.9 (x64)", DisplayVersion = "10.0.9.50000" },
+                new InstalledAppEntry { Key = "b", DisplayName = "Microsoft Visual C++ 2015-2022 Redistributable (x86) - 14.51.36231", DisplayVersion = "14.51.36231.0" },
+            ],
+        };
+
+        Assert.True(attempt.Crashed);
+        Assert.Equal("The installer crashed after 3 min (exit code 0xE0434352, a .NET error)", attempt.OutcomeText);
+        Assert.Empty(attempt.Apps);
+        Assert.Equal(2, attempt.Prerequisites.Count());
+        Assert.Null(SwitchProbe.MainEntry(attempt, "Citrix Workspace"));
+    }
+
+    [Fact]
+    public void BundleEntriesAreUninstalledAsExeNotMsi()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var attempt = new SwitchAttempt
+        {
+            Install = "/silent",
+            Outcome = "Installed",
+            UninstallOutcome = "Removed",
+            UninstallCommand = "\"C:\\ProgramData\\Package Cache\\{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}\\setup.exe\" /uninstall /quiet",
+            NewApps =
+            [
+                new InstalledAppEntry
+                {
+                    Key = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}",
+                    DisplayName = "Fabrikam Notes",
+                    DisplayVersion = "5.2.0",
+                    ProductCode = "{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}",
+                    WindowsInstaller = false,
+                },
+            ],
+        };
+
+        SwitchProbe.Apply(project, project.Files[0], attempt);
+
+        var uninstall = project.Uninstall.Main.Single(s => s.Type == "uninstall-app");
+        Assert.Equal("EXE", uninstall.Get("ApplicationType"));
+        Assert.Equal("/uninstall /quiet", uninstall.Get("ArgumentList"));
+        Assert.DoesNotContain(project.Detection.Rules, r => r.Kind == DetectionKind.Msi);
+    }
+
+    [Theory]
+    [InlineData(0, "0")]
+    [InlineData(1618, "1618, another installation was in progress")]
+    [InlineData(-1073741819, "0xC0000005, an access violation")]
+    [InlineData(-2147024894, "0x80070002")]
+    public void ExitCodesAreExplained(int code, string expected) => Assert.Equal(expected, SwitchProbe.ExitCodeText(code));
+
+    [Theory]
+    [InlineData(2L, 4096)]
+    [InlineData(12L, 6144)]
+    [InlineData(64L, 8192)]
+    public void SandboxMemoryIsHalfThisComputersBetweenFourAndEightGb(long gigabytes, int expected) =>
+        Assert.Equal(expected, SandboxConfig.MemoryInMB(gigabytes * 1024 * 1024 * 1024));
 
     [Fact]
     public void ReportIsReadAndTheBestAttemptIsApplied()

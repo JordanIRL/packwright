@@ -55,6 +55,8 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 **Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. While a run goes, Packwright shows what's running and the last line written to the installer's log; afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
 
+![The Sandbox check while it runs: the test package installed, what's running now and the last line of the installer's log](docs/images/sandbox-check.png)
+
 **Reads the logs.** Opens toolkit logs in CMTrace or legacy format and Intune Management Extension logs. Filter by severity, source or text, jump between problems, follow a log as it's written, and see the exit code and what it means.
 
 ![A toolkit log with errors and warnings highlighted](docs/images/logs-dark.png)

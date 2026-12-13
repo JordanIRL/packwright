@@ -569,7 +569,7 @@ public static partial class SwitchProbe
 
         uninstall.Set("Name", name.TrimEnd('*').Trim());
         uninstall.Set("ApplicationType", isMsi ? "MSI" : "EXE");
-        uninstall.Set("ArgumentList", isMsi ? string.Empty : UninstallArguments(attempt, entry));
+        uninstall.Set("ArgumentList", isMsi ? string.Empty : UninstallArguments(attempt));
 
         var rule = project.Detection.Rules.FirstOrDefault(r => r.Kind == DetectionKind.UninstallEntry);
         if (isMsi && entry.ProductCode.Length > 0 && project.Detection.Rules.Count == 0)
@@ -631,7 +631,7 @@ public static partial class SwitchProbe
         return name;
     }
 
-    private static string UninstallArguments(SwitchAttempt attempt, InstalledAppEntry entry)
+    private static string UninstallArguments(SwitchAttempt attempt)
     {
         if (attempt.Removed && !string.IsNullOrWhiteSpace(attempt.UninstallCommand))
         {

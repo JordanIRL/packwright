@@ -23,8 +23,6 @@ public static class IntuneArtifacts
             ? project.Intune.UninstallCommandOverride.Trim()
             : Command("Uninstall", project.Intune.DeployMode);
 
-    public static string RepairCommand(PackageProject project) => Command("Repair", project.Intune.DeployMode);
-
     private static string Command(string type, string deployMode) =>
         string.IsNullOrWhiteSpace(deployMode) || deployMode == "Auto"
             ? $"{SetupFile} -DeploymentType {type}"

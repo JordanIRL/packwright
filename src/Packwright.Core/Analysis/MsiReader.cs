@@ -30,9 +30,6 @@ public sealed class MsiReader
 
     public string? Comments => SummaryInformation.TryGetValue(6, out var v) ? v as string : null;
 
-    /// <summary>Word count property: bit 1 = compressed, bit 3 = elevated privileges not required.</summary>
-    public int? WordCount => SummaryInformation.TryGetValue(15, out var v) && v is int i ? i : null;
-
     public string Get(string property) => Properties.TryGetValue(property, out var v) ? v : string.Empty;
 
     public static MsiReader Open(string path)

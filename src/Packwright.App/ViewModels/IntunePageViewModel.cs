@@ -107,8 +107,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
-    public IReadOnlyList<string> ReturnCodeTypes => ReturnCodeEntry.Types;
-
     public decimal? MaxRuntime
     {
         get => Intune.MaxRuntimeMinutes;

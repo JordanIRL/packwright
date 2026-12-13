@@ -1,4 +1,3 @@
-using CommunityToolkit.Mvvm.ComponentModel;
 using Packwright.Core.Models;
 
 namespace Packwright.App.ViewModels;

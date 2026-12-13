@@ -70,9 +70,6 @@
         <Setter Property="FontSize" Value="11.5" />
         <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
     </Style>
-    <Style Selector="TextBlock.wrap">
-        <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
     <Style Selector="TextBlock.link">
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
         <Setter Property="FontWeight" Value="Medium" />
@@ -561,9 +558,6 @@
         <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector="Window.simple TextBlock.param">
-        <Setter Property="IsVisible" Value="False" />
-    </Style>
-    <Style Selector="Window:not(.simple) :is(Control).simple-only">
         <Setter Property="IsVisible" Value="False" />
     </Style>
 

@@ -121,7 +121,17 @@ public sealed class GitHubWingetRepository(HttpClient http) : IWingetRepository
 }
 
 /// <summary>One installer listed in a winget manifest, with the package-wide values filled in.</summary>
-public sealed record WingetInstaller(string Architecture, string InstallerType, string Scope, string Silent, string Custom, string Sha256, string Url);
+public sealed record WingetInstaller(string Architecture, string InstallerType, string Scope, string Silent, string Custom, string Sha256, string Url)
+{
+    /// <summary>The manifest's ProductCode: an MSI product code, or the app's key under the Uninstall registry key.</summary>
+    public string ProductCode { get; init; } = string.Empty;
+
+    /// <summary>The app's first Installed apps entry, when the manifest lists one.</summary>
+    public WingetAppsEntry? Entry { get; init; }
+}
+
+/// <summary>An entry of AppsAndFeaturesEntries: how the app shows in Installed apps.</summary>
+public sealed record WingetAppsEntry(string DisplayName, string Publisher, string ProductCode, string InstallerType);
 
 /// <summary>The parts of a winget installer manifest Packwright uses.</summary>
 public sealed record WingetManifest(string Id, string Version, IReadOnlyList<WingetInstaller> Installers)
@@ -159,6 +169,9 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
     {
         var switches = Child(node, "InstallerSwitches") as YamlMappingNode;
         string Pick(string value, string? fallback) => string.IsNullOrWhiteSpace(value) ? fallback ?? string.Empty : value.Trim();
+        var entry = Child(node, "AppsAndFeaturesEntries") is YamlSequenceNode entries && entries.Children.OfType<YamlMappingNode>().FirstOrDefault() is { } first
+            ? new WingetAppsEntry(Scalar(first, "DisplayName").Trim(), Scalar(first, "Publisher").Trim(), Scalar(first, "ProductCode").Trim(), Scalar(first, "InstallerType").Trim().ToLowerInvariant())
+            : shared?.Entry;
         return new WingetInstaller(
             Pick(Scalar(node, "Architecture"), shared?.Architecture),
             Pick(Scalar(node, "InstallerType"), shared?.InstallerType).ToLowerInvariant(),
@@ -166,7 +179,11 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
             Pick(switches is null ? string.Empty : Scalar(switches, "Silent"), shared?.Silent),
             Pick(switches is null ? string.Empty : Scalar(switches, "Custom"), shared?.Custom),
             Pick(Scalar(node, "InstallerSha256"), shared?.Sha256),
-            Pick(Scalar(node, "InstallerUrl"), shared?.Url));
+            Pick(Scalar(node, "InstallerUrl"), shared?.Url))
+        {
+            ProductCode = Pick(Scalar(node, "ProductCode"), shared?.ProductCode),
+            Entry = entry,
+        };
     }
 
     private static YamlNode? Child(YamlMappingNode node, string key) =>
@@ -277,6 +294,10 @@ public static partial class WingetCatalog
 
                     // Custom switches only add to a silent install; on their own they don't make one.
                     finding.Silent = string.IsNullOrWhiteSpace(silent) ? string.Empty : $"{silent} {installer.Custom}".Trim();
+                    finding.ProductCode = FirstNonEmpty(installer.Entry?.ProductCode, installer.ProductCode);
+                    finding.EntryInstallerType = installer.Entry?.InstallerType ?? string.Empty;
+                    finding.DisplayName = installer.Entry?.DisplayName ?? string.Empty;
+                    finding.Publisher = installer.Entry?.Publisher ?? string.Empty;
                 }
 
                 return finding;
@@ -295,6 +316,8 @@ public static partial class WingetCatalog
 
         return finding;
     }
+
+    private static string FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
 
     /// <summary>True when the catalogue entry is a kind of installer whose switches apply to an EXE like this one.</summary>
     public static bool AppliesTo(WingetFinding finding) =>

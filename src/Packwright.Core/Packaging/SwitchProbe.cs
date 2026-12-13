@@ -558,6 +558,20 @@ public static partial class SwitchProbe
             return;
         }
 
+        if (installer.Analysis is { } seen)
+        {
+            seen.InstalledApp = new InstalledAppRecord
+            {
+                Key = entry.Key,
+                DisplayName = entry.DisplayName,
+                DisplayVersion = entry.DisplayVersion,
+                Publisher = entry.Publisher,
+                InstallLocation = entry.InstallLocation,
+                WindowsInstaller = entry.WindowsInstaller,
+                ProductCode = entry.ProductCode,
+            };
+        }
+
         var name = DetectionName(entry);
         var isMsi = entry.WindowsInstaller;
         var uninstall = project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");

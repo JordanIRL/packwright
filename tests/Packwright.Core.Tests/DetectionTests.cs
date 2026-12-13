@@ -1,0 +1,264 @@
+using Packwright.Core.Analysis;
+using Packwright.Core.Models;
+using Packwright.Core.Validation;
+using Xunit;
+
+namespace Packwright.Core.Tests;
+
+public class DetectionTests
+{
+    private static string Bundle => Path.Combine(TestPaths.Fixtures, "Installers", "ContosoWorkspace-4.2.0-setup.exe");
+
+    private static string Winget(string name) => File.ReadAllText(Path.Combine(TestPaths.Fixtures, "Winget", name));
+
+    [Fact]
+    public void AnMsiIsFoundByItsProductCode()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+
+        Assert.Equal(DetectionKind.Msi, DetectionSuggestions.Recommended(project));
+        var fill = DetectionSuggestions.Create(project, DetectionKind.Msi);
+        Assert.True(fill.IsFilled);
+        Assert.Equal("{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}", fill.Rule.ProductCode);
+        Assert.Equal("2.4.1", fill.Rule.ProductVersion);
+        Assert.Contains("ContosoAgent-2.4.1-x64.msi", fill.Source);
+        Assert.True(DetectionSuggestions.SameTarget(fill.Rule, project.Detection.Rules[0]));
+    }
+
+    [Fact]
+    public void EveryMethodIsFilledInForAnMsi()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+
+        var entry = DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule;
+        Assert.Equal("Contoso Agent*", entry.DisplayName);
+        Assert.Equal("2.4.1", entry.MinimumVersion);
+
+        var registry = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
+        Assert.Equal(DetectionSuggestions.UninstallKey + "{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}", registry.Path);
+        Assert.Equal("DisplayVersion", registry.Item);
+        Assert.Equal(RegistryDetectionType.Version, registry.RegistryType);
+        Assert.Equal("2.4.1", registry.Value);
+
+        var file = DetectionSuggestions.Create(project, DetectionKind.File);
+        Assert.Equal(@"%ProgramFiles%\Contoso", file.Rule.Path);
+        Assert.Equal("Agent", file.Rule.Item);
+        Assert.NotEmpty(file.Caution);
+
+        var script = DetectionSuggestions.Create(project, DetectionKind.Script).Rule;
+        Assert.Contains("'Contoso Agent*'", script.Script);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script.Script));
+
+        foreach (var rule in new[] { entry, registry, file.Rule, script })
+        {
+            project.Detection.Rules.Clear();
+            project.Detection.Rules.Add(rule);
+            Assert.DoesNotContain(ProjectValidator.Validate(project), i => i.Area == IssueArea.Detection && i.Severity == IssueSeverity.Error);
+        }
+    }
+
+    [Fact]
+    public void AnExeWithoutAnMsiSaysWhyThereIsNoProductCode()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.Files[0].Analysis!.Options = new OptionFinding { CheckedUtc = DateTime.UtcNow };
+
+        Assert.Equal(DetectionKind.UninstallEntry, DetectionSuggestions.Recommended(project));
+        var fill = DetectionSuggestions.Create(project, DetectionKind.Msi);
+        Assert.False(fill.IsFilled);
+        Assert.Equal(string.Empty, fill.Rule.ProductCode);
+        Assert.Contains("isn't an MSI", fill.Problem);
+        Assert.Contains("Installed apps entry", fill.Problem);
+    }
+
+    [Fact]
+    public void AnExeNotLookedInsideYetCanBe()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        Assert.True(DetectionSuggestions.CanLookInside(project));
+        Assert.Contains("looking inside", DetectionSuggestions.Create(project, DetectionKind.Msi).Problem);
+    }
+
+    [Fact]
+    public void TheProductCodeOfAnMsiPackedInsideTheInstallerIsUsed()
+    {
+        var project = ProjectFactory.CreateFromInstaller(Bundle);
+        var analysis = project.Files[0].Analysis!;
+        InstallerContents.Apply(analysis, InstallerContents.FindOptions(Bundle, analysis));
+
+        var packed = Assert.Single(analysis.Options!.Msis);
+        Assert.Equal("ContosoPlugins.msi", packed.File);
+        Assert.Equal("Contoso Workspace Plug-ins", packed.ProductName);
+
+        // A packed MSI may be one part of the app, so it never becomes the recommendation on its own.
+        Assert.Equal(DetectionKind.UninstallEntry, DetectionSuggestions.Recommended(project));
+        var fill = DetectionSuggestions.Create(project, DetectionKind.Msi);
+        Assert.True(fill.IsFilled);
+        Assert.Equal("{3B6E2F41-8C2D-4A7B-9E15-6D0C4F2A8B91}", fill.Rule.ProductCode);
+        Assert.Contains("packed inside ContosoWorkspace-4.2.0-setup.exe", fill.Source);
+        Assert.Contains("one part of the app", fill.Caution);
+        Assert.True(Assert.Single(DetectionSuggestions.MsiCandidates(project)).IsPacked);
+    }
+
+    [Fact]
+    public void WingetReadsProductCodesAndInstalledAppsEntries()
+    {
+        var notepad = WingetManifest.Parse(Winget("Notepad++.Notepad++.installer.yaml"));
+        var wix = notepad.Installers.First(i => i.InstallerType == "wix");
+        Assert.Equal("{A23B657D-838B-4C9B-8F9D-386E50C1A76B}", wix.ProductCode);
+        Assert.Equal(string.Empty, wix.Entry?.ProductCode);
+        Assert.Contains(notepad.Installers, i => i.ProductCode == "Notepad++");
+
+        var citrix = WingetManifest.Parse(Winget("Citrix.Workspace.installer.yaml"));
+        Assert.All(citrix.Installers, i => Assert.Equal("CitrixOnlinePluginPackWeb", i.ProductCode));
+    }
+
+    [Fact]
+    public void AnExeWingetListsAsAnMsiIsFoundByItsProductCode()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var wasDefault = DetectionSuggestions.HasDefaultRule(project);
+        Assert.True(wasDefault);
+        WingetCatalog.Apply(project.Files[0].Analysis!, new WingetFinding
+        {
+            Found = true,
+            Id = "Fabrikam.Notes",
+            Version = "5.2.0",
+            InstallerType = "burn",
+            EntryInstallerType = "msi",
+            ProductCode = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}",
+            DisplayName = "Fabrikam Notes 5.2.0",
+        });
+
+        Assert.Equal(DetectionKind.Msi, DetectionSuggestions.Recommended(project));
+        var improved = DetectionSuggestions.Improve(project, wasDefault);
+        Assert.NotNull(improved);
+        var rule = Assert.Single(project.Detection.Rules);
+        Assert.Equal(DetectionKind.Msi, rule.Kind);
+        Assert.Equal("{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}", rule.ProductCode);
+        Assert.Contains("winget", improved.Source);
+        Assert.Equal("Fabrikam Notes*", DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule.DisplayName);
+    }
+
+    [Fact]
+    public void ARuleSomeoneChangedIsNotReplaced()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.Detection.Rules[0].DisplayName = "Fabrikam Notes (Enterprise)*";
+        var wasDefault = DetectionSuggestions.HasDefaultRule(project);
+        Assert.False(wasDefault);
+        WingetCatalog.Apply(project.Files[0].Analysis!, new WingetFinding { Found = true, Id = "Fabrikam.Notes", InstallerType = "msi", ProductCode = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}" });
+
+        Assert.Null(DetectionSuggestions.Improve(project, wasDefault));
+        Assert.Equal("Fabrikam Notes (Enterprise)*", Assert.Single(project.Detection.Rules).DisplayName);
+    }
+
+    [Fact]
+    public void ARegistryRuleUsesTheUninstallKeyWingetNames()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        WingetCatalog.Apply(project.Files[0].Analysis!, new WingetFinding { Found = true, Id = "Fabrikam.Notes", InstallerType = "nullsoft", Silent = "/S", ProductCode = "FabrikamNotes" });
+
+        Assert.Equal(DetectionKind.UninstallEntry, DetectionSuggestions.Recommended(project));
+        var rule = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
+        Assert.Equal(DetectionSuggestions.UninstallKey + "FabrikamNotes", rule.Path);
+        Assert.Equal("5.2.0", rule.Value);
+    }
+
+    [Fact]
+    public void WhatTheSandboxCheckSawFillsInTheFolderAndName()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.Files[0].Analysis!.InstalledApp = new InstalledAppRecord
+        {
+            Key = "Fabrikam Notes",
+            DisplayName = "Fabrikam Notes 5.2.0",
+            DisplayVersion = "5.2.0",
+            Publisher = "Fabrikam, Inc.",
+            InstallLocation = @"C:\Program Files (x86)\Fabrikam\Notes\",
+        };
+
+        var file = DetectionSuggestions.Create(project, DetectionKind.File).Rule;
+        Assert.Equal(@"%ProgramFiles%\Fabrikam", file.Path);
+        Assert.Equal("Notes", file.Item);
+        Assert.True(file.Check32BitOn64System);
+
+        var entry = DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule;
+        Assert.Equal("Fabrikam Notes*", entry.DisplayName);
+        Assert.Equal("Fabrikam, Inc.", entry.PublisherFilter);
+
+        Assert.Equal(DetectionSuggestions.UninstallKey + "Fabrikam Notes", DetectionSuggestions.Create(project, DetectionKind.Registry).Rule.Path);
+    }
+
+    [Fact]
+    public void FileRulesCantUseToolkitVariables()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Detection.Rules.Clear();
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.File, Path = @"$envProgramFiles\Contoso", Item = "Agent" });
+
+        var issue = Assert.Single(ProjectValidator.Validate(project), i => i.Area == IssueArea.Detection);
+        Assert.Equal(IssueSeverity.Error, issue.Severity);
+        Assert.Contains("%ProgramFiles%", issue.Message);
+    }
+
+    [Fact]
+    public void ChangingTheAppDetailsUpdatesWhatWasFilledInFromThem()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var rule = project.Detection.Rules[0];
+
+        project.App.Version = "5.3.0";
+        ProjectLinks.Follow(project, nameof(AppInfo.Version), "5.2.0", "5.3.0");
+        Assert.Equal("5.3.0", rule.MinimumVersion);
+
+        project.App.Name = "Notes Pro";
+        ProjectLinks.Follow(project, nameof(AppInfo.Name), "Notes", "Notes Pro");
+        Assert.Equal("Fabrikam Notes Pro*", rule.DisplayName);
+
+        project.App.Architecture = "x86";
+        ProjectLinks.Follow(project, nameof(AppInfo.Architecture), "x64", "x86");
+        Assert.Equal("x64x86", project.Detection.Requirements.Architecture);
+
+        // A value someone typed stays as it is.
+        rule.MinimumVersion = "5.0";
+        ProjectLinks.Follow(project, nameof(AppInfo.Version), "5.3.0", "5.4.0");
+        Assert.Equal("5.0", rule.MinimumVersion);
+    }
+
+    [Fact]
+    public void TheIntunePublisherFollowsTheVendor()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        Assert.Equal(string.Empty, project.Intune.Publisher);
+        Assert.Equal("Contoso", Generation.IntuneArtifacts.Publisher(project));
+
+        project.Intune.Publisher = "Contoso";
+        ProjectLinks.Follow(project, nameof(AppInfo.Vendor), "Contoso", "Contoso Ltd");
+        Assert.Equal("Contoso Ltd", project.Intune.Publisher);
+    }
+
+    [Fact]
+    public void AddingTheSameInstallerTwiceDoesntRepeatItsSteps()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var file = project.Files[0];
+        ProjectFactory.AddDefaultSteps(project, file, file.Analysis!);
+
+        Assert.Single(project.Install.Main);
+        Assert.Single(project.Uninstall.Main);
+        Assert.Single(project.Repair.Main);
+    }
+
+    [Fact]
+    public void AddingAnInstallerToAPackageWithStepsKeepsThem()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.Install.Main.Add(Catalog.StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "setup.exe", ["ArgumentList"] = "/S" }));
+
+        ProjectFactory.AddInstaller(project, TestPaths.NsisExe, InstallerAnalyzer.Analyze(TestPaths.NsisExe), populateMetadata: true);
+
+        Assert.Equal("setup.exe", Assert.Single(project.Install.Main).Get("FilePath"));
+        Assert.Single(project.Uninstall.Main);
+    }
+}

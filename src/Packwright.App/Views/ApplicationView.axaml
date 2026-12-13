@@ -46,7 +46,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="card">
+            <Border Classes="card advanced">
                 <StackPanel Spacing="18">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="What people see" />
@@ -116,7 +116,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="card">
+            <Border Classes="card advanced">
                 <StackPanel Spacing="18">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="Toolkit configuration" />

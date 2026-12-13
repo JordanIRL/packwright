@@ -255,6 +255,18 @@ public static partial class InstallerContents
                 {
                     var msi = MsiReader.Open(stream);
                     msiOptions.AddRange(InstallerOptions.FromMsi(name, msi.Properties));
+                    if (msi.Get("ProductCode") is { Length: > 0 } productCode)
+                    {
+                        finding.Msis.Add(new PackedMsi
+                        {
+                            File = name,
+                            ProductName = msi.Get("ProductName"),
+                            ProductVersion = msi.Get("ProductVersion"),
+                            Manufacturer = msi.Get("Manufacturer"),
+                            ProductCode = productCode,
+                            UpgradeCode = msi.Get("UpgradeCode"),
+                        });
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or ArgumentException or OpenMcdf.FileFormatException)
                 {

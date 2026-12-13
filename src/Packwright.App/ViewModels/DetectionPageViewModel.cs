@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.Core;
+using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Validation;
@@ -14,12 +15,22 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
 
+    /// <summary>The rule each method had before another was picked, so switching back keeps what was there.</summary>
+    private readonly Dictionary<DetectionKind, DetectionRuleViewModel> _previous = [];
+
+    /// <summary>Above zero while the page changes the selection itself, so the lists' own selection changes are ignored.</summary>
+    private int _quiet;
+
+    private IReadOnlyList<DetectionMethodViewModel> _visibleMethods = [];
+
     public DetectionPageViewModel(MainWindowViewModel main, ProjectSession session)
     {
         _main = main;
         _session = session;
-        Rules = new ObservableCollection<DetectionRuleViewModel>(Detection.Rules.Select(r => new DetectionRuleViewModel(r)));
+        Rules = new ObservableCollection<DetectionRuleViewModel>(Detection.Rules.Select(Wrap));
+        Methods = RuleKindOption.All.Select(o => new DetectionMethodViewModel(o)).ToList();
         SelectedRule = Rules.FirstOrDefault();
+        RefreshMethods();
         Refresh();
     }
 
@@ -41,7 +52,30 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     [ObservableProperty] public partial string ScriptPreview { get; set; } = string.Empty;
 
+    /// <summary>The ways Intune can find the app, as choices for the selected rule.</summary>
+    public IReadOnlyList<DetectionMethodViewModel> Methods { get; }
+
+    /// <summary>The methods offered now: simple mode leaves out registry and script rules unless one is in use.</summary>
+    public IReadOnlyList<DetectionMethodViewModel> VisibleMethods => _visibleMethods;
+
+    [ObservableProperty] public partial DetectionMethodViewModel? SelectedMethod { get; set; }
+
+    /// <summary>True while Packwright looks inside an EXE for the MSI it carries.</summary>
+    [ObservableProperty] public partial bool IsLookingInside { get; set; }
+
+    [ObservableProperty] public partial string LookInsideText { get; set; } = string.Empty;
+
+    /// <summary>Other MSI product codes Packwright found, for when the one it picked isn't the app itself.</summary>
+    [ObservableProperty] public partial IReadOnlyList<MsiCandidateViewModel> OtherMsiCandidates { get; set; } = [];
+
+    public bool HasOtherMsiCandidates => OtherMsiCandidates.Count > 0;
+
     public bool HasRules => Rules.Count > 0;
+
+    /// <summary>Several rules, all of which must match. Shown as a list; with one rule the list is left out.</summary>
+    public bool HasSeveralRules => Rules.Count > 1;
+
+    public bool ShowsRuleList => HasSeveralRules || (_main.Ui.ShowAdvanced && HasRules);
 
     public bool HasSelection => SelectedRule is not null;
 
@@ -53,9 +87,21 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public bool HasScriptPreview => ScriptPreview.Length > 0;
 
+    /// <summary>The script Packwright writes for an Installed apps entry, shown with advanced settings.</summary>
+    public bool ShowsScriptPreview => HasScriptPreview && _main.Ui.ShowAdvanced;
+
     public bool UsesScript => Rules.Any(r => r.Rule.IsScriptBased);
 
-    public IReadOnlyList<RuleKindOption> RuleKinds { get; } = RuleKindOption.All;
+    public string RecommendedTitle => RuleKindOption.For(DetectionSuggestions.Recommended(_session.Project)).Title;
+
+    /// <summary>Shown when the chosen method couldn't be filled in and another one suits the installer better.</summary>
+    public bool CanUseRecommended => SelectedRule is { HasProblem: true } r && r.Rule.Kind != DetectionSuggestions.Recommended(_session.Project) && !IsLookingInside;
+
+    public string UseRecommendedText => $"Use {RecommendedTitle.ToLowerInvariant()}";
+
+    public string? InstallerName => InstallerSwitches.MainInstaller(_session.Project)?.FileName;
+
+    public bool CanRefill => SelectedRule is not null && SelectedRule.Rule.Kind != DetectionKind.Script;
 
     public IReadOnlyList<ChoiceItem> Architectures { get; } =
     [
@@ -96,12 +142,34 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
     }
 
-    /// <summary>Installers in the package that a rule can be read from.</summary>
-    public IReadOnlyList<PackageFile> Installers => _session.Project.Files.Where(f => f.Analysis is not null).ToList();
+    partial void OnSelectedRuleChanged(DetectionRuleViewModel? value)
+    {
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(CanRefill));
+        OnPropertyChanged(nameof(CanUseRecommended));
+        if (_quiet == 0)
+        {
+            RefreshMethods();
+            RefreshMsiCandidates();
+        }
+    }
 
-    public bool CanDetectFromInstaller => Installers.Count > 0;
+    partial void OnSelectedMethodChanged(DetectionMethodViewModel? value)
+    {
+        if (_quiet > 0 || value is null)
+        {
+            return;
+        }
 
-    partial void OnSelectedRuleChanged(DetectionRuleViewModel? value) => OnPropertyChanged(nameof(HasSelection));
+        if (SelectedRule is null)
+        {
+            AddRule(value.Option);
+        }
+        else if (SelectedRule.Rule.Kind != value.Kind)
+        {
+            SwitchTo(value.Kind);
+        }
+    }
 
     partial void OnIssuesChanged(IReadOnlyList<ValidationIssueView> value)
     {
@@ -110,13 +178,57 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasWarningIssuesOnly));
     }
 
-    partial void OnScriptPreviewChanged(string value) => OnPropertyChanged(nameof(HasScriptPreview));
+    partial void OnScriptPreviewChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasScriptPreview));
+        OnPropertyChanged(nameof(ShowsScriptPreview));
+    }
+
+    partial void OnOtherMsiCandidatesChanged(IReadOnlyList<MsiCandidateViewModel> value) => OnPropertyChanged(nameof(HasOtherMsiCandidates));
+
+    partial void OnIsLookingInsideChanged(bool value) => OnPropertyChanged(nameof(CanUseRecommended));
 
     public override void OnShown()
     {
-        OnPropertyChanged(nameof(Installers));
-        OnPropertyChanged(nameof(CanDetectFromInstaller));
+        SyncRules();
+        OnPropertyChanged(nameof(InstallerName));
+        OnPropertyChanged(nameof(RecommendedTitle));
+        OnPropertyChanged(nameof(UseRecommendedText));
+        RefreshMethods();
+        RefreshMsiCandidates();
         Refresh();
+    }
+
+    public override void OnAdvancedChanged()
+    {
+        RefreshMethods();
+        OnPropertyChanged(nameof(ShowsScriptPreview));
+    }
+
+    /// <summary>Picks up rules changed on other pages, such as by a Windows Sandbox check or the winget catalogue.</summary>
+    private void SyncRules()
+    {
+        if (Rules.Select(r => r.Rule).SequenceEqual(Detection.Rules))
+        {
+            return;
+        }
+
+        _previous.Clear();
+        _quiet++;
+        try
+        {
+            Rules.Clear();
+            foreach (var rule in Detection.Rules)
+            {
+                Rules.Add(Wrap(rule));
+            }
+
+            SelectedRule = Rules.FirstOrDefault();
+        }
+        finally
+        {
+            _quiet--;
+        }
     }
 
     public override void OnProjectChanged() => Refresh();
@@ -132,33 +244,217 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         ScriptPreview = DetectionScriptGenerator.ForProject(_session.Project) is { } script && Rules.Any(r => r.Rule.Kind == DetectionKind.UninstallEntry) ? script : string.Empty;
         OnPropertyChanged(nameof(UsesScript));
         OnPropertyChanged(nameof(HasRules));
+        OnPropertyChanged(nameof(HasSeveralRules));
+        OnPropertyChanged(nameof(ShowsRuleList));
+    }
+
+    private void RefreshMethods()
+    {
+        var recommended = DetectionSuggestions.Recommended(_session.Project);
+        foreach (var method in Methods)
+        {
+            method.IsRecommended = method.Kind == recommended;
+        }
+
+        var visible = Methods
+            .Where(m => !m.Option.IsAdvanced || _main.Ui.ShowAdvanced || m.Kind == SelectedRule?.Rule.Kind)
+            .ToList();
+        _quiet++;
+        try
+        {
+            if (!visible.SequenceEqual(_visibleMethods))
+            {
+                _visibleMethods = visible;
+                OnPropertyChanged(nameof(VisibleMethods));
+            }
+
+            SelectedMethod = Methods.FirstOrDefault(m => m.Kind == SelectedRule?.Rule.Kind);
+        }
+        finally
+        {
+            _quiet--;
+        }
+
+        OnPropertyChanged(nameof(ShowsRuleList));
+    }
+
+    private void RefreshMsiCandidates()
+    {
+        OtherMsiCandidates = SelectedRule is { IsMsi: true } rule
+            ? DetectionSuggestions.MsiCandidates(_session.Project)
+                .Where(c => !string.Equals(c.ProductCode, rule.Rule.ProductCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                .Select(c => new MsiCandidateViewModel(c))
+                .ToList()
+            : [];
+    }
+
+    /// <summary>Replaces the selected rule with one of another kind, filled in from what Packwright knows.</summary>
+    private void SwitchTo(DetectionKind kind)
+    {
+        if (SelectedRule is not { } current)
+        {
+            return;
+        }
+
+        _previous[current.Rule.Kind] = current;
+        var next = _previous.TryGetValue(kind, out var earlier) && (!earlier.HasProblem || earlier.IsEdited)
+            ? earlier
+            : Fill(kind);
+        Replace(current, next);
+        if (next.IsMsi && next.HasProblem && DetectionSuggestions.CanLookInside(_session.Project))
+        {
+            _ = LookInsideAsync();
+        }
+    }
+
+    private DetectionRuleViewModel Fill(DetectionKind kind) => new(DetectionSuggestions.Create(_session.Project, kind));
+
+    /// <summary>A rule from the project, saying where its details came from when they're what Packwright would fill in.</summary>
+    private DetectionRuleViewModel Wrap(DetectionRule rule)
+    {
+        var vm = new DetectionRuleViewModel(rule);
+        var fill = DetectionSuggestions.Create(_session.Project, rule.Kind);
+        if (fill.IsFilled && DetectionSuggestions.SameTarget(fill.Rule, rule))
+        {
+            vm.SetSource(fill.Source, fill.Caution);
+        }
+
+        return vm;
+    }
+
+    private void Replace(DetectionRuleViewModel current, DetectionRuleViewModel next)
+    {
+        var index = Rules.IndexOf(current);
+        var ruleIndex = Detection.Rules.IndexOf(current.Rule);
+        if (index < 0 || ruleIndex < 0)
+        {
+            return;
+        }
+
+        _quiet++;
+        try
+        {
+            Detection.Rules[ruleIndex] = next.Rule;
+            Rules[index] = next;
+            SelectedRule = next;
+        }
+        finally
+        {
+            _quiet--;
+        }
+
+        RefreshMethods();
+        RefreshMsiCandidates();
+        Refresh();
+    }
+
+    /// <summary>Looks inside an EXE for the MSI it carries, then fills in the MSI rule from it.</summary>
+    private async Task LookInsideAsync()
+    {
+        if (IsLookingInside || _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault() is not { } installer)
+        {
+            return;
+        }
+
+        IsLookingInside = true;
+        LookInsideText = $"Looking inside {InstallerName} for an MSI it carries...";
+        try
+        {
+            var scan = installer.IsScanningOptions ? Task.CompletedTask : installer.ScanOptionsCommand.ExecuteAsync(null);
+            while (!scan.IsCompleted || installer.IsScanningOptions)
+            {
+                if (installer.OptionScanText.Length > 0)
+                {
+                    LookInsideText = installer.OptionScanText;
+                }
+
+                await Task.Delay(200);
+            }
+
+            await scan;
+        }
+        finally
+        {
+            IsLookingInside = false;
+        }
+
+        _previous.Remove(DetectionKind.Msi);
+        if (SelectedRule is { IsMsi: true, IsEdited: false } rule)
+        {
+            Replace(rule, Fill(DetectionKind.Msi));
+            if (SelectedRule is { HasProblem: false })
+            {
+                _main.ShowToast($"Found the product code inside {InstallerName}.");
+            }
+        }
+
+        OnPropertyChanged(nameof(RecommendedTitle));
+        OnPropertyChanged(nameof(UseRecommendedText));
+        RefreshMethods();
+        RefreshMsiCandidates();
     }
 
     [RelayCommand]
-    private void AddRule(RuleKindOption option)
+    private void AddRule(RuleKindOption? option)
     {
-        var rule = new DetectionRule { Kind = option.Kind };
-        switch (option.Kind)
-        {
-            case DetectionKind.File:
-                rule.Path = "$envProgramFiles\\" + (string.IsNullOrWhiteSpace(_session.Project.App.Vendor) ? "Vendor" : _session.Project.App.Vendor);
-                break;
-            case DetectionKind.Registry:
-                rule.Path = "HKEY_LOCAL_MACHINE\\SOFTWARE\\";
-                break;
-            case DetectionKind.UninstallEntry:
-                rule.DisplayName = string.IsNullOrWhiteSpace(_session.Project.App.Name) ? string.Empty : $"{_session.Project.App.Vendor} {_session.Project.App.Name}*".Trim();
-                rule.MinimumVersion = _session.Project.App.Version;
-                break;
-            case DetectionKind.Script:
-                rule.Script = "# Write to STDOUT and exit 0 when the app is installed.\r\nif (Test-Path -LiteralPath \"$env:ProgramFiles\\Vendor\\App\\app.exe\") {\r\n    Write-Output 'Installed'\r\n}\r\n";
-                break;
-        }
-
-        Detection.Rules.Add(rule);
-        var vm = new DetectionRuleViewModel(rule);
+        var kind = option?.Kind ?? DetectionSuggestions.Recommended(_session.Project);
+        var vm = Fill(kind);
+        Detection.Rules.Add(vm.Rule);
         Rules.Add(vm);
         SelectedRule = vm;
+        Refresh();
+    }
+
+    [RelayCommand]
+    private void AddAnotherRule() => AddRule(RuleKindOption.For(DetectionKind.File));
+
+    [RelayCommand]
+    private void UseRecommended()
+    {
+        var kind = DetectionSuggestions.Recommended(_session.Project);
+        if (SelectedRule is { } current)
+        {
+            _previous.Remove(kind);
+            Replace(current, Fill(kind));
+        }
+        else
+        {
+            AddRule(RuleKindOption.For(kind));
+        }
+    }
+
+    /// <summary>Fills the selected rule in again from the installer, replacing what's there.</summary>
+    [RelayCommand]
+    private void Refill()
+    {
+        if (SelectedRule is not { } current)
+        {
+            return;
+        }
+
+        var next = Fill(current.Rule.Kind);
+        Replace(current, next);
+        _main.ShowToast(next.HasProblem ? "Packwright has nothing new to fill in." : "Filled in again.");
+        if (next.IsMsi && next.HasProblem && DetectionSuggestions.CanLookInside(_session.Project))
+        {
+            _ = LookInsideAsync();
+        }
+    }
+
+    [RelayCommand]
+    private void UseMsiCandidate(MsiCandidateViewModel candidate)
+    {
+        if (SelectedRule is not { IsMsi: true } rule)
+        {
+            return;
+        }
+
+        rule.Rule.ProductCode = candidate.Candidate.ProductCode;
+        rule.Rule.ProductVersion = candidate.Candidate.ProductVersion;
+        rule.SetSource(candidate.Candidate.Source, candidate.Candidate.IsPacked
+            ? $"Check that {candidate.Candidate.Title} is the name the app has in Installed apps, rather than one of its parts."
+            : string.Empty);
+        RefreshMsiCandidates();
         Refresh();
     }
 
@@ -179,39 +475,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private void DetectFromInstaller(PackageFile file)
-    {
-        if (file.Analysis is not { } analysis)
-        {
-            return;
-        }
-
-        var existing = Detection.Rules.ToList();
-        Detection.Rules.Clear();
-        ProjectFactory.AddDefaultDetection(_session.Project, analysis);
-        if (Detection.Rules.Count == 0)
-        {
-            foreach (var r in existing)
-            {
-                Detection.Rules.Add(r);
-            }
-
-            _main.ShowToast($"{file.FileName} doesn't say how to find the installed app. Add a rule yourself.");
-            return;
-        }
-
-        Rules.Clear();
-        foreach (var r in Detection.Rules)
-        {
-            Rules.Add(new DetectionRuleViewModel(r));
-        }
-
-        SelectedRule = Rules.FirstOrDefault();
-        Refresh();
-        _main.ShowToast($"Detection now comes from {file.FileName}.");
-    }
-
-    [RelayCommand]
     private async Task CopyScript()
     {
         var script = SelectedRule?.Rule.Kind == DetectionKind.Script ? SelectedRule.Rule.Script : ScriptPreview;
@@ -223,26 +486,73 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     }
 }
 
-public sealed record RuleKindOption(DetectionKind Kind, string Title, string Description, string Icon)
+public sealed record RuleKindOption(DetectionKind Kind, string Title, string Description, string Icon, bool IsAdvanced = false)
 {
     public static readonly IReadOnlyList<RuleKindOption> All =
     [
-        new(DetectionKind.Msi, "MSI product code", "Best for MSI installers. Intune checks Windows Installer directly.", "disc"),
-        new(DetectionKind.UninstallEntry, "Installed apps entry", "Finds the app by name in Installed apps. Works for most EXE installers.", "list-checks"),
-        new(DetectionKind.File, "File or folder", "Checks that a file exists, or compares its version, size or date.", "file"),
-        new(DetectionKind.Registry, "Registry", "Checks that a key or value exists, or compares a value.", "list-tree"),
-        new(DetectionKind.Script, "Custom script", "Your own PowerShell. It must write output and exit 0 when installed.", "code"),
+        new(DetectionKind.Msi, "MSI product code", "Best for MSI installers. Intune asks Windows Installer whether the product is installed.", "disc"),
+        new(DetectionKind.UninstallEntry, "Installed apps entry", "Finds the app by its name in Installed apps. Works for most EXE installers.", "list-checks"),
+        new(DetectionKind.File, "File or folder", "Checks that a file or folder exists, or compares a file's version.", "file"),
+        new(DetectionKind.Registry, "Registry", "Checks that a registry key or value exists, or compares a value.", "list-tree", IsAdvanced: true),
+        new(DetectionKind.Script, "Custom script", "Your own PowerShell. It writes output and exits with 0 when the app is installed.", "code", IsAdvanced: true),
     ];
+
+    public static RuleKindOption For(DetectionKind kind) => All.First(k => k.Kind == kind);
+}
+
+/// <summary>One way Intune can find the app, offered as a choice.</summary>
+public sealed partial class DetectionMethodViewModel(RuleKindOption option) : ObservableObject
+{
+    public RuleKindOption Option { get; } = option;
+
+    public DetectionKind Kind => Option.Kind;
+
+    public string Title => Option.Title;
+
+    public string Description => Option.Description;
+
+    public string Icon => Option.Icon;
+
+    [ObservableProperty] public partial bool IsRecommended { get; set; }
+}
+
+/// <summary>An MSI product code Packwright found, offered in place of the one in use.</summary>
+public sealed class MsiCandidateViewModel(MsiProductCandidate candidate)
+{
+    public MsiProductCandidate Candidate { get; } = candidate;
+
+    public string Title => Candidate.Title;
+
+    public string ProductCode => Candidate.ProductCode;
+
+    public string Source => Candidate.Source;
 }
 
 /// <summary>A detection rule with choice lists for its form.</summary>
 public sealed partial class DetectionRuleViewModel : ObservableObject
 {
+    public DetectionRuleViewModel(DetectionFill fill)
+        : this(fill.Rule)
+    {
+        Source = fill.Source;
+        Caution = fill.Caution;
+        Problem = fill.Problem;
+    }
+
     public DetectionRuleViewModel(DetectionRule rule)
     {
         Rule = rule;
         rule.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName is not (nameof(DetectionRule.Summary) or nameof(DetectionRule.IsScriptBased)))
+            {
+                IsEdited = true;
+                if (HasProblem && Rule.Kind == DetectionKind.Msi && DetectionSuggestions.IsProductCode(Rule.ProductCode))
+                {
+                    Problem = string.Empty;
+                }
+            }
+
             if (e.PropertyName == nameof(DetectionRule.Summary))
             {
                 OnPropertyChanged(nameof(Detail));
@@ -259,7 +569,43 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
 
     public DetectionRule Rule { get; }
 
-    public RuleKindOption KindOption => RuleKindOption.All.First(k => k.Kind == Rule.Kind);
+    /// <summary>Where the rule's details came from, in plain words.</summary>
+    [ObservableProperty] public partial string Source { get; set; } = string.Empty;
+
+    /// <summary>Something to check before relying on the rule.</summary>
+    [ObservableProperty] public partial string Caution { get; set; } = string.Empty;
+
+    /// <summary>Why the rule couldn't be filled in.</summary>
+    [ObservableProperty] public partial string Problem { get; set; } = string.Empty;
+
+    /// <summary>True once someone changed the rule.</summary>
+    public bool IsEdited { get; private set; }
+
+    public bool HasSource => Source.Length > 0 && !HasProblem;
+
+    public bool HasCaution => Caution.Length > 0 && !HasProblem;
+
+    public bool HasProblem => Problem.Length > 0;
+
+    public void SetSource(string source, string caution)
+    {
+        Source = source;
+        Caution = caution;
+        Problem = string.Empty;
+    }
+
+    partial void OnSourceChanged(string value) => OnPropertyChanged(nameof(HasSource));
+
+    partial void OnCautionChanged(string value) => OnPropertyChanged(nameof(HasCaution));
+
+    partial void OnProblemChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasProblem));
+        OnPropertyChanged(nameof(HasSource));
+        OnPropertyChanged(nameof(HasCaution));
+    }
+
+    public RuleKindOption KindOption => RuleKindOption.For(Rule.Kind);
 
     public string Title => KindOption.Title;
 

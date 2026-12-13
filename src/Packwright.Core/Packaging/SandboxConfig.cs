@@ -1,29 +1,94 @@
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
 
 namespace Packwright.Core.Packaging;
 
+/// <summary>A package test that runs in Windows Sandbox.</summary>
+public enum TestScenario
+{
+    /// <summary>Install silently.</summary>
+    Install,
+
+    /// <summary>Install silently, then uninstall silently.</summary>
+    InstallUninstall,
+
+    /// <summary>Install, install again, repair and uninstall, checking detection and leftovers.</summary>
+    Lifecycle,
+
+    /// <summary>Install showing every dialog, as people will see it.</summary>
+    Interactive,
+}
+
 /// <summary>
-/// Creates Windows Sandbox configurations that run the package in a clean, disposable Windows instance and
-/// copy the toolkit logs back to the host.
+/// Creates Windows Sandbox configurations that run the package in a clean, disposable Windows, check the result
+/// after each step (exit code, detection, Installed apps, run time, leftovers, toolkit log) and write a report
+/// with the logs back to the host.
 /// </summary>
 public static class SandboxConfig
 {
     public const string SandboxPackageFolder = @"C:\Package";
     public const string SandboxToolsFolder = @"C:\Packwright";
 
-    public static void Write(string packageDir, string sandboxDir)
+    public static readonly IReadOnlyList<TestScenario> Scenarios = [TestScenario.Lifecycle, TestScenario.InstallUninstall, TestScenario.Install, TestScenario.Interactive];
+
+    public static string FileName(TestScenario scenario) => scenario switch
+    {
+        TestScenario.Install => "Test-Install.wsb",
+        TestScenario.InstallUninstall => "Test-InstallUninstall.wsb",
+        TestScenario.Lifecycle => "Test-Lifecycle.wsb",
+        _ => "Test-Interactive.wsb",
+    };
+
+    public static string Title(TestScenario scenario) => scenario switch
+    {
+        TestScenario.Install => "Install",
+        TestScenario.InstallUninstall => "Install, then uninstall",
+        TestScenario.Lifecycle => "Full lifecycle",
+        _ => "Install as people see it",
+    };
+
+    public static string Description(TestScenario scenario) => scenario switch
+    {
+        TestScenario.Install => "Installs silently and checks that Intune would detect the app.",
+        TestScenario.InstallUninstall => "Installs, uninstalls, and checks that the app is gone and nothing is left behind.",
+        TestScenario.Lifecycle => "Installs, installs again over itself, repairs and uninstalls, checking detection, Installed apps, run time and leftovers.",
+        _ => "Installs with every dialog showing, so you can see the welcome, progress and restart prompts.",
+    };
+
+    public static void Write(PackageProject project, string packageDir, string sandboxDir)
     {
         Directory.CreateDirectory(sandboxDir);
-        Directory.CreateDirectory(Path.Combine(sandboxDir, "Logs"));
-        File.WriteAllText(Path.Combine(sandboxDir, "Run-Test.ps1"), RunnerScript(), new UTF8Encoding(true));
-        foreach (var (file, mode) in new[] { ("Test-Install.wsb", "Install"), ("Test-InstallUninstall.wsb", "InstallUninstall"), ("Test-Interactive.wsb", "Interactive") })
+        Directory.CreateDirectory(Path.Combine(sandboxDir, "Results"));
+        File.WriteAllText(Path.Combine(sandboxDir, "Run-Test.ps1"), RunnerScript, new UTF8Encoding(true));
+        File.WriteAllText(Path.Combine(sandboxDir, "Test-Detection.ps1"), DetectionTestGenerator.Script(project), new UTF8Encoding(true));
+        if (DetectionScriptGenerator.ForProject(project) is { } detection)
         {
-            File.WriteAllText(Path.Combine(sandboxDir, file), Wsb(packageDir, sandboxDir, mode), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(sandboxDir, DetectionTestGenerator.DetectionScriptFileName), detection, new UTF8Encoding(true));
+        }
+
+        File.WriteAllText(Path.Combine(sandboxDir, "test-config.json"), TestConfigJson(project), new UTF8Encoding(false));
+        foreach (var scenario in Enum.GetValues<TestScenario>())
+        {
+            File.WriteAllText(Path.Combine(sandboxDir, FileName(scenario)), Wsb(packageDir, sandboxDir, scenario), new UTF8Encoding(false));
         }
     }
 
-    public static string Wsb(string packageDir, string sandboxDir, string mode)
+    public static string TestConfigJson(PackageProject project)
+    {
+        var config = new
+        {
+            appName = project.App.DisplayTitle,
+            maxRuntimeMinutes = project.Intune.MaxRuntimeMinutes <= 0 ? 60 : project.Intune.MaxRuntimeMinutes,
+            hasRepair = project.Repair.Main.Count + project.Repair.Pre.Count + project.Repair.Post.Count > 0,
+            returnCodes = project.Intune.ReturnCodes.Select(r => new { code = r.Code, type = r.Type }).ToList(),
+        };
+        return JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public static string Wsb(string packageDir, string sandboxDir, TestScenario scenario)
     {
         var doc = new XElement("Configuration",
             new XElement("VGpu", "Enable"),
@@ -38,49 +103,273 @@ public static class SandboxConfig
                     new XElement("SandboxFolder", SandboxToolsFolder),
                     new XElement("ReadOnly", "false"))),
             new XElement("LogonCommand",
-                new XElement("Command", $"powershell.exe -ExecutionPolicy Bypass -NoProfile -File {SandboxToolsFolder}\\Run-Test.ps1 -Mode {mode}")));
+                new XElement("Command", $"powershell.exe -ExecutionPolicy Bypass -NoProfile -File {SandboxToolsFolder}\\Run-Test.ps1 -Scenario {scenario}")));
         return doc.ToString();
     }
 
     private static string ToWindowsPath(string path) => OperatingSystem.IsWindows() ? Path.GetFullPath(path) : path;
 
-    public static string RunnerScript() =>
+    public const string RunnerScript =
         """
         <#
         .SYNOPSIS
-        Runs a PSAppDeployToolkit package inside Windows Sandbox and copies the logs back to the host.
+        Tests a PSAppDeployToolkit package in Windows Sandbox.
 
-        .PARAMETER Mode
-        Install: silent install. InstallUninstall: silent install followed by a silent uninstall.
-        Interactive: install showing every dialog, as a user would see it.
+        .DESCRIPTION
+        Runs the package, checks the result after each step and writes Results\<time>-<scenario>\results.json with
+        the toolkit logs. Checks: exit code against the Intune return codes, run time against the Intune limit,
+        detection, the Installed apps entry, the toolkit log, a second install, repair, uninstall and leftovers.
+
+        .PARAMETER Scenario
+        Install, InstallUninstall, Lifecycle (install, install again, repair, uninstall) or Interactive.
         #>
         [CmdletBinding()]
         param
         (
-            [ValidateSet('Install', 'InstallUninstall', 'Interactive')]
-            [System.String]$Mode = 'Install'
+            [ValidateSet('Install', 'InstallUninstall', 'Lifecycle', 'Interactive')]
+            [System.String]$Scenario = 'Lifecycle'
         )
 
+        $ErrorActionPreference = 'Stop'
+        $config = Get-Content -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'test-config.json') -Raw | ConvertFrom-Json
+        . (Join-Path -Path $PSScriptRoot -ChildPath 'Test-Detection.ps1')
         $package = 'C:\Package\Invoke-AppDeployToolkit.exe'
-        $logTarget = Join-Path -Path $PSScriptRoot -ChildPath "Logs\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-        $null = New-Item -Path $logTarget -ItemType Directory -Force
-        $results = [System.Collections.Generic.List[System.Object]]::new()
+        $resultsDir = Join-Path -Path $PSScriptRoot -ChildPath "Results\$(Get-Date -Format 'yyyyMMdd-HHmmss')-$Scenario"
+        $null = New-Item -Path $resultsDir -ItemType Directory -Force
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem
+        $report = [ordered]@{
+            scenario = $Scenario
+            appName = $config.appName
+            started = (Get-Date).ToString('o')
+            finished = $null
+            computer = $env:COMPUTERNAME
+            windows = "$($os.Caption) $($os.Version)"
+            runs = [System.Collections.Generic.List[System.Object]]::new()
+            checks = [System.Collections.Generic.List[System.Object]]::new()
+            leftovers = [System.Collections.Generic.List[System.String]]::new()
+            logs = [System.Collections.Generic.List[System.String]]::new()
+        }
 
-        function Invoke-Deployment([System.String]$DeploymentType, [System.String]$DeployMode)
+        function Save-Report
         {
-            Write-Host "Running $DeploymentType ($DeployMode)..." -ForegroundColor Cyan
+            $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path -Path $resultsDir -ChildPath 'results.json') -Encoding UTF8
+        }
+
+        function Add-Check([System.String]$Id, [System.String]$Title, [System.String]$Status, [System.String]$Detail, [System.String]$Run)
+        {
+            $report.checks.Add([pscustomobject]@{ id = $Id; title = $Title; status = $Status; detail = $Detail; run = $Run })
+            $colour = switch ($Status) { 'passed' { 'Green' } 'warning' { 'Yellow' } 'failed' { 'Red' } default { 'Gray' } }
+            Write-Host ("  [{0}] {1}. {2}" -f $Status, $Title, $Detail) -ForegroundColor $colour
+            Save-Report
+        }
+
+        function Get-ResultType([System.Int32]$Code)
+        {
+            $match = @($config.returnCodes | Where-Object { $_.code -eq $Code }) | Select-Object -First 1
+            if ($match) { return [System.String]$match.type }
+            return 'failed'
+        }
+
+        function Get-InstalledApps
+        {
+            $paths = @(
+                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+                'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+                'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            )
+            foreach ($path in $paths)
+            {
+                Get-ItemProperty -Path $path -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } | ForEach-Object {
+                    [pscustomobject]@{ key = $_.PSPath -replace '^.*::', ''; name = "$($_.DisplayName) $($_.DisplayVersion)".Trim() }
+                }
+            }
+        }
+
+        function Get-Snapshot
+        {
+            $files = [System.Collections.Generic.List[System.String]]::new()
+            foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:ProgramData\Package Cache", "$env:PUBLIC\Desktop"))
+            {
+                if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+                foreach ($item in Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue)
+                {
+                    $files.Add($item.FullName)
+                    if ($item.PSIsContainer -and $root -notlike '*Desktop')
+                    {
+                        Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { $files.Add($_.FullName) }
+                    }
+                }
+            }
+            foreach ($item in Get-ChildItem -LiteralPath $env:ProgramData -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'Microsoft', 'Packages', 'Package Cache', 'USOShared', 'USOPrivate', 'regid.1991-06.com.microsoft', 'ssh', 'SoftwareDistribution' })
+            {
+                $files.Add($item.FullName)
+            }
+            $startMenu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs"
+            Get-ChildItem -LiteralPath $startMenu -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $files.Add($_.FullName) }
+
+            $registry = [System.Collections.Generic.List[System.String]]::new()
+            foreach ($root in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node')
+            {
+                foreach ($key in Get-ChildItem -Path $root -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -notin 'Microsoft', 'Classes', 'WOW6432Node', 'Policies', 'RegisteredApplications' })
+                {
+                    $registry.Add($key.Name)
+                    Get-ChildItem -Path $key.PSPath -ErrorAction SilentlyContinue | ForEach-Object { $registry.Add($_.Name) }
+                }
+            }
+
+            [pscustomobject]@{
+                files = $files
+                registry = $registry
+                services = @(Get-Service | ForEach-Object { "Service: $($_.Name)" })
+                tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { "Scheduled task: $($_.TaskPath)$($_.TaskName)" })
+            }
+        }
+
+        function Compare-Snapshot($Before, $After)
+        {
+            foreach ($part in 'files', 'registry', 'services', 'tasks')
+            {
+                $old = [System.Collections.Generic.HashSet[System.String]]::new([System.String[]]@($Before.$part), [System.StringComparer]::OrdinalIgnoreCase)
+                @($After.$part) | Where-Object { -not $old.Contains($_) }
+            }
+        }
+
+        function Test-RestartPending
+        {
+            (Test-Path -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+            (Test-Path -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+            [System.Boolean](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue)
+        }
+
+        function Invoke-Deployment([System.String]$DeploymentType, [System.String]$DeployMode, [System.String]$Run)
+        {
+            Write-Host "$Run ($DeploymentType, $DeployMode)" -ForegroundColor Cyan
             $start = Get-Date
             $process = Start-Process -FilePath $package -ArgumentList "-DeploymentType $DeploymentType -DeployMode $DeployMode" -Wait -PassThru
-            $results.Add([pscustomobject]@{ Deployment = $DeploymentType; Mode = $DeployMode; ExitCode = $process.ExitCode; Duration = '{0:mm\:ss}' -f ((Get-Date) - $start) })
+            $seconds = [System.Math]::Round(((Get-Date) - $start).TotalSeconds)
+            $code = $process.ExitCode
+            $type = Get-ResultType -Code $code
+            $report.runs.Add([pscustomobject]@{ run = $Run; deploymentType = $DeploymentType; deployMode = $DeployMode; exitCode = $code; result = $type; seconds = $seconds; started = $start.ToString('o') })
+
+            $meaning = switch ($type) { 'success' { 'success' } 'softReboot' { 'success, restart needed' } 'hardReboot' { 'success, the device restarts' } 'retry' { 'Intune tries again later' } default { 'failure' } }
+            $status = switch ($type) { 'success' { 'passed' } 'softReboot' { 'passed' } 'hardReboot' { 'warning' } 'retry' { 'warning' } default { 'failed' } }
+            Add-Check -Id "$Run-exit" -Title "$Run finished" -Status $status -Detail "Exit code $code ($meaning) after $seconds s." -Run $Run
+
+            if ($DeployMode -ne 'Interactive')
+            {
+                $limit = [System.Int32]$config.maxRuntimeMinutes * 60
+                $timeStatus = if ($seconds -le $limit) { 'passed' } else { 'failed' }
+                Add-Check -Id "$Run-time" -Title "$Run fits Intune's time limit" -Status $timeStatus -Detail "Took $seconds s of the $($config.maxRuntimeMinutes)-minute limit." -Run $Run
+            }
+
+            Test-ToolkitLog -Run $Run -Since $start
+            return $type
         }
 
-        switch ($Mode)
+        function Test-ToolkitLog([System.String]$Run, [System.DateTime]$Since)
         {
-            'Install' { Invoke-Deployment -DeploymentType Install -DeployMode Silent }
-            'InstallUninstall' { Invoke-Deployment -DeploymentType Install -DeployMode Silent; Invoke-Deployment -DeploymentType Uninstall -DeployMode Silent }
-            'Interactive' { Invoke-Deployment -DeploymentType Install -DeployMode Interactive }
+            $log = Get-ChildItem -Path "$env:WinDir\Logs\Software", "$env:ProgramData\Logs\Software" -Filter '*.log' -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -ge $Since.AddSeconds(-5) -and $_.Name -match 'PSAppDeployToolkit' } |
+                Sort-Object -Property LastWriteTime -Descending | Select-Object -First 1
+            if (-not $log)
+            {
+                Add-Check -Id "$Run-log" -Title "Toolkit log for $($Run.ToLowerInvariant())" -Status 'warning' -Detail 'No toolkit log was written.' -Run $Run
+                return
+            }
+            $text = Get-Content -LiteralPath $log.FullName -Raw
+            $errors = ([System.Text.RegularExpressions.Regex]::Matches($text, 'type="3"')).Count
+            $warnings = ([System.Text.RegularExpressions.Regex]::Matches($text, 'type="2"')).Count
+            $status = if ($errors -gt 0 -or $warnings -gt 0) { 'warning' } else { 'passed' }
+            Add-Check -Id "$Run-log" -Title "Toolkit log for $($Run.ToLowerInvariant())" -Status $status -Detail "$errors errors and $warnings warnings in $($log.Name)." -Run $Run
         }
 
+        function Test-Detected([System.String]$Run, [System.Boolean]$Expected)
+        {
+            $detection = Test-PackwrightDetection
+            $detail = (@($detection.rules) | ForEach-Object { "$(if ($_.passed) { 'Met' } else { 'Not met' }): $($_.rule). $($_.detail)" }) -join ' '
+            if (-not $detail) { $detail = 'The package has no detection rules.' }
+            if ($Expected)
+            {
+                $status = if ($detection.detected) { 'passed' } else { 'failed' }
+                Add-Check -Id "$Run-detect" -Title "Intune detects the app after $($Run.ToLowerInvariant())" -Status $status -Detail $detail -Run $Run
+            }
+            else
+            {
+                $status = if (-not $detection.detected) { 'passed' } else { 'failed' }
+                Add-Check -Id "$Run-detect" -Title 'Intune no longer detects the app' -Status $status -Detail $detail -Run $Run
+            }
+        }
+
+        $before = Get-Snapshot
+        $appsBefore = @(Get-InstalledApps | ForEach-Object { $_.key })
+        $mode = if ($Scenario -eq 'Interactive') { 'Interactive' } else { 'Silent' }
+
+        $installType = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
+        Test-Detected -Run 'Install' -Expected $true
+        $added = @(Get-InstalledApps | Where-Object { $appsBefore -notcontains $_.key })
+        if ($added.Count -gt 0)
+        {
+            Add-Check -Id 'install-apps' -Title 'Shows in Installed apps' -Status 'passed' -Detail ("Added: {0}." -f (($added | ForEach-Object { $_.name }) -join ', ')) -Run 'Install'
+        }
+        else
+        {
+            Add-Check -Id 'install-apps' -Title 'Shows in Installed apps' -Status 'warning' -Detail 'Nothing new appeared in Installed apps, so people can''t see or remove it there.' -Run 'Install'
+        }
+
+        $afterInstall = Get-Snapshot
+        $shortcuts = @(Compare-Snapshot -Before $before -After $afterInstall | Where-Object { $_ -like '*.lnk' })
+        if ($shortcuts.Count -gt 0)
+        {
+            Add-Check -Id 'install-shortcuts' -Title 'Shortcuts created' -Status 'info' -Detail (($shortcuts | ForEach-Object { Split-Path -Path $_ -Leaf }) -join ', ') -Run 'Install'
+        }
+        if (Test-RestartPending)
+        {
+            Add-Check -Id 'install-restart' -Title 'Restart needed' -Status 'info' -Detail 'Windows reports a pending restart after the install.' -Run 'Install'
+        }
+
+        if ($Scenario -eq 'Lifecycle')
+        {
+            $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode 'Silent' -Run 'Reinstall'
+            Test-Detected -Run 'Reinstall' -Expected $true
+            if ($config.hasRepair)
+            {
+                $null = Invoke-Deployment -DeploymentType 'Repair' -DeployMode 'Silent' -Run 'Repair'
+                Test-Detected -Run 'Repair' -Expected $true
+            }
+            else
+            {
+                Add-Check -Id 'repair-exit' -Title 'Repair' -Status 'skipped' -Detail 'The package has no repair steps.' -Run 'Repair'
+            }
+        }
+
+        if ($Scenario -in 'InstallUninstall', 'Lifecycle')
+        {
+            $null = Invoke-Deployment -DeploymentType 'Uninstall' -DeployMode 'Silent' -Run 'Uninstall'
+            Test-Detected -Run 'Uninstall' -Expected $false
+            $remaining = @($added | Where-Object { $key = $_.key; @(Get-InstalledApps | Where-Object { $_.key -eq $key }).Count -gt 0 })
+            if ($remaining.Count -eq 0)
+            {
+                Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'passed' -Detail 'Every entry the install added is gone.' -Run 'Uninstall'
+            }
+            else
+            {
+                Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'failed' -Detail ("Still listed: {0}." -f (($remaining | ForEach-Object { $_.name }) -join ', ')) -Run 'Uninstall'
+            }
+
+            $leftovers = @(Compare-Snapshot -Before $before -After (Get-Snapshot))
+            $leftovers | Select-Object -First 200 | ForEach-Object { $report.leftovers.Add($_) }
+            if ($leftovers.Count -eq 0)
+            {
+                Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'passed' -Detail 'No new files, folders, registry keys, services or scheduled tasks remain.' -Run 'Uninstall'
+            }
+            else
+            {
+                Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'warning' -Detail "$($leftovers.Count) items remain, for example $($leftovers[0])." -Run 'Uninstall'
+            }
+        }
+
+        $logTarget = Join-Path -Path $resultsDir -ChildPath 'Logs'
+        $null = New-Item -Path $logTarget -ItemType Directory -Force
         foreach ($folder in "$env:WinDir\Logs\Software", "$env:ProgramData\Logs\Software")
         {
             if (Test-Path -LiteralPath $folder)
@@ -88,10 +377,13 @@ public static class SandboxConfig
                 Copy-Item -Path "$folder\*" -Destination $logTarget -Recurse -Force
             }
         }
+        Get-ChildItem -LiteralPath $logTarget -File -Recurse | ForEach-Object { $report.logs.Add($_.FullName.Substring($resultsDir.Length + 1)) }
 
-        $results | Format-Table -AutoSize | Out-String | Write-Host
-        $results | ConvertTo-Json | Set-Content -Path (Join-Path -Path $logTarget -ChildPath 'Results.json')
-        Write-Host "Logs copied to $logTarget" -ForegroundColor Green
-        Read-Host -Prompt 'Press Enter to close'
+        $report.finished = (Get-Date).ToString('o')
+        Save-Report
+        $failed = @($report.checks | Where-Object { $_.status -eq 'failed' }).Count
+        $warned = @($report.checks | Where-Object { $_.status -eq 'warning' }).Count
+        Write-Host ''
+        Write-Host "Finished: $failed failed, $warned warnings. Packwright shows the full results. You can close Windows Sandbox." -ForegroundColor $(if ($failed) { 'Red' } elseif ($warned) { 'Yellow' } else { 'Green' })
         """;
 }

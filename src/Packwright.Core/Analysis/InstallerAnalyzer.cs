@@ -71,6 +71,7 @@ public static class InstallerAnalyzer
         result.Kind = InstallerKind.Msi;
         result.Framework = InstallerFramework.WindowsInstaller;
         result.Confidence = Confidence.High;
+        result.Evidence.Add("It's a Windows Installer package. The toolkit runs it silently with msiexec, so no switches are needed.");
 
         var msi = MsiReader.Open(path);
         result.ProductName = msi.Get("ProductName");
@@ -164,6 +165,7 @@ public static class InstallerAnalyzer
         result.Kind = InstallerKind.Msix;
         result.Framework = InstallerFramework.Msix;
         result.Confidence = Confidence.High;
+        result.Evidence.Add("It's an MSIX package. The toolkit provisions it for every user without any switches.");
 
         using var zip = ZipFile.OpenRead(path);
         var manifest = zip.GetEntry("AppxManifest.xml");
@@ -280,7 +282,7 @@ public static class InstallerAnalyzer
     }
 
     /// <summary>Text pulled from the start and end of the file, in ASCII and UTF-16 form.</summary>
-    internal sealed record ScanResult(string Ascii, string Unicode, bool HasNsisOverlay, bool Has7zSignature);
+    internal sealed record ScanResult(string Ascii, string Unicode, bool HasNsisOverlay, bool Has7zSignature, bool ContainsMsi = false);
 
     private static ScanResult ScanText(string path, long overlayOffset)
     {
@@ -311,54 +313,144 @@ public static class InstallerAnalyzer
         var bytes = tail.Length == 0 ? head : [.. head, .. tail];
         var ascii = Encoding.Latin1.GetString(bytes);
         var unicode = Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1) + Encoding.Unicode.GetString(bytes, 1, (bytes.Length - 1) & ~1);
-        return new ScanResult(ascii, unicode, hasNsis, has7z || ascii.Contains("7z¼¯'\u001C", StringComparison.Ordinal));
+        var containsMsi = ascii.AsSpan(Math.Min(ascii.Length, 4096)).IndexOf(OleSignature, StringComparison.Ordinal) >= 0
+            && (ascii.Contains("Windows Installer", StringComparison.Ordinal) || unicode.Contains("Windows Installer", StringComparison.Ordinal) || ascii.Contains(".msi", StringComparison.OrdinalIgnoreCase));
+        return new ScanResult(ascii, unicode, hasNsis, has7z || ascii.Contains("7z¼¯'\u001C", StringComparison.Ordinal), containsMsi);
     }
+
+    /// <summary>The compound file signature that starts every MSI, as Latin-1 text.</summary>
+    private static readonly string OleSignature = Encoding.Latin1.GetString([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
 
     private static bool Has(ScanResult s, string text) =>
         s.Ascii.Contains(text, StringComparison.OrdinalIgnoreCase) || s.Unicode.Contains(text, StringComparison.OrdinalIgnoreCase);
 
     internal static void Detect(InstallerAnalysis r, PeInfo? pe, ScanResult s)
     {
+        DetectFramework(r, pe, s);
+        r.SwitchCandidates.Insert(0, new SwitchCandidate
+        {
+            Label = r.FrameworkDisplayName,
+            Install = r.SilentInstallArgs,
+            Uninstall = r.SilentUninstallArgs,
+            Confidence = r.Confidence,
+            Source = r.Framework == InstallerFramework.Generic ? SwitchSource.Common : SwitchSource.Framework,
+            Reason = r.Framework == InstallerFramework.Generic
+                ? "The switch most installers accept."
+                : $"Every {r.FrameworkDisplayName} installer accepts these.",
+        });
+
+        if (r.Framework == InstallerFramework.Generic)
+        {
+            foreach (var (install, uninstall) in CommonSwitches.Where(c => c.Install != r.SilentInstallArgs))
+            {
+                r.SwitchCandidates.Add(new SwitchCandidate
+                {
+                    Label = install,
+                    Install = install,
+                    Uninstall = uninstall,
+                    Confidence = Confidence.Low,
+                    Source = SwitchSource.Common,
+                    Reason = "Accepted by many installers.",
+                });
+            }
+        }
+
+        if (s.ContainsMsi && r.Framework is not InstallerFramework.WixBurn and not InstallerFramework.InstallShieldMsi and not InstallerFramework.AdvancedInstaller)
+        {
+            r.ContainsMsi = true;
+            r.Notes.Add("This installer seems to carry an MSI inside it. If you can extract the MSI, package that instead: it installs silently and is easier to detect and uninstall.");
+        }
+        else if (s.ContainsMsi)
+        {
+            r.ContainsMsi = true;
+        }
+
+        KnownInstallers.Apply(r);
+    }
+
+    /// <summary>Switches to try, in order, when the framework isn't recognised.</summary>
+    internal static readonly (string Install, string Uninstall)[] CommonSwitches =
+    [
+        ("/S", "/S"),
+        ("/silent", "/silent"),
+        ("/quiet /norestart", "/uninstall /quiet /norestart"),
+        ("/VERYSILENT /NORESTART", "/VERYSILENT /NORESTART"),
+        ("/s", "/s"),
+        ("-s", "-s"),
+        ("--silent", "--silent"),
+        ("/q", "/q"),
+    ];
+
+    private static void DetectFramework(InstallerAnalysis r, PeInfo? pe, ScanResult s)
+    {
         var manifest = pe?.Manifest ?? string.Empty;
         var company = pe?.Get("CompanyName") ?? string.Empty;
         var description = $"{pe?.Get("FileDescription")} {pe?.Get("Comments")} {pe?.Get("InternalName")} {pe?.Get("OriginalFilename")}";
         var sections = pe?.SectionNames ?? [];
 
-        void Set(InstallerFramework fw, Confidence c, string install, string uninstall, params string[] notes)
+        void Set(InstallerFramework fw, Confidence c, string install, string uninstall, string evidence, params string[] notes)
         {
             r.Framework = fw;
             r.Confidence = c;
             r.SilentInstallArgs = install;
             r.SilentUninstallArgs = uninstall;
+            r.Evidence.Add(evidence);
             r.Notes.AddRange(notes);
         }
+
+        void Alternative(string label, string install, string uninstall, string reason)
+        {
+            r.SwitchCandidates.Add(new SwitchCandidate
+            {
+                Label = label,
+                Install = install,
+                Uninstall = uninstall,
+                Confidence = Confidence.Medium,
+                Source = SwitchSource.Framework,
+                Reason = reason,
+            });
+        }
+
+        string Found(string text) => Has(s, text) ? $"The file contains \"{text}\"." : string.Empty;
 
         if (sections.Contains(".wixburn"))
         {
             Set(InstallerFramework.WixBurn, Confidence.High, "/quiet /norestart", "/uninstall /quiet /norestart",
+                "It has the .wixburn section that every WiX bundle carries.",
                 "WiX Burn bundles register their own uninstall entry. Uninstall by name with the same switches.");
+            Alternative("Show progress only", "/passive /norestart", "/uninstall /passive /norestart", "Shows a progress bar but asks nothing.");
             return;
         }
 
         if (manifest.Contains("JR.Inno.Setup", StringComparison.OrdinalIgnoreCase) || Has(s, "Inno Setup Setup Data") || Has(s, "InnoSetupLdrWindow"))
         {
-            Set(InstallerFramework.InnoSetup, Confidence.High, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-", "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+            var evidence = manifest.Contains("JR.Inno.Setup", StringComparison.OrdinalIgnoreCase)
+                ? "Its manifest names JR.Inno.Setup, the Inno Setup loader."
+                : FirstNonEmpty(Found("Inno Setup Setup Data"), Found("InnoSetupLdrWindow"));
+            Set(InstallerFramework.InnoSetup, Confidence.High, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-", "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART", evidence,
                 "Add /ALLUSERS to force a per-machine install if the setup supports both modes.",
                 "Optional: /DIR=\"path\" changes the install folder, /LOG=\"path\" writes a setup log.");
+            Alternative("Inno Setup for all users", "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS", "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART", "Forces a per-machine install when the setup offers both.");
+            Alternative("Inno Setup with progress", "/SILENT /SUPPRESSMSGBOXES /NORESTART /SP-", "/SILENT /SUPPRESSMSGBOXES /NORESTART", "Shows a progress window but asks nothing.");
             return;
         }
 
         if (s.HasNsisOverlay || manifest.Contains("Nullsoft.NSIS", StringComparison.OrdinalIgnoreCase) || Has(s, "Nullsoft Install System") || Has(s, "NullsoftInst"))
         {
+            var evidence = s.HasNsisOverlay
+                ? "Its data starts with the NullsoftInst marker that NSIS writes."
+                : manifest.Contains("Nullsoft.NSIS", StringComparison.OrdinalIgnoreCase) ? "Its manifest names Nullsoft.NSIS." : FirstNonEmpty(Found("Nullsoft Install System"), Found("NullsoftInst"));
             var electron = Has(s, "electron") && (Has(s, "app-64.7z") || Has(s, "app-32.7z") || Has(s, "electron-builder"));
             if (electron)
             {
                 Set(InstallerFramework.ElectronNsis, Confidence.Medium, "/S /allusers", "/S /allusers",
+                    evidence + " It also packs an Electron app archive.",
                     "electron-builder installers install per user unless /allusers is passed.");
+                Alternative("Per user", "/S", "/S", "Installs for the signed-in user only.");
             }
             else
             {
-                Set(InstallerFramework.Nsis, Confidence.High, "/S", "/S",
+                Set(InstallerFramework.Nsis, Confidence.High, "/S", "/S", evidence,
                     "NSIS switches are case-sensitive: use /S, not /s. /D=path must be the last argument and unquoted.");
             }
 
@@ -368,23 +460,30 @@ public static class InstallerAnalyzer
         if (company.Contains("Caphyon", StringComparison.OrdinalIgnoreCase) || Has(s, "Advanced Installer"))
         {
             Set(InstallerFramework.AdvancedInstaller, Confidence.Medium, "/exenoui /qn /norestart", "/x /exenoui /qn /norestart",
+                company.Contains("Caphyon", StringComparison.OrdinalIgnoreCase) ? "It's signed by Caphyon, who make Advanced Installer." : Found("Advanced Installer"),
                 "Extra MSI properties can be added after /qn, for example ALLUSERS=1.");
+            Alternative("Extract the MSI", "/extract \"$($adtSession.DirFiles)\\Extracted\"", string.Empty, "Unpacks the MSI so you can package it directly.");
             return;
         }
 
         if (Has(s, "InstallShield") || company.Contains("Flexera", StringComparison.OrdinalIgnoreCase) || company.Contains("InstallShield", StringComparison.OrdinalIgnoreCase))
         {
+            var evidence = Has(s, "InstallShield") ? Found("InstallShield") : $"It's published by {company.Trim()}, who make InstallShield.";
             var basicMsi = Has(s, "ISSetupPrerequisites") || Has(s, "Setup.ini") || Has(s, ".msi") || Has(s, "ISSetup.dll");
             if (basicMsi)
             {
                 Set(InstallerFramework.InstallShieldMsi, Confidence.Medium, "/s /v\"/qn REBOOT=ReallySuppress\"", "/s /x /v\"/qn\"",
+                    evidence + " It also refers to an MSI, so it's a Basic MSI setup.",
                     "Arguments inside /v\"...\" are passed to msiexec.",
                     "If this is an InstallScript setup instead, record a response file with setup.exe /r and install with /s /f1\"<path>\\setup.iss\".");
+                Alternative("InstallScript with a response file", "/s /f1\"$($adtSession.DirSupportFiles)\\setup.iss\"", "/s /f1\"$($adtSession.DirSupportFiles)\\uninstall.iss\"", "For InstallScript setups. Record setup.iss with setup.exe /r first.");
             }
             else
             {
                 Set(InstallerFramework.InstallShield, Confidence.Medium, "/s /f1\"$($adtSession.DirSupportFiles)\\setup.iss\"", "/s /f1\"$($adtSession.DirSupportFiles)\\uninstall.iss\"",
+                    evidence,
                     "InstallScript setups need a response file: run setup.exe /r once, then put setup.iss in SupportFiles.");
+                Alternative("Basic MSI setup", "/s /v\"/qn REBOOT=ReallySuppress\"", "/s /x /v\"/qn\"", "For InstallShield setups that wrap an MSI.");
             }
 
             return;
@@ -393,48 +492,100 @@ public static class InstallerAnalyzer
         if (Has(s, "SquirrelSetup") || (Has(s, "Squirrel") && Has(s, "Update.exe")))
         {
             Set(InstallerFramework.Squirrel, Confidence.Medium, "--silent", "--uninstall -s",
+                FirstNonEmpty(Found("SquirrelSetup"), "It refers to Squirrel and its Update.exe."),
                 "Squirrel installs per user into %LocalAppData%. Consider the vendor's machine-wide installer instead.");
+            return;
+        }
+
+        if (Has(s, "Qt Installer Framework") || Has(s, "QInstaller") || description.Contains("installerbase", StringComparison.OrdinalIgnoreCase))
+        {
+            Set(InstallerFramework.QtInstaller, Confidence.Medium, "install --accept-licenses --accept-obligations --default-answer --confirm-command", "purge --default-answer --confirm-command",
+                FirstNonEmpty(Found("Qt Installer Framework"), Found("QInstaller"), "Its description names installerbase, the Qt installer."),
+                "Uninstall by running the maintenance tool in the install folder with the uninstall switches.",
+                "Add --root \"C:\\Program Files\\<App>\" to choose the install folder.");
+            return;
+        }
+
+        if (Has(s, "install4j"))
+        {
+            Set(InstallerFramework.Install4j, Confidence.Medium, "-q", "-q", Found("install4j"),
+                "Add -dir \"path\" to choose the install folder, or -varfile response.varfile to answer questions.");
+            return;
+        }
+
+        if (Has(s, "InstallAnywhere") || Has(s, "Zero G Software"))
+        {
+            Set(InstallerFramework.InstallAnywhere, Confidence.Medium, "-i silent", "-i silent", FirstNonEmpty(Found("InstallAnywhere"), Found("Zero G Software")),
+                "Answers can come from a response file: -f \"path\\installer.properties\".");
+            return;
+        }
+
+        if (Has(s, "InstallBuilder") || company.Contains("BitRock", StringComparison.OrdinalIgnoreCase) || Has(s, "BitRock"))
+        {
+            Set(InstallerFramework.InstallBuilder, Confidence.Medium, "--mode unattended --unattendedmodeui none", "--mode unattended",
+                FirstNonEmpty(Found("InstallBuilder"), Found("BitRock")));
             return;
         }
 
         if (Has(s, "InstallAware"))
         {
-            Set(InstallerFramework.InstallAware, Confidence.Medium, "/s", "/s MODIFY=FALSE REMOVE=TRUE UNINSTALL=YES");
+            Set(InstallerFramework.InstallAware, Confidence.Medium, "/s", "/s MODIFY=FALSE REMOVE=TRUE UNINSTALL=YES", Found("InstallAware"));
             return;
         }
 
         if (Has(s, "Setup Factory") || company.Contains("Indigo Rose", StringComparison.OrdinalIgnoreCase))
         {
-            Set(InstallerFramework.SetupFactory, Confidence.Medium, "/S", "/S");
+            Set(InstallerFramework.SetupFactory, Confidence.Medium, "/S", "/S", FirstNonEmpty(Found("Setup Factory"), "It's published by Indigo Rose, who make Setup Factory."));
+            return;
+        }
+
+        if (Has(s, "Smart Install Maker"))
+        {
+            Set(InstallerFramework.SmartInstallMaker, Confidence.Medium, "/s", "/s", Found("Smart Install Maker"));
+            return;
+        }
+
+        if (Has(s, "Actual Installer"))
+        {
+            Set(InstallerFramework.ActualInstaller, Confidence.Medium, "/S", "/S", Found("Actual Installer"));
+            return;
+        }
+
+        if (Has(s, "Clickteam") || Has(s, "Install Creator"))
+        {
+            Set(InstallerFramework.ClickteamInstallCreator, Confidence.Medium, "/S", "/S", FirstNonEmpty(Found("Clickteam"), Found("Install Creator")));
             return;
         }
 
         if (Has(s, "Wise Installation") || Has(s, "WiseMain"))
         {
-            Set(InstallerFramework.WiseInstaller, Confidence.Medium, "/s", "/s");
+            Set(InstallerFramework.WiseInstaller, Confidence.Medium, "/s", "/s", FirstNonEmpty(Found("Wise Installation"), Found("WiseMain")));
             return;
         }
 
         if (Has(s, "WinRAR SFX") || Has(s, "WinRAR self-extracting"))
         {
-            Set(InstallerFramework.WinRarSfx, Confidence.Medium, "/S", string.Empty,
+            Set(InstallerFramework.WinRarSfx, Confidence.Medium, "/S", string.Empty, FirstNonEmpty(Found("WinRAR SFX"), Found("WinRAR self-extracting")),
                 "Self-extracting archive: it may only unpack files. Check what it runs after extraction.");
             return;
         }
 
         if (s.Has7zSignature && (Has(s, "7-Zip") || Has(s, "7zSD") || Has(s, "7zS.sfx")))
         {
-            Set(InstallerFramework.SevenZipSfx, Confidence.Medium, "-y", string.Empty,
+            Set(InstallerFramework.SevenZipSfx, Confidence.Medium, "-y", string.Empty, "It carries a 7-Zip archive behind a 7-Zip self-extractor.",
                 "7-Zip SFX archives extract with -y. Some run an installer afterwards; check its own switches.");
             return;
         }
 
         var generic = description + " " + (pe?.Get("ProductName") ?? string.Empty);
         Set(InstallerFramework.Generic, Confidence.Low, "/S", "/S",
-            "The installer framework wasn't recognised. Try setup.exe /? for its switches, or check the vendor's deployment guide.");
+            "No installer framework markers were found.",
+            "The installer framework wasn't recognised. Test the suggested switches in Windows Sandbox, or check the vendor's deployment guide.");
         if (generic.Contains("setup", StringComparison.OrdinalIgnoreCase) || generic.Contains("install", StringComparison.OrdinalIgnoreCase))
         {
-            r.Notes.Add("Common switches to try: /S, /silent, /quiet, /q, -silent.");
+            r.Notes.Add("Many installers list their switches when run with /? or /help.");
         }
     }
+
+    private static string FirstNonEmpty(params string[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
 }

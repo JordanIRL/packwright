@@ -47,6 +47,10 @@ public partial class PackageProject : ObservableObject
     [ObservableProperty]
     public partial string Notes { get; set; } = string.Empty;
 
+    /// <summary>Where the package is in the workflow: built, tested, published.</summary>
+    [ObservableProperty]
+    public partial ProjectStatus Status { get; set; } = new();
+
     /// <summary>Full path of the project file on disk. Not serialized.</summary>
     [JsonIgnore]
     public string? FilePath { get; set; }

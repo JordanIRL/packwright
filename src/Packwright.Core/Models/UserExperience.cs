@@ -91,11 +91,16 @@ public partial class WelcomeOptions : ObservableObject
     [ObservableProperty] public partial bool CheckDiskSpace { get; set; }
     [ObservableProperty] public partial int? RequiredDiskSpaceMB { get; set; }
 
+    /// <summary>
+    /// Ask only when an app needs closing, allow three deferrals, then close the apps after a ten-minute countdown.
+    /// With no apps to close, the install runs without any dialog.
+    /// </summary>
     public static WelcomeOptions InstallDefaults() => new()
     {
-        Mode = WelcomeMode.Always,
+        Mode = WelcomeMode.WhenAppsToClose,
         AllowDefer = true,
         DeferTimes = 3,
+        CloseProcessesCountdown = 600,
         CheckDiskSpace = true,
         PersistPrompt = true,
     };

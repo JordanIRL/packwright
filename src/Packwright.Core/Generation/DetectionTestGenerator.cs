@@ -1,0 +1,260 @@
+using System.Text;
+using Packwright.Core.Models;
+
+namespace Packwright.Core.Generation;
+
+/// <summary>
+/// Writes Test-Detection.ps1: a function that evaluates the project's detection rules the way Intune does
+/// (every manual rule must match, or the detection script must exit 0 with output) and explains each result.
+/// </summary>
+public static class DetectionTestGenerator
+{
+    public const string DetectionScriptFileName = "Detection.ps1";
+
+    public static string Script(PackageProject project)
+    {
+        var sb = new StringBuilder();
+        void L(string line = "") => sb.AppendLine(line);
+
+        L("<#");
+        L(".SYNOPSIS");
+        L($"Checks whether Intune would detect {Ps.Comment(project.App.DisplayTitle)} on this device.");
+        L();
+        L(".DESCRIPTION");
+        L("Test-PackwrightDetection evaluates the package's detection rules as Intune does and returns whether the app is");
+        L("detected, with the result of each rule. Run the file directly to see the result as JSON.");
+        L("#>");
+        L();
+        L(Helpers);
+        L();
+        L("function Test-PackwrightDetection");
+        L("{");
+        L("    $rules = [System.Collections.Generic.List[System.Object]]::new()");
+
+        var rules = project.Detection.Rules.ToList();
+        var scriptRule = rules.FirstOrDefault(r => r.IsScriptBased);
+        if (scriptRule is not null)
+        {
+            var powershell = scriptRule.RunAs32Bit
+                ? "\"$env:WinDir\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\""
+                : "\"$env:WinDir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\"";
+            L($"    $scriptPath = Join-Path -Path $PSScriptRoot -ChildPath '{DetectionScriptFileName}'");
+            L($"    $output = & {powershell} -NoProfile -ExecutionPolicy Bypass -File $scriptPath 2>$null");
+            L("    $exitCode = $LASTEXITCODE");
+            L("    $passed = ($exitCode -eq 0) -and ([System.String]::Join('', @($output)).Trim().Length -gt 0)");
+            L("    $detail = if ($passed) { 'The script exited with 0 and wrote output.' } elseif ($exitCode -ne 0) { \"The script exited with $exitCode.\" } else { 'The script exited with 0 but wrote no output.' }");
+            L($"    $rules.Add([pscustomobject]@{{ rule = {Ps.SingleQuote(scriptRule.Summary)}; passed = $passed; detail = $detail }})");
+        }
+        else
+        {
+            var index = 0;
+            foreach (var rule in rules)
+            {
+                index++;
+                L();
+                L($"    # Rule {index}: {Ps.Comment(rule.Summary)}");
+                L("    $result = & {");
+                foreach (var line in RuleBody(rule))
+                {
+                    L("        " + line);
+                }
+
+                L("    }");
+                L($"    $rules.Add([pscustomobject]@{{ rule = {Ps.SingleQuote(rule.Summary)}; passed = [System.Boolean]$result.passed; detail = [System.String]$result.detail }})");
+            }
+        }
+
+        L();
+        L("    [pscustomobject]@{");
+        L("        detected = ($rules.Count -gt 0) -and (@($rules | Where-Object { -not $_.passed }).Count -eq 0)");
+        L("        rules = $rules.ToArray()");
+        L("    }");
+        L("}");
+        L();
+        L("if ($MyInvocation.InvocationName -ne '.')");
+        L("{");
+        L("    Test-PackwrightDetection | ConvertTo-Json -Depth 4");
+        L("}");
+        return sb.ToString();
+    }
+
+    private static IEnumerable<string> RuleBody(DetectionRule rule)
+    {
+        var op = Ps.SingleQuote(rule.Operator.ToString());
+        switch (rule.Kind)
+        {
+            case DetectionKind.Msi:
+            {
+                yield return $"$code = {Ps.SingleQuote(rule.ProductCode.Trim())}";
+                yield return "$key = Get-PwUninstallKey -ProductCode $code";
+                yield return "if ($null -eq $key) { return @{ passed = $false; detail = \"Product code $code isn't installed.\" } }";
+                if (rule.CheckProductVersion && !string.IsNullOrWhiteSpace(rule.ProductVersion))
+                {
+                    yield return "$actual = ConvertTo-PwVersion -Value ([System.String]$key.GetValue('DisplayVersion'))";
+                    yield return $"$expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.ProductVersion.Trim())}";
+                    yield return $"$passed = Compare-PwValue -Actual $actual -Operator {op} -Expected $expected";
+                    yield return "return @{ passed = $passed; detail = \"Installed version is $actual.\" }";
+                }
+                else
+                {
+                    yield return "return @{ passed = $true; detail = \"Installed as $([System.String]$key.GetValue('DisplayName')) $([System.String]$key.GetValue('DisplayVersion')).\" }";
+                }
+
+                break;
+            }
+
+            case DetectionKind.File:
+            {
+                yield return $"$folder = Expand-PwPath -Path {Ps.SingleQuote(rule.Path.Trim())} -Use32Bit:${(rule.Check32BitOn64System ? "true" : "false")}";
+                yield return string.IsNullOrWhiteSpace(rule.Item)
+                    ? "$path = $folder"
+                    : $"$path = Join-Path -Path $folder -ChildPath {Ps.SingleQuote(rule.Item.Trim())}";
+                yield return "$exists = Test-Path -LiteralPath $path";
+                switch (rule.FileType)
+                {
+                    case FileDetectionType.Exists:
+                        yield return "return @{ passed = $exists; detail = $(if ($exists) { \"$path exists.\" } else { \"$path doesn't exist.\" }) }";
+                        break;
+                    case FileDetectionType.DoesNotExist:
+                        yield return "return @{ passed = -not $exists; detail = $(if ($exists) { \"$path exists.\" } else { \"$path doesn't exist.\" }) }";
+                        break;
+                    default:
+                        yield return "if (-not $exists) { return @{ passed = $false; detail = \"$path doesn't exist.\" } }";
+                        yield return "$item = Get-Item -LiteralPath $path -Force";
+                        switch (rule.FileType)
+                        {
+                            case FileDetectionType.Version:
+                                yield return "$actual = ConvertTo-PwVersion -Value ([System.String]$item.VersionInfo.FileVersion)";
+                                yield return $"$expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.Value.Trim())}";
+                                yield return "$what = \"File version is $actual.\"";
+                                break;
+                            case FileDetectionType.Size:
+                                yield return "$actual = [System.Math]::Round($item.Length / 1MB, 2)";
+                                yield return $"$expected = [System.Double]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture)";
+                                yield return "$what = \"File size is $actual MB.\"";
+                                break;
+                            case FileDetectionType.DateModified:
+                                yield return "$actual = $item.LastWriteTimeUtc";
+                                yield return $"$expected = [System.DateTime]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()";
+                                yield return "$what = \"Modified $($actual.ToString('u')).\"";
+                                break;
+                            default:
+                                yield return "$actual = $item.CreationTimeUtc";
+                                yield return $"$expected = [System.DateTime]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()";
+                                yield return "$what = \"Created $($actual.ToString('u')).\"";
+                                break;
+                        }
+
+                        yield return $"return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = $what }}";
+                        break;
+                }
+
+                break;
+            }
+
+            case DetectionKind.Registry:
+            {
+                yield return $"$key = Get-PwRegistryKey -Path {Ps.SingleQuote(rule.Path.Trim())} -Use32Bit:${(rule.Check32BitOn64System ? "true" : "false")}";
+                yield return $"$name = {Ps.SingleQuote(rule.Item.Trim())}";
+                yield return "$found = ($null -ne $key) -and ([System.String]::IsNullOrEmpty($name) -or (@($key.GetValueNames()) -contains $name))";
+                switch (rule.RegistryType)
+                {
+                    case RegistryDetectionType.Exists:
+                        yield return "return @{ passed = $found; detail = $(if ($found) { 'Found in the registry.' } else { 'Not found in the registry.' }) }";
+                        break;
+                    case RegistryDetectionType.DoesNotExist:
+                        yield return "return @{ passed = -not $found; detail = $(if ($found) { 'Found in the registry.' } else { 'Not found in the registry.' }) }";
+                        break;
+                    default:
+                        yield return "if (-not $found) { return @{ passed = $false; detail = 'Not found in the registry.' } }";
+                        yield return "$raw = $key.GetValue($name)";
+                        switch (rule.RegistryType)
+                        {
+                            case RegistryDetectionType.Integer:
+                                yield return "$actual = [System.Int64]$raw";
+                                yield return $"$expected = [System.Int64]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture)";
+                                break;
+                            case RegistryDetectionType.Version:
+                                yield return "$actual = ConvertTo-PwVersion -Value ([System.String]$raw)";
+                                yield return $"$expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.Value.Trim())}";
+                                break;
+                            default:
+                                yield return "$actual = [System.String]$raw";
+                                yield return $"$expected = {Ps.SingleQuote(rule.Value)}";
+                                break;
+                        }
+
+                        yield return $"return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = \"The value is $actual.\" }}";
+                        break;
+                }
+
+                break;
+            }
+
+            default:
+                yield return "return @{ passed = $false; detail = 'This rule type is checked by its detection script.' }";
+                break;
+        }
+    }
+
+    private const string Helpers =
+        """
+        function ConvertTo-PwVersion([System.String]$Value)
+        {
+            $clean = ($Value -replace '[^0-9\.].*$', '').Trim('.')
+            if ($clean -notmatch '\.') { $clean = "$clean.0" }
+            $parsed = $null
+            if ([System.Version]::TryParse($clean, [ref]$parsed)) { return $parsed }
+            return $null
+        }
+
+        function Compare-PwValue($Actual, [System.String]$Operator, $Expected)
+        {
+            if ($null -eq $Actual -or $null -eq $Expected) { return $false }
+            switch ($Operator)
+            {
+                'Equal' { return $Actual -eq $Expected }
+                'NotEqual' { return $Actual -ne $Expected }
+                'GreaterThan' { return $Actual -gt $Expected }
+                'GreaterThanOrEqual' { return $Actual -ge $Expected }
+                'LessThan' { return $Actual -lt $Expected }
+                'LessThanOrEqual' { return $Actual -le $Expected }
+            }
+            return $false
+        }
+
+        function Expand-PwPath([System.String]$Path, [System.Boolean]$Use32Bit)
+        {
+            if ($Use32Bit -and [System.Environment]::Is64BitOperatingSystem)
+            {
+                $Path = $Path -replace '%ProgramFiles%', '%ProgramFiles(x86)%' -replace '%CommonProgramFiles%', '%CommonProgramFiles(x86)%'
+            }
+            return [System.Environment]::ExpandEnvironmentVariables($Path)
+        }
+
+        function Get-PwRegistryKey([System.String]$Path, [System.Boolean]$Use32Bit)
+        {
+            $hiveName, $subKey = $Path -split '\\', 2
+            $hive = switch ($hiveName.ToUpperInvariant())
+            {
+                { $_ -in 'HKEY_LOCAL_MACHINE', 'HKLM' } { [Microsoft.Win32.RegistryHive]::LocalMachine }
+                { $_ -in 'HKEY_CURRENT_USER', 'HKCU' } { [Microsoft.Win32.RegistryHive]::CurrentUser }
+                { $_ -in 'HKEY_CLASSES_ROOT', 'HKCR' } { [Microsoft.Win32.RegistryHive]::ClassesRoot }
+                { $_ -in 'HKEY_USERS', 'HKU' } { [Microsoft.Win32.RegistryHive]::Users }
+                default { return $null }
+            }
+            $view = if ($Use32Bit) { [Microsoft.Win32.RegistryView]::Registry32 } else { [Microsoft.Win32.RegistryView]::Registry64 }
+            try { return [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey($subKey) } catch { return $null }
+        }
+
+        function Get-PwUninstallKey([System.String]$ProductCode)
+        {
+            foreach ($view in [Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)
+            {
+                $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view).OpenSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ProductCode")
+                if ($null -ne $key) { return $key }
+            }
+            return $null
+        }
+        """;
+}

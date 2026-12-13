@@ -107,14 +107,14 @@ dotnet test
 dotnet run --project src/Packwright.App
 ```
 
-To create a self-contained build:
+To create a build that runs without .NET installed:
 
 ```shell
-dotnet publish src/Packwright.App -c Release -r win-x64 --self-contained -o publish/win-x64
-dotnet publish src/Packwright.App -c Release -r osx-arm64 --self-contained -o publish/osx-arm64
+dotnet publish src/Packwright.App -c Release -r win-x64 -o publish/win-x64
+dotnet publish src/Packwright.App -c Release -r osx-arm64 -o publish/osx-arm64
 ```
 
-Use `win-arm64` or `osx-x64` for those platforms.
+Use `win-arm64` or `osx-x64` for those platforms. Each build is the single Packwright program with its licences beside it.
 
 ## Project layout
 

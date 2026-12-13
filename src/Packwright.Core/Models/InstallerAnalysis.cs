@@ -65,6 +65,9 @@ public enum SwitchSource
 
     /// <summary>Switches the installer listed when it was run with /?.</summary>
     InstallerHelp,
+
+    /// <summary>Switches listed in usage text packed inside the installer, such as a strings file its setup program shows for /?.</summary>
+    PackedHelp,
 }
 
 /// <summary>A set of silent install and uninstall switches, with how sure Packwright is about them.</summary>
@@ -150,6 +153,9 @@ public sealed class InstallerAnalysis
 
     /// <summary>What the installer printed or showed when run with /?, once it has been read.</summary>
     public HelpFinding? Help { get; set; }
+
+    /// <summary>The options the installer accepts besides its silent switches, once Packwright has looked inside it.</summary>
+    public OptionFinding? Options { get; set; }
 
     /// <summary>Selected MSI Property table values (ALLUSERS, ARPSYSTEMCOMPONENT, ...).</summary>
     public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -257,4 +263,95 @@ public sealed class HelpFinding
 
     /// <summary>Why the help couldn't be read, in plain words.</summary>
     public string Problem { get; set; } = string.Empty;
+}
+
+/// <summary>Whether an option is given on its own or with a value.</summary>
+public enum OptionKind
+{
+    /// <summary>On its own, such as /includeSSON.</summary>
+    Flag,
+
+    /// <summary>With a value, such as /AutoUpdateCheck=manual or INSTALLDIR="C:\Apps".</summary>
+    Value,
+}
+
+/// <summary>Where Packwright learnt about an option.</summary>
+public enum OptionOrigin
+{
+    /// <summary>The installer's own usage text.</summary>
+    Help,
+
+    /// <summary>The setup program's code, which reads the option from its command line.</summary>
+    Code,
+
+    /// <summary>The Property table of an MSI package inside the installer.</summary>
+    Msi,
+}
+
+/// <summary>One value an option can take, with what it means in plain words.</summary>
+public sealed class OptionChoice
+{
+    public string Value { get; set; } = string.Empty;
+
+    public string Label { get; set; } = string.Empty;
+}
+
+/// <summary>A command-line option an installer accepts, such as Citrix Workspace's /InstallMSTeamsPlugin=Y.</summary>
+public sealed class InstallerOption
+{
+    /// <summary>The option's name as it's written on the command line, without its prefix.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>What comes before the name: /, - or --, or nothing for a property.</summary>
+    public string Prefix { get; set; } = "/";
+
+    public OptionKind Kind { get; set; }
+
+    public OptionOrigin Origin { get; set; }
+
+    /// <summary>A short name in plain words, such as "Microsoft Teams plug-in".</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>What the option does, from the installer's help, or where Packwright found it.</summary>
+    public string Description { get; set; } = string.Empty;
+
+    /// <summary>The values it takes, when they're known. Empty for free text.</summary>
+    public List<OptionChoice> Choices { get; set; } = [];
+
+    /// <summary>The value the installer uses when the option isn't given, when that's known.</summary>
+    public string Default { get; set; } = string.Empty;
+
+    /// <summary>An example value, for options that take free text.</summary>
+    public string Example { get; set; } = string.Empty;
+
+    /// <summary>The files inside the installer the option was found in.</summary>
+    public List<string> FoundIn { get; set; } = [];
+
+    public Confidence Confidence { get; set; }
+}
+
+/// <summary>The result of looking inside an installer for the options it accepts.</summary>
+public sealed class OptionFinding
+{
+    public DateTime CheckedUtc { get; set; }
+
+    public List<InstallerOption> Options { get; set; } = [];
+
+    /// <summary>How many files the installer carries packed inside it.</summary>
+    public int FilesInside { get; set; }
+
+    /// <summary>The files Packwright read for options.</summary>
+    public List<string> FilesRead { get; set; } = [];
+
+    /// <summary>Why nothing could be read, in plain words.</summary>
+    public string Problem { get; set; } = string.Empty;
+
+    /// <summary>The switches the usage text packed inside the installer lists, such as /silent and /noreboot.</summary>
+    public List<string> Switches { get; set; } = [];
+
+    /// <summary>The packed file that usage text came from.</summary>
+    public string SwitchesFrom { get; set; } = string.Empty;
+
+    /// <summary>True when the usage text says MSI properties on the command line are passed on to the packages inside.</summary>
+    public bool PassesMsiProperties { get; set; }
 }

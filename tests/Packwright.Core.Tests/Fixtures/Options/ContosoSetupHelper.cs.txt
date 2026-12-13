@@ -1,0 +1,63 @@
+using System;
+
+namespace Contoso.Setup
+{
+    /// <summary>Reads the options Contoso Workspace setup takes on its command line.</summary>
+    public static class CommandLineParser
+    {
+        public static string CommandLineParameter_InstallChatPlugin = string.Empty;
+        public static string CommandLineParameter_InstallMeetingsPlugin = string.Empty;
+        public static bool CommandLineParameter_KeepUserSettings;
+
+        public static void Parse(string[] args)
+        {
+            foreach (var arg in args)
+            {
+                var parts = arg.TrimStart('/').Split('=');
+                var name = parts[0].ToLowerInvariant();
+                var value = parts.Length > 1 ? parts[1] : string.Empty;
+                if (name == "installchatplugin")
+                {
+                    CommandLineParameter_InstallChatPlugin = value;
+                }
+                else if (name == "installmeetingsplugin")
+                {
+                    CommandLineParameter_InstallMeetingsPlugin = value;
+                }
+                else if (name == "keepusersettings")
+                {
+                    CommandLineParameter_KeepUserSettings = value == "true";
+                }
+            }
+
+            Console.WriteLine("CommandLineParser : reading the command line");
+        }
+
+        public static bool Wants(string property, string value)
+        {
+            if (property == "INSTALLCHATPLUGIN" && value == "Y")
+            {
+                return true;
+            }
+
+            if (property == "INSTALLCHATPLUGIN" && value == "N")
+            {
+                return false;
+            }
+
+            if (property == "INSTALLMEETINGSPLUGIN" && value == "Y")
+            {
+                return true;
+            }
+
+            if (property == "INSTALLMEETINGSPLUGIN" && value == "N")
+            {
+                return false;
+            }
+
+            return false;
+        }
+
+        public static string LogFolder() => Environment.GetEnvironmentVariable("TEMP") + "\\Contoso\\Setup";
+    }
+}

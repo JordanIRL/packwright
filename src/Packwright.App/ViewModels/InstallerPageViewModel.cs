@@ -172,6 +172,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
                 a.MentionedSwitches.Count > 0 ? $"Mentions {SwitchText.List(a.MentionedSwitches)}." : "Doesn't mention any silent switches.",
                 a.MentionedSwitches.Count > 0 ? SourceState.Found : SourceState.Nothing));
 
+            rows.Add(PackedFilesRow(a));
             rows.Add(WingetRow(a));
             rows.Add(HelpRow(a));
             return rows;
@@ -389,6 +390,11 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             SwitchSuggestions.Add(fresh, tested, "Windows Sandbox confirmed the same switches.");
         }
 
+        if (old.Options is { } options)
+        {
+            InstallerContents.Apply(fresh, options);
+        }
+
         f.Analysis = fresh;
         AdoptBetterSuggestion(before, "the installer");
         Refresh();
@@ -428,6 +434,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
             OnPropertyChanged();
             RefreshCandidates();
+            foreach (var row in MainOptions.Concat(MoreOptions).Concat(MsiOptions))
+            {
+                row.Refresh();
+            }
         }
     }
 
@@ -476,11 +486,15 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         var current = InstallArguments.Trim();
         var all = Analysis?.SwitchCandidates ?? [];
 
+        // Options picked under Installer options come on top of the silent switches, so they don't count against a suggestion.
+        var bare = WithoutOptions(current);
+        bool InUse(SwitchCandidate c) => string.Equals(c.Install.Trim(), current, StringComparison.OrdinalIgnoreCase) || (bare.Length > 0 && SwitchSuggestions.Same(c.Install, bare));
+
         // Once a real source names switches, the common guesses only add noise; the one in use stays.
         var hasRealSource = all.Any(c => c.Source != SwitchSource.Common);
         Candidates = all
-            .Where(c => !hasRealSource || c.Source != SwitchSource.Common || SwitchSuggestions.Same(c.Install, current))
-            .Select(c => new SwitchCandidateViewModel(this, c, string.Equals(c.Install.Trim(), current, StringComparison.OrdinalIgnoreCase)))
+            .Where(c => !hasRealSource || c.Source != SwitchSource.Common || InUse(c))
+            .Select(c => new SwitchCandidateViewModel(this, c, InUse(c)))
             .ToList();
     }
 
@@ -492,8 +506,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return;
         }
 
+        var before = InstallArguments;
         InstallerSwitches.EnsureInstallStep(Project, f);
         InstallerSwitches.Use(Project, f, candidate.Candidate);
+        InstallArguments = WithOptionsFrom(InstallArguments, before);
         _main.ShowToast($"Using {candidate.Install} for the install.");
         Refresh();
     }
@@ -796,6 +812,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         RefreshReport();
         _finderTimer.Start();
         CheckWingetOnce();
+        ScanOptionsOnce();
     }
 
     public override void OnHidden() => _finderTimer.Stop();
@@ -819,6 +836,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
 
         RefreshCandidates();
+        RefreshOptions();
     }
 }
 
@@ -854,6 +872,7 @@ public sealed class SwitchCandidateViewModel(InstallerPageViewModel owner, Switc
         SwitchSource.Framework => "Installer type",
         SwitchSource.Winget => "winget catalogue",
         SwitchSource.InstallerHelp => "Installer's help",
+        SwitchSource.PackedHelp => "Installer's usage text",
         SwitchSource.InstallerText => "Found in the installer",
         _ => "Commonly used",
     };

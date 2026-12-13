@@ -19,10 +19,15 @@ Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an
 - **Text inside the installer.** Usage messages many installers carry, such as `/silent` or `/quiet` with their explanation.
 - **The winget community catalogue.** The switches winget uses for the app, read from its manifest in the microsoft/winget-pkgs repository, for the installer's own version when it's listed and matched by SHA-256 when it's the exact same file. Checked automatically when the page opens.
 - **The installer's own help.** On Windows, one click starts the installer with `/?` for a few seconds, without administrator rights, reads the switches it lists and closes it.
+- **Files packed inside the installer.** Bootstrappers that carry their payload in cabinets, as Citrix Workspace's does, are unpacked offline (MSZIP and LZX), and the usage text inside them is read for the silent switches.
 
 Suggestions are ordered by how much their source can be trusted, and switches several sources agree on are shown once with each source. Windows Sandbox is an optional extra check: it installs the app in a throwaway copy of Windows with each set of switches until one works, then checks the uninstall and fills in the detection rule.
 
 ![Where Packwright looked for an installer's silent switches, with the help text the installer listed](docs/images/installer.png)
+
+**Lists the options an installer takes, in plain words.** Besides its silent switches, an installer often takes choices such as which plug-ins to install. Packwright reads them from the files packed inside it, without running it: the usage text its setup program shows, the options its setup code checks (for example `/InstallMSTeamsPlugin=Y` and `InstallZoomPlugin=N` in Citrix Workspace's setup, which its help leaves out), and the settings of the MSI packages it carries, with their defaults. Each option is a list to pick from, such as "Microsoft Teams plug-in: Install (Y) or Don't install (N)", and whatever you pick is added to the install switches.
+
+![Options read from the files packed inside an installer, each with a list to pick from](docs/images/installer-options.png)
 
 **Imports the packages you already have.** Open an `Invoke-AppDeployToolkit.ps1` from toolkit 4 or a `Deploy-Application.ps1` from toolkit 3. Toolkit 3 functions are mapped to their 4.1 equivalents. Anything that can't be turned into a step is kept as PowerShell and marked for you to check.
 

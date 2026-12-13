@@ -12,7 +12,7 @@ public static class SwitchSuggestions
         SwitchSource.KnownApp => 1,
         SwitchSource.Winget when c.Confidence == Confidence.High => 2,
         SwitchSource.Framework when c.Confidence == Confidence.High => 3,
-        SwitchSource.InstallerHelp => 4,
+        SwitchSource.InstallerHelp or SwitchSource.PackedHelp => 4,
         SwitchSource.Winget or SwitchSource.Framework => 5,
         SwitchSource.InstallerText => 6,
         _ => 7,

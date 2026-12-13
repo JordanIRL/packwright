@@ -151,6 +151,14 @@ void ShowPage<T>()
 {
     vm.Navigate<T>();
     Pump();
+
+    // The installer page looks inside the installer on its own; wait for it so the shot shows the result.
+    var until = DateTime.UtcNow.AddSeconds(20);
+    while (vm.CurrentPage is InstallerPageViewModel { IsScanningOptions: true } && DateTime.UtcNow < until)
+    {
+        Thread.Sleep(20);
+        Pump();
+    }
 }
 
 void Tall(int height, Action action)
@@ -322,6 +330,34 @@ if (vm.CurrentPage is InstallerPageViewModel installerPage)
 
 vm.Toast = null;
 Tall(1700, () => Shoot("installer-exe-unknown"));
+
+// An installer that carries other installers, with the options read from the files packed inside it.
+var bundleDir = Path.Combine(work, "Packages", "Contoso Workspace");
+Directory.CreateDirectory(bundleDir);
+var bundleExe = Path.Combine(bundleDir, "ContosoWorkspace-4.2.0-setup.exe");
+File.Copy(Path.Combine(fixtures, "Installers", "ContosoWorkspace-4.2.0-setup.exe"), bundleExe);
+var bundleProject = ProjectFactory.CreateFromInstaller(bundleExe, settings.Author, settings.Company);
+var bundle = bundleProject.Files[0].Analysis!;
+bundle.ProductName = "Contoso Workspace";
+bundle.CompanyName = bundle.Manufacturer = "Contoso Ltd";
+bundle.ProductVersion = "4.2.0";
+WingetCatalog.Apply(bundle, new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = "The catalogue has no entry that matches Contoso Workspace from Contoso Ltd." });
+InstallerContents.Apply(bundle, InstallerContents.FindOptions(bundleExe, bundle));
+InstallerSwitches.EnsureInstallStep(bundleProject, bundleProject.Files[0]);
+InstallerSwitches.Use(bundleProject, bundleProject.Files[0], bundle.SwitchCandidates[0]);
+InstallerSwitches.SetInstallArguments(bundleProject, bundleProject.Files[0], "/silent /noreboot /InstallChatPlugin=N /InstallMeetingsPlugin=Y /includeSSO");
+var bundlePath = Path.Combine(bundleDir, "Contoso Workspace.pwproj");
+ProjectSerializer.Save(bundleProject, bundlePath);
+vm.OpenSession(ProjectSerializer.Load(bundlePath), bundlePath);
+ShowPage<InstallerPageViewModel>();
+vm.Toast = null;
+Tall(2300, () => Shoot("installer-options"));
+if (vm.CurrentPage is InstallerPageViewModel optionsPage)
+{
+    optionsPage.ShowsMsiOptions = true;
+}
+
+Tall(2500, () => Shoot("installer-options-msi"));
 
 // A board of packages at different stages.
 var packages = Path.Combine(work, "Packages");

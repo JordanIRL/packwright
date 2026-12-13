@@ -1,0 +1,173 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Packwright.App.ViewModels"
+             xmlns:c="using:Packwright.App.Controls"
+             x:Class="Packwright.App.Views.AppsView"
+             x:DataType="vm:AppsPageViewModel">
+    <UserControl.Styles>
+        <Style Selector="Button.appcard">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="14,12,14,12" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.appcard:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="Button.appcard.open /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="Border.foldertag">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="10,4,4,4" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- Where packages come from -->
+        <StackPanel Margin="40,0,40,16" Spacing="8">
+            <WrapPanel>
+                <ItemsControl ItemsSource="{Binding Folders}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PackageFolderViewModel">
+                            <Border Classes="foldertag" ToolTip.Tip="{Binding Path}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="folder" Classes="muted" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" FontSize="13.5" />
+                                    <Button Classes="icon" Padding="4" ToolTip.Tip="Stop showing packages from this folder"
+                                            Command="{Binding $parent[UserControl].((vm:AppsPageViewModel)DataContext).RemoveFolderCommand}" CommandParameter="{Binding}">
+                                        <c:LucideIcon NameKey="x" Width="13" Height="13" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Classes="ghost" Margin="0,0,8,8" Command="{Binding AddFolderCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:LucideIcon NameKey="folder-plus" />
+                        <TextBlock Text="Add a folder" />
+                    </StackPanel>
+                </Button>
+                <Button Classes="ghost" Margin="0,0,8,8" Command="{Binding RefreshCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:LucideIcon NameKey="refresh-cw" />
+                        <TextBlock Text="Refresh" />
+                    </StackPanel>
+                </Button>
+            </WrapPanel>
+            <TextBlock Classes="caption" Text="{Binding FoldersHint}" />
+        </StackPanel>
+
+        <!-- Empty state -->
+        <Border Grid.Row="1" Classes="card" IsVisible="{Binding IsEmpty}" Margin="40,0,40,40" Padding="32,30" VerticalAlignment="Top" HorizontalAlignment="Left" MaxWidth="720">
+            <Grid ColumnDefinitions="Auto,*">
+                <Border Width="56" Height="56" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Top" Margin="0,2,22,0">
+                    <c:LucideIcon NameKey="square-kanban" Width="26" Height="26" StrokeWidth="1.75" Foreground="{DynamicResource AccentBrush}" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="8">
+                    <TextBlock Classes="h2" Text="No packages to show yet" />
+                    <TextBlock Classes="body muted" Text="Packages you save appear here, sorted by whether they're being set up, built, tested or published. Add the folder you keep your packages in, or start one from an installer." />
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button Classes="primary" Margin="0,0,8,8" Command="{Binding NewFromInstallerCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="file-plus" />
+                                <TextBlock Text="Choose an installer" />
+                            </StackPanel>
+                        </Button>
+                        <Button Margin="0,0,8,8" Command="{Binding AddFolderCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="folder-plus" />
+                                <TextBlock Text="Add a folder" />
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Board -->
+        <ScrollViewer Grid.Row="1" IsVisible="{Binding HasApps}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Columns}" Margin="40,0,32,40">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Rows="1" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:AppsColumnViewModel">
+                        <Border Background="{DynamicResource SunkenBrush}" CornerRadius="12" Padding="10,12,10,10" Margin="0,0,8,0" VerticalAlignment="Top">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="3" Margin="4,0,4,2">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <c:LucideIcon NameKey="{Binding Icon}" Classes="muted" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Border Grid.Column="2" Classes="chip">
+                                            <TextBlock Text="{Binding Count}" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock Classes="caption" Text="{Binding Description}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <TextBlock Classes="caption" Margin="4,6" IsVisible="{Binding IsEmpty}" Text="Nothing here." Foreground="{DynamicResource MutedBrush}" />
+
+                                <ItemsControl ItemsSource="{Binding Apps}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:AppCardViewModel">
+                                            <Button Classes="appcard" Classes.open="{Binding IsOpen}" ToolTip.Tip="{Binding Path}"
+                                                    Command="{Binding $parent[UserControl].((vm:AppsPageViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}">
+                                                <StackPanel Spacing="8">
+                                                    <Grid ColumnDefinitions="Auto,*">
+                                                        <Border Width="30" Height="30" CornerRadius="7" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,10,0" VerticalAlignment="Top">
+                                                            <TextBlock Text="{Binding Initials}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Title}" FontWeight="Medium" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Classes="caption" Text="{Binding Progress}" TextWrapping="Wrap" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <Grid ColumnDefinitions="Auto,*">
+                                                        <c:LucideIcon NameKey="circle-alert" Classes="warning" Width="14" Height="14" Margin="0,2,6,0" VerticalAlignment="Top" IsVisible="{Binding NeedsAttention}" />
+                                                        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Next}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+                                                    </Grid>
+                                                    <WrapPanel>
+                                                        <Border Classes="chip error" Margin="0,0,6,0" IsVisible="{Binding HasProblems}">
+                                                            <TextBlock Text="{Binding Problems}" />
+                                                        </Border>
+                                                        <Border Classes="chip warning" Margin="0,0,6,0" IsVisible="{Binding ChangedSinceBuild}">
+                                                            <TextBlock Text="Changed since built" />
+                                                        </Border>
+                                                        <Border Classes="chip accent" Margin="0,0,6,0" IsVisible="{Binding IsOpen}">
+                                                            <TextBlock Text="Open now" />
+                                                        </Border>
+                                                        <TextBlock Classes="caption" Text="{Binding Modified}" VerticalAlignment="Center" IsVisible="{Binding !IsOpen}" Foreground="{DynamicResource MutedBrush}" />
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

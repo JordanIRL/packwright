@@ -183,7 +183,7 @@ public sealed partial class StepViewModel : ObservableObject
         Definition = StepCatalog.Find(step.Type);
         NeedsReview = session.StepsToReview.Contains(step.Id);
         Fields = new ObservableCollection<FieldViewModel>((Definition?.Fields ?? []).Select(f => new FieldViewModel(this, f)));
-        ShowAdvanced = false;
+        ShowAdvanced = UiPreferences.Current.ShowAdvanced;
         RefreshFields();
         step.Condition.PropertyChanged += (_, _) => OnConditionChanged();
     }
@@ -309,29 +309,7 @@ public sealed partial class StepViewModel : ObservableObject
 
     public bool HasCondition => Step.Condition.IsActive;
 
-    public string ConditionSummary
-    {
-        get
-        {
-            var c = Step.Condition;
-            if (!c.IsActive)
-            {
-                return string.Empty;
-            }
-
-            var text = c.Kind switch
-            {
-                ConditionKind.ApplicationInstalled => $"{c.Value} is installed",
-                ConditionKind.RegistryValueExists => $"{c.Value}\\{c.Value2} exists",
-                ConditionKind.ProcessRunning => $"{c.Value} is running",
-                ConditionKind.OperatingSystem64Bit => "Windows is 64-bit",
-                ConditionKind.UserLoggedOn => "someone is signed in",
-                ConditionKind.Expression => c.Value,
-                _ => $"{c.Value} exists",
-            };
-            return (c.Negate ? "Unless " : "Only if ") + text;
-        }
-    }
+    public string ConditionSummary => Step.Condition.Describe();
 
     public string Preview => string.Join(Environment.NewLine, StepEmitter.Emit(Step));
 

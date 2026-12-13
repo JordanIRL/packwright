@@ -107,7 +107,7 @@ public static class DeploymentFlowchart
                     nodes.Add(new FlowNode
                     {
                         Kind = FlowNodeKind.Decision,
-                        Title = $"Is {(apps.Count == 1 ? appList : "any of " + appList)} open?",
+                        Title = $"Is {Join(apps, "or")} open?",
                         BranchLabel = "No",
                         Detail = "If not, the dialog is skipped and the " + verb + " starts straight away.",
                     });
@@ -269,11 +269,11 @@ public static class DeploymentFlowchart
         return nodes;
     }
 
-    private static string Join(IReadOnlyList<string> items) => items.Count switch
+    private static string Join(IReadOnlyList<string> items, string conjunction = "and") => items.Count switch
     {
         1 => items[0],
-        2 => $"{items[0]} and {items[1]}",
-        _ => string.Join(", ", items.Take(items.Count - 1)) + " and " + items[^1],
+        2 => $"{items[0]} {conjunction} {items[1]}",
+        _ => string.Join(", ", items.Take(items.Count - 1)) + $" {conjunction} " + items[^1],
     };
 
     private static string Duration(int seconds) => seconds switch

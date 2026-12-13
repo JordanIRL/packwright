@@ -1,0 +1,256 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Packwright.App.ViewModels"
+             xmlns:c="using:Packwright.App.Controls"
+             x:Class="Packwright.App.Views.InstallerView"
+             x:DataType="vm:InstallerPageViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.suggestion">
+            <Setter Property="Padding" Value="0,12" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer>
+        <StackPanel Margin="40,4,40,48" MaxWidth="900" HorizontalAlignment="Left" Spacing="20">
+
+            <!-- No installer yet -->
+            <Border Classes="card" Padding="28,26" IsVisible="{Binding IsEmpty}">
+                <Grid ColumnDefinitions="Auto,*">
+                    <Border Width="52" Height="52" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Top" Margin="0,2,20,0">
+                        <c:LucideIcon NameKey="file-plus" Width="24" Height="24" StrokeWidth="1.75" Foreground="{DynamicResource AccentBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="8">
+                        <TextBlock Classes="h2" Text="Add the installer you want to deploy" />
+                        <TextBlock Classes="body muted" Text="Packwright reads what kind of installer it is, suggests the switches that make it install without asking anything, and sets up install, uninstall and repair." />
+                        <Button Classes="primary" HorizontalAlignment="Left" Margin="0,8,0,0" Command="{Binding AddInstallerCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="file-plus" />
+                                <TextBlock Text="Choose an installer" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- What the installer is -->
+            <Border Classes="card" IsVisible="{Binding HasInstaller}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <Border Width="40" Height="40" CornerRadius="9" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,14,0" VerticalAlignment="Top">
+                            <c:LucideIcon NameKey="package" Width="20" Height="20" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Classes="h3" Text="{Binding FileName}" TextWrapping="Wrap" />
+                            <TextBlock Classes="caption" Text="{Binding FileDetail}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                        <TextBlock Classes="label" Margin="0,0,24,10" Text="Made with" VerticalAlignment="Center" />
+                        <WrapPanel Grid.Column="1" Margin="0,0,0,10">
+                            <TextBlock Text="{Binding Framework}" FontWeight="Medium" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Border Classes="chip accent" IsVisible="{Binding IsSure}" Margin="0,0,6,0"><TextBlock Text="Sure" /></Border>
+                            <Border Classes="chip" IsVisible="{Binding IsLikely}" Margin="0,0,6,0"><TextBlock Text="Likely" /></Border>
+                            <Border Classes="chip warning" IsVisible="{Binding IsGuess}" Margin="0,0,6,0"><TextBlock Text="A guess" /></Border>
+                        </WrapPanel>
+                        <TextBlock Grid.Row="1" Classes="label" Margin="0,0,24,0" Text="Recognised as" VerticalAlignment="Center" IsVisible="{Binding HasKnownApp}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KnownApp}" FontWeight="Medium" VerticalAlignment="Center" IsVisible="{Binding HasKnownApp}" />
+                    </Grid>
+
+                    <StackPanel Spacing="8" IsVisible="{Binding HasEvidence}">
+                        <TextBlock Classes="label" Margin="0" Text="How Packwright can tell" />
+                        <ItemsControl ItemsSource="{Binding Evidence}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                                        <c:LucideIcon NameKey="check" Width="14" Height="14" Classes="muted" Margin="0,2,10,0" VerticalAlignment="Top" />
+                                        <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" Text="{Binding}" TextWrapping="Wrap" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <ItemsControl ItemsSource="{Binding Notes}" IsVisible="{Binding HasNotes}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Border Classes="notice">
+                                    <Grid ColumnDefinitions="Auto,*">
+                                        <c:LucideIcon NameKey="info" Classes="muted" Margin="0,1,10,0" VerticalAlignment="Top" />
+                                        <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" Text="{Binding}" TextWrapping="Wrap" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Classes="notice success" IsVisible="{Binding IsAlwaysSilent}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:LucideIcon NameKey="circle-check" Classes="success" Margin="0,1,10,0" VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" Text="{Binding AlwaysSilentText}" TextWrapping="Wrap" />
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Switches in use and suggestions -->
+            <Border Classes="card" IsVisible="{Binding NeedsSwitches}">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="h3" Text="Silent switches" />
+                        <TextBlock Classes="help" Margin="0" Text="Options added after the installer's name so it installs without showing windows or asking questions. Each installer type has its own." />
+                    </StackPanel>
+
+                    <Border Classes="notice warning" IsVisible="{Binding IsGuess}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" Text="{Binding GuessWarning}" TextWrapping="Wrap" />
+                        </Grid>
+                    </Border>
+
+                    <StackPanel IsVisible="{Binding HasInstallStep}">
+                        <TextBlock Classes="label" Text="Install switches" />
+                        <TextBox Classes="code" Text="{Binding InstallArguments}" PlaceholderText="For example /S" />
+                        <TextBlock Classes="help" Text="Used by the install and repair steps that run this installer." />
+                    </StackPanel>
+
+                    <Border Classes="notice" IsVisible="{Binding LacksInstallStep}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="body" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Text="No install step runs this installer yet, so its switches aren't used." />
+                            <Button Grid.Column="1" Margin="12,0,0,0" Command="{Binding AddInstallStepCommand}">Add the install step</Button>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel IsVisible="{Binding UninstallTakesSwitches}">
+                        <TextBlock Classes="label" Text="Uninstall switches" />
+                        <TextBox Classes="code" Text="{Binding UninstallArguments}" PlaceholderText="For example /S" />
+                        <TextBlock Classes="help" Text="{Binding UninstallHelp}" />
+                    </StackPanel>
+                    <TextBlock Classes="help" Margin="0" Text="{Binding UninstallHelp}" IsVisible="{Binding UninstallUsesMsi}" />
+
+                    <StackPanel Spacing="0" IsVisible="{Binding HasCandidates}">
+                        <TextBlock Classes="label" Margin="0,4,0,10" Text="Suggestions, most likely first" />
+                        <ItemsControl ItemsSource="{Binding Candidates}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SwitchCandidateViewModel">
+                                    <Border Classes="suggestion">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <StackPanel Spacing="4">
+                                                <WrapPanel>
+                                                    <Border Classes="codeblock" Padding="8,3" CornerRadius="5" Margin="0,0,10,0">
+                                                        <TextBlock Classes="code" Text="{Binding Install}" />
+                                                    </Border>
+                                                    <Border Classes="chip accent" IsVisible="{Binding IsTested}" VerticalAlignment="Center" Margin="0,0,6,0"><TextBlock Text="{Binding SourceText}" /></Border>
+                                                    <Border Classes="chip" IsVisible="{Binding !IsTested}" VerticalAlignment="Center" Margin="0,0,6,0"><TextBlock Text="{Binding SourceText}" /></Border>
+                                                </WrapPanel>
+                                                <TextBlock Classes="caption" Text="{Binding Reason}" TextWrapping="Wrap" IsVisible="{Binding HasReason}" />
+                                                <TextBlock Classes="caption" Text="{Binding UninstallText}" TextWrapping="Wrap" IsVisible="{Binding HasUninstall}" />
+                                            </StackPanel>
+                                            <Panel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                                                <Button IsVisible="{Binding CanUse}"
+                                                        Command="{Binding $parent[UserControl].((vm:InstallerPageViewModel)DataContext).UseCandidateCommand}" CommandParameter="{Binding}">Use these</Button>
+                                                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsInUse}">
+                                                    <c:LucideIcon NameKey="check" Classes="accent" />
+                                                    <TextBlock Text="In use" Foreground="{DynamicResource AccentBrush}" FontWeight="Medium" />
+                                                </StackPanel>
+                                            </Panel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Switch finder -->
+            <Border Classes="card" IsVisible="{Binding NeedsSwitches}">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="h3" Text="Find switches in Windows Sandbox" />
+                        <TextBlock Classes="help" Margin="0" Text="{Binding FinderHint}" />
+                    </StackPanel>
+                    <WrapPanel>
+                        <Button Classes="primary" Margin="0,0,8,0" Command="{Binding FindSwitchesCommand}" IsEnabled="{Binding CanFindSwitches}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="scan-search" />
+                                <TextBlock Text="{Binding FindButtonText}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="ghost" Command="{Binding OpenFinderFolderCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:LucideIcon NameKey="folder-open" />
+                                <TextBlock Text="Open the switch finder folder" />
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+
+                    <Border Classes="notice accent" IsVisible="{Binding IsWaitingForFinder}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="body" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Text="Waiting for Windows Sandbox. Each set of switches can take a few minutes; results appear here as they finish." />
+                            <ProgressBar Grid.Column="1" IsIndeterminate="True" Width="100" Margin="16,0,0,0" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Spacing="14" IsVisible="{Binding HasReport}">
+                        <Border Classes="divider" />
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Panel Margin="0,0,12,0" VerticalAlignment="Top">
+                                <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" IsVisible="{Binding HasBestAttempt}" />
+                                <c:LucideIcon NameKey="circle-x" Width="22" Height="22" Classes="error" IsVisible="{Binding ReportFoundNothing}" />
+                            </Panel>
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Classes="h3" Text="{Binding ReportHeadline}" TextWrapping="Wrap" />
+                                <TextBlock Classes="caption" Text="{Binding ReportDetail}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Classes="primary" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding HasBestAttempt}"
+                                    Command="{Binding UseAttemptCommand}" CommandParameter="{Binding BestAttempt}">Use these results</Button>
+                        </Grid>
+                        <TextBlock Classes="help" Margin="0" Text="Using the results sets the install switches, the uninstall the app registered, and a detection rule based on its entry in Installed apps." IsVisible="{Binding HasBestAttempt}" />
+                        <TextBlock Classes="help" Margin="0" Text="{Binding NothingFoundHelp}" IsVisible="{Binding ReportFoundNothing}" />
+
+                        <ItemsControl ItemsSource="{Binding Attempts}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SwitchAttemptViewModel">
+                                    <Border Classes="sunken" CornerRadius="8" Padding="14,12">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                            <c:LucideIcon NameKey="{Binding Icon}" Classes.success="{Binding IsSuccess}" Classes.warning="{Binding IsPartial}" Classes.error="{Binding IsFailure}"
+                                                          Margin="0,2,12,0" VerticalAlignment="Top" />
+                                            <StackPanel Grid.Column="1" Spacing="3">
+                                                <TextBlock Classes="code" Text="{Binding Install}" FontWeight="Medium" />
+                                                <TextBlock Classes="caption" Text="{Binding Outcome}" TextWrapping="Wrap" />
+                                                <TextBlock Classes="caption" Text="{Binding UninstallOutcome}" TextWrapping="Wrap" IsVisible="{Binding ShowsUninstall}" />
+                                                <TextBlock Classes="caption" Text="{Binding Apps}" TextWrapping="Wrap" IsVisible="{Binding HasApps}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" VerticalAlignment="Top">
+                                                <Button Classes="ghost" IsVisible="{Binding HasScreenshot}" ToolTip.Tip="See what the installer was showing"
+                                                        Command="{Binding $parent[UserControl].((vm:InstallerPageViewModel)DataContext).OpenScreenshotCommand}" CommandParameter="{Binding}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <c:LucideIcon NameKey="image" />
+                                                        <TextBlock Text="Screenshot" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button IsVisible="{Binding CanUse}"
+                                                        Command="{Binding $parent[UserControl].((vm:InstallerPageViewModel)DataContext).UseAttemptCommand}" CommandParameter="{Binding}">Use these</Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

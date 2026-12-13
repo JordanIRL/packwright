@@ -1,18 +1,32 @@
 # Packwright
 
-Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an installer, shape what happens before, during and after the install, and build a package that is checked, ready for Intune and easy to test.
+Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an installer, shape what happens before, during and after the install, and build a package that is checked, ready for Intune and easy to test. You don't need to have packaged an app before: each package has a guide to what's left to do, and settings start with recommended defaults.
 
-![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
+![Every package on one board, by whether it's being set up, built, tested or published](docs/images/apps.png)
 
 ## What it does
 
-**Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
+**Guides you through each package.** The Apps board shows every package in the folders you keep them in, sorted by whether it's being set up, ready to build, built, tested or published. Each package's overview lists the steps from installer to Intune, marks what's done and what needs attention, and opens the page where the next step is done. Pages show the settings most packages need; turn on **Advanced settings** to see every toolkit option.
+
+![A package's overview, with its stage and the next step](docs/images/overview.png)
+
+**Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
+
+**Finds silent switches.** The Installer page shows how Packwright recognised the installer and how sure it is, and suggests switches with the reason for each, most likely first. It knows the switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Git, Java and VLC. When it can only guess, the switch finder tries each set in Windows Sandbox, stops any installer that waits for an answer and takes a screenshot of it, checks the uninstall the app registers, and fills in the switches, uninstall and detection rule from the set that worked.
+
+![Switch suggestions and switch finder results for an NSIS installer](docs/images/installer.png)
 
 **Imports the packages you already have.** Open an `Invoke-AppDeployToolkit.ps1` from toolkit 4 or a `Deploy-Application.ps1` from toolkit 3. Toolkit 3 functions are mapped to their 4.1 equivalents. Anything that can't be turned into a step is kept as PowerShell and marked for you to check.
 
 **Shows the whole route.** Install, uninstall and repair each run in three phases: before, during and after. The toolkit's own dialogs sit on the route where they appear. Add steps from 45 kinds of action, including MSI and EXE installs, patches, MSIX, files, folders, permissions, registry values for the machine and for every user, shortcuts, services, environment variables, Active Setup, INI files, Edge extensions, dialogs and restarts. Reorder steps, run them only when an app, file, folder, registry key or process is present, or write your own PowerShell.
 
-**Designs what people see.** Choose the apps to close, when the welcome dialog appears, how many times and until when people can defer, countdowns, the progress message, the completion message and restart prompts. A preview shows the dialog as people will see it.
+![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
+
+**Draws the deployment as a flowchart.** Switch any install, uninstall or repair to its flowchart to see what happens on a device from start to finish: the questions the toolkit asks, the dialogs people see, every step in order, and each way it can end, such as being put off for later or stopping with an error, with its exit code.
+
+![The install as a flowchart, with the defer and error branches](docs/images/flowchart.png)
+
+**Designs what people see.** Pick how much people see: install quietly, ask people to close the app, let people put it off, or always ask first. With advanced settings, choose exactly when the welcome dialog appears, how many times and until when people can defer, countdowns, the progress message, the completion message and restart prompts. A preview shows the dialog as people will see it.
 
 ![Apps to close, deferrals and a preview of the welcome dialog](docs/images/user-experience.png)
 
@@ -22,7 +36,9 @@ Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.
 
-**Builds and tests.** Builds the package from the toolkit template, writes the `.intunewin` file, and creates Windows Sandbox configurations to test an install, an install followed by an uninstall, or an interactive session.
+**Builds and tests.** Builds the package from the toolkit template, writes the `.intunewin` file, and creates Windows Sandbox tests. The full lifecycle test installs, installs again over itself, repairs and uninstalls, and checks each exit code, the run time against Intune's limit, errors in the toolkit log, whether Intune's detection rule finds the app, the app's entry in Installed apps, shortcuts, pending restarts and anything the uninstall leaves behind. Results appear on **Build & test** as the test runs, and each package remembers when it was built, tested and published.
+
+![Results of a full lifecycle test in Windows Sandbox](docs/images/test-results.png)
 
 **Reads the logs.** Opens toolkit logs in CMTrace or legacy format and Intune Management Extension logs. Filter by severity, source or text, jump between problems, follow a log as it's written, and see the exit code and what it means.
 
@@ -43,12 +59,10 @@ Packwright builds with PSAppDeployToolkit 4.1. Add a toolkit version from **Sett
 ## Getting started
 
 1. Open **Settings** and select **Download from GitHub** to add the latest toolkit.
-2. On **Start**, choose or drop your installer.
-3. Check **Install**, **Uninstall** and **Repair**. Select a step to change it, or select **Add step**.
-4. Set the apps to close, deferrals and messages on **User experience**.
-5. Check the rules on **Detection** and the settings on **Intune**.
-6. On **Build & test**, select **Build package**.
-7. Test the package in Windows Sandbox, then open its log from **Logs**.
+2. On **Start**, choose or drop your installer. The package opens on its **Overview**.
+3. Work through the steps the overview lists. Each opens the page where it's done, and **Next** at the bottom of each page moves on to the following one.
+4. On **Build & test**, select **Build package**, then run the full lifecycle test in Windows Sandbox.
+5. Publish to Intune with the publish script, then select **Mark as published**.
 
 Save your work as a `.pwproj` project file. Files inside the project's folder are saved with relative paths, so the folder can be moved or shared.
 
@@ -58,7 +72,7 @@ Save your work as a `.pwproj` project file. Files inside the project's folder ar
 | --- | --- |
 | `Package` | The toolkit with your `Invoke-AppDeployToolkit.ps1`, your files in `Files` and `SupportFiles`, and your toolkit settings. Run `Invoke-AppDeployToolkit.exe` to deploy. |
 | `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. |
-| `Sandbox` | `Test-Install.wsb`, `Test-InstallUninstall.wsb`, `Test-Interactive.wsb` and the script they run. Logs are written back to `Sandbox\Logs`. |
+| `Sandbox` | `Test-Lifecycle.wsb`, `Test-InstallUninstall.wsb`, `Test-Install.wsb`, `Test-Interactive.wsb`, the script they run and the detection test. Each test writes its results and logs to `Sandbox\Results`. |
 
 To publish, run the script from the `Intune` folder:
 

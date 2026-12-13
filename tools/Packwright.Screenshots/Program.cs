@@ -9,6 +9,7 @@ using Packwright.App.Services;
 using Packwright.App.ViewModels;
 using Packwright.App.Views;
 using Packwright.Core;
+using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -260,6 +261,18 @@ Directory.CreateDirectory(exeDir);
 var exe = Path.Combine(exeDir, "FabrikamNotes-5.2.0-setup.exe");
 File.Copy(Path.Combine(fixtures, "Installers", "FabrikamNotes-5.2.0-setup.exe"), exe);
 var exeProject = ProjectFactory.CreateFromInstaller(exe, settings.Author, settings.Company);
+WingetCatalog.Apply(exeProject.Files[0].Analysis!, new WingetFinding
+{
+    CheckedUtc = DateTime.UtcNow,
+    Found = true,
+    Id = "Fabrikam.Notes",
+    Version = "5.2.0",
+    VersionMatched = true,
+    InstallerType = "nullsoft",
+    Scope = "machine",
+    Silent = "/S",
+    ManifestUrl = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/f/Fabrikam/Notes/5.2.0/Fabrikam.Notes.installer.yaml",
+});
 var exePath = Path.Combine(exeDir, "Fabrikam Notes.pwproj");
 ProjectSerializer.Save(exeProject, exePath);
 var finder = Path.Combine(exeDir, "Output", "Switch finder");
@@ -282,6 +295,33 @@ ShowPage<OverviewPageViewModel>();
 ShowPage<InstallerPageViewModel>();
 ShowPage<OverviewPageViewModel>();
 Shoot("overview-new");
+
+// An installer Packwright doesn't recognise, with its own help read.
+var unknownDir = Path.Combine(work, "Packages", "Contoso Sync");
+Directory.CreateDirectory(unknownDir);
+var unknownExe = Path.Combine(unknownDir, "ContosoSyncSetup.exe");
+File.WriteAllBytes(unknownExe, new byte[48 * 1024]);
+var unknownProject = ProjectFactory.CreateFromInstaller(unknownExe, settings.Author, settings.Company);
+var unknown = unknownProject.Files[0].Analysis!;
+unknown.ProductName = "Contoso Sync";
+unknown.CompanyName = unknown.Manufacturer = "Contoso Ltd";
+unknown.ProductVersion = "3.1.0";
+unknown.FileSize = 48_211_456;
+WingetCatalog.Apply(unknown, new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = "The catalogue has no entry that matches Contoso Sync from Contoso Ltd." });
+var help = InstallerHelp.FromText("/?", "Contoso Sync Setup\n\nUsage: ContosoSyncSetup.exe [options]\n  /quiet        Install without showing anything\n  /norestart    Don't restart the computer\n  /uninstall    Remove Contoso Sync\n  /log <file>   Write a setup log\nOK");
+InstallerHelp.Apply(unknown, help);
+InstallerSwitches.Use(unknownProject, unknownProject.Files[0], unknown.SwitchCandidates[0]);
+var unknownPath = Path.Combine(unknownDir, "Contoso Sync.pwproj");
+ProjectSerializer.Save(unknownProject, unknownPath);
+vm.OpenSession(ProjectSerializer.Load(unknownPath), unknownPath);
+ShowPage<InstallerPageViewModel>();
+if (vm.CurrentPage is InstallerPageViewModel installerPage)
+{
+    installerPage.ShowsHelpText = true;
+}
+
+vm.Toast = null;
+Tall(1700, () => Shoot("installer-exe-unknown"));
 
 // A board of packages at different stages.
 var packages = Path.Combine(work, "Packages");

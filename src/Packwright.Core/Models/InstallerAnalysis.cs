@@ -37,6 +37,8 @@ public enum InstallerFramework
     SmartInstallMaker,
     ActualInstaller,
     ClickteamInstallCreator,
+    CitrixSetup,
+    IExpress,
     Generic,
 }
 
@@ -54,6 +56,15 @@ public enum SwitchSource
 
     /// <summary>Switches confirmed by a test run in Windows Sandbox.</summary>
     Tested,
+
+    /// <summary>Switches listed for the app in the winget community catalogue.</summary>
+    Winget,
+
+    /// <summary>Switches the installer's own text mentions, such as its built-in usage message.</summary>
+    InstallerText,
+
+    /// <summary>Switches the installer listed when it was run with /?.</summary>
+    InstallerHelp,
 }
 
 /// <summary>A set of silent install and uninstall switches, with how sure Packwright is about them.</summary>
@@ -131,6 +142,15 @@ public sealed class InstallerAnalysis
     /// <summary>True when the executable appears to carry an MSI inside it.</summary>
     public bool ContainsMsi { get; set; }
 
+    /// <summary>Switches the installer's own text mentions, such as /silent in its usage message.</summary>
+    public List<string> MentionedSwitches { get; set; } = [];
+
+    /// <summary>What the winget community catalogue says about the app, once it has been checked.</summary>
+    public WingetFinding? Winget { get; set; }
+
+    /// <summary>What the installer printed or showed when run with /?, once it has been read.</summary>
+    public HelpFinding? Help { get; set; }
+
     /// <summary>Selected MSI Property table values (ALLUSERS, ARPSYSTEMCOMPONENT, ...).</summary>
     public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -158,6 +178,8 @@ public sealed class InstallerAnalysis
         InstallerFramework.SmartInstallMaker => "Smart Install Maker",
         InstallerFramework.ActualInstaller => "Actual Installer",
         InstallerFramework.ClickteamInstallCreator => "Clickteam Install Creator",
+        InstallerFramework.CitrixSetup => "Citrix setup engine (TrolleyExpress)",
+        InstallerFramework.IExpress => "IExpress self-extracting package",
         InstallerFramework.Generic => "Executable (framework not recognised)",
         _ => "Not an installer",
     };
@@ -180,4 +202,59 @@ public sealed class InstallerAnalysis
     public string BestPublisher => FirstNonEmpty(Manufacturer, CompanyName, PackagePublisher);
 
     private static string FirstNonEmpty(params string[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
+}
+
+/// <summary>The result of looking an app up in the winget community catalogue.</summary>
+public sealed class WingetFinding
+{
+    public DateTime CheckedUtc { get; set; }
+
+    /// <summary>True when the catalogue has the app.</summary>
+    public bool Found { get; set; }
+
+    /// <summary>The winget package identifier, such as Citrix.Workspace.</summary>
+    public string Id { get; set; } = string.Empty;
+
+    public string Version { get; set; } = string.Empty;
+
+    /// <summary>The installer type the manifest gives: exe, inno, nullsoft, burn, wix, msi, msix and so on.</summary>
+    public string InstallerType { get; set; } = string.Empty;
+
+    /// <summary>machine or user, when the manifest says.</summary>
+    public string Scope { get; set; } = string.Empty;
+
+    /// <summary>The silent switches winget would use, including the ones implied by the installer type.</summary>
+    public string Silent { get; set; } = string.Empty;
+
+    /// <summary>True when the manifest spells the switches out rather than leaving them to the installer type.</summary>
+    public bool SwitchesListed { get; set; }
+
+    public string ManifestUrl { get; set; } = string.Empty;
+
+    /// <summary>True when the catalogue lists this exact file, matched by its SHA-256 hash.</summary>
+    public bool ExactFile { get; set; }
+
+    /// <summary>True when the catalogue entry is for the installer's own version.</summary>
+    public bool VersionMatched { get; set; }
+
+    /// <summary>Why the lookup found nothing or failed, in plain words.</summary>
+    public string Problem { get; set; } = string.Empty;
+}
+
+/// <summary>What an installer showed when it was run with its help switch.</summary>
+public sealed class HelpFinding
+{
+    public DateTime CheckedUtc { get; set; }
+
+    /// <summary>The switch that was passed, such as /?.</summary>
+    public string Argument { get; set; } = string.Empty;
+
+    /// <summary>The text the installer printed or showed in its windows.</summary>
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>The switches the text mentions.</summary>
+    public List<string> Switches { get; set; } = [];
+
+    /// <summary>Why the help couldn't be read, in plain words.</summary>
+    public string Problem { get; set; } = string.Empty;
 }

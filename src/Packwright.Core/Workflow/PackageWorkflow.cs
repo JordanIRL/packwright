@@ -114,16 +114,26 @@ public static class PackageWorkflow
             return new("installer", "Installer", $"{installer.FileName}. {a.FrameworkDisplayName}, which installs silently without switches.", GuideState.Done, "Review");
         }
 
-        var tested = a.SwitchCandidates.FirstOrDefault()?.Source == SwitchSource.Tested;
+        var source = a.SwitchCandidates.FirstOrDefault()?.Source;
         var switches = string.IsNullOrWhiteSpace(a.SilentInstallArgs) ? "no switches" : a.SilentInstallArgs;
-        if (tested)
+        var from = source switch
         {
-            return new("installer", "Installer", $"{installer.FileName}. Silent with {switches}, confirmed in Windows Sandbox.", GuideState.Done, "Review");
+            SwitchSource.Tested => ", confirmed in Windows Sandbox",
+            SwitchSource.KnownApp => ", from Packwright's list of known apps",
+            SwitchSource.Winget => ", from the winget catalogue",
+            SwitchSource.InstallerHelp => ", from the installer's own help",
+            SwitchSource.InstallerText => ", which the installer's own text mentions",
+            _ => string.Empty,
+        };
+
+        if (a.Confidence == Confidence.Low)
+        {
+            return new("installer", "Installer", $"{installer.FileName}. The installer type wasn't recognised, so {switches} is a guess. Check the winget catalogue or the installer's own help.", GuideState.Attention, "Find switches");
         }
 
-        return a.Confidence == Confidence.Low
-            ? new("installer", "Installer", $"{installer.FileName}. The installer type wasn't recognised, so {switches} is a guess. Find the right switches in Windows Sandbox.", GuideState.Attention, "Find switches")
-            : new("installer", "Installer", $"{installer.FileName}. {a.FrameworkDisplayName}, silent with {switches}.", GuideState.Done, "Review");
+        return a.Framework is InstallerFramework.Generic or InstallerFramework.None
+            ? new("installer", "Installer", $"{installer.FileName}. Silent with {switches}{from}.", GuideState.Done, "Review")
+            : new("installer", "Installer", $"{installer.FileName}. {a.FrameworkDisplayName}, silent with {switches}{from}.", GuideState.Done, "Review");
     }
 
     private static GuideStep AreaStep(string key, string title, PackageProject project, List<ValidationIssue> errors, IssueArea[] areas, string? summary, string? todo)

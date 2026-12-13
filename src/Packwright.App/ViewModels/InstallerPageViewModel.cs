@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -89,6 +90,15 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public bool IsGuess => Analysis?.Confidence is Confidence.Low or Confidence.None;
 
+    /// <summary>The certainty chip only makes sense next to an installer type that was recognised.</summary>
+    public bool IsRecognised => Analysis?.Framework is not (null or InstallerFramework.Generic or InstallerFramework.None);
+
+    public bool ShowsSure => IsRecognised && IsSure;
+
+    public bool ShowsLikely => IsRecognised && IsLikely;
+
+    public bool ShowsGuess => IsRecognised && IsGuess;
+
     public string KnownApp => Analysis?.KnownApp ?? string.Empty;
 
     public bool HasKnownApp => KnownApp.Length > 0;
@@ -112,7 +122,287 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         _ => "Windows Installer packages (.msi) always install silently with the options PSAppDeployToolkit adds, so there are no switches to find.",
     };
 
-    public string GuessWarning => "Packwright couldn't tell which tool made this installer, so the switches below are common ones that may not work. Find switches in Windows Sandbox to know for sure.";
+    public string GuessWarning => "Packwright couldn't tell which tool made this installer, so the switches below are a guess. Check the winget catalogue and the installer's own help above, or look up the vendor's deployment guide.";
+
+    // ------------------------------------------------------------------ where the switches come from
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly HashSet<string> _autoChecked = new(StringComparer.OrdinalIgnoreCase);
+
+    [ObservableProperty] public partial bool IsCheckingWinget { get; set; }
+
+    [ObservableProperty] public partial bool IsReadingHelp { get; set; }
+
+    [ObservableProperty] public partial bool ShowsHelpText { get; set; }
+
+    partial void OnIsCheckingWingetChanged(bool value) => OnPropertyChanged(nameof(Sources));
+
+    partial void OnIsReadingHelpChanged(bool value) => OnPropertyChanged(nameof(Sources));
+
+    partial void OnShowsHelpTextChanged(bool value) => OnPropertyChanged(nameof(Sources));
+
+    /// <summary>Each place Packwright looks for switches, and what it found there.</summary>
+    public IReadOnlyList<SwitchSourceRowViewModel> Sources
+    {
+        get
+        {
+            if (Analysis is not { } a || !NeedsSwitches)
+            {
+                return [];
+            }
+
+            var rows = new List<SwitchSourceRowViewModel>();
+            var recognised = a.Framework is not InstallerFramework.Generic and not InstallerFramework.None;
+            rows.Add(new SwitchSourceRowViewModel(
+                "Installer type",
+                recognised
+                    ? FrameworkSwitches(a) is { Length: > 0 } fw ? $"{a.FrameworkDisplayName}, which installs silently with {fw}." : $"{a.FrameworkDisplayName}."
+                    : "Not recognised. The installer has none of the marks the installer tools Packwright knows leave behind.",
+                recognised ? SourceState.Found : SourceState.Nothing));
+
+            rows.Add(new SwitchSourceRowViewModel(
+                "Packwright's list of known apps",
+                a.KnownApp.Length > 0
+                    ? $"Matches {a.KnownApp}: {a.SwitchCandidates.FirstOrDefault(c => c.Source == SwitchSource.KnownApp)?.Install ?? a.SilentInstallArgs}."
+                    : $"Not one of the {KnownInstallers.All.Count} apps on the list.",
+                a.KnownApp.Length > 0 ? SourceState.Found : SourceState.Nothing));
+
+            rows.Add(new SwitchSourceRowViewModel(
+                "Text inside the installer",
+                a.MentionedSwitches.Count > 0 ? $"Mentions {SwitchText.List(a.MentionedSwitches)}." : "Doesn't mention any silent switches.",
+                a.MentionedSwitches.Count > 0 ? SourceState.Found : SourceState.Nothing));
+
+            rows.Add(WingetRow(a));
+            rows.Add(HelpRow(a));
+            return rows;
+        }
+    }
+
+    private static string FrameworkSwitches(InstallerAnalysis a) =>
+        a.SwitchCandidates.FirstOrDefault(c => c.Source == SwitchSource.Framework)?.Install ?? string.Empty;
+
+    private SwitchSourceRowViewModel WingetRow(InstallerAnalysis a)
+    {
+        const string title = "winget community catalogue";
+        if (IsCheckingWinget)
+        {
+            return new SwitchSourceRowViewModel(title, $"Looking up {a.BestName}...", SourceState.Busy);
+        }
+
+        if (a.Winget is not { } w)
+        {
+            return new SwitchSourceRowViewModel(title, "Not checked yet. The catalogue Windows' winget command installs from lists switches for thousands of apps.", SourceState.NotChecked, "Check winget", CheckWingetCommand);
+        }
+
+        if (!w.Found)
+        {
+            return string.IsNullOrWhiteSpace(w.Problem) || w.Problem.StartsWith("The catalogue has no entry", StringComparison.Ordinal)
+                ? new SwitchSourceRowViewModel(title, $"No entry for {a.BestName}.", SourceState.Nothing, "Check again", CheckWingetCommand)
+                : new SwitchSourceRowViewModel(title, w.Problem, SourceState.Problem, "Try again", CheckWingetCommand);
+        }
+
+        var which = w.ExactFile ? $"{w.Id} {w.Version}, the exact file you have," : w.VersionMatched ? $"{w.Id} {w.Version}" : $"{w.Id} {w.Version} (the closest version to yours)";
+        var detail = WingetCatalog.AppliesTo(w, a)
+            ? w.SwitchesListed ? $"{which} lists {w.Silent}." : $"{which} is listed as {TypeWord(w.InstallerType)}, which takes {w.Silent}."
+            : w.InstallerType is "wix" or "msi"
+                ? $"{which} is listed as an MSI, so its switches don't apply to this EXE."
+                : string.IsNullOrWhiteSpace(w.Silent)
+                    ? $"{which} is listed, without switches."
+                    : $"{which} is listed as {TypeWord(w.InstallerType)}, so its switches don't apply to this file.";
+        return new SwitchSourceRowViewModel(title, detail, WingetCatalog.AppliesTo(w, a) ? SourceState.Found : SourceState.Nothing, "Open the entry", OpenWingetManifestCommand);
+    }
+
+    private static string TypeWord(string type) => type switch
+    {
+        "inno" => "an Inno Setup installer",
+        "nullsoft" => "an NSIS installer",
+        "burn" => "a WiX Burn bundle",
+        "exe" => "an EXE installer",
+        "zip" => "a zip file",
+        "msix" or "appx" => "an MSIX package",
+        "portable" => "a portable app",
+        _ => $"a {type} installer",
+    };
+
+    private SwitchSourceRowViewModel HelpRow(InstallerAnalysis a)
+    {
+        var argument = InstallerHelp.ArgumentFor(a, out var reason);
+        var title = argument is null ? "The installer's own help" : $"The installer's own help ({argument})";
+        if (IsReadingHelp)
+        {
+            return new SwitchSourceRowViewModel(title, "Waiting for the installer to show its help. Packwright closes it within a few seconds.", SourceState.Busy);
+        }
+
+        if (a.Help is { } h)
+        {
+            var toggle = string.IsNullOrWhiteSpace(h.Text) ? null : ShowsHelpText ? "Hide the help" : "Show the help";
+            var row = h.Switches.Count > 0
+                ? new SwitchSourceRowViewModel(title, $"Lists {SwitchText.List(h.Switches)}.", SourceState.Found, toggle, toggle is null ? null : ToggleHelpTextCommand)
+                : new SwitchSourceRowViewModel(title, h.Problem, SourceState.Nothing, toggle ?? "Read it again", toggle is null ? ReadHelpCommand : ToggleHelpTextCommand);
+            row.HelpText = ShowsHelpText ? h.Text : string.Empty;
+            return row;
+        }
+
+        if (argument is null)
+        {
+            return new SwitchSourceRowViewModel(title, reason, SourceState.Nothing);
+        }
+
+        if (!Shell.IsWindows)
+        {
+            return new SwitchSourceRowViewModel(title, $"Packwright can start the installer with {argument} and read the switches it lists, on a Windows PC.", SourceState.NotChecked);
+        }
+
+        return new SwitchSourceRowViewModel(title,
+            $"Not read yet. Packwright starts the installer with {argument} for a few seconds, without administrator rights so it can't change this PC, and reads the switches it lists.",
+            SourceState.NotChecked, "Read its help", ReadHelpCommand);
+    }
+
+    /// <summary>Remembers which suggestion the install step used, so a better one can replace it when the user hasn't picked another.</summary>
+    private string? DefaultSuggestion() => Analysis?.SwitchCandidates.FirstOrDefault()?.Install;
+
+    private void AdoptBetterSuggestion(string? before, string sourceName)
+    {
+        if (Installer is not { } f || f.Analysis is not { } a || a.SwitchCandidates.FirstOrDefault() is not { } best)
+        {
+            return;
+        }
+
+        var current = InstallArguments.Trim();
+        if (before is not null && string.Equals(current, before.Trim(), StringComparison.Ordinal) && !SwitchSuggestions.Same(best.Install, before))
+        {
+            InstallerSwitches.EnsureInstallStep(Project, f);
+            InstallerSwitches.Use(Project, f, best);
+            _main.ShowToast($"Using {best.Install}, from {sourceName}.");
+        }
+    }
+
+    [RelayCommand]
+    private async Task CheckWinget()
+    {
+        if (Installer is not { } f || f.Analysis is not { } a || IsCheckingWinget)
+        {
+            return;
+        }
+
+        IsCheckingWinget = true;
+        try
+        {
+            var path = Project.ResolvePath(f.SourcePath);
+            var ids = await WingetCatalog.SearchWithWingetAsync(a, CancellationToken.None);
+            var finding = await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids);
+            var before = DefaultSuggestion();
+            WingetCatalog.Apply(a, finding);
+            AdoptBetterSuggestion(before, "the winget catalogue");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            a.Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = $"The lookup failed: {ex.Message}" };
+        }
+        finally
+        {
+            IsCheckingWinget = false;
+            Refresh();
+        }
+    }
+
+    [RelayCommand]
+    private void OpenWingetManifest()
+    {
+        if (Analysis?.Winget is { ManifestUrl.Length: > 0 } w)
+        {
+            var url = w.ManifestUrl.Replace("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/", "https://github.com/microsoft/winget-pkgs/blob/master/", StringComparison.Ordinal);
+            Shell.OpenUrl(url);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ReadHelp()
+    {
+        if (!OperatingSystem.IsWindows() || Installer is not { } f || f.Analysis is not { } a || IsReadingHelp)
+        {
+            return;
+        }
+
+        var argument = InstallerHelp.ArgumentFor(a, out _);
+        var path = Project.ResolvePath(f.SourcePath);
+        if (argument is null || !File.Exists(path))
+        {
+            return;
+        }
+
+        IsReadingHelp = true;
+        try
+        {
+            var finding = await Task.Run(() => OperatingSystem.IsWindows()
+                ? InstallerHelp.ReadAsync(path, argument)
+                : Task.FromResult(new HelpFinding { Argument = argument, Problem = "Reading an installer's help needs Windows." }));
+            var before = DefaultSuggestion();
+            InstallerHelp.Apply(a, finding);
+            AdoptBetterSuggestion(before, "the installer's own help");
+            ShowsHelpText = finding.Switches.Count == 0 && finding.Text.Length > 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            a.Help = new HelpFinding { CheckedUtc = DateTime.UtcNow, Argument = argument, Problem = $"Couldn't read the help: {ex.Message}" };
+        }
+        finally
+        {
+            IsReadingHelp = false;
+            Refresh();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleHelpText() => ShowsHelpText = !ShowsHelpText;
+
+    /// <summary>Reads the installer again, keeping what winget, its help and Windows Sandbox already said.</summary>
+    [RelayCommand]
+    private async Task ReadInstallerAgain()
+    {
+        if (Installer is not { } f || f.Analysis is not { } old)
+        {
+            return;
+        }
+
+        var path = Project.ResolvePath(f.SourcePath);
+        if (!File.Exists(path))
+        {
+            _main.ShowToast("The installer file isn't where the project expects it. Check the Files page.");
+            return;
+        }
+
+        var before = DefaultSuggestion();
+        var fresh = await Task.Run(() => InstallerAnalyzer.Analyze(path));
+        if (old.Winget is { } w)
+        {
+            WingetCatalog.Apply(fresh, w);
+        }
+
+        if (old.Help is { } h)
+        {
+            InstallerHelp.Apply(fresh, h);
+        }
+
+        foreach (var tested in old.SwitchCandidates.Where(c => c.Source == SwitchSource.Tested))
+        {
+            SwitchSuggestions.Add(fresh, tested, "Windows Sandbox confirmed the same switches.");
+        }
+
+        f.Analysis = fresh;
+        AdoptBetterSuggestion(before, "the installer");
+        Refresh();
+        _main.ShowToast($"Read {f.FileName} again.");
+    }
+
+    /// <summary>Checks the catalogue once on its own the first time an installer that needs switches is shown.</summary>
+    private void CheckWingetOnce()
+    {
+        if (Analysis is { Winget: null } && NeedsSwitches && Installer is { } f && _autoChecked.Add(f.SourcePath))
+        {
+            _ = CheckWinget();
+        }
+    }
 
     // ------------------------------------------------------------------ switches in use
 
@@ -184,7 +474,12 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     private void RefreshCandidates()
     {
         var current = InstallArguments.Trim();
-        Candidates = (Analysis?.SwitchCandidates ?? [])
+        var all = Analysis?.SwitchCandidates ?? [];
+
+        // Once a real source names switches, the common guesses only add noise; the one in use stays.
+        var hasRealSource = all.Any(c => c.Source != SwitchSource.Common);
+        Candidates = all
+            .Where(c => !hasRealSource || c.Source != SwitchSource.Common || SwitchSuggestions.Same(c.Install, current))
             .Select(c => new SwitchCandidateViewModel(this, c, string.Equals(c.Install.Trim(), current, StringComparison.OrdinalIgnoreCase)))
             .ToList();
     }
@@ -233,7 +528,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
             ProjectFactory.AddDefaultDetection(Project, analysis);
             _main.RefreshPagesAfterBulkChange();
-            _main.ShowToast($"Recognised {analysis.FrameworkDisplayName}.");
+            _main.ShowToast(analysis.Framework == InstallerFramework.Generic ? $"Added {file.FileName}." : $"Recognised {analysis.FrameworkDisplayName}.");
         }
         catch (Exception ex)
         {
@@ -263,14 +558,34 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     public bool CanFindSwitches => NeedsSwitches && InstallerFileExists;
 
     public string FinderHint => !InstallerFileExists && HasInstaller
-        ? "The installer file isn't where the project expects it, so the switch finder can't use it. Check the Files page."
+        ? "The installer file isn't where the project expects it, so the check can't use it. Check the Files page."
         : Shell.IsSandboxAvailable
-            ? "Packwright starts a clean copy of Windows and tries the switches below in order until one installs without asking anything, then checks that the app uninstalls. A busy installer is given the time it needs, so a large one can take 10 to 20 minutes. Nothing changes on this computer."
+            ? "Installs the app in a throwaway copy of Windows with the suggested switches, one set at a time, until one installs without asking anything, then checks that it uninstalls. Large installers take 10 to 30 minutes. Nothing changes on this computer."
             : Shell.IsWindows
                 ? "Windows Sandbox isn't turned on. Turn on the Windows Sandbox feature in Windows Features, restart, and try again."
-                : "Windows Sandbox runs on Windows. Packwright writes the switch finder to a folder; open Find-Switches.wsb from it on a Windows PC with Windows Sandbox. Results appear here when the folder is back.";
+                : "Windows Sandbox runs on Windows. Packwright writes the check to a folder; open Find-Switches.wsb from it on a Windows PC with Windows Sandbox. Results appear here when the folder is back.";
 
-    public string FindButtonText => Shell.IsSandboxAvailable ? "Find switches in Windows Sandbox" : "Create the switch finder";
+    public string FinderIntro => "The sources above usually settle the switches, and testing the built package installs it for real anyway. Use this when they disagree or find nothing.";
+
+    public string FindButtonText => Shell.IsSandboxAvailable ? "Install it in Windows Sandbox" : "Create the Sandbox check";
+
+    [ObservableProperty] public partial bool IsSandboxCheckOpen { get; set; }
+
+    /// <summary>The Sandbox check stays folded away until it's opened or has a run to show.</summary>
+    public bool ShowsSandboxCheck => IsSandboxCheckOpen;
+
+    public string SandboxToggleText => IsSandboxCheckOpen ? "Hide" : "Show";
+
+    partial void OnIsSandboxCheckOpenChanged(bool value) => OnPropertyChanged(nameof(SandboxToggleText));
+
+    private bool _sandboxFolded;
+
+    [RelayCommand]
+    private void ToggleSandboxCheck()
+    {
+        IsSandboxCheckOpen = !IsSandboxCheckOpen;
+        _sandboxFolded = !IsSandboxCheckOpen;
+    }
 
     [ObservableProperty] public partial SwitchProbeReport? Report { get; set; }
 
@@ -374,6 +689,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
         _reportTime = time;
         Report = report;
+        if ((report is not null || IsWaitingForFinder) && !_sandboxFolded)
+        {
+            IsSandboxCheckOpen = true;
+        }
         if (report is not null && IsWaitingForFinder && (report.Finished || report.Best is not null && !IsReportRunning))
         {
             IsWaitingForFinder = false;
@@ -403,6 +722,8 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             var wsb = SwitchProbe.Write(Project.ResolvePath(f.SourcePath), candidates, FinderFolder, Project.App.Name);
             _finderStartedUtc = DateTime.UtcNow.AddSeconds(-5);
             IsWaitingForFinder = true;
+            IsSandboxCheckOpen = true;
+            _sandboxFolded = false;
             RefreshReport();
             _finderTimer.Start();
             if (Shell.IsSandboxAvailable)
@@ -474,6 +795,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         Refresh();
         RefreshReport();
         _finderTimer.Start();
+        CheckWingetOnce();
     }
 
     public override void OnHidden() => _finderTimer.Stop();
@@ -490,6 +812,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             nameof(NeedsSwitches), nameof(AlwaysSilentText), nameof(HasInstallStep), nameof(LacksInstallStep), nameof(InstallArguments),
             nameof(HasUninstallStep), nameof(UninstallUsesMsi), nameof(UninstallTakesSwitches), nameof(UninstallName),
             nameof(UninstallArguments), nameof(UninstallHelp), nameof(InstallerFileExists), nameof(CanFindSwitches), nameof(FinderHint),
+            nameof(Sources), nameof(GuessWarning), nameof(IsRecognised), nameof(ShowsSure), nameof(ShowsLikely), nameof(ShowsGuess),
         })
         {
             OnPropertyChanged(name);
@@ -529,12 +852,62 @@ public sealed class SwitchCandidateViewModel(InstallerPageViewModel owner, Switc
         SwitchSource.Tested => "Tested in Sandbox",
         SwitchSource.KnownApp => "Known app",
         SwitchSource.Framework => "Installer type",
+        SwitchSource.Winget => "winget catalogue",
+        SwitchSource.InstallerHelp => "Installer's help",
+        SwitchSource.InstallerText => "Found in the installer",
         _ => "Commonly used",
     };
 
     public bool IsTested => Candidate.Source == SwitchSource.Tested;
 
     public bool IsKnown => Candidate.Source is SwitchSource.KnownApp or SwitchSource.Framework;
+}
+
+public enum SourceState
+{
+    Found,
+    Nothing,
+    NotChecked,
+    Busy,
+    Problem,
+}
+
+/// <summary>One place Packwright looks for switches, with what it found there.</summary>
+public sealed class SwitchSourceRowViewModel(string title, string detail, SourceState state, string? actionText = null, ICommand? command = null)
+{
+    public string Title { get; } = title;
+
+    public string Detail { get; } = detail;
+
+    public SourceState State { get; } = state;
+
+    public string ActionText { get; } = actionText ?? string.Empty;
+
+    public ICommand? Command { get; } = command;
+
+    public bool HasAction => Command is not null && ActionText.Length > 0;
+
+    public string Icon => State switch
+    {
+        SourceState.Found => "circle-check",
+        SourceState.Busy => "loader-circle",
+        SourceState.Problem => "triangle-alert",
+        SourceState.NotChecked => "circle-dot",
+        _ => "circle-minus",
+    };
+
+    public bool IsFound => State == SourceState.Found;
+
+    public bool IsBusy => State == SourceState.Busy;
+
+    public bool IsProblem => State == SourceState.Problem;
+
+    public bool IsQuiet => State is SourceState.Nothing or SourceState.NotChecked;
+
+    /// <summary>The installer's help text, when it's shown.</summary>
+    public string HelpText { get; set; } = string.Empty;
+
+    public bool HasHelpText => HelpText.Length > 0;
 }
 
 /// <summary>A set of switches the switch finder tried.</summary>

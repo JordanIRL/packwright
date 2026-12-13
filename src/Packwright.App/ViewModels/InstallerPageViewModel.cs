@@ -107,6 +107,9 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public bool HasEvidence => Evidence.Count > 0;
 
+    /// <summary>The installer-type evidence is detail for people who chose to see more.</summary>
+    public bool ShowsEvidence => HasEvidence && UiPreferences.Current.ShowAdvanced;
+
     public IReadOnlyList<string> Notes => Analysis?.Notes ?? [];
 
     public bool HasNotes => Notes.Count > 0;
@@ -293,8 +296,13 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             var ids = await WingetCatalog.SearchWithWingetAsync(a, CancellationToken.None);
             var finding = await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids);
             var before = DefaultSuggestion();
+            var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
             WingetCatalog.Apply(a, finding);
             AdoptBetterSuggestion(before, "the winget catalogue");
+            if (DetectionSuggestions.Improve(Project, defaultDetection) is { } detection)
+            {
+                _main.ShowToast($"Detection now uses {RuleKindOption.For(detection.Rule.Kind).Title.ToLowerInvariant()}, from the winget catalogue.");
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -479,7 +487,41 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public bool HasCandidates => Candidates.Count > 0;
 
-    partial void OnCandidatesChanged(IReadOnlyList<SwitchCandidateViewModel> value) => OnPropertyChanged(nameof(HasCandidates));
+    partial void OnCandidatesChanged(IReadOnlyList<SwitchCandidateViewModel> value)
+    {
+        OnPropertyChanged(nameof(HasCandidates));
+        RaiseHowFound();
+    }
+
+    /// <summary>The switches in use come from a source Packwright is sure of.</summary>
+    public bool SwitchesAreSure => Candidates.Any(c => c.IsInUse && c.Candidate.Confidence == Confidence.High);
+
+    [ObservableProperty] public partial bool IsHowFoundOpen { get; set; }
+
+    /// <summary>Where Packwright looked, and its suggestions. Simple settings fold them away once the switches in use are sure.</summary>
+    public bool ShowsHowFound => IsHowFoundOpen || UiPreferences.Current.ShowAdvanced || !SwitchesAreSure;
+
+    public bool CanFoldHowFound => SwitchesAreSure && !UiPreferences.Current.ShowAdvanced;
+
+    public string HowFoundToggleText => IsHowFoundOpen ? "Hide" : "Show";
+
+    public string HowFoundSummary => Candidates.FirstOrDefault(c => c.IsInUse) is { } inUse
+        ? (inUse.HasReason ? inUse.Reason : $"From {inUse.SourceText.ToLowerInvariant()}.")
+        : string.Empty;
+
+    partial void OnIsHowFoundOpenChanged(bool value) => RaiseHowFound();
+
+    private void RaiseHowFound()
+    {
+        OnPropertyChanged(nameof(SwitchesAreSure));
+        OnPropertyChanged(nameof(ShowsHowFound));
+        OnPropertyChanged(nameof(CanFoldHowFound));
+        OnPropertyChanged(nameof(HowFoundToggleText));
+        OnPropertyChanged(nameof(HowFoundSummary));
+    }
+
+    [RelayCommand]
+    private void ToggleHowFound() => IsHowFoundOpen = !IsHowFoundOpen;
 
     private void RefreshCandidates()
     {
@@ -537,13 +579,8 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         {
             var analysis = await Task.Run(() => InstallerAnalyzer.Analyze(path));
             var file = ProjectFactory.AddInstaller(Project, path, analysis, populateMetadata: true);
-            if (InstallerSwitches.InstallStep(Project, file) is null && Project.Install.Main.Count == 0)
-            {
-                ProjectFactory.AddDefaultSteps(Project, file, analysis);
-            }
-
-            ProjectFactory.AddDefaultDetection(Project, analysis);
             _main.RefreshPagesAfterBulkChange();
+            _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()?.StartChecks();
             _main.ShowToast(analysis.Framework == InstallerFramework.Generic ? $"Added {file.FileName}." : $"Recognised {analysis.FrameworkDisplayName}.");
         }
         catch (Exception ex)
@@ -928,6 +965,20 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public override void OnHidden() => _finderTimer.Stop();
 
+    public override void OnAdvancedChanged()
+    {
+        RaiseHowFound();
+        OnPropertyChanged(nameof(ShowsOptionsCard));
+        OnPropertyChanged(nameof(ShowsEvidence));
+    }
+
+    /// <summary>Starts the look-ups the page makes on its own, without showing it, so they're done by the time anyone looks.</summary>
+    public void StartChecks()
+    {
+        CheckWingetOnce();
+        ScanOptionsOnce();
+    }
+
     public override void OnProjectChanged() => Refresh();
 
     private void Refresh()
@@ -936,7 +987,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         {
             nameof(Installer), nameof(Analysis), nameof(HasInstaller), nameof(IsEmpty), nameof(FileName), nameof(FileDetail),
             nameof(Framework), nameof(ConfidenceText), nameof(IsSure), nameof(IsLikely), nameof(IsGuess), nameof(KnownApp),
-            nameof(HasKnownApp), nameof(Evidence), nameof(HasEvidence), nameof(Notes), nameof(HasNotes), nameof(IsAlwaysSilent),
+            nameof(HasKnownApp), nameof(Evidence), nameof(HasEvidence), nameof(ShowsEvidence), nameof(Notes), nameof(HasNotes), nameof(IsAlwaysSilent),
             nameof(NeedsSwitches), nameof(AlwaysSilentText), nameof(HasInstallStep), nameof(LacksInstallStep), nameof(InstallArguments),
             nameof(HasUninstallStep), nameof(UninstallUsesMsi), nameof(UninstallTakesSwitches), nameof(UninstallName),
             nameof(UninstallArguments), nameof(UninstallHelp), nameof(InstallerFileExists), nameof(CanFindSwitches), nameof(FinderHint),

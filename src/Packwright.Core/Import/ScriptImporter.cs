@@ -295,10 +295,5 @@ public static partial class ScriptImporter
 
             break;
         }
-
-        if (string.IsNullOrWhiteSpace(project.Intune.Publisher))
-        {
-            project.Intune.Publisher = project.App.Vendor;
-        }
     }
 }

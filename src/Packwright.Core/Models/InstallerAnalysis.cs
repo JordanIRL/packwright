@@ -157,6 +157,9 @@ public sealed class InstallerAnalysis
     /// <summary>The options the installer accepts besides its silent switches, once Packwright has looked inside it.</summary>
     public OptionFinding? Options { get; set; }
 
+    /// <summary>The app's entry in Installed apps, as a Windows Sandbox check saw it after installing.</summary>
+    public InstalledAppRecord? InstalledApp { get; set; }
+
     /// <summary>Selected MSI Property table values (ALLUSERS, ARPSYSTEMCOMPONENT, ...).</summary>
     public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -245,6 +248,61 @@ public sealed class WingetFinding
 
     /// <summary>Why the lookup found nothing or failed, in plain words.</summary>
     public string Problem { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The product code the manifest gives: an MSI product code, or the name of the app's key under the Uninstall
+    /// registry key, such as CitrixOnlinePluginPackWeb.
+    /// </summary>
+    public string ProductCode { get; set; } = string.Empty;
+
+    /// <summary>The installer type of the app's Installed apps entry when the manifest says, such as msi for a bundle that installs an MSI.</summary>
+    public string EntryInstallerType { get; set; } = string.Empty;
+
+    /// <summary>The app's name in Installed apps, when the manifest says.</summary>
+    public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>The publisher in Installed apps, when the manifest says.</summary>
+    public string Publisher { get; set; } = string.Empty;
+
+    /// <summary>True when <see cref="ProductCode"/> is a Windows Installer product code that Intune's MSI rule can check.</summary>
+    public bool HasMsiProductCode => Guid.TryParse(ProductCode, out _) && (InstallerType is "msi" or "wix" || EntryInstallerType is "msi" or "wix");
+}
+
+/// <summary>An app's entry in Installed apps, as seen after it was installed.</summary>
+public sealed class InstalledAppRecord
+{
+    /// <summary>The entry's key under the Uninstall registry key.</summary>
+    public string Key { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public string DisplayVersion { get; set; } = string.Empty;
+
+    public string Publisher { get; set; } = string.Empty;
+
+    public string InstallLocation { get; set; } = string.Empty;
+
+    /// <summary>True when Windows Installer installed the app, so <see cref="ProductCode"/> is its MSI product code.</summary>
+    public bool WindowsInstaller { get; set; }
+
+    public string ProductCode { get; set; } = string.Empty;
+}
+
+/// <summary>An MSI package carried inside another installer.</summary>
+public sealed class PackedMsi
+{
+    /// <summary>The MSI's file name inside the installer.</summary>
+    public string File { get; set; } = string.Empty;
+
+    public string ProductName { get; set; } = string.Empty;
+
+    public string ProductVersion { get; set; } = string.Empty;
+
+    public string Manufacturer { get; set; } = string.Empty;
+
+    public string ProductCode { get; set; } = string.Empty;
+
+    public string UpgradeCode { get; set; } = string.Empty;
 }
 
 /// <summary>What an installer showed when it was run with its help switch.</summary>
@@ -354,4 +412,7 @@ public sealed class OptionFinding
 
     /// <summary>True when the usage text says MSI properties on the command line are passed on to the packages inside.</summary>
     public bool PassesMsiProperties { get; set; }
+
+    /// <summary>The MSI packages the installer carries, with their product codes.</summary>
+    public List<PackedMsi> Msis { get; set; } = [];
 }

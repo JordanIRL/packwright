@@ -71,26 +71,47 @@ public static partial class ProjectFactory
             app.Language = analysis.Language;
         }
 
-        AddDefaultSteps(project, file, analysis);
+        AddDefaultSteps(project, file, analysis, onlyIntoEmpty: true);
         AddDefaultDetection(project, analysis);
 
-        var intune = project.Intune;
-        if (string.IsNullOrWhiteSpace(intune.Publisher))
-        {
-            intune.Publisher = app.Vendor;
-        }
-
-        project.Detection.Requirements.Architecture = app.Architecture switch
-        {
-            "x86" => "x64x86",
-            "arm64" => "arm64",
-            _ => "x64",
-        };
+        project.Detection.Requirements.Architecture = ProjectLinks.RequirementFor(app.Architecture);
 
         return file;
     }
 
-    public static void AddDefaultSteps(PackageProject project, PackageFile file, InstallerAnalysis analysis)
+    /// <summary>
+    /// Adds the steps that install, uninstall and repair with <paramref name="file"/>. A step that already runs the same
+    /// installer isn't added twice; with <paramref name="onlyIntoEmpty"/>, steps go only where there are none yet, so
+    /// adding an installer to an imported package doesn't repeat what it already does.
+    /// </summary>
+    public static void AddDefaultSteps(PackageProject project, PackageFile file, InstallerAnalysis analysis, bool onlyIntoEmpty = false)
+    {
+        var scratch = new PackageProject();
+        AddStepsTo(scratch, file, analysis, project.App.Name);
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            var target = project.GetFlow(type).Main;
+            if (onlyIntoEmpty && target.Count > 0)
+            {
+                continue;
+            }
+
+            foreach (var step in scratch.GetFlow(type).Main)
+            {
+                var path = step.Get("FilePath") + step.Get("PackagePath");
+                var already = target.Any(s => s.Type == step.Type && s.Get("Action") == step.Get("Action")
+                    && (path.Length > 0
+                        ? InstallerSwitches.IsSameFile(s.Get("FilePath") + s.Get("PackagePath"), file)
+                        : step.Values.All(v => string.Equals(s.Get(v.Key), v.Value, StringComparison.OrdinalIgnoreCase))));
+                if (!already)
+                {
+                    target.Add(step);
+                }
+            }
+        }
+    }
+
+    private static void AddStepsTo(PackageProject project, PackageFile file, InstallerAnalysis analysis, string appName)
     {
         var fileRef = file.RelativeTarget;
         switch (analysis.Kind)
@@ -122,7 +143,7 @@ public static partial class ProjectFactory
                 var uninstallMsi = string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase);
                 project.Uninstall.Main.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string>
                 {
-                    ["Name"] = string.IsNullOrWhiteSpace(name) ? project.App.Name : name,
+                    ["Name"] = string.IsNullOrWhiteSpace(name) ? appName : name,
                     ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
                     ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
                 }));
@@ -157,33 +178,10 @@ public static partial class ProjectFactory
             return;
         }
 
-        switch (analysis.Kind)
+        var installer = project.Files.FirstOrDefault(f => ReferenceEquals(f.Analysis, analysis)) ?? new PackageFile { Analysis = analysis };
+        if (DetectionSuggestions.Default(project, installer) is { } fill)
         {
-            case InstallerKind.Msi when !string.IsNullOrWhiteSpace(analysis.ProductCode):
-                project.Detection.Rules.Add(new DetectionRule
-                {
-                    Kind = DetectionKind.Msi,
-                    ProductCode = analysis.ProductCode,
-                    ProductVersion = analysis.ProductVersion,
-                    Operator = ComparisonOperator.GreaterThanOrEqual,
-                });
-                break;
-            case InstallerKind.Msix:
-                project.Detection.Rules.Add(new DetectionRule
-                {
-                    Kind = DetectionKind.Script,
-                    Script = DetectionScriptGenerator.MsixScript(analysis.PackageIdentityName, analysis.ProductVersion),
-                });
-                break;
-            case InstallerKind.Exe:
-                project.Detection.Rules.Add(new DetectionRule
-                {
-                    Kind = DetectionKind.UninstallEntry,
-                    DisplayName = CleanProductName(analysis.BestName, string.Empty, analysis.BestVersion) + "*",
-                    MinimumVersion = analysis.BestVersion,
-                    Operator = ComparisonOperator.GreaterThanOrEqual,
-                });
-                break;
+            project.Detection.Rules.Add(fill.Rule);
         }
     }
 

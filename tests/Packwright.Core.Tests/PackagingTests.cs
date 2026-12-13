@@ -57,6 +57,20 @@ public class PackagingTests
     }
 
     [Fact]
+    public void ProjectsSavedWithRemovedSettingsStillOpen()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
+        node["signing"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = false, ["certificateThumbprint"] = "", ["timestampServer"] = "http://timestamp.digicert.com" };
+        node["toolkit"]!["templatePath"] = "";
+
+        var loaded = ProjectSerializer.Deserialize(node.ToJsonString());
+
+        Assert.Equal(project.App.Name, loaded.App.Name);
+        Assert.Equal(project.Toolkit.Version, loaded.Toolkit.Version);
+    }
+
+    [Fact]
     public async Task BuildProducesPackageIntuneAndSandboxOutput()
     {
         var project = GeneratorTests.RichProject();

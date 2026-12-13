@@ -39,8 +39,19 @@ public static class DetectionTestGenerator
                 ? "\"$env:WinDir\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\""
                 : "\"$env:WinDir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\"";
             L($"    $scriptPath = Join-Path -Path $PSScriptRoot -ChildPath '{DetectionScriptFileName}'");
-            L($"    $output = & {powershell} -NoProfile -ExecutionPolicy Bypass -File $scriptPath 2>$null");
-            L("    $exitCode = $LASTEXITCODE");
+            L("    # Windows PowerShell 5.1 turns redirected native stderr into a terminating error when the caller stops on errors.");
+            L("    $ErrorActionPreference = 'Continue'");
+            L("    $output = $null");
+            L("    $exitCode = -1");
+            L("    try");
+            L("    {");
+            L($"        $output = & {powershell} -NoProfile -ExecutionPolicy Bypass -File $scriptPath 2>$null");
+            L("        $exitCode = $LASTEXITCODE");
+            L("    }");
+            L("    catch");
+            L("    {");
+            L("        $output = $null");
+            L("    }");
             L("    $passed = ($exitCode -eq 0) -and ([System.String]::Join('', @($output)).Trim().Length -gt 0)");
             L("    $detail = if ($passed) { 'The script exited with 0 and wrote output.' } elseif ($exitCode -ne 0) { \"The script exited with $exitCode.\" } else { 'The script exited with 0 but wrote no output.' }");
             L($"    $rules.Add([pscustomobject]@{{ rule = {Ps.SingleQuote(scriptRule.Summary)}; passed = $passed; detail = $detail }})");
@@ -53,12 +64,19 @@ public static class DetectionTestGenerator
                 index++;
                 L();
                 L($"    # Rule {index}: {Ps.Comment(rule.Summary)}");
-                L("    $result = & {");
+                L("    $result = try");
+                L("    {");
+                L("        & {");
                 foreach (var line in RuleBody(rule))
                 {
-                    L("        " + line);
+                    L("            " + line);
                 }
 
+                L("        }");
+                L("    }");
+                L("    catch");
+                L("    {");
+                L("        @{ passed = $false; detail = \"The rule couldn't be checked: $($_.Exception.Message)\" }");
                 L("    }");
                 L($"    $rules.Add([pscustomobject]@{{ rule = {Ps.SingleQuote(rule.Summary)}; passed = [System.Boolean]$result.passed; detail = [System.String]$result.detail }})");
             }
@@ -85,7 +103,7 @@ public static class DetectionTestGenerator
         {
             case DetectionKind.Msi:
             {
-                yield return $"$code = {Ps.SingleQuote(rule.ProductCode.Trim())}";
+                yield return $"$code = {Ps.SingleQuote(IntuneArtifacts.NormalizeGuid(rule.ProductCode))}";
                 yield return "$key = Get-PwUninstallKey -ProductCode $code";
                 yield return "if ($null -eq $key) { return @{ passed = $false; detail = \"Product code $code isn't installed.\" } }";
                 if (rule.CheckProductVersion && !string.IsNullOrWhiteSpace(rule.ProductVersion))
@@ -124,7 +142,8 @@ public static class DetectionTestGenerator
                         switch (rule.FileType)
                         {
                             case FileDetectionType.Version:
-                                yield return "$actual = ConvertTo-PwVersion -Value ([System.String]$item.VersionInfo.FileVersion)";
+                                yield return "$info = $item.VersionInfo";
+                                yield return "$actual = [System.Version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)";
                                 yield return $"$expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.Value.Trim())}";
                                 yield return "$what = \"File version is $actual.\"";
                                 break;
@@ -154,7 +173,7 @@ public static class DetectionTestGenerator
 
             case DetectionKind.Registry:
             {
-                yield return $"$key = Get-PwRegistryKey -Path {Ps.SingleQuote(rule.Path.Trim())} -Use32Bit:${(rule.Check32BitOn64System ? "true" : "false")}";
+                yield return $"$key = Get-PwRegistryKey -Path {Ps.SingleQuote(IntuneArtifacts.IntuneRegistryPath(rule.Path))} -Use32Bit:${(rule.Check32BitOn64System ? "true" : "false")}";
                 yield return $"$name = {Ps.SingleQuote(rule.Item.Trim())}";
                 yield return "$found = ($null -ne $key) -and ([System.String]::IsNullOrEmpty($name) -or (@($key.GetValueNames()) -contains $name))";
                 switch (rule.RegistryType)
@@ -199,12 +218,15 @@ public static class DetectionTestGenerator
 
     private const string Helpers =
         """
+        # Versions are compared with four parts, so 2.4.1 and 2.4.1.0 are the same version.
         function ConvertTo-PwVersion([System.String]$Value)
         {
             $clean = ($Value -replace '[^0-9\.].*$', '').Trim('.')
-            if ($clean -notmatch '\.') { $clean = "$clean.0" }
+            $parts = @($clean -split '\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)
+            if ($parts.Count -eq 0) { return $null }
+            while ($parts.Count -lt 4) { $parts += '0' }
             $parsed = $null
-            if ([System.Version]::TryParse($clean, [ref]$parsed)) { return $parsed }
+            if ([System.Version]::TryParse(($parts -join '.'), [ref]$parsed)) { return $parsed }
             return $null
         }
 

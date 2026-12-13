@@ -638,12 +638,16 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
         OnPropertyChanged(nameof(ProblemText));
     }
 
-    public IReadOnlyList<EnumChoice<ComparisonOperator>> Operators { get; } =
+    private static readonly IReadOnlyList<EnumChoice<ComparisonOperator>> AllOperators =
         Enum.GetValues<ComparisonOperator>().Select(o => new EnumChoice<ComparisonOperator>(o, OperatorName(o))).ToList();
+
+    /// <summary>The comparisons Intune offers for the rule: registry strings can only be equal or not equal.</summary>
+    public IReadOnlyList<EnumChoice<ComparisonOperator>> Operators =>
+        DetectionRules.ComparesText(Rule) ? AllOperators.Where(o => DetectionRules.IsTextOperator(o.Value)).ToList() : AllOperators;
 
     public EnumChoice<ComparisonOperator> SelectedOperator
     {
-        get => Operators.First(o => o.Value == Rule.Operator);
+        get => Operators.FirstOrDefault(o => o.Value == Rule.Operator) ?? Operators[0];
         set
         {
             if (value is not null)
@@ -694,7 +698,10 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
             if (value is not null)
             {
                 Rule.RegistryType = value.Value;
+                DetectionRules.FitOperator(Rule);
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(Operators));
+                OnPropertyChanged(nameof(SelectedOperator));
             }
         }
     }

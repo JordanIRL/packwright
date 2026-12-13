@@ -304,11 +304,30 @@ public static class ProjectValidator
                 case DetectionKind.File when r.FileType == FileDetectionType.Version && !IsVersion(r.Value):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"File version '{r.Value}' must look like 1.2.3.", Target: r));
                     break;
+                case DetectionKind.File when r.FileType == FileDetectionType.Size && !IsWholeNumber(r.Value):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"File size '{r.Value}' must be a whole number of MB such as 12.", Target: r));
+                    break;
+                case DetectionKind.File when r.FileType is FileDetectionType.DateModified or FileDetectionType.DateCreated
+                    && !DateTime.TryParse(r.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Date '{r.Value}' must look like 2026-01-31 00:00.", Target: r));
+                    break;
                 case DetectionKind.Registry when string.IsNullOrWhiteSpace(r.Path):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Registry rules need a key path.", Target: r));
                     break;
                 case DetectionKind.Registry when !IntuneArtifacts.IntuneRegistryPath(r.Path).StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Registry key '{r.Path}' must start with a hive such as HKEY_LOCAL_MACHINE or HKLM.", Target: r));
+                    break;
+                case DetectionKind.Registry when r.RegistryType is not (RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist) && string.IsNullOrWhiteSpace(r.Value):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Enter the value to compare the registry value with.", Target: r));
+                    break;
+                case DetectionKind.Registry when DetectionRules.ComparesText(r) && !DetectionRules.IsTextOperator(r.Operator):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Intune can only check that a registry string equals, or doesn't equal, a value.", Target: r));
+                    break;
+                case DetectionKind.Registry when r.RegistryType == RegistryDetectionType.Integer && !IsWholeNumber(r.Value):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Registry value '{r.Value}' must be a whole number such as 1.", Target: r));
+                    break;
+                case DetectionKind.Registry when r.RegistryType == RegistryDetectionType.Version && !IsVersion(r.Value):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Registry version '{r.Value}' must look like 1.2.3.", Target: r));
                     break;
                 case DetectionKind.UninstallEntry when string.IsNullOrWhiteSpace(r.DisplayName):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Enter the name the app shows in Installed apps.", Target: r));
@@ -326,6 +345,8 @@ public static class ProjectValidator
             }
         }
     }
+
+    private static bool IsWholeNumber(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+$");
 
     private static bool IsVersion(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+(\.\d+){0,3}$");
 
@@ -354,6 +375,14 @@ public static class ProjectValidator
         if (dupes.Count > 0)
         {
             issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Return code {string.Join(", ", dupes)} is listed more than once."));
+        }
+
+        foreach (var code in i.ReturnCodes.DistinctBy(r => r.Code))
+        {
+            if (IntuneArtifacts.ModuleDefaultReturnCodes.TryGetValue(code.Code, out var standard) && !string.Equals(standard, code.Type, StringComparison.OrdinalIgnoreCase))
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, $"Return code {code.Code} is published as {standard}, not {code.Type}: the publish script always gives Intune's standard codes (0, 1707, 3010, 1641 and 1618) their usual meaning. Change it in Intune after publishing.", Target: code));
+            }
         }
 
         if (i.InstallExperience == "user" && project.App.RequireAdmin)

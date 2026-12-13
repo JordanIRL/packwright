@@ -35,7 +35,8 @@ public static class StepEmitter
         var body = Body(def, step).ToList();
         if (step.ContinueOnError)
         {
-            var label = Ps.SingleQuote(def.GetSummary(step)).Trim('\'').Replace("\"", "`\"").Replace("$", "`$");
+            // The summary goes inside a double-quoted message, so it's escaped to stay exactly as written.
+            var label = Ps.DoubleQuote(def.GetSummary(step), literal: true)[1..^1];
             body =
             [
                 "try",

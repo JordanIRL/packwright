@@ -46,11 +46,14 @@ public static class ProjectSerializer
         var full = Path.GetFullPath(path);
         var dir = Path.GetDirectoryName(full)!;
         Directory.CreateDirectory(dir);
-        project.FilePath = full;
 
-        foreach (var file in project.Files)
+        // Paths are resolved against the folder the project was in before, so saving to another folder keeps them
+        // pointing at the same files.
+        var sources = project.Files.Select(f => project.ResolvePath(f.SourcePath)).ToList();
+        project.FilePath = full;
+        for (var i = 0; i < project.Files.Count; i++)
         {
-            file.SourcePath = MakeRelative(dir, project.ResolvePath(file.SourcePath));
+            project.Files[i].SourcePath = MakeRelative(dir, sources[i]);
         }
 
         var tmp = full + ".tmp";

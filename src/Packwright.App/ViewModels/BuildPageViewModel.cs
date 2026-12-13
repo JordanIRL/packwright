@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
+using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
@@ -13,14 +15,256 @@ public sealed partial class BuildPageViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
+    private readonly DispatcherTimer _resultsTimer;
     private CancellationTokenSource? _cts;
+    private bool _loadingToolkits;
 
     public BuildPageViewModel(MainWindowViewModel main, ProjectSession session)
     {
         _main = main;
         _session = session;
         Log.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasLog));
+        Scenarios = SandboxConfig.Scenarios.Select(s => new TestScenarioOption(s)).ToList();
+        SelectedScenario = Scenarios[0];
+        _resultsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _resultsTimer.Tick += (_, _) => RefreshReports();
         RefreshToolkits();
+        RefreshReports();
+    }
+
+    /// <summary>Raised when another page asks to show the test or publish section.</summary>
+    public event EventHandler<string>? FocusRequested;
+
+    public void Focus(string section) => Dispatcher.UIThread.Post(() => FocusRequested?.Invoke(this, section), DispatcherPriority.Background);
+
+    // ------------------------------------------------------------------ tests
+
+    public IReadOnlyList<TestScenarioOption> Scenarios { get; }
+
+    [ObservableProperty] public partial TestScenarioOption SelectedScenario { get; set; }
+
+    public ObservableCollection<TestReport> Reports { get; } = [];
+
+    [ObservableProperty] public partial TestReport? SelectedReport { get; set; }
+
+    public bool HasReports => Reports.Count > 0;
+
+    public bool HasManyReports => Reports.Count > 1;
+
+    public IReadOnlyList<TestCheckView> SelectedChecks => SelectedReport?.Checks.Select(c => new TestCheckView(c)).ToList() ?? [];
+
+    public IReadOnlyList<TestRunView> SelectedRuns => SelectedReport?.Runs.Select(r => new TestRunView(r)).ToList() ?? [];
+
+    public bool ShowTestCard => HasResult || HasSandboxFiles;
+
+    public bool ShowPublishCard => HasResult || (IntuneFolder is { } f && Directory.Exists(f));
+
+    public bool SelectedHasLeftovers => SelectedReport?.Leftovers.Count > 0;
+
+    public string SelectedLeftoversText => SelectedReport is null ? string.Empty : string.Join(Environment.NewLine, SelectedReport.Leftovers);
+
+    public string SelectedReportHeadline => SelectedReport is null ? string.Empty : $"{SelectedReport.Title}: {SelectedReport.Summary}";
+
+    public string SelectedReportWhen => SelectedReport?.Finished is { } f ? $"Finished {PackageWorkflow.When(f)} on {SelectedReport.Windows}" : SelectedReport is null ? string.Empty : "Still running in Windows Sandbox";
+
+    public bool SelectedReportFailed => SelectedReport is { IsFinished: true, FailedCount: > 0 };
+
+    public bool SelectedReportPassed => SelectedReport is { Succeeded: true, WarningCount: 0 };
+
+    public bool SelectedReportWarned => SelectedReport is { Succeeded: true, WarningCount: > 0 };
+
+    public bool SelectedReportRunning => SelectedReport is { IsFinished: false };
+
+    /// <summary>The Sandbox folder of the current build, or of the last build recorded in the project.</summary>
+    public string? SandboxPath
+    {
+        get
+        {
+            if (Result is not null)
+            {
+                return Result.SandboxPath;
+            }
+
+            var output = Project.Status.LastBuildOutput;
+            return string.IsNullOrWhiteSpace(output) ? null : Path.Combine(output, "Sandbox");
+        }
+    }
+
+    public bool HasSandboxFiles => SandboxPath is { } p && File.Exists(Path.Combine(p, "Run-Test.ps1"));
+
+    public bool IsBuiltForCurrentVersion => _session.Workflow?.Stage is WorkflowStage.Built or WorkflowStage.Tested or WorkflowStage.Published;
+
+    public bool NeedsRebuildForTests => HasSandboxFiles && !IsBuiltForCurrentVersion;
+
+    partial void OnSelectedReportChanged(TestReport? value)
+    {
+        OnPropertyChanged(nameof(SelectedChecks));
+        OnPropertyChanged(nameof(SelectedRuns));
+        OnPropertyChanged(nameof(SelectedHasLeftovers));
+        OnPropertyChanged(nameof(SelectedLeftoversText));
+        OnPropertyChanged(nameof(SelectedReportHeadline));
+        OnPropertyChanged(nameof(SelectedReportWhen));
+        OnPropertyChanged(nameof(SelectedReportFailed));
+        OnPropertyChanged(nameof(SelectedReportPassed));
+        OnPropertyChanged(nameof(SelectedReportWarned));
+        OnPropertyChanged(nameof(SelectedReportRunning));
+    }
+
+    private void RefreshReports()
+    {
+        if (SandboxPath is not { } sandbox)
+        {
+            return;
+        }
+
+        var reports = TestReport.ReadAll(sandbox);
+        var selectedFolder = SelectedReport?.Folder;
+        var changed = reports.Count != Reports.Count
+            || reports.Zip(Reports).Any(p => p.First.Folder != p.Second.Folder || p.First.Checks.Count != p.Second.Checks.Count || p.First.IsFinished != p.Second.IsFinished);
+        if (!changed)
+        {
+            return;
+        }
+
+        Reports.Clear();
+        foreach (var report in reports)
+        {
+            Reports.Add(report);
+        }
+
+        SelectedReport = (selectedFolder is null ? null : Reports.FirstOrDefault(r => r.Folder == selectedFolder && r != Reports[0])) ?? Reports.FirstOrDefault();
+        OnPropertyChanged(nameof(HasReports));
+        OnPropertyChanged(nameof(HasManyReports));
+
+        var latest = reports.FirstOrDefault(r => r.IsFinished);
+        if (latest?.Finished is { } finished && (Project.Status.LastTest is null || Project.Status.LastTest.Finished < finished)
+            && IsBuiltForCurrentVersion)
+        {
+            _main.RecordStatus(st => st.LastTest = new TestSummary
+            {
+                Scenario = latest.Scenario,
+                Finished = finished,
+                Passed = latest.PassedCount,
+                Warnings = latest.WarningCount,
+                Failed = latest.FailedCount,
+                Fingerprint = st.LastBuildFingerprint,
+            });
+            _main.ShowToast(latest.Succeeded ? $"{latest.Title} test passed." : $"{latest.Title} test: {latest.Summary}.");
+        }
+    }
+
+    [RelayCommand]
+    private void RunTest()
+    {
+        if (SandboxPath is not { } sandbox)
+        {
+            return;
+        }
+
+        var path = Path.Combine(sandbox, SandboxConfig.FileName(SelectedScenario.Scenario));
+        if (File.Exists(path))
+        {
+            Shell.OpenFile(path);
+            TestResult = "Windows Sandbox is starting. Results appear here as each check finishes.";
+            _resultsTimer.Start();
+        }
+    }
+
+    [RelayCommand]
+    private void OpenTestFolder()
+    {
+        if (SandboxPath is { } sandbox)
+        {
+            Shell.OpenFolder(sandbox);
+        }
+    }
+
+    [RelayCommand]
+    private async Task OpenReportLog()
+    {
+        if (SelectedReport is null)
+        {
+            return;
+        }
+
+        var logs = Path.Combine(SelectedReport.Folder, "Logs");
+        var newest = Directory.Exists(logs)
+            ? new DirectoryInfo(logs).EnumerateFiles("*.log", SearchOption.AllDirectories).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()
+            : null;
+        if (newest is null)
+        {
+            await _main.Dialogs.AskAsync("No log in this test", "The test didn't copy any toolkit logs back.", "OK");
+            return;
+        }
+
+        _main.Navigate<LogsPageViewModel>();
+        await _main.LogsPage.OpenAsync(newest.FullName);
+    }
+
+    // ------------------------------------------------------------------ publish
+
+    public bool IsPublished => _session.Workflow?.Stage == WorkflowStage.Published;
+
+    public string PublishState => Project.Status.Published is { } p
+        ? IsPublished ? $"Published {PackageWorkflow.When(p)}." : $"An earlier version was published {PackageWorkflow.When(p)}. This version hasn't been published yet."
+        : "Not published yet.";
+
+    public string PublishCommandText => ".\\Publish-IntuneApp.ps1 -TenantId <your tenant> -ClientId <app registration ID>";
+
+    public string? IntuneFolder => Result?.IntunePath ?? (string.IsNullOrWhiteSpace(Project.Status.LastBuildOutput) ? null : Path.Combine(Project.Status.LastBuildOutput, "Intune"));
+
+    [RelayCommand]
+    private void OpenIntuneFolder()
+    {
+        if (IntuneFolder is { } folder && Directory.Exists(folder))
+        {
+            Shell.OpenFolder(folder);
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyPublishCommand()
+    {
+        await _main.Dialogs.CopyTextAsync(PublishCommandText);
+        _main.ShowToast("Copied the publish command.");
+    }
+
+    [RelayCommand]
+    private void MarkPublished()
+    {
+        var fingerprint = ProjectFingerprint.Compute(Project);
+        _main.RecordStatus(st =>
+        {
+            st.Published = DateTimeOffset.Now;
+            st.PublishedFingerprint = fingerprint;
+        });
+        RaiseWorkflow();
+        _main.ShowToast("Marked as published.");
+    }
+
+    [RelayCommand]
+    private void MarkNotPublished()
+    {
+        _main.RecordStatus(st =>
+        {
+            st.Published = null;
+            st.PublishedFingerprint = string.Empty;
+        });
+        RaiseWorkflow();
+    }
+
+    private void RaiseWorkflow()
+    {
+        OnPropertyChanged(nameof(IsPublished));
+        OnPropertyChanged(nameof(PublishState));
+        OnPropertyChanged(nameof(IsBuiltForCurrentVersion));
+        OnPropertyChanged(nameof(NeedsRebuildForTests));
+        OnPropertyChanged(nameof(HasSandboxFiles));
+        OnPropertyChanged(nameof(SandboxPath));
+        OnPropertyChanged(nameof(IntuneFolder));
+        OnPropertyChanged(nameof(CanUseSandbox));
+        OnPropertyChanged(nameof(ShowTestCard));
+        OnPropertyChanged(nameof(ShowPublishCard));
     }
 
     public override string Title => "Build & test";
@@ -109,14 +353,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool CanRunHere => Shell.IsWindows && HasResult;
 
-    public bool CanUseSandbox => Shell.IsSandboxAvailable && HasResult && CreateSandboxFiles;
+    public bool CanUseSandbox => Shell.IsSandboxAvailable && HasSandboxFiles;
 
     public bool IsWindows => Shell.IsWindows;
 
     public string SandboxHint => !Shell.IsWindows
-        ? "Copy the output folder to a Windows PC with Windows Sandbox turned on, then open a .wsb file in the Sandbox folder."
+        ? "Windows Sandbox runs on Windows. Copy the output folder to a Windows PC with Windows Sandbox turned on and open a .wsb file in the Sandbox folder. Results appear here when the folder is back."
         : Shell.IsSandboxAvailable
-            ? "Each test starts a clean copy of Windows, runs the package and copies the logs back to the Sandbox\\Logs folder."
+            ? "Each test starts a clean, disposable copy of Windows, runs the package and checks the result. Nothing changes on this computer."
             : "Windows Sandbox isn't turned on. Turn on the Windows Sandbox feature in Windows Features, then restart.";
 
     public string ResultHeadline => Result is null ? string.Empty
@@ -128,7 +372,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     partial void OnSelectedToolkitChanged(ToolkitInfo? value)
     {
-        if (value is not null && Project.Toolkit.Version != value.Version)
+        // Picking a default when the page loads isn't a change to the project; choosing one or building is.
+        if (!_loadingToolkits && value is not null && Project.Toolkit.Version != value.Version)
         {
             Project.Toolkit.Version = value.Version;
         }
@@ -148,6 +393,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ResultHeadline));
         OnPropertyChanged(nameof(IntuneWinName));
         OnPropertyChanged(nameof(IntuneWinSize));
+        RaiseWorkflow();
+        RefreshReports();
     }
 
     partial void OnBuildErrorChanged(string? value) => OnPropertyChanged(nameof(HasBuildError));
@@ -160,9 +407,17 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         RefreshToolkits();
         RefreshChecks();
+        RefreshReports();
+        _resultsTimer.Start();
     }
 
-    public override void OnProjectChanged() => RefreshChecks();
+    public override void OnHidden() => _resultsTimer.Stop();
+
+    public override void OnProjectChanged()
+    {
+        RefreshChecks();
+        RaiseWorkflow();
+    }
 
     private void RefreshChecks()
     {
@@ -181,6 +436,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private void RefreshToolkits()
     {
         var current = SelectedToolkit?.Version;
+        _loadingToolkits = true;
         Toolkits.Clear();
         foreach (var toolkit in _main.Toolkits.List())
         {
@@ -192,6 +448,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             ?? Toolkits.FirstOrDefault(t => t.Version == _main.Settings.DefaultToolkitVersion)
             ?? Toolkits.FirstOrDefault(t => !t.IsPrerelease)
             ?? Toolkits.FirstOrDefault();
+        _loadingToolkits = false;
         OnPropertyChanged(nameof(HasToolkits));
     }
 
@@ -219,6 +476,12 @@ public sealed partial class BuildPageViewModel : PageViewModel
             OnPropertyChanged(nameof(OutputDisplay));
         }
 
+        if (Project.Toolkit.Version != toolkit.Version)
+        {
+            Project.Toolkit.Version = toolkit.Version;
+        }
+
+        var fingerprint = ProjectFingerprint.Compute(Project);
         IsBuilding = true;
         BuildError = null;
         Result = null;
@@ -235,8 +498,15 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 CreateIntuneWin = CreateIntuneWin,
                 CreateSandboxFiles = CreateSandboxFiles,
             };
-            Result = await Task.Run(() => PackageBuilder.BuildAsync(Project, options, progress, _cts.Token));
-            _main.ShowToast(Result.IntuneWinFile is null ? "Package built." : $"Built {Path.GetFileName(Result.IntuneWinFile)}.");
+            var result = await Task.Run(() => PackageBuilder.BuildAsync(Project, options, progress, _cts.Token));
+            _main.RecordStatus(st =>
+            {
+                st.LastBuilt = DateTimeOffset.Now;
+                st.LastBuildFingerprint = fingerprint;
+                st.LastBuildOutput = output;
+            });
+            Result = result;
+            _main.ShowToast(result.IntuneWinFile is null ? "Package built." : $"Built {Path.GetFileName(result.IntuneWinFile)}.");
         }
         catch (OperationCanceledException)
         {
@@ -305,50 +575,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private void TestInSandbox(string mode)
-    {
-        if (Result is null)
-        {
-            return;
-        }
-
-        var file = mode switch
-        {
-            "InstallUninstall" => "Test-InstallUninstall.wsb",
-            "Interactive" => "Test-Interactive.wsb",
-            _ => "Test-Install.wsb",
-        };
-        var path = Path.Combine(Result.SandboxPath, file);
-        if (File.Exists(path))
-        {
-            Shell.OpenFile(path);
-            TestResult = "Windows Sandbox is starting. When the test finishes, open the logs to see what happened.";
-        }
-    }
-
-    [RelayCommand]
-    private async Task OpenTestLogs()
-    {
-        if (Result is null)
-        {
-            return;
-        }
-
-        var logs = Path.Combine(Result.SandboxPath, "Logs");
-        var newest = Directory.Exists(logs)
-            ? new DirectoryInfo(logs).EnumerateFiles("*.log", SearchOption.AllDirectories).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()
-            : null;
-        if (newest is null)
-        {
-            await _main.Dialogs.AskAsync("No logs yet", "Run a sandbox test first. Logs appear here when the test finishes.", "OK");
-            return;
-        }
-
-        _main.Navigate<LogsPageViewModel>();
-        await _main.LogsPage.OpenAsync(newest.FullName);
-    }
-
-    [RelayCommand]
     private async Task RunHere(string deploymentType)
     {
         if (Result is null || !Shell.IsWindows)
@@ -395,4 +621,60 @@ public sealed partial class BuildPageViewModel : PageViewModel
         60008 => "The toolkit module couldn't be loaded. Check that the PSAppDeployToolkit folder is complete.",
         _ => "Open the log to see what happened.",
     };
+}
+
+/// <summary>A test scenario offered on the Build &amp; test page.</summary>
+public sealed class TestScenarioOption(TestScenario scenario)
+{
+    public TestScenario Scenario { get; } = scenario;
+
+    public string Title => SandboxConfig.Title(Scenario);
+
+    public string Description => SandboxConfig.Description(Scenario);
+}
+
+/// <summary>A test check with how to show it.</summary>
+public sealed class TestCheckView(TestCheck check)
+{
+    public TestCheck Check { get; } = check;
+
+    public string Title => Check.Title;
+
+    public string Detail => Check.Detail;
+
+    public bool IsPassed => Check.IsPassed;
+
+    public bool IsWarning => Check.IsWarning;
+
+    public bool IsFailed => Check.IsFailed;
+
+    public bool IsNeutral => Check.IsNeutral;
+
+    public bool HasDetail => !string.IsNullOrWhiteSpace(Check.Detail);
+
+    public string Icon => Check.Status switch
+    {
+        "passed" => "circle-check",
+        "warning" => "triangle-alert",
+        "failed" => "circle-x",
+        "info" => "info",
+        _ => "circle-minus",
+    };
+}
+
+/// <summary>One run of the package during a test: what ran, how it ended and how long it took.</summary>
+public sealed class TestRunView(TestRun run)
+{
+    public TestRun Run { get; } = run;
+
+    public string Title => string.IsNullOrWhiteSpace(Run.Run) ? Run.DeploymentType : Run.Run;
+
+    public string Detail
+    {
+        get
+        {
+            var seconds = Run.Seconds >= 90 ? $"{Run.Seconds / 60:0.#} min" : $"{Run.Seconds:0} s";
+            return $"Exit code {Run.ExitCode}, {seconds}";
+        }
+    }
 }

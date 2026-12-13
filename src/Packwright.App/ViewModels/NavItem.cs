@@ -20,6 +20,9 @@ public sealed partial class NavItem(PageViewModel page, NavGroup group, IssueAre
 
     public IssueArea? Area { get; } = area;
 
+    /// <summary>Shown only when advanced settings are on.</summary>
+    public bool AdvancedOnly { get; init; }
+
     public string Title => Page.Title;
 
     public string Icon => Page.Icon;

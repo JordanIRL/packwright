@@ -71,6 +71,10 @@ public sealed class TestReport
                 ? $"Passed with {WarningCount} {(WarningCount == 1 ? "warning" : "warnings")}"
                 : $"All {PassedCount} checks passed";
 
+    /// <summary>"Full lifecycle, 3 Dec 14:05", for picking an earlier test.</summary>
+    [JsonIgnore]
+    public string ListLabel => (Finished ?? Started) is { } t ? $"{Title}, {t.ToLocalTime():d MMM HH:mm}" : Title;
+
     public static TestReport? Read(string file)
     {
         try

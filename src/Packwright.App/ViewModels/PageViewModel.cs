@@ -16,6 +16,11 @@ public abstract partial class PageViewModel : ObservableObject
     {
     }
 
+    /// <summary>Called when another page replaces this one.</summary>
+    public virtual void OnHidden()
+    {
+    }
+
     /// <summary>Called when the project changed in the background (debounced).</summary>
     public virtual void OnProjectChanged()
     {

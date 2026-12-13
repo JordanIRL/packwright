@@ -30,11 +30,11 @@
                             <TextBlock Classes="label" Text="Architecture" />
                             <ComboBox ItemsSource="{Binding Architectures}" SelectedItem="{Binding App.Architecture}" />
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="2">
+                        <StackPanel Grid.Row="2" Grid.Column="2" Classes="advanced">
                             <TextBlock Classes="label" Text="Language" />
                             <TextBox Text="{Binding App.Language}" PlaceholderText="EN" />
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="4">
+                        <StackPanel Grid.Row="2" Grid.Column="4" Classes="advanced">
                             <TextBlock Classes="label" Text="Package revision" />
                             <TextBox Text="{Binding App.Revision}" PlaceholderText="01" />
                         </StackPanel>
@@ -58,7 +58,7 @@
                             <TextBox Text="{Binding App.InstallTitle}" PlaceholderText="{Binding DefaultTitle}" />
                             <TextBlock Classes="help" Text="Leave empty to use the vendor, name and version." />
                         </StackPanel>
-                        <StackPanel Grid.Column="2">
+                        <StackPanel Grid.Column="2" Classes="advanced">
                             <TextBlock Classes="label" Text="Install name" />
                             <TextBox Text="{Binding App.InstallName}" PlaceholderText="Built from the details above" />
                             <TextBlock Classes="help" Text="Names the log file and the deferral history. Leave empty unless you need a fixed name." />
@@ -67,7 +67,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="card">
+            <Border Classes="card advanced">
                 <StackPanel Spacing="18">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="Script details" />
@@ -90,7 +90,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="card">
+            <Border Classes="card advanced">
                 <StackPanel Spacing="18">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="Exit codes and permissions" />
@@ -128,12 +128,12 @@
                             <TextBox Text="{Binding Toolkit.CompanyName}" PlaceholderText="PSAppDeployToolkit" />
                             <TextBlock Classes="help" Text="Shown under the title in every dialog." />
                         </StackPanel>
-                        <StackPanel Grid.Column="2">
+                        <StackPanel Grid.Column="2" Classes="advanced">
                             <TextBlock Classes="label" Text="Log folder" />
                             <TextBox Classes="code" Text="{Binding Toolkit.LogPath}" PlaceholderText="$envWinDir\Logs\Software" />
                         </StackPanel>
                     </Grid>
-                    <Grid ColumnDefinitions="*,20,*">
+                    <Grid ColumnDefinitions="*,20,*" Classes="advanced">
                         <StackPanel>
                             <TextBlock Classes="label" Text="Dialog timeout" />
                             <TextBox Text="{Binding Toolkit.DialogTimeoutSeconds, Converter={x:Static cv:NullableIntConverter.Instance}}" PlaceholderText="3300 seconds" />

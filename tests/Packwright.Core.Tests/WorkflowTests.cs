@@ -388,3 +388,45 @@ public class FlowchartTests
         Assert.Contains(nodes, n => n.Title == "No welcome dialog");
     }
 }
+
+public sealed class ExperiencePresetTests
+{
+    [Fact]
+    public void NewPackagesStartWithTheRecommendedPreset()
+    {
+        Assert.Equal(ExperiencePresets.Recommended, ExperiencePresets.Match(WelcomeOptions.InstallDefaults()));
+    }
+
+    [Theory]
+    [InlineData(ExperiencePreset.Quiet)]
+    [InlineData(ExperiencePreset.AskToClose)]
+    [InlineData(ExperiencePreset.AllowDefer)]
+    [InlineData(ExperiencePreset.AlwaysAsk)]
+    public void EachPresetIsRecognisedAfterItIsApplied(ExperiencePreset preset)
+    {
+        var options = WelcomeOptions.InstallDefaults();
+        options.DeferDays = 5;
+        ExperiencePresets.Apply(options, preset);
+        Assert.Equal(preset, ExperiencePresets.Match(options));
+    }
+
+    [Fact]
+    public void OwnSettingsMatchNoPreset()
+    {
+        var options = WelcomeOptions.InstallDefaults();
+        options.ForceCountdown = 300;
+        Assert.Null(ExperiencePresets.Match(options));
+    }
+
+    [Fact]
+    public void QuietPresetClosesAppsWithoutAsking()
+    {
+        var project = new PackageProject();
+        project.App.Name = "Agent";
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "agent" });
+        ExperiencePresets.Apply(project.Experience.InstallWelcome, ExperiencePreset.Quiet);
+        var script = Packwright.Core.Generation.ScriptGenerator.Generate(project);
+        Assert.Matches(@"(-Silent\b|Silent = \$true)", script);
+        Assert.DoesNotMatch(@"(-AllowDefer\b|AllowDefer = )", script);
+    }
+}

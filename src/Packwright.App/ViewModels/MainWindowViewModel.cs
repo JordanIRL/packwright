@@ -21,11 +21,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Dialogs = dialogs;
         Settings = settings;
         Toolkits = toolkits;
+        UiPreferences.Current.Attach(settings);
         Home = new HomeViewModel(this);
+        AppsPage = new AppsPageViewModel(this);
         LogsPage = new LogsPageViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
         RebuildNavigation();
         SelectedNav = NavItems[0];
+        Ui.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(UiPreferences.ShowAdvanced))
+            {
+                return;
+            }
+
+            if (SelectedNav is { AdvancedOnly: true } && !Ui.ShowAdvanced)
+            {
+                Navigate<OverviewPageViewModel>();
+            }
+
+            RaiseNavigationChanged();
+        };
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
         _timer.Tick += (_, _) => RefreshSession();
@@ -39,6 +55,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ToolkitLibrary Toolkits { get; }
 
     public HomeViewModel Home { get; }
+
+    public AppsPageViewModel AppsPage { get; }
+
+    public UiPreferences Ui => UiPreferences.Current;
 
     public LogsPageViewModel LogsPage { get; }
 
@@ -67,19 +87,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool HasPackageItems => NavItems.Any(n => n.Group == NavGroup.Package);
 
-    public IEnumerable<NavItem> StartItems => NavItems.Where(n => n.Group == NavGroup.Start);
+    public IEnumerable<NavItem> StartItems => VisibleItems.Where(n => n.Group == NavGroup.Start);
 
-    public IEnumerable<NavItem> PackageItems => NavItems.Where(n => n.Group == NavGroup.Package);
+    public IEnumerable<NavItem> PackageItems => VisibleItems.Where(n => n.Group == NavGroup.Package);
 
-    public IEnumerable<NavItem> OutputItems => NavItems.Where(n => n.Group == NavGroup.Output);
+    public IEnumerable<NavItem> OutputItems => VisibleItems.Where(n => n.Group == NavGroup.Output);
 
-    public IEnumerable<NavItem> ToolItems => NavItems.Where(n => n.Group == NavGroup.Tools);
+    public IEnumerable<NavItem> ToolItems => VisibleItems.Where(n => n.Group == NavGroup.Tools);
+
+    /// <summary>Package pages offer the switch between essential and advanced settings.</summary>
+    public bool ShowsAdvancedToggle => SelectedNav?.Group is NavGroup.Package or NavGroup.Output && CurrentPage is not OverviewPageViewModel;
 
     partial void OnSelectedNavChanged(NavItem? oldValue, NavItem? newValue)
     {
         if (oldValue is not null)
         {
             oldValue.IsSelected = false;
+            oldValue.Page.OnHidden();
         }
 
         if (newValue is not null)
@@ -88,6 +112,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(CurrentPage));
+        OnPropertyChanged(nameof(NextItem));
+        OnPropertyChanged(nameof(HasNextItem));
+        OnPropertyChanged(nameof(NextTitle));
+        OnPropertyChanged(nameof(ShowsAdvancedToggle));
         var value = newValue;
         value?.Page.OnShown();
     }
@@ -105,27 +133,120 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         NavItems.Clear();
         NavItems.Add(new NavItem(Home, NavGroup.Start));
+        NavItems.Add(new NavItem(AppsPage, NavGroup.Start));
         if (Session is { } s)
         {
+            NavItems.Add(new NavItem(new OverviewPageViewModel(this, s), NavGroup.Package));
+            NavItems.Add(new NavItem(new InstallerPageViewModel(this, s), NavGroup.Package));
             NavItems.Add(new NavItem(new ApplicationPageViewModel(this, s), NavGroup.Package, IssueArea.Application));
             NavItems.Add(new NavItem(new FilesPageViewModel(this, s), NavGroup.Package, IssueArea.Files));
-            NavItems.Add(new NavItem(new ExperiencePageViewModel(this, s), NavGroup.Package, IssueArea.Experience));
             NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Install), NavGroup.Package, IssueArea.Install));
             NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Uninstall), NavGroup.Package, IssueArea.Uninstall));
             NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Repair), NavGroup.Package, IssueArea.Repair));
+            NavItems.Add(new NavItem(new ExperiencePageViewModel(this, s), NavGroup.Package, IssueArea.Experience));
             NavItems.Add(new NavItem(new DetectionPageViewModel(this, s), NavGroup.Package, IssueArea.Detection));
             NavItems.Add(new NavItem(new IntunePageViewModel(this, s), NavGroup.Package, IssueArea.Intune));
-            NavItems.Add(new NavItem(new ScriptPageViewModel(this, s), NavGroup.Output, IssueArea.Script));
             NavItems.Add(new NavItem(new BuildPageViewModel(this, s), NavGroup.Output));
+            NavItems.Add(new NavItem(new ScriptPageViewModel(this, s), NavGroup.Output, IssueArea.Script) { AdvancedOnly = true });
         }
 
         NavItems.Add(new NavItem(LogsPage, NavGroup.Tools));
         NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
+        RaiseNavigationChanged();
+    }
+
+    private void RaiseNavigationChanged()
+    {
         OnPropertyChanged(nameof(StartItems));
         OnPropertyChanged(nameof(HasPackageItems));
         OnPropertyChanged(nameof(PackageItems));
         OnPropertyChanged(nameof(OutputItems));
         OnPropertyChanged(nameof(ToolItems));
+        OnPropertyChanged(nameof(NextItem));
+        OnPropertyChanged(nameof(HasNextItem));
+        OnPropertyChanged(nameof(NextTitle));
+    }
+
+    /// <summary>The page after the current one in the package workflow, for the Next button.</summary>
+    public NavItem? NextItem
+    {
+        get
+        {
+            var flow = VisibleItems.Where(n => n.Group is NavGroup.Package or NavGroup.Output).ToList();
+            var index = SelectedNav is null ? -1 : flow.IndexOf(SelectedNav);
+            return index < 0 || index + 1 >= flow.Count ? null : flow[index + 1];
+        }
+    }
+
+    public bool HasNextItem => NextItem is not null && CurrentPage is not OverviewPageViewModel;
+
+    public string NextTitle => NextItem is { } next ? $"Next: {next.Title}" : string.Empty;
+
+    private IEnumerable<NavItem> VisibleItems => NavItems.Where(n => !n.AdvancedOnly || Ui.ShowAdvanced);
+
+    [RelayCommand]
+    private void GoNext()
+    {
+        if (NextItem is { } next)
+        {
+            SelectedNav = next;
+        }
+    }
+
+    /// <summary>Opens the page for a step of the packaging guide.</summary>
+    public void GoToGuideStep(string key)
+    {
+        PageViewModel? page = key switch
+        {
+            "installer" => NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault(),
+            "application" => NavItems.Select(n => n.Page).OfType<ApplicationPageViewModel>().FirstOrDefault(),
+            "install" => NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault(f => f.Type == DeploymentType.Install),
+            "uninstall" => NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault(f => f.Type == DeploymentType.Uninstall),
+            "experience" => NavItems.Select(n => n.Page).OfType<ExperiencePageViewModel>().FirstOrDefault(),
+            "detection" => NavItems.Select(n => n.Page).OfType<DetectionPageViewModel>().FirstOrDefault(),
+            "intune" => NavItems.Select(n => n.Page).OfType<IntunePageViewModel>().FirstOrDefault(),
+            "build" or "test" or "publish" => NavItems.Select(n => n.Page).OfType<BuildPageViewModel>().FirstOrDefault(),
+            _ => null,
+        };
+        if (page is null)
+        {
+            return;
+        }
+
+        Navigate(page);
+        if (page is BuildPageViewModel build)
+        {
+            build.Focus(key);
+        }
+    }
+
+    /// <summary>
+    /// Records a build, test or publish in the project. The project file is updated straight away when it
+    /// has no other unsaved changes.
+    /// </summary>
+    public void RecordStatus(Action<ProjectStatus> update)
+    {
+        if (Session is not { } s)
+        {
+            return;
+        }
+
+        var clean = s.IsSavedAndClean;
+        update(s.Project.Status);
+        if (clean && s.FilePath is { } path)
+        {
+            s.Save(path);
+            Settings.AddRecentProject(path);
+        }
+        else
+        {
+            s.Refresh(force: true);
+        }
+
+        UpdateBadges();
+        OnPropertyChanged(nameof(WindowTitle));
+        OnPropertyChanged(nameof(ProjectState));
+        CurrentPage?.OnProjectChanged();
     }
 
     public void Navigate<T>()
@@ -245,7 +366,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         OpenSession(project, path, stepsToReview);
-        Navigate<FlowPageViewModel>();
+        Navigate<OverviewPageViewModel>();
         return true;
     }
 
@@ -323,7 +444,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var project = await Task.Run(() => ProjectFactory.CreateFromInstaller(path, Settings.Author, Settings.Company));
             if (await OpenSessionAsync(project, null))
             {
-                Navigate<ApplicationPageViewModel>();
+                Navigate<OverviewPageViewModel>();
                 var analysis = project.Files.FirstOrDefault()?.Analysis;
                 ShowToast(analysis is null ? $"Added {Path.GetFileName(path)}." : $"Recognised {analysis.FrameworkDisplayName}. Steps and detection are filled in.");
             }

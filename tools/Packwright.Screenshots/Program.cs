@@ -13,6 +13,7 @@ using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
+using Packwright.Core.Workflow;
 
 // Renders every page of Packwright without a display and saves PNG screenshots.
 // Usage: Packwright.Screenshots <fixtures folder> <output folder> [Light|Dark] [page filter]
@@ -105,7 +106,6 @@ project.App.Description = "Endpoint agent that reports device health to the Cont
 project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "contosoagent", Description = "Contoso Agent" });
 project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "contosotray", Description = "Contoso tray helper" });
 project.Experience.InstallWelcome.CloseProcessesCountdown = 600;
-project.Experience.InstallWelcome.DeferDeadline = DateTime.Today.AddDays(14).AddHours(18);
 project.Experience.InstallProgress.StatusMessage = "Installing Contoso Agent. This takes about two minutes.";
 project.Experience.RestartPrompt.Enabled = true;
 project.Install.Pre.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string> { ["Name"] = "Contoso Agent Legacy", ["ApplicationType"] = "MSI" }));
@@ -135,9 +135,32 @@ project.Uninstall.Post.Add(StepCatalog.Create("remove-folder", new Dictionary<st
 ProjectSerializer.Save(project, projectPath);
 project = ProjectSerializer.Load(projectPath);
 
+var before = ProjectSerializer.Serialize(project);
 vm.OpenSession(project, projectPath, [project.Install.Post[^1].Id]);
 vm.Home.RefreshRecent();
 Pump();
+if (Environment.GetEnvironmentVariable("PACKWRIGHT_DEBUG") == "1")
+{
+    File.WriteAllText("/tmp/before.json", before);
+    File.WriteAllText("/tmp/after.json", ProjectSerializer.Serialize(project));
+}
+
+void ShowPage<T>()
+    where T : PageViewModel
+{
+    vm.Navigate<T>();
+    Pump();
+}
+
+void Tall(int height, Action action)
+{
+    var old = window.Height;
+    window.Height = height;
+    Pump();
+    action();
+    window.Height = old;
+    Pump();
+}
 
 foreach (var item in vm.NavItems.ToList())
 {
@@ -155,6 +178,9 @@ foreach (var item in vm.NavItems.ToList())
             flow.OpenPalette(flow.Phases[2]);
             Shoot("install-add-step");
             flow.Palette.IsOpen = false;
+            flow.ShowFlowchart = true;
+            Tall(1500, () => Shoot("install-flowchart"));
+            flow.ShowFlowchart = false;
             break;
         case FlowPageViewModel flow:
             Shoot(flow.Type.ToString().ToLowerInvariant());
@@ -176,6 +202,14 @@ foreach (var item in vm.NavItems.ToList())
 
             vm.Toast = null;
             Shoot("build-done");
+            if (build.Result is { } result)
+            {
+                SampleResults.Write(result.SandboxPath);
+                build.OnShown();
+                vm.Toast = null;
+                Tall(2300, () => Shoot("build-test-results"));
+            }
+
             break;
         case LogsPageViewModel logs:
             Shoot("logs-empty");
@@ -187,11 +221,64 @@ foreach (var item in vm.NavItems.ToList())
         case HomeViewModel:
             Shoot("start");
             break;
+        case AppsPageViewModel:
+            break;
         default:
             Shoot(item.Page.Title.ToLowerInvariant().Replace(' ', '-').Replace("&", "and"));
             break;
     }
 }
+
+// The guide after building and testing.
+ShowPage<OverviewPageViewModel>();
+vm.Toast = null;
+Shoot("overview-tested");
+
+// Advanced settings shown.
+vm.Ui.ShowAdvanced = true;
+Pump();
+ShowPage<ApplicationPageViewModel>();
+Shoot("application-advanced");
+ShowPage<ExperiencePageViewModel>();
+Shoot("user-experience-advanced");
+if (vm.NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault() is { } installFlow)
+{
+    vm.Navigate(installFlow);
+    Pump();
+    installFlow.Select(project.Install.Post[2]);
+    Shoot("install-advanced");
+}
+
+vm.Ui.ShowAdvanced = false;
+Pump();
+
+Wait(vm.SaveAsync());
+
+// An EXE installer, with switch finder results from Windows Sandbox.
+var exeDir = Path.Combine(work, "Packages", "Fabrikam Notes");
+Directory.CreateDirectory(exeDir);
+var exe = Path.Combine(exeDir, "FabrikamNotes-5.2.0-setup.exe");
+File.Copy(Path.Combine(fixtures, "Installers", "FabrikamNotes-5.2.0-setup.exe"), exe);
+var exeProject = ProjectFactory.CreateFromInstaller(exe, settings.Author, settings.Company);
+var exePath = Path.Combine(exeDir, "Fabrikam Notes.pwproj");
+ProjectSerializer.Save(exeProject, exePath);
+var finder = Path.Combine(exeDir, "Output", "Switch finder");
+SampleResults.WriteSwitches(finder, exeProject.Files[0].Analysis!);
+vm.OpenSession(ProjectSerializer.Load(exePath), exePath);
+ShowPage<InstallerPageViewModel>();
+vm.Toast = null;
+Tall(1700, () => Shoot("installer-exe"));
+ShowPage<OverviewPageViewModel>();
+Shoot("overview-new");
+
+// A board of packages at different stages.
+var packages = Path.Combine(work, "Packages");
+SampleResults.WriteBoard(packages, msi);
+settings.PackageFolders.Add(packages);
+ShowPage<AppsPageViewModel>();
+Wait(vm.AppsPage.RefreshAsync());
+vm.Toast = null;
+Shoot("apps");
 
 window.Close();
 Pump();
@@ -236,4 +323,123 @@ internal static class SampleLog
         Line("09:15:44", "Close-ADTSession", "[Finalization] :: [Contoso_Agent_2.4.1_x64_EN_01] install completed in [101.95] seconds with exit code [0].", 0),
         Line("09:15:44", "Close-ADTSession", "[Finalization] :: -------------------------------------------------------------------------------", 1),
     });
+}
+
+internal static class SampleResults
+{
+    /// <summary>A finished full-lifecycle test, as the Sandbox runner writes it.</summary>
+    public static void Write(string sandboxDir)
+    {
+        var folder = Path.Combine(sandboxDir, "Results", "20261213-091402-Lifecycle");
+        Directory.CreateDirectory(Path.Combine(folder, "Logs"));
+        var started = DateTimeOffset.Now.AddMinutes(-9);
+        var json = $$"""
+        {
+          "scenario": "Lifecycle",
+          "appName": "Contoso Agent 2.4.1",
+          "started": "{{started:o}}",
+          "finished": "{{started.AddMinutes(8):o}}",
+          "computer": "WDAGUtilityAccount",
+          "windows": "Windows 11 Enterprise 24H2",
+          "runs": [
+            { "run": "Install", "deploymentType": "Install", "deployMode": "Silent", "exitCode": 0, "result": "Success", "seconds": 102 },
+            { "run": "Reinstall", "deploymentType": "Install", "deployMode": "Silent", "exitCode": 0, "result": "Success", "seconds": 41 },
+            { "run": "Repair", "deploymentType": "Repair", "deployMode": "Silent", "exitCode": 0, "result": "Success", "seconds": 37 },
+            { "run": "Uninstall", "deploymentType": "Uninstall", "deployMode": "Silent", "exitCode": 0, "result": "Success", "seconds": 28 }
+          ],
+          "checks": [
+            { "id": "Install-exit", "title": "Install finished", "status": "passed", "detail": "Exit code 0 (success) after 102 s.", "run": "Install" },
+            { "id": "Install-time", "title": "Install fits Intune's time limit", "status": "passed", "detail": "Took 102 s of the 60-minute limit.", "run": "Install" },
+            { "id": "Install-log", "title": "Toolkit log for install", "status": "warning", "detail": "1 error and 2 warnings in Contoso_Agent_2.4.1_PSAppDeployToolkit_Install.log.", "run": "Install" },
+            { "id": "Install-detect", "title": "Intune detects the app after install", "status": "passed", "detail": "Found Contoso Agent 2.4.1 by its MSI product code.", "run": "Install" },
+            { "id": "install-apps", "title": "Shows in Installed apps", "status": "passed", "detail": "Added: Contoso Agent.", "run": "Install" },
+            { "id": "install-shortcuts", "title": "Shortcuts created", "status": "info", "detail": "Contoso Agent.lnk", "run": "Install" },
+            { "id": "Reinstall-exit", "title": "Reinstall finished", "status": "passed", "detail": "Exit code 0 (success) after 41 s.", "run": "Reinstall" },
+            { "id": "Repair-exit", "title": "Repair finished", "status": "passed", "detail": "Exit code 0 (success) after 37 s.", "run": "Repair" },
+            { "id": "Uninstall-exit", "title": "Uninstall finished", "status": "passed", "detail": "Exit code 0 (success) after 28 s.", "run": "Uninstall" },
+            { "id": "Uninstall-detect", "title": "Intune no longer detects the app", "status": "passed", "detail": "The MSI product code is gone.", "run": "Uninstall" },
+            { "id": "uninstall-apps", "title": "Removed from Installed apps", "status": "passed", "detail": "Contoso Agent is gone.", "run": "Uninstall" },
+            { "id": "leftovers", "title": "Uninstall leaves nothing behind", "status": "warning", "detail": "2 items are still there after the uninstall. See the list below.", "run": "Uninstall" }
+          ],
+          "leftovers": [
+            "File: C:\\ProgramData\\Contoso\\Agent\\cache\\state.db",
+            "Registry: HKLM\\SOFTWARE\\Contoso\\Agent"
+          ],
+          "logs": []
+        }
+        """;
+        File.WriteAllText(Path.Combine(folder, "results.json"), json);
+    }
+
+    /// <summary>A switch finder run that found the right switches on the second try.</summary>
+    public static void WriteSwitches(string finderDir, InstallerAnalysis analysis)
+    {
+        var folder = Path.Combine(finderDir, "Results", "20261213-101500");
+        Directory.CreateDirectory(folder);
+        var first = analysis.SwitchCandidates.FirstOrDefault()?.Install ?? "/S";
+        var json = $$"""
+        {
+          "installer": "{{analysis.FileName}}",
+          "started": "{{DateTime.Now.AddMinutes(-6):o}}",
+          "attempts": [
+            { "label": "Without switches", "install": "", "uninstall": "", "outcome": "WaitingForInput", "exitCode": null, "seconds": 45, "window": "Fabrikam Notes Setup", "screenshot": "", "newApps": [], "uninstallOutcome": "NotTried" },
+            { "label": "NSIS", "install": "{{first}}", "uninstall": "/S", "outcome": "Installed", "exitCode": 0, "seconds": 14, "window": "", "screenshot": "",
+              "newApps": [ { "key": "Fabrikam Notes", "displayName": "Fabrikam Notes 5.2.0", "displayVersion": "5.2.0", "publisher": "Fabrikam", "uninstallString": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\"", "quietUninstallString": "", "installLocation": "C:\\Program Files\\Fabrikam Notes", "windowsInstaller": false, "productCode": "" } ],
+              "uninstallCommand": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\" /S", "uninstallOutcome": "Removed", "uninstallExitCode": 0 }
+          ]
+        }
+        """;
+        File.WriteAllText(Path.Combine(folder, "switches.json"), json);
+    }
+
+    /// <summary>Packages at each stage of the workflow, for the Apps board.</summary>
+    public static void WriteBoard(string folder, string msi)
+    {
+        Directory.CreateDirectory(folder);
+        var apps = new (string Vendor, string Name, string Version, WorkflowStage Stage)[]
+        {
+            ("Northwind", "Viewer", "8.1.0", WorkflowStage.Published),
+            ("Tailspin", "Sync", "3.0.2", WorkflowStage.Built),
+            ("Woodgrove", "Reader", "24.1", WorkflowStage.Tested),
+            ("Adatum", "Remote Support", "15.4", WorkflowStage.ReadyToBuild),
+            ("Litware", "Scanner", "2.2", WorkflowStage.Published),
+            ("Proseware", "Time", "1.8", WorkflowStage.SettingUp),
+        };
+        foreach (var (vendor, name, version, stage) in apps)
+        {
+            var project = ProjectFactory.CreateFromInstaller(msi, "Packaging team", "Contoso IT");
+            project.App.Vendor = vendor;
+            project.App.Name = name;
+            project.App.Version = version;
+            project.Intune.DisplayName = string.Empty;
+            if (stage == WorkflowStage.SettingUp)
+            {
+                project.Detection.Rules[0].ProductCode = "{6F1D2B3A-4C5D}";
+            }
+
+            var fingerprint = ProjectFingerprint.Compute(project);
+            var when = DateTimeOffset.Now.AddDays(-apps.Length).AddHours(stage.GetHashCode());
+            if (stage >= WorkflowStage.Built)
+            {
+                project.Status.LastBuilt = when;
+                project.Status.LastBuildFingerprint = fingerprint;
+                project.Status.LastBuildOutput = Path.Combine(folder, name, "Output");
+            }
+
+            if (stage >= WorkflowStage.Tested)
+            {
+                project.Status.LastTest = new TestSummary { Scenario = "Lifecycle", Finished = when.AddHours(1), Passed = 11, Warnings = stage == WorkflowStage.Tested ? 1 : 0, Fingerprint = fingerprint };
+            }
+
+            if (stage == WorkflowStage.Published)
+            {
+                project.Status.Published = when.AddHours(2);
+                project.Status.PublishedFingerprint = fingerprint;
+            }
+
+            var dir = Path.Combine(folder, $"{vendor} {name}");
+            Directory.CreateDirectory(dir);
+            ProjectSerializer.Save(project, Path.Combine(dir, $"{vendor} {name}.pwproj"));
+        }
+    }
 }

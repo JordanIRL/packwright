@@ -535,6 +535,38 @@
         <Setter Property="BoxShadow" Value="0 1 2 0 #22000000" />
     </Style>
 
+    <!-- A short list of options to pick one from, each with a description -->
+    <Style Selector="ListBox.choices">
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="ListBox.choices ListBoxItem">
+        <Setter Property="Padding" Value="14,10" />
+        <Setter Property="Margin" Value="0,0,0,6" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+    </Style>
+    <Style Selector="ListBox.choices ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="ListBox.choices ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+
+    <!-- Simple mode: anything marked advanced is hidden until advanced settings are shown -->
+    <Style Selector="Window.simple :is(Control).advanced">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Window.simple TextBlock.param">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Window:not(.simple) :is(Control).simple-only">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+
     <Style Selector="DataGrid">
         <Setter Property="FontSize" Value="13" />
         <Setter Property="GridLinesVisibility" Value="None" />

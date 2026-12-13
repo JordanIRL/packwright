@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Packwright.Core.Models;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
+using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
@@ -35,6 +36,9 @@ public sealed partial class ProjectSession : ObservableObject
     /// <summary>Imported steps carried over as PowerShell that haven't been checked yet.</summary>
     public HashSet<Guid> StepsToReview { get; } = [];
 
+    /// <summary>Where the package is in the workflow, and what to do next.</summary>
+    [ObservableProperty] public partial WorkflowState? Workflow { get; set; }
+
     public int ErrorCount => Issues.Count(i => i.Severity == IssueSeverity.Error);
 
     public int WarningCount => Issues.Count(i => i.Severity == IssueSeverity.Warning);
@@ -59,12 +63,16 @@ public sealed partial class ProjectSession : ObservableObject
             Issues.Add(issue);
         }
 
+        Workflow = PackageWorkflow.Evaluate(Project, issues);
         OnPropertyChanged(nameof(ErrorCount));
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(DisplayName));
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
+
+    /// <summary>True when the project file holds every change, so status updates can be saved without asking.</summary>
+    public bool IsSavedAndClean => FilePath is not null && ProjectSerializer.Serialize(Project) == _savedSnapshot;
 
     public void Save(string path)
     {

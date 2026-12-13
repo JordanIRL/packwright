@@ -205,6 +205,7 @@
                         </StackPanel>
                     </Border>
 
+                    <Panel Classes="advanced">
                     <StackPanel Spacing="8" IsVisible="{Binding HasScriptPreview}">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel>
@@ -225,6 +226,8 @@
                         </Border>
                     </StackPanel>
 
+                    </Panel>
+
                     <!-- Requirements -->
                     <Border Classes="card">
                         <StackPanel Spacing="16">
@@ -242,7 +245,7 @@
                                     <ComboBox ItemsSource="{Binding WindowsReleases}" SelectedItem="{Binding SelectedWindowsRelease}" />
                                 </StackPanel>
                             </Grid>
-                            <Grid ColumnDefinitions="*,16,*,16,*,16,*">
+                            <Grid ColumnDefinitions="*,16,*,16,*,16,*" Classes="advanced">
                                 <StackPanel>
                                     <TextBlock Classes="label" Text="Free disk (MB)" />
                                     <TextBox Text="{Binding Requirements.MinimumFreeDiskSpaceMB, Converter={x:Static cv:NullableIntConverter.Instance}}" PlaceholderText="Any" />

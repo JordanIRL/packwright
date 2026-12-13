@@ -720,10 +720,14 @@ public static partial class SwitchProbe
         $quietSeconds = [System.Int32]$config.quietSeconds
 
         # Started by Windows itself rather than by an installer, so their work says nothing about the install.
-        $ignoredProcesses = @('WmiPrvSE.exe', 'conhost.exe', 'taskhostw.exe', 'backgroundTaskHost.exe', 'RuntimeBroker.exe', 'SearchProtocolHost.exe', 'SearchFilterHost.exe', 'CompatTelRunner.exe', 'audiodg.exe', 'msedge.exe', 'msedgewebview2.exe')
+        # Task Manager and Settings are here because people open them to watch.
+        $ignoredProcesses = @('WmiPrvSE.exe', 'WMIADAP.exe', 'conhost.exe', 'taskhostw.exe', 'backgroundTaskHost.exe', 'RuntimeBroker.exe', 'SearchProtocolHost.exe', 'SearchFilterHost.exe', 'SearchHost.exe', 'CompatTelRunner.exe', 'audiodg.exe', 'msedge.exe', 'msedgewebview2.exe', 'Taskmgr.exe', 'SystemSettings.exe', 'ShellExperienceHost.exe', 'StartMenuExperienceHost.exe', 'ApplicationFrameHost.exe', 'TextInputHost.exe', 'ctfmon.exe', 'smartscreen.exe', 'sppsvc.exe')
 
         # Windows Installer and Windows servicing do an installer's work in processes of their own.
         $installerServices = @('msiexec.exe', 'TrustedInstaller.exe', 'TiWorker.exe', 'drvinst.exe')
+
+        # Names of programs that install or remove things, as opposed to the app an installer starts once it's done.
+        $installerPattern = '(?i)setup|install|bootstrap|msiexec|unins|redist|trolley|^_is|\.tmp$'
 
         # A crash dialog would hold a failed installer open, so Windows Error Reporting stays quiet in this sandbox.
         foreach ($name in 'DontShowUI', 'Disabled')
@@ -863,11 +867,15 @@ public static partial class SwitchProbe
             }
         }
 
+        # Ends processes with everything they started. A process that has already ended is skipped, and nothing here
+        # stops the run: taskkill's complaints would otherwise end it, as errors stop this script.
         function Stop-Processes([System.Int32[]]$Ids)
         {
+            $ErrorActionPreference = 'SilentlyContinue'
             foreach ($id in $Ids)
             {
-                & taskkill.exe /PID $id /T /F 2>&1 | Out-Null
+                if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { continue }
+                try { $null = & taskkill.exe /PID $id /T /F 2>$null } catch { }
             }
         }
 
@@ -915,6 +923,7 @@ public static partial class SwitchProbe
             $msiBusy = $false
             $nextLogCopy = (Get-Date).AddSeconds(60)
             $lastActive = Get-Date
+            $lastInstalling = Get-Date
             $exitedAt = $null
             $exitCode = $null
             $window = ''
@@ -1010,8 +1019,14 @@ public static partial class SwitchProbe
                 }
 
                 $logState = Get-LogState -Since $start
-                if ($logBytes -ge 0 -and $logState.bytes -ne $logBytes -and $null -ne $logState.newest) { $busyWith.Add("writing $($logState.newest.Name)") }
+                $logGrew = $logBytes -ge 0 -and $logState.bytes -ne $logBytes -and $null -ne $logState.newest
+                if ($logGrew) { $busyWith.Add("writing $($logState.newest.Name)") }
                 $logBytes = $logState.bytes
+
+                # Still installing: Windows Installer is mid-install, a log grew, or an installer's own program is running.
+                # The app an installer starts once it's done doesn't count, however busy it is.
+                $installerRunning = @($alive | Where-Object { [string]$_.Name -match $installerPattern })
+                if ($msiBusy -or $logGrew -or $installerRunning.Count -gt 0 -or $null -eq $exitedAt) { $lastInstalling = $now }
 
                 # What's running now, newest first: usually the package being installed is the newest.
                 $running = @($watched | Where-Object { $null -ne $_.CreationDate -and $_.CreationDate -ge $since -and -not ($_.Name -eq 'msiexec.exe' -and [string]$_.CommandLine -match '\s/V\s*$') } |
@@ -1069,8 +1084,10 @@ public static partial class SwitchProbe
                 {
                     if ($alive.Count -eq 0) { break }
 
-                    # The installer has ended but left processes running, often the app it started. Stop once they're quiet.
-                    if ($idle -ge 15 -or ($now - $exitedAt).TotalSeconds -ge 600)
+                    # The installer has ended but left processes running, often the app it started. Stop once they're quiet,
+                    # or once the app is installed (or removed) and nothing has been installing for 20 seconds.
+                    $settled = ($now - $lastInstalling).TotalSeconds -ge 20 -and (Test-Goal -Goal $Goal -Keys $Keys)
+                    if ($idle -ge 15 -or $settled -or ($now - $exitedAt).TotalSeconds -ge 600)
                     {
                         if ($visible.Count -gt 0 -and -not (Test-Goal -Goal $Goal -Keys $Keys))
                         {
@@ -1226,60 +1243,71 @@ public static partial class SwitchProbe
             $index++
             Write-Host ''
             Write-Host "[$index/$($config.candidates.Count)] Trying $($candidate.label): $($candidate.install)" -ForegroundColor Cyan
-            if (-not (Wait-MsiIdle -Seconds 600 -Label $candidate.label))
+            try
             {
-                $report.stopReason = 'Windows Installer stayed busy with an earlier attempt, so the remaining switches weren''t tried.'
-                break
-            }
+                if (-not (Wait-MsiIdle -Seconds 600 -Label $candidate.label))
+                {
+                    $report.stopReason = 'Windows Installer stayed busy with an earlier attempt, so the remaining switches weren''t tried.'
+                    break
+                }
 
-            $before = @(Get-InstalledApps | ForEach-Object { $_.key })
-            $run = Invoke-Watched -FilePath $installer -Arguments $candidate.install -Name "attempt-$index" -Label $candidate.label -Phase 'Installing' -Goal 'Install' -Keys $before
-            $null = Wait-MsiIdle -Seconds 600 -Label $candidate.label
-            $newApps = @(Get-InstalledApps | Where-Object { $before -notcontains $_.key })
-            $appsAdded = @($newApps | Where-Object { -not $_.prerequisite })
-            $outcome = $run.outcome
-            if ($outcome -eq 'Finished')
-            {
-                $outcome = if ($successCodes -notcontains $run.exitCode) { 'Failed' } elseif ($appsAdded.Count -gt 0) { 'Installed' } else { 'NoChange' }
-            }
+                $before = @(Get-InstalledApps | ForEach-Object { $_.key })
+                $run = Invoke-Watched -FilePath $installer -Arguments $candidate.install -Name "attempt-$index" -Label $candidate.label -Phase 'Installing' -Goal 'Install' -Keys $before
+                $null = Wait-MsiIdle -Seconds 600 -Label $candidate.label
+                $newApps = @(Get-InstalledApps | Where-Object { $before -notcontains $_.key })
+                $appsAdded = @($newApps | Where-Object { -not $_.prerequisite })
+                $outcome = $run.outcome
+                if ($outcome -eq 'Finished')
+                {
+                    $outcome = if ($successCodes -notcontains $run.exitCode) { 'Failed' } elseif ($appsAdded.Count -gt 0) { 'Installed' } else { 'NoChange' }
+                }
 
-            $attempt = [ordered]@{
-                label = $candidate.label; install = $candidate.install; uninstall = $candidate.uninstall
-                outcome = $outcome; exitCode = $run.exitCode; seconds = $run.seconds; window = $run.window; screenshot = $run.screenshot
-                stuckOn = $run.stuckOn; lastLog = $run.lastLog
-                newApps = $newApps; uninstallCommand = ''; uninstallOutcome = 'NotTried'; uninstallExitCode = $null
-            }
-            $report.attempts.Add($attempt)
-            Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs
-            Save-Report
-            Write-Host "    $outcome$(if ($null -ne $run.exitCode) { ", exit code $($run.exitCode)" })"
+                $attempt = [ordered]@{
+                    label = $candidate.label; install = $candidate.install; uninstall = $candidate.uninstall
+                    outcome = $outcome; exitCode = $run.exitCode; seconds = $run.seconds; window = $run.window; screenshot = $run.screenshot
+                    stuckOn = $run.stuckOn; lastLog = $run.lastLog
+                    newApps = $newApps; uninstallCommand = ''; uninstallOutcome = 'NotTried'; uninstallExitCode = $null
+                }
+                $report.attempts.Add($attempt)
+                Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs
+                Save-Report
+                Write-Host "    $outcome$(if ($null -ne $run.exitCode) { ", exit code $($run.exitCode)" })"
 
-            if ($outcome -eq 'Installed')
-            {
-                $main = Select-MainApp -Apps $appsAdded
-                $result = Invoke-Uninstall -App $main -Candidate $candidate -Name "attempt-$index-uninstall" -Label $candidate.label -Phase 'Uninstalling'
-                $attempt.uninstallCommand = $result.command
-                $attempt.uninstallOutcome = $result.outcome
-                $attempt.uninstallExitCode = $result.exitCode
-                Write-Host "    Uninstall: $($result.outcome)"
-                break
-            }
+                if ($outcome -eq 'Installed')
+                {
+                    $main = Select-MainApp -Apps $appsAdded
+                    $result = Invoke-Uninstall -App $main -Candidate $candidate -Name "attempt-$index-uninstall" -Label $candidate.label -Phase 'Uninstalling'
+                    $attempt.uninstallCommand = $result.command
+                    $attempt.uninstallOutcome = $result.outcome
+                    $attempt.uninstallExitCode = $result.exitCode
+                    Write-Host "    Uninstall: $($result.outcome)"
+                    break
+                }
 
-            # Remove anything this attempt left installed, so the next one starts from a clean system.
-            $left = @(Get-InstalledApps | Where-Object { -not $_.prerequisite -and $before -notcontains $_.key })
-            foreach ($app in $left)
-            {
-                $null = Invoke-Uninstall -App $app -Candidate $candidate -Name "attempt-$index-cleanup" -Label $candidate.label -Phase 'Cleaning up'
+                # Remove anything this attempt left installed, so the next one starts from a clean system.
+                $left = @(Get-InstalledApps | Where-Object { -not $_.prerequisite -and $before -notcontains $_.key })
+                foreach ($app in $left)
+                {
+                    $null = Invoke-Uninstall -App $app -Candidate $candidate -Name "attempt-$index-cleanup" -Label $candidate.label -Phase 'Cleaning up'
+                }
+                $still = @(Get-InstalledApps | Where-Object { -not $_.prerequisite -and $before -notcontains $_.key })
+                if ($still.Count -gt 0)
+                {
+                    $report.stopReason = "$($still[0].displayName) was left installed by this attempt and couldn't be removed, so the remaining switches weren't tried on a clean system."
+                    break
+                }
             }
-            $still = @(Get-InstalledApps | Where-Object { -not $_.prerequisite -and $before -notcontains $_.key })
-            if ($still.Count -gt 0)
+            catch
             {
-                $report.stopReason = "$($still[0].displayName) was left installed by this attempt and couldn't be removed, so the remaining switches weren't tried on a clean system."
+                # Whatever went wrong is recorded, so the run ends with a reason instead of looking stuck.
+                $report.stopReason = "The switch check stopped on an error while trying $($candidate.label): $($_.Exception.Message)"
+                Write-Host "    $($report.stopReason)" -ForegroundColor Red
+                Save-Report
                 break
             }
         }
 
-        Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs
+        try { Save-InstallerLogs -Since $runStart -Destination $logsDir -Copied $copiedLogs } catch { }
         Save-InstallerEvents -Since $runStart -Destination $logsDir
         $report.current = $null
         $report.finished = $true

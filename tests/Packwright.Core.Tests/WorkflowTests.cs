@@ -1,0 +1,390 @@
+using System.Text.RegularExpressions;
+using Packwright.Core.Analysis;
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
+using Packwright.Core.Packaging;
+using Packwright.Core.Serialization;
+using Packwright.Core.Validation;
+using Packwright.Core.Workflow;
+
+namespace Packwright.Core.Tests;
+
+public class SwitchDiscoveryTests
+{
+    [Fact]
+    public void NsisInstallerExplainsHowItWasRecognised()
+    {
+        var analysis = InstallerAnalyzer.Analyze(TestPaths.NsisExe);
+
+        Assert.Equal(InstallerFramework.Nsis, analysis.Framework);
+        Assert.Contains(analysis.Evidence, e => e.Contains("NullsoftInst", StringComparison.Ordinal) || e.Contains("Nullsoft", StringComparison.Ordinal));
+        var first = Assert.Single(analysis.SwitchCandidates);
+        Assert.Equal("/S", first.Install);
+        Assert.Equal(SwitchSource.Framework, first.Source);
+        Assert.False(analysis.ContainsMsi);
+    }
+
+    [Fact]
+    public void MsiNeedsNoSwitches()
+    {
+        var analysis = InstallerAnalyzer.Analyze(TestPaths.Msi);
+
+        Assert.True(analysis.IsAlwaysSilent);
+        Assert.NotEmpty(analysis.Evidence);
+    }
+
+    [Fact]
+    public void KnownInstallerListLoadsAndEveryPatternCompiles()
+    {
+        Assert.True(KnownInstallers.All.Count >= 30);
+        foreach (var entry in KnownInstallers.All)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(entry.App));
+            Assert.False(string.IsNullOrWhiteSpace(entry.Install), entry.App);
+            Assert.True(entry.Product is not null || entry.File is not null, entry.App);
+            foreach (var pattern in new[] { entry.Product, entry.File, entry.Company }.OfType<string>())
+            {
+                _ = new Regex(pattern);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("Notepad++", "", "npp.8.7.Installer.x64.exe", "Notepad++", "/S")]
+    [InlineData("Google Chrome", "Google LLC", "ChromeSetup.exe", "Google Chrome", "/silent /install")]
+    [InlineData("", "Microsoft Corporation", "teamsbootstrapper.exe", "Microsoft Teams", "-p")]
+    [InlineData("Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.40.33810", "Microsoft Corporation", "VC_redist.x64.exe", "Microsoft Visual C++ Redistributable", "/install /quiet /norestart")]
+    public void KnownAppsGetTheirOwnSwitches(string product, string company, string file, string app, string install)
+    {
+        var analysis = new InstallerAnalysis { ProductName = product, CompanyName = company, Manufacturer = company, FileName = file, Kind = InstallerKind.Exe, Framework = InstallerFramework.Generic, Confidence = Confidence.Low };
+        analysis.SwitchCandidates.Add(new SwitchCandidate { Install = "/S", Source = SwitchSource.Common });
+
+        KnownInstallers.Apply(analysis);
+
+        Assert.Equal(app, analysis.KnownApp);
+        Assert.Equal(install, analysis.SilentInstallArgs);
+        Assert.Equal(Confidence.High, analysis.Confidence);
+        Assert.Equal(SwitchSource.KnownApp, analysis.SwitchCandidates[0].Source);
+    }
+
+    [Fact]
+    public void FirefoxNeedsMozillaAsTheCompany()
+    {
+        var analysis = new InstallerAnalysis { ProductName = "Firefox Focus Clone", CompanyName = "Someone Else", FileName = "setup.exe" };
+        KnownInstallers.Apply(analysis);
+        Assert.Equal(string.Empty, analysis.KnownApp);
+    }
+
+    [Fact]
+    public void KnownMsiBasedAppsAreUninstalledAsMsi()
+    {
+        var analysis = new InstallerAnalysis { ProductName = "Adobe Acrobat Reader DC", FileName = "AcroRdrDC.exe", Kind = InstallerKind.Exe };
+        KnownInstallers.Apply(analysis);
+        var project = ProjectFactory.CreateEmpty();
+        var file = new PackageFile { SourcePath = "AcroRdrDC.exe", Analysis = analysis };
+        ProjectFactory.AddDefaultSteps(project, file, analysis);
+
+        var uninstall = Assert.Single(project.Uninstall.Main);
+        Assert.Equal("MSI", uninstall.Get("ApplicationType"));
+        Assert.False(uninstall.Has("ArgumentList"));
+    }
+}
+
+public class SwitchProbeTests
+{
+    private const string SampleReport =
+        """
+        {
+          "installer": "FabrikamNotes-5.2.0-setup.exe",
+          "started": "2026-12-13T10:00:00+00:00",
+          "attempts": [
+            { "label": "Common", "install": "/silent", "uninstall": "/silent", "outcome": "WaitingForInput", "exitCode": null, "seconds": 48, "window": "Fabrikam Notes Setup", "screenshot": "attempt-1.png", "newApps": [], "uninstallOutcome": "NotTried" },
+            { "label": "NSIS", "install": "/S", "uninstall": "/S", "outcome": "Installed", "exitCode": 0, "seconds": 12, "window": "", "screenshot": "",
+              "newApps": [ { "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FabrikamNotes", "displayName": "Fabrikam Notes 5.2.0", "displayVersion": "5.2.0", "publisher": "Fabrikam", "uninstallString": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\"", "quietUninstallString": "", "installLocation": "C:\\Program Files\\Fabrikam Notes", "windowsInstaller": false, "productCode": "" } ],
+              "uninstallCommand": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\" /S", "uninstallOutcome": "Removed", "uninstallExitCode": 0 }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void FinderFilesAreWrittenAndTheScriptParses()
+    {
+        var output = TestPaths.NewTempDirectory();
+        var analysis = InstallerAnalyzer.Analyze(TestPaths.NsisExe);
+
+        var wsb = SwitchProbe.Write(TestPaths.NsisExe, analysis.SwitchCandidates, output, "Fabrikam Notes");
+
+        Assert.True(File.Exists(wsb));
+        Assert.True(File.Exists(Path.Combine(output, "candidates.json")));
+        Assert.Contains("/S", File.ReadAllText(Path.Combine(output, "candidates.json")));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(File.ReadAllText(Path.Combine(output, "Find-Switches.ps1"))));
+        Assert.Contains("C:\\Installer", File.ReadAllText(wsb));
+    }
+
+    [Fact]
+    public void ReportIsReadAndTheBestAttemptIsApplied()
+    {
+        var output = TestPaths.NewTempDirectory();
+        var folder = Path.Combine(output, "Results", "20261213-100000");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "switches.json"), SampleReport);
+
+        var report = SwitchProbe.ReadLatest(output);
+
+        Assert.NotNull(report);
+        Assert.Equal(2, report!.Attempts.Count);
+        Assert.Contains("Fabrikam Notes Setup", report.Attempts[0].OutcomeText);
+        var best = Assert.IsType<SwitchAttempt>(report.Best);
+        Assert.Equal("/S", best.Install);
+
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.Install.Main[0].Set("ArgumentList", "/guess");
+        SwitchProbe.Apply(project, project.Files[0], best);
+
+        Assert.Equal("/S", project.Install.Main[0].Get("ArgumentList"));
+        var uninstall = project.Uninstall.Main.Single(s => s.Type == "uninstall-app");
+        Assert.Equal("Fabrikam Notes", uninstall.Get("Name"));
+        Assert.Equal("EXE", uninstall.Get("ApplicationType"));
+        Assert.Equal("/S", uninstall.Get("ArgumentList"));
+        var rule = project.Detection.Rules.Single(r => r.Kind == DetectionKind.UninstallEntry);
+        Assert.Equal("Fabrikam Notes*", rule.DisplayName);
+        Assert.Equal("5.2.0", rule.MinimumVersion);
+        Assert.Equal(SwitchSource.Tested, project.Files[0].Analysis!.SwitchCandidates[0].Source);
+    }
+
+    [Theory]
+    [InlineData("\"C:\\Program Files\\App\\unins000.exe\" /SILENT", "C:\\Program Files\\App\\unins000.exe", "/SILENT")]
+    [InlineData("C:\\Program Files\\App\\uninstall.exe /S", "C:\\Program Files\\App\\uninstall.exe", "/S")]
+    [InlineData("MsiExec.exe /X{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}", "MsiExec.exe", "/X{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}")]
+    public void UninstallCommandsAreSplit(string command, string file, string args)
+    {
+        var (f, a) = SwitchProbe.SplitCommand(command);
+        Assert.Equal(file, f);
+        Assert.Equal(args, a);
+    }
+
+    [Theory]
+    [InlineData("7-Zip 24.08 (x64)", "24.08", "7-Zip*")]
+    [InlineData("Contoso Agent", "2.4.1", "Contoso Agent")]
+    [InlineData("Notepad++ (64-bit x64)", "8.7", "Notepad++ (64-bit x64)")]
+    [InlineData("Mozilla Firefox (x64 en-GB)", "133.0.3", "Mozilla Firefox (x64 en-GB)")]
+    public void DetectionNamesDropTheVersion(string displayName, string version, string expected) =>
+        Assert.Equal(expected, SwitchProbe.DetectionName(new InstalledAppEntry { DisplayName = displayName, DisplayVersion = version }));
+}
+
+public class PackageTestTests
+{
+    [Fact]
+    public void SandboxTestFilesAreWrittenForEveryScenario()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.File, Path = "%ProgramFiles%\\Contoso\\Agent", Item = "agent.exe", FileType = FileDetectionType.Version, Value = "2.4.1", Check32BitOn64System = true });
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.Registry, Path = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Contoso\\Agent", Item = "Version", RegistryType = RegistryDetectionType.Version, Value = "2.4" });
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.File, Path = "C:\\ProgramData\\Contoso", FileType = FileDetectionType.Size, Value = "1.5" });
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.Registry, Path = "HKLM\\SOFTWARE\\Contoso", Item = "Mode", RegistryType = RegistryDetectionType.String, Operator = ComparisonOperator.Equal, Value = "It's managed" });
+        var sandbox = TestPaths.NewTempDirectory();
+
+        SandboxConfig.Write(project, TestPaths.NewTempDirectory(), sandbox);
+
+        foreach (var scenario in Enum.GetValues<TestScenario>())
+        {
+            var wsb = File.ReadAllText(Path.Combine(sandbox, SandboxConfig.FileName(scenario)));
+            Assert.Contains($"-Scenario {scenario}", wsb);
+        }
+
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(File.ReadAllText(Path.Combine(sandbox, "Run-Test.ps1"))));
+        var detection = File.ReadAllText(Path.Combine(sandbox, "Test-Detection.ps1"));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(detection));
+        Assert.Contains("Get-PwUninstallKey", detection);
+        Assert.Contains("'It''s managed'", detection);
+        Assert.Contains("\"maxRuntimeMinutes\": 60", File.ReadAllText(Path.Combine(sandbox, "test-config.json")));
+    }
+
+    [Fact]
+    public void ScriptDetectionIsTestedThroughItsScript()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var sandbox = TestPaths.NewTempDirectory();
+
+        SandboxConfig.Write(project, TestPaths.NewTempDirectory(), sandbox);
+
+        Assert.True(File.Exists(Path.Combine(sandbox, DetectionTestGenerator.DetectionScriptFileName)));
+        var detection = File.ReadAllText(Path.Combine(sandbox, "Test-Detection.ps1"));
+        Assert.Contains(DetectionTestGenerator.DetectionScriptFileName, detection);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(detection));
+    }
+
+    [Fact]
+    public void TestReportsAreReadNewestFirst()
+    {
+        var sandbox = TestPaths.NewTempDirectory();
+        var older = Path.Combine(sandbox, "Results", "20261212-090000-Install");
+        var newer = Path.Combine(sandbox, "Results", "20261213-090000-Lifecycle");
+        Directory.CreateDirectory(older);
+        Directory.CreateDirectory(newer);
+        File.WriteAllText(Path.Combine(older, "results.json"), """{ "scenario": "Install", "finished": "2026-12-12T09:05:00+00:00", "checks": [ { "id": "a", "title": "A", "status": "passed" } ] }""");
+        File.SetLastWriteTimeUtc(Path.Combine(older, "results.json"), DateTime.UtcNow.AddDays(-1));
+        File.WriteAllText(Path.Combine(newer, "results.json"),
+            """
+            { "scenario": "Lifecycle", "appName": "Contoso Agent 2.4.1", "started": "2026-12-13T09:00:00+00:00", "finished": "2026-12-13T09:06:00+00:00",
+              "runs": [ { "run": "Install", "deploymentType": "Install", "deployMode": "Silent", "exitCode": 0, "result": "success", "seconds": 41 } ],
+              "checks": [
+                { "id": "install-exit", "title": "Install finished", "status": "passed", "detail": "Exit code 0", "run": "Install" },
+                { "id": "uninstall-leftovers", "title": "Uninstall leaves nothing behind", "status": "warning", "detail": "2 items remain", "run": "Uninstall" },
+                { "id": "uninstall-detect", "title": "Intune no longer detects the app", "status": "failed", "detail": "Met", "run": "Uninstall" }
+              ],
+              "leftovers": [ "C:\\ProgramData\\Contoso" ] }
+            """);
+
+        var reports = TestReport.ReadAll(sandbox);
+
+        Assert.Equal(2, reports.Count);
+        var latest = reports[0];
+        Assert.Equal(TestScenario.Lifecycle, latest.ScenarioValue);
+        Assert.Equal("Full lifecycle", latest.Title);
+        Assert.Equal(1, latest.FailedCount);
+        Assert.Equal(1, latest.WarningCount);
+        Assert.False(latest.Succeeded);
+        Assert.Equal("1 failed, 1 warning, 1 passed", latest.Summary);
+        Assert.True(reports[1].Succeeded);
+    }
+}
+
+public class WorkflowTests
+{
+    private static WorkflowState Evaluate(PackageProject project) =>
+        PackageWorkflow.Evaluate(project, ProjectValidator.Validate(project, checkFilesOnDisk: true, checkGeneratedScript: false));
+
+    [Fact]
+    public void StatusDoesNotChangeTheFingerprint()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var before = ProjectFingerprint.Compute(project);
+
+        project.Status.LastBuilt = DateTimeOffset.Now;
+        project.Status.LastTest = new TestSummary { Passed = 3 };
+
+        Assert.Equal(before, ProjectFingerprint.Compute(project));
+        project.App.Version = "9.9";
+        Assert.NotEqual(before, ProjectFingerprint.Compute(project));
+    }
+
+    [Fact]
+    public void PackagesMoveThroughTheStages()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Toolkit.Version = "4.1.8";
+        var state = Evaluate(project);
+        Assert.Equal(0, state.ErrorCount);
+        Assert.Equal(WorkflowStage.ReadyToBuild, state.Stage);
+        Assert.Equal("build", state.Next!.Key);
+
+        var fingerprint = ProjectFingerprint.Compute(project);
+        project.Status.LastBuilt = DateTimeOffset.Now;
+        project.Status.LastBuildFingerprint = fingerprint;
+        state = Evaluate(project);
+        Assert.Equal(WorkflowStage.Built, state.Stage);
+        Assert.Equal("test", state.Next!.Key);
+
+        project.Status.LastTest = new TestSummary { Scenario = "Lifecycle", Finished = DateTimeOffset.Now, Passed = 12, Warnings = 1, Fingerprint = fingerprint };
+        state = Evaluate(project);
+        Assert.Equal(WorkflowStage.Tested, state.Stage);
+        Assert.Equal("publish", state.Next!.Key);
+
+        project.Status.Published = DateTimeOffset.Now;
+        project.Status.PublishedFingerprint = fingerprint;
+        state = Evaluate(project);
+        Assert.Equal(WorkflowStage.Published, state.Stage);
+        Assert.Null(state.Next);
+
+        project.App.Revision = "02";
+        state = Evaluate(project);
+        Assert.Equal(WorkflowStage.ReadyToBuild, state.Stage);
+        Assert.True(state.ChangedSinceBuild);
+    }
+
+    [Fact]
+    public void FailedTestsNeedAttention()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Toolkit.Version = "4.1.8";
+        var fingerprint = ProjectFingerprint.Compute(project);
+        project.Status.LastBuilt = DateTimeOffset.Now;
+        project.Status.LastBuildFingerprint = fingerprint;
+        project.Status.LastTest = new TestSummary { Finished = DateTimeOffset.Now, Passed = 5, Failed = 2, Fingerprint = fingerprint };
+
+        var state = Evaluate(project);
+
+        Assert.Equal(WorkflowStage.Built, state.Stage);
+        Assert.Equal(GuideState.Attention, state.Steps.Single(s => s.Key == "test").State);
+        Assert.Equal("test", state.Next!.Key);
+    }
+
+    [Fact]
+    public void UnrecognisedInstallersAskForASwitchTest()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.Files.Add(new PackageFile { SourcePath = "setup.exe", Analysis = new InstallerAnalysis { Kind = InstallerKind.Exe, Framework = InstallerFramework.Generic, Confidence = Confidence.Low, SilentInstallArgs = "/S" } });
+
+        var step = Evaluate(project).Steps.Single(s => s.Key == "installer");
+
+        Assert.Equal(GuideState.Attention, step.State);
+        Assert.Equal("Find switches", step.Action);
+    }
+
+    [Fact]
+    public void WorkspaceFindsProjectsAndSkipsBuildOutput()
+    {
+        var root = TestPaths.NewTempDirectory();
+        var appDir = Path.Combine(root, "Contoso Agent");
+        Directory.CreateDirectory(Path.Combine(appDir, "Output", "Package"));
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        File.Copy(TestPaths.Msi, Path.Combine(appDir, Path.GetFileName(TestPaths.Msi)));
+        project.Files[0].SourcePath = Path.Combine(appDir, Path.GetFileName(TestPaths.Msi));
+        ProjectSerializer.Save(project, Path.Combine(appDir, "Contoso Agent.pwproj"));
+        File.WriteAllText(Path.Combine(appDir, "Output", "stray.pwproj"), "{}");
+        File.WriteAllText(Path.Combine(root, "broken.pwproj"), "not json");
+
+        var files = Workspace.FindProjects([root], []);
+
+        Assert.Equal(2, files.Count);
+        var apps = files.Select(Workspace.Load).ToList();
+        var good = apps.Single(a => a.Title == "Agent");
+        Assert.Equal("Contoso", good.Vendor);
+        Assert.NotNull(good.State);
+        Assert.NotEmpty(apps.Single(a => a.Title == "broken").Error);
+    }
+}
+
+public class FlowchartTests
+{
+    [Fact]
+    public void InstallFlowShowsTheDialogsBranchesAndSteps()
+    {
+        var project = GeneratorTests.RichProject();
+        project.Experience.InstallWelcome = WelcomeOptions.InstallDefaults();
+
+        var nodes = DeploymentFlowchart.Build(project, DeploymentType.Install);
+
+        Assert.Equal(FlowNodeKind.Start, nodes[0].Kind);
+        Assert.Equal(FlowNodeKind.End, nodes[^1].Kind);
+        Assert.Contains(nodes, n => n.Kind == FlowNodeKind.Decision && n.Title.StartsWith("Is ", StringComparison.Ordinal));
+        var welcome = nodes.Single(n => n.Title == "Welcome dialog");
+        Assert.Equal("warning", welcome.Branch!.Tone);
+        Assert.Contains("1602", welcome.Branch.Detail);
+        Assert.Contains(nodes, n => n.Kind == FlowNodeKind.Phase && n.Title == "Install");
+        Assert.Equal(project.Install.Pre.Count + project.Install.Main.Count + project.Install.Post.Count, nodes.Count(n => n.Kind == FlowNodeKind.Step));
+        Assert.Contains(nodes, n => n.Branch?.Tone == "error");
+    }
+
+    [Fact]
+    public void NoAppsToCloseMeansNoDialog()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+
+        var nodes = DeploymentFlowchart.Build(project, DeploymentType.Install);
+
+        Assert.DoesNotContain(nodes, n => n.Title == "Welcome dialog");
+        Assert.Contains(nodes, n => n.Title == "No welcome dialog");
+    }
+}

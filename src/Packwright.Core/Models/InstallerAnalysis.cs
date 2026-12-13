@@ -30,7 +30,43 @@ public enum InstallerFramework
     WinRarSfx,
     ElectronNsis,
     Msix,
+    QtInstaller,
+    Install4j,
+    InstallAnywhere,
+    InstallBuilder,
+    SmartInstallMaker,
+    ActualInstaller,
+    ClickteamInstallCreator,
     Generic,
+}
+
+/// <summary>Where a set of silent switches came from.</summary>
+public enum SwitchSource
+{
+    /// <summary>The switches the installer's framework always accepts.</summary>
+    Framework,
+
+    /// <summary>Switches recorded for this specific app.</summary>
+    KnownApp,
+
+    /// <summary>Switches many installers accept. Worth trying when nothing else is known.</summary>
+    Common,
+
+    /// <summary>Switches confirmed by a test run in Windows Sandbox.</summary>
+    Tested,
+}
+
+/// <summary>A set of silent install and uninstall switches, with how sure Packwright is about them.</summary>
+public sealed class SwitchCandidate
+{
+    public string Label { get; set; } = string.Empty;
+    public string Install { get; set; } = string.Empty;
+    public string Uninstall { get; set; } = string.Empty;
+    public Confidence Confidence { get; set; }
+    public SwitchSource Source { get; set; }
+
+    /// <summary>Why these switches are suggested.</summary>
+    public string Reason { get; set; } = string.Empty;
 }
 
 public enum Confidence
@@ -80,6 +116,21 @@ public sealed class InstallerAnalysis
 
     public List<string> Notes { get; set; } = [];
 
+    /// <summary>What in the file identified the installer, in plain words.</summary>
+    public List<string> Evidence { get; set; } = [];
+
+    /// <summary>Silent switch sets to try, best first. The first one matches <see cref="SilentInstallArgs"/>.</summary>
+    public List<SwitchCandidate> SwitchCandidates { get; set; } = [];
+
+    /// <summary>Name of the app in Packwright's list of known installers, when it matched.</summary>
+    public string KnownApp { get; set; } = string.Empty;
+
+    /// <summary>EXE or MSI: how the known app is removed. Empty when the app isn't in the list.</summary>
+    public string KnownUninstallType { get; set; } = string.Empty;
+
+    /// <summary>True when the executable appears to carry an MSI inside it.</summary>
+    public bool ContainsMsi { get; set; }
+
     /// <summary>Selected MSI Property table values (ALLUSERS, ARPSYSTEMCOMPONENT, ...).</summary>
     public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -100,8 +151,26 @@ public sealed class InstallerAnalysis
         InstallerFramework.WinRarSfx => "WinRAR self-extracting archive",
         InstallerFramework.ElectronNsis => "Electron app (NSIS)",
         InstallerFramework.Msix => "MSIX / App Installer package",
+        InstallerFramework.QtInstaller => "Qt Installer Framework",
+        InstallerFramework.Install4j => "install4j",
+        InstallerFramework.InstallAnywhere => "InstallAnywhere",
+        InstallerFramework.InstallBuilder => "InstallBuilder",
+        InstallerFramework.SmartInstallMaker => "Smart Install Maker",
+        InstallerFramework.ActualInstaller => "Actual Installer",
+        InstallerFramework.ClickteamInstallCreator => "Clickteam Install Creator",
         InstallerFramework.Generic => "Executable (framework not recognised)",
         _ => "Not an installer",
+    };
+
+    /// <summary>True when the installer needs no switch hunting: MSI, MSP and MSIX are always silent.</summary>
+    public bool IsAlwaysSilent => Kind is InstallerKind.Msi or InstallerKind.Msp or InstallerKind.Msix;
+
+    public string ConfidenceText => Confidence switch
+    {
+        Confidence.High => "Sure",
+        Confidence.Medium => "Likely",
+        Confidence.Low => "A guess",
+        _ => "Unknown",
     };
 
     public string BestName => FirstNonEmpty(ProductName, FileDescription, Path.GetFileNameWithoutExtension(FileName));

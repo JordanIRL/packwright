@@ -119,11 +119,12 @@ public static partial class ProjectFactory
                     ["ArgumentList"] = analysis.SilentInstallArgs,
                 }));
                 var name = CleanProductName(analysis.BestName, string.Empty, analysis.BestVersion);
+                var uninstallMsi = string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase);
                 project.Uninstall.Main.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string>
                 {
                     ["Name"] = string.IsNullOrWhiteSpace(name) ? project.App.Name : name,
-                    ["ApplicationType"] = "EXE",
-                    ["ArgumentList"] = analysis.SilentUninstallArgs,
+                    ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
+                    ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
                 }));
                 project.Repair.Main.Add(StepCatalog.Create("exe", new Dictionary<string, string>
                 {

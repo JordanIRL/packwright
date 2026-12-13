@@ -212,8 +212,17 @@
                                 <TextBlock Classes="caption" Text="{Binding ReportDetail}" TextWrapping="Wrap" />
                                 <ProgressBar IsIndeterminate="True" MaxWidth="320" HorizontalAlignment="Left" Margin="0,8,0,0" IsVisible="{Binding IsReportRunning}" />
                             </StackPanel>
-                            <Button Grid.Column="2" Classes="primary" Margin="12,0,0,0" VerticalAlignment="Top" IsVisible="{Binding HasBestAttempt}"
-                                    Command="{Binding UseAttemptCommand}" CommandParameter="{Binding BestAttempt}">Use these results</Button>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Top">
+                                <Button Classes="primary" IsVisible="{Binding HasBestAttempt}"
+                                        Command="{Binding UseAttemptCommand}" CommandParameter="{Binding BestAttempt}">Use these results</Button>
+                                <Button IsVisible="{Binding IsReportRunning}" Command="{Binding SkipAttemptCommand}"
+                                        ToolTip.Tip="Stop this attempt and move on to the next set of switches">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:LucideIcon NameKey="circle-stop" />
+                                        <TextBlock Text="Skip this attempt" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
                         </Grid>
                         <TextBlock Classes="help" Margin="0" Text="Using the results sets the install switches, the uninstall the app registered, and a detection rule based on its entry in Installed apps." IsVisible="{Binding HasBestAttempt}" />
                         <TextBlock Classes="help" Margin="0" Text="{Binding NothingFoundHelp}" IsVisible="{Binding ReportFoundNothing}" />

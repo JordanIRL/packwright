@@ -421,7 +421,7 @@ internal static class SampleResults
           "started": "{{DateTime.Now.AddMinutes(-9):o}}",
           "finished": false,
           "stopReason": "",
-          "current": { "label": "NSIS", "install": "/S", "phase": "Installing", "seconds": 372, "busy": true },
+          "current": { "label": "NSIS", "install": "/S", "phase": "Installing", "seconds": 372, "busy": true, "busyWith": "Windows Installer, msiexec.exe" },
           "attempts": [
             { "label": "Without switches", "install": "", "uninstall": "", "outcome": "WaitingForInput", "exitCode": null, "seconds": 32, "window": "Fabrikam Notes Setup", "screenshot": "", "newApps": [], "uninstallOutcome": "NotTried" }
           ]

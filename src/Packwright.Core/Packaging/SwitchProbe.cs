@@ -49,7 +49,7 @@ public sealed class SwitchAttempt
     public string Install { get; set; } = string.Empty;
     public string Uninstall { get; set; } = string.Empty;
 
-    /// <summary>Installed, NoChange, Failed, WaitingForInput, Stalled, TimedOut or FailedToStart.</summary>
+    /// <summary>Installed, NoChange, Failed, WaitingForInput, Stalled, TimedOut, Skipped or FailedToStart.</summary>
     public string Outcome { get; set; } = string.Empty;
 
     public int? ExitCode { get; set; }
@@ -90,6 +90,7 @@ public sealed class SwitchAttempt
         "WaitingForInput" => string.IsNullOrWhiteSpace(Window) ? "Stopped: a window was waiting for an answer" : $"Stopped: \"{Window}\" was waiting for an answer",
         "Stalled" => $"Stopped after {SwitchProbe.Duration(Seconds)}: nothing happened for several minutes",
         "TimedOut" => $"Stopped after {SwitchProbe.Duration(Seconds)} without finishing",
+        "Skipped" => $"Skipped after {SwitchProbe.Duration(Seconds)}",
         "FailedToStart" => "The installer couldn't be started",
         _ => Outcome,
     };
@@ -102,6 +103,7 @@ public sealed class SwitchAttempt
         "Failed" => $"Uninstall failed with exit code {SwitchProbe.ExitCodeText(UninstallExitCode)}",
         "WaitingForInput" => "Uninstall stopped: a window was waiting for an answer",
         "Stalled" or "TimedOut" => "Uninstall didn't finish",
+        "Skipped" => "Uninstall skipped",
         _ => "Uninstall not tried",
     };
 }
@@ -120,10 +122,15 @@ public sealed class SwitchProbeStatus
     /// <summary>The installer used the processor or disk in the last few seconds.</summary>
     public bool Busy { get; set; }
 
+    /// <summary>What was busy: Windows Installer, or the names of the processes doing the most work.</summary>
+    public string BusyWith { get; set; } = string.Empty;
+
     [JsonIgnore]
     public string Text => Phase == "Waiting for Windows Installer"
         ? $"Waiting {SwitchProbe.Duration(Seconds)} for Windows Installer to finish an earlier install."
-        : $"{Phase} for {SwitchProbe.Duration(Seconds)}" + (Busy ? ", and it's still busy." : ", waiting to see whether anything else happens.");
+        : $"{Phase} for {SwitchProbe.Duration(Seconds)}" + (Busy
+            ? string.IsNullOrWhiteSpace(BusyWith) ? ", and it's still busy." : $". Still busy: {BusyWith}."
+            : ", waiting to see whether anything else happens.");
 }
 
 /// <summary>Results of a switch finder run in Windows Sandbox.</summary>
@@ -160,6 +167,7 @@ public static partial class SwitchProbe
     public const string SandboxInstallerFolder = @"C:\Installer";
     public const string SandboxToolsFolder = @"C:\Packwright";
     public const string WsbFileName = "Find-Switches.wsb";
+    public const string SkipFileName = "skip";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -205,13 +213,14 @@ public static partial class SwitchProbe
         File.WriteAllText(Path.Combine(outputDir, "candidates.json"), JsonSerializer.Serialize(config, JsonOptions), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(outputDir, "Find-Switches.ps1"), Script, new UTF8Encoding(true));
 
+        File.Delete(Path.Combine(outputDir, SkipFileName));
         var wsb = new XElement("Configuration",
             new XElement("VGpu", "Enable"),
             new XElement("Networking", "Enable"),
             new XElement("MemoryInMB", SandboxConfig.MemoryInMB()),
             new XElement("MappedFolders",
                 new XElement("MappedFolder",
-                    new XElement("HostFolder", ToWindowsPath(Path.GetDirectoryName(Path.GetFullPath(installerPath))!)),
+                    new XElement("HostFolder", ToWindowsPath(InstallerFolder(installerPath, outputDir))),
                     new XElement("SandboxFolder", SandboxInstallerFolder),
                     new XElement("ReadOnly", "true")),
                 new XElement("MappedFolder",
@@ -224,6 +233,57 @@ public static partial class SwitchProbe
         File.WriteAllText(wsbPath, wsb.ToString(), new UTF8Encoding(false));
         return wsbPath;
     }
+
+    /// <summary>
+    /// The folder shared with the sandbox for the installer. An installer kept in a folder of its own is shared with
+    /// the files beside it, which some installers need. One sitting in a personal folder such as Downloads or the
+    /// desktop is copied into the switch finder's folder first, so the sandbox sees only the installer.
+    /// </summary>
+    public static string InstallerFolder(string installerPath, string outputDir)
+    {
+        var full = Path.GetFullPath(installerPath);
+        var folder = Path.GetDirectoryName(full)!;
+        if (!IsPersonalFolder(folder))
+        {
+            return folder;
+        }
+
+        var copyFolder = Path.Combine(outputDir, "Installer");
+        Directory.CreateDirectory(copyFolder);
+        foreach (var old in Directory.EnumerateFiles(copyFolder).Where(f => !string.Equals(Path.GetFileName(f), Path.GetFileName(full), StringComparison.OrdinalIgnoreCase)))
+        {
+            File.Delete(old);
+        }
+
+        var copy = Path.Combine(copyFolder, Path.GetFileName(full));
+        var source = new FileInfo(full);
+        var existing = new FileInfo(copy);
+        if (!existing.Exists || existing.Length != source.Length || existing.LastWriteTimeUtc != source.LastWriteTimeUtc)
+        {
+            File.Copy(full, copy, true);
+            File.SetLastWriteTimeUtc(copy, source.LastWriteTimeUtc);
+        }
+
+        return copyFolder;
+    }
+
+    private static bool IsPersonalFolder(string folder)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var personal = new[]
+        {
+            home,
+            Path.Combine(home, "Downloads"),
+            Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Path.GetPathRoot(folder) ?? string.Empty,
+        };
+        var trimmed = Path.TrimEndingDirectorySeparator(folder);
+        return personal.Any(p => p.Length > 0 && string.Equals(Path.TrimEndingDirectorySeparator(p), trimmed, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+    }
+
+    /// <summary>Asks a running switch finder to skip the attempt in progress.</summary>
+    public static void RequestSkip(string outputDir) => File.WriteAllText(Path.Combine(outputDir, SkipFileName), string.Empty);
 
     /// <summary>A length of time as people say it: seconds under two minutes, then minutes.</summary>
     public static string Duration(double seconds) => seconds < 120
@@ -435,7 +495,7 @@ public static partial class SwitchProbe
         attempt left installed is removed before the next one starts.
 
         Results are written to Results\<time>\switches.json as the run goes, with a screenshot of any window that was
-        waiting.
+        waiting. Creating a file named skip next to this script skips the attempt in progress.
         #>
         [CmdletBinding()]
         param ()
@@ -449,6 +509,10 @@ public static partial class SwitchProbe
         $reportPath = Join-Path -Path $resultsDir -ChildPath 'switches.json'
         $successCodes = @(0, 3010, 1641)
         $pollSeconds = 2
+
+        # Packwright writes this file to skip the attempt in progress.
+        $skipPath = Join-Path -Path $PSScriptRoot -ChildPath 'skip'
+        Remove-Item -LiteralPath $skipPath -Force -ErrorAction SilentlyContinue
         $report = [ordered]@{
             installer = $config.installer
             started = (Get-Date).ToString('o')
@@ -519,17 +583,40 @@ public static partial class SwitchProbe
             return @($apps | Where-Object { $Keys -contains $_.key }).Count -eq 0
         }
 
+        # Windows Installer holds this mutex only while it runs an install. The mutex can exist while nothing is
+        # installing, so it counts as busy only when it can't be taken.
         function Test-MsiBusy
         {
             try
             {
                 $mutex = [System.Threading.Mutex]::OpenExisting('Global\_MSIExecute')
-                $mutex.Dispose()
-                return $true
             }
             catch
             {
                 return $false
+            }
+
+            try
+            {
+                if ($mutex.WaitOne(0, $false))
+                {
+                    $mutex.ReleaseMutex()
+                    return $false
+                }
+                return $true
+            }
+            catch [System.Threading.AbandonedMutexException]
+            {
+                try { $mutex.ReleaseMutex() } catch { }
+                return $false
+            }
+            catch
+            {
+                return $false
+            }
+            finally
+            {
+                $mutex.Dispose()
             }
         }
 
@@ -614,6 +701,8 @@ public static partial class SwitchProbe
             $exitedAt = $null
             $exitCode = $null
             $window = ''
+            $lastBusyWith = ''
+            $skipped = $false
             $nextSave = Get-Date
             $nextNote = (Get-Date).AddSeconds(60)
 
@@ -655,19 +744,47 @@ public static partial class SwitchProbe
 
                 $alive = @($all | Where-Object { $members.ContainsKey([System.Int32]$_.ProcessId) -and ($null -eq $exitedAt -or [System.Int32]$_.ProcessId -ne $process.Id) })
 
-                # Busy means the installer's processes, or Windows Installer working for it, used the processor or disk.
-                $active = Test-MsiBusy
+                # Busy means Windows Installer is running an install, a process started, or the installer's processes
+                # and Windows Installer used a noticeable amount of processor time or disk between two checks.
+                $busyWith = [System.Collections.Generic.List[System.String]]::new()
+                if (Test-MsiBusy) { $busyWith.Add('Windows Installer') }
                 $seen = @{}
-                foreach ($p in @($alive) + @($all | Where-Object { $_.Name -eq 'msiexec.exe' }))
+                $cpu = 0.0
+                $io = 0.0
+                $movers = @{}
+                foreach ($p in @($alive) + @($all | Where-Object { $_.Name -eq 'msiexec.exe' -and -not $members.ContainsKey([System.Int32]$_.ProcessId) }))
                 {
                     $key = '{0}|{1}' -f $p.ProcessId, $p.CreationDate
-                    $work = ([System.Double]$p.KernelModeTime + [System.Double]$p.UserModeTime) / 1e7 + ([System.Double]$p.ReadTransferCount + [System.Double]$p.WriteTransferCount + [System.Double]$p.OtherTransferCount) / 4MB
-                    $seen[$key] = $work
-                    if (-not $counters.ContainsKey($key) -or $work - $counters[$key] -ge 0.1) { $active = $true }
+                    $c = ([System.Double]$p.KernelModeTime + [System.Double]$p.UserModeTime) / 1e7
+                    $b = [System.Double]$p.ReadTransferCount + [System.Double]$p.WriteTransferCount + [System.Double]$p.OtherTransferCount
+                    $seen[$key] = @($c, $b)
+                    if (-not $counters.ContainsKey($key))
+                    {
+                        if ($counters.Count -gt 0 -and -not $busyWith.Contains("$($p.Name) started")) { $busyWith.Add("$($p.Name) started") }
+                        continue
+                    }
+                    $dc = $c - $counters[$key][0]
+                    $db = $b - $counters[$key][1]
+                    $cpu += $dc
+                    $io += $db
+                    $movers[[string]$p.Name] = [System.Double]$movers[[string]$p.Name] + $dc + $db / 2MB
                 }
+                $firstCheck = $counters.Count -eq 0
                 $counters = $seen
-                if ($active) { $lastActive = $now }
+                if ($cpu -ge 0.25 -or $io -ge 512KB)
+                {
+                    foreach ($name in @($movers.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First 3 | ForEach-Object { $_.Key }))
+                    {
+                        if (-not $busyWith.Contains($name)) { $busyWith.Add($name) }
+                    }
+                }
+                if ($busyWith.Count -gt 0 -or $firstCheck) { $lastActive = $now; $lastBusyWith = $busyWith -join ', ' }
                 $idle = ($now - $lastActive).TotalSeconds
+                if (Test-Path -LiteralPath $skipPath)
+                {
+                    Remove-Item -LiteralPath $skipPath -Force -ErrorAction SilentlyContinue
+                    $skipped = $true
+                }
 
                 $visible = @()
                 if ($alive.Count -gt 0)
@@ -678,19 +795,23 @@ public static partial class SwitchProbe
 
                 if ($now -ge $nextSave)
                 {
-                    $report.current = [ordered]@{ label = $Label; install = $Arguments; phase = $Phase; seconds = [System.Math]::Round($seconds); busy = ($idle -lt 10) }
+                    $report.current = [ordered]@{ label = $Label; install = $Arguments; phase = $Phase; seconds = [System.Math]::Round($seconds); busy = ($idle -lt 10); busyWith = $(if ($idle -lt 10) { $lastBusyWith } else { '' }) }
                     Save-Report
                     $nextSave = $now.AddSeconds(10)
                 }
                 if ($now -ge $nextNote)
                 {
-                    $state = if ($idle -lt 10) { 'busy' } else { "nothing happening for $([System.Math]::Round($idle)) s" }
+                    $state = if ($idle -lt 10) { "busy: $lastBusyWith" } else { "nothing happening for $([System.Math]::Round($idle)) s" }
                     Write-Host "    $Phase for $([System.Math]::Round($seconds / 60)) min, $state" -ForegroundColor DarkGray
                     $nextNote = $now.AddSeconds(60)
                 }
 
                 $stopped = $null
-                if ($null -ne $exitedAt)
+                if ($skipped)
+                {
+                    $stopped = 'Skipped'
+                }
+                elseif ($null -ne $exitedAt)
                 {
                     if ($alive.Count -eq 0) { break }
 

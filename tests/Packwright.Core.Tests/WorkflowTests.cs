@@ -141,7 +141,7 @@ public class SwitchProbeTests
               "started": "2026-12-13T13:17:18+00:00",
               "finished": false,
               "stopReason": "",
-              "current": { "label": "Citrix Workspace", "install": "/silent", "phase": "Installing", "seconds": 372, "busy": true },
+              "current": { "label": "Citrix Workspace", "install": "/silent", "phase": "Installing", "seconds": 372, "busy": true, "busyWith": "Windows Installer, TrolleyExpress.exe" },
               "attempts": []
             }
             """);
@@ -150,7 +150,36 @@ public class SwitchProbeTests
 
         Assert.False(report.Finished);
         Assert.Equal("/silent", report.Current!.Install);
-        Assert.Equal("Installing for 6 min, and it's still busy.", report.Current.Text);
+        Assert.Equal("Installing for 6 min. Still busy: Windows Installer, TrolleyExpress.exe.", report.Current.Text);
+
+        SwitchProbe.RequestSkip(output);
+        Assert.True(File.Exists(Path.Combine(output, SwitchProbe.SkipFileName)));
+    }
+
+    [Fact]
+    public void AnInstallerInAPersonalFolderIsCopiedSoTheSandboxSeesOnlyIt()
+    {
+        var output = TestPaths.NewTempDirectory();
+        var own = TestPaths.NewTempDirectory();
+        var installer = Path.Combine(own, "setup.exe");
+        File.WriteAllText(installer, "x");
+        Assert.Equal(Path.GetFullPath(own), SwitchProbe.InstallerFolder(installer, output));
+
+        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Directory.CreateDirectory(downloads);
+        var personal = Path.Combine(downloads, $"packwright-test-{Guid.NewGuid():N}.exe");
+        File.WriteAllText(personal, "installer");
+        try
+        {
+            var folder = SwitchProbe.InstallerFolder(personal, output);
+            Assert.Equal(Path.Combine(output, "Installer"), folder);
+            Assert.Equal("installer", File.ReadAllText(Path.Combine(folder, Path.GetFileName(personal))));
+            Assert.Single(Directory.GetFiles(folder));
+        }
+        finally
+        {
+            File.Delete(personal);
+        }
     }
 
     [Fact]

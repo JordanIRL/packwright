@@ -1,9 +1,7 @@
 using System.Globalization;
 using System.Management.Automation.Language;
-using System.Text;
 using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
-using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Validation;
 

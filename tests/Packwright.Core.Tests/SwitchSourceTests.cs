@@ -1,7 +1,6 @@
 using System.Text;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
-using Xunit;
 
 namespace Packwright.Core.Tests;
 

@@ -42,9 +42,6 @@ public partial class PackageProject : ObservableObject
     public partial ToolkitOptions Toolkit { get; set; } = new();
 
     [ObservableProperty]
-    public partial SigningOptions Signing { get; set; } = new();
-
-    [ObservableProperty]
     public partial string Notes { get; set; } = string.Empty;
 
     /// <summary>Where the package is in the workflow: built, tested, published.</summary>

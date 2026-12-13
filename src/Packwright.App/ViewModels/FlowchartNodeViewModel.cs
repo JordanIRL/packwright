@@ -59,17 +59,6 @@ public sealed class FlowchartNodeViewModel(FlowNode node, bool isLast)
         _ => "layers",
     };
 
-    public string KindText => Node.Kind switch
-    {
-        FlowNodeKind.Start => "Start",
-        FlowNodeKind.Decision => "Question",
-        FlowNodeKind.Dialog => "People see",
-        FlowNodeKind.Toolkit => "Toolkit",
-        FlowNodeKind.Step => "Step",
-        FlowNodeKind.End => "Ends",
-        _ => string.Empty,
-    };
-
     public bool HasCondition => Node.Condition.Length > 0;
 
     public string Condition => Node.Condition;

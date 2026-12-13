@@ -78,9 +78,6 @@ public partial class ToolkitOptions : ObservableObject
     /// <summary>Toolkit version from the toolkit library, for example 4.1.8.</summary>
     [ObservableProperty] public partial string Version { get; set; } = string.Empty;
 
-    /// <summary>Optional explicit template folder. Overrides <see cref="Version"/>.</summary>
-    [ObservableProperty] public partial string TemplatePath { get; set; } = string.Empty;
-
     /// <summary>Fluent or Classic.</summary>
     [ObservableProperty] public partial string DialogStyle { get; set; } = "Fluent";
 
@@ -106,11 +103,4 @@ public partial class ToolkitOptions : ObservableObject
         "", "ar", "bg", "cs", "da", "de", "en", "el", "es", "fi", "fr", "he", "hu", "it", "ja", "ko", "lv", "nl", "nb",
         "pl", "pt", "pt-BR", "ru", "sk", "sv", "tr", "zh-CN", "zh-HK",
     ];
-}
-
-public partial class SigningOptions : ObservableObject
-{
-    [ObservableProperty] public partial bool Enabled { get; set; }
-    [ObservableProperty] public partial string CertificateThumbprint { get; set; } = string.Empty;
-    [ObservableProperty] public partial string TimestampServer { get; set; } = "http://timestamp.digicert.com";
 }

@@ -235,8 +235,6 @@ public sealed class AppCardViewModel
 
     public string Vendor => App.Vendor;
 
-    public bool HasVendor => App.Vendor.Length > 0;
-
     public bool HasError => App.Error.Length > 0;
 
     /// <summary>What to do next, or why the project couldn't be read.</summary>

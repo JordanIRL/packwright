@@ -203,14 +203,14 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
 
         var which = w.ExactFile ? $"{w.Id} {w.Version}, the exact file you have," : w.VersionMatched ? $"{w.Id} {w.Version}" : $"{w.Id} {w.Version} (the closest version to yours)";
-        var detail = WingetCatalog.AppliesTo(w, a)
+        var detail = WingetCatalog.AppliesTo(w)
             ? w.SwitchesListed ? $"{which} lists {w.Silent}." : $"{which} is listed as {TypeWord(w.InstallerType)}, which takes {w.Silent}."
             : w.InstallerType is "wix" or "msi"
                 ? $"{which} is listed as an MSI, so its switches don't apply to this EXE."
                 : string.IsNullOrWhiteSpace(w.Silent)
                     ? $"{which} is listed, without switches."
                     : $"{which} is listed as {TypeWord(w.InstallerType)}, so its switches don't apply to this file.";
-        return new SwitchSourceRowViewModel(title, detail, WingetCatalog.AppliesTo(w, a) ? SourceState.Found : SourceState.Nothing, "Open the entry", OpenWingetManifestCommand);
+        return new SwitchSourceRowViewModel(title, detail, WingetCatalog.AppliesTo(w) ? SourceState.Found : SourceState.Nothing, "Open the entry", OpenWingetManifestCommand);
     }
 
     private static string TypeWord(string type) => type switch
@@ -989,8 +989,6 @@ public sealed class SwitchCandidateViewModel(InstallerPageViewModel owner, Switc
     };
 
     public bool IsTested => Candidate.Source == SwitchSource.Tested;
-
-    public bool IsKnown => Candidate.Source is SwitchSource.KnownApp or SwitchSource.Framework;
 }
 
 public enum SourceState

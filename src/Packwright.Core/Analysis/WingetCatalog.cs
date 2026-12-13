@@ -297,7 +297,7 @@ public static partial class WingetCatalog
     }
 
     /// <summary>True when the catalogue entry is a kind of installer whose switches apply to an EXE like this one.</summary>
-    public static bool AppliesTo(WingetFinding finding, InstallerAnalysis analysis) =>
+    public static bool AppliesTo(WingetFinding finding) =>
         finding.Found && !string.IsNullOrWhiteSpace(finding.Silent) && finding.InstallerType is not ("msix" or "appx" or "msi" or "wix" or "portable")
         && !(finding.InstallerType == "zip" && !finding.SwitchesListed);
 
@@ -306,7 +306,7 @@ public static partial class WingetCatalog
     {
         analysis.Winget = finding;
         analysis.SwitchCandidates.RemoveAll(c => c.Source == SwitchSource.Winget);
-        if (!AppliesTo(finding, analysis))
+        if (!AppliesTo(finding))
         {
             if (finding.Found && finding.InstallerType is "wix" or "msi" && analysis.Kind == InstallerKind.Exe)
             {

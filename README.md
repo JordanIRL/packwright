@@ -124,6 +124,7 @@ Use `win-arm64` or `osx-x64` for those platforms. Each build is the single Packw
 | `src/Packwright.App` | The desktop app, built with Avalonia |
 | `tests/Packwright.Core.Tests` | Tests that run against real toolkit files and test installers |
 | `tools/Packwright.Screenshots` | Renders every screen in the light and dark themes |
+| `tools/SandboxCheck` | Source of the small package that checks Windows Sandbox can install apps |
 
 To render the screens:
 

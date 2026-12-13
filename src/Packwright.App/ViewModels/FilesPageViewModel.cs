@@ -1,0 +1,270 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Packwright.Core;
+using Packwright.Core.Analysis;
+using Packwright.Core.Models;
+
+namespace Packwright.App.ViewModels;
+
+public sealed partial class FilesPageViewModel : PageViewModel
+{
+    private readonly MainWindowViewModel _main;
+
+    public FilesPageViewModel(MainWindowViewModel main, ProjectSession session)
+    {
+        _main = main;
+        Session = session;
+        Reload();
+    }
+
+    public override string Title => "Files";
+
+    public override string Subtitle => "Installers and supporting files copied into the package.";
+
+    public override string Icon => "folder";
+
+    public ProjectSession Session { get; }
+
+    public ObservableCollection<PackageFileViewModel> Files { get; } = [];
+
+    [ObservableProperty] public partial PackageFileViewModel? SelectedFile { get; set; }
+
+    [ObservableProperty] public partial bool IsDropTarget { get; set; }
+
+    public bool IsEmpty => Files.Count == 0;
+
+    public static IReadOnlyList<PackageFolder> Folders { get; } = [PackageFolder.Files, PackageFolder.SupportFiles];
+
+    private void Reload()
+    {
+        Files.Clear();
+        foreach (var file in Session.Project.Files)
+        {
+            Files.Add(new PackageFileViewModel(file, Session));
+        }
+
+        SelectedFile ??= Files.FirstOrDefault();
+        OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    public override void OnShown()
+    {
+        foreach (var f in Files)
+        {
+            f.RefreshExists();
+        }
+    }
+
+    [RelayCommand]
+    private async Task AddFiles()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Add a file", Services.Dialogs.AllFiles);
+        if (path is not null)
+        {
+            await AddPathsAsync([path]);
+        }
+    }
+
+    [RelayCommand]
+    private async Task AddFolder()
+    {
+        var path = await _main.Dialogs.PickFolderAsync("Add a folder");
+        if (path is not null)
+        {
+            await AddPathsAsync([path]);
+        }
+    }
+
+    public async Task AddPathsAsync(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            if (Session.Project.Files.Any(f => string.Equals(Session.Project.ResolvePath(f.SourcePath), path, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var file = new PackageFile { SourcePath = path, IsDirectory = Directory.Exists(path) };
+            if (!file.IsDirectory && IsInstaller(path))
+            {
+                file.Analysis = await Task.Run(() =>
+                {
+                    try
+                    {
+                        return InstallerAnalyzer.Analyze(path);
+                    }
+                    catch (Exception)
+                    {
+                        return null;
+                    }
+                });
+            }
+            else if (!file.IsDirectory)
+            {
+                file.Folder = Path.GetExtension(path).ToLowerInvariant() is ".mst" or ".msp" or ".cab" ? PackageFolder.Files : PackageFolder.SupportFiles;
+            }
+
+            Session.Project.Files.Add(file);
+            var vm = new PackageFileViewModel(file, Session);
+            Files.Add(vm);
+            SelectedFile = vm;
+        }
+
+        OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    private static bool IsInstaller(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".msi" or ".exe" or ".msp" or ".msix" or ".msixbundle" or ".appx" or ".appxbundle";
+
+    [RelayCommand]
+    private void Remove(PackageFileViewModel? file)
+    {
+        file ??= SelectedFile;
+        if (file is null)
+        {
+            return;
+        }
+
+        Session.Project.Files.Remove(file.File);
+        Files.Remove(file);
+        SelectedFile = Files.FirstOrDefault();
+        OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    [RelayCommand]
+    private void UseAsMainInstaller(PackageFileViewModel? file)
+    {
+        file ??= SelectedFile;
+        if (file?.File.Analysis is not { } analysis)
+        {
+            return;
+        }
+
+        var project = Session.Project;
+        var app = project.App;
+        if (string.IsNullOrWhiteSpace(app.Name))
+        {
+            var vendor = ProjectFactory.CleanVendor(analysis.BestPublisher);
+            app.Vendor = string.IsNullOrWhiteSpace(app.Vendor) ? vendor : app.Vendor;
+            app.Name = ProjectFactory.CleanProductName(analysis.BestName, vendor, analysis.BestVersion);
+            app.Version = string.IsNullOrWhiteSpace(app.Version) ? analysis.BestVersion : app.Version;
+        }
+
+        ProjectFactory.AddDefaultSteps(project, file.File, analysis);
+        if (project.Detection.Rules.Count == 0)
+        {
+            ProjectFactory.AddDefaultDetection(project, analysis);
+        }
+
+        _main.RefreshPagesAfterBulkChange();
+        _main.ShowToast($"Added install, uninstall and repair steps for {file.Name}.");
+    }
+}
+
+public sealed partial class PackageFileViewModel : ObservableObject
+{
+    public PackageFileViewModel(PackageFile file, ProjectSession session)
+    {
+        File = file;
+        Session = session;
+        RefreshExists();
+    }
+
+    public PackageFile File { get; }
+
+    public ProjectSession Session { get; }
+
+    public string Name => File.FileName;
+
+    public string SourcePath => Session.Project.ResolvePath(File.SourcePath);
+
+    public string Icon => File.IsDirectory ? "folder" : File.Analysis is null ? "file-text" : File.Analysis.Kind switch
+    {
+        InstallerKind.Msi or InstallerKind.Msp => "package",
+        InstallerKind.Msix => "box",
+        _ => "play",
+    };
+
+    public PackageFolder Folder
+    {
+        get => File.Folder;
+        set
+        {
+            File.Folder = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Destination));
+        }
+    }
+
+    public string SubFolder
+    {
+        get => File.SubFolder;
+        set
+        {
+            File.SubFolder = value ?? string.Empty;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Destination));
+        }
+    }
+
+    public string Destination => $"{File.Folder}\\{File.RelativeTarget}";
+
+    public string Size => File.IsDirectory ? "Folder" : FormatSize(File.Analysis?.FileSize ?? (System.IO.File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0));
+
+    public InstallerAnalysis? Analysis => File.Analysis;
+
+    public bool IsInstaller => File.Analysis is not null;
+
+    public string Kind => File.Analysis is { } a ? $"{a.FrameworkDisplayName}" : File.IsDirectory ? "Folder" : "File";
+
+    public IReadOnlyList<DetailItem> Details
+    {
+        get
+        {
+            if (File.Analysis is not { } a)
+            {
+                return [];
+            }
+
+            var list = new List<DetailItem>();
+            void Add(string label, string value)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    list.Add(new DetailItem(label, value));
+                }
+            }
+
+            Add("Installer type", a.FrameworkDisplayName);
+            Add("Recognised with", a.Confidence.ToString().ToLowerInvariant() + " confidence");
+            Add("Product", a.BestName);
+            Add("Version", a.BestVersion);
+            Add("Publisher", a.BestPublisher);
+            Add("Architecture", a.Architecture);
+            Add("Language", a.Language);
+            Add("Product code", a.ProductCode);
+            Add("Upgrade code", a.UpgradeCode);
+            Add("Package name", a.PackageIdentityName);
+            Add("Silent install", a.SilentInstallArgs);
+            Add("Silent uninstall", a.SilentUninstallArgs);
+            return list;
+        }
+    }
+
+    public IReadOnlyList<string> Notes => File.Analysis?.Notes ?? [];
+
+    [ObservableProperty] public partial bool Exists { get; set; }
+
+    public void RefreshExists() => Exists = File.IsDirectory ? Directory.Exists(SourcePath) : System.IO.File.Exists(SourcePath);
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        >= 1L << 30 => $"{bytes / (double)(1L << 30):0.0} GB",
+        >= 1L << 20 => $"{bytes / (double)(1L << 20):0.0} MB",
+        >= 1L << 10 => $"{bytes / 1024.0:0} KB",
+        _ => $"{bytes} bytes",
+    };
+}
+
+public sealed record DetailItem(string Label, string Value);

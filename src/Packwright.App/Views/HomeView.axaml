@@ -1,0 +1,107 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Packwright.App.ViewModels"
+             xmlns:c="using:Packwright.App.Controls"
+             x:Class="Packwright.App.Views.HomeView"
+             x:DataType="vm:HomeViewModel"
+             DragDrop.AllowDrop="True">
+    <ScrollViewer>
+        <StackPanel Margin="40,4,40,40" MaxWidth="940" HorizontalAlignment="Left" Spacing="28">
+
+            <Border x:Name="DropZone" CornerRadius="12" BorderThickness="1.5" Padding="32,30"
+                    Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                    Classes.dropping="{Binding IsDropTarget}">
+                <Border.Styles>
+                    <Style Selector="Border.dropping">
+                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                        <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    </Style>
+                </Border.Styles>
+                <Grid ColumnDefinitions="Auto,*">
+                    <Border Width="64" Height="64" CornerRadius="14" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Top" Margin="0,2,24,0">
+                        <c:LucideIcon NameKey="package" Width="30" Height="30" StrokeWidth="1.75" Foreground="{DynamicResource AccentBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="8">
+                        <TextBlock Classes="h2" Text="Drop an installer to start a package" />
+                        <TextBlock Classes="body muted" MaxWidth="600" HorizontalAlignment="Left"
+                                   Text="MSI, EXE, MSIX or MSP. Packwright reads the product name, version, silent switches and how to detect the app, then sets up install, uninstall and repair for you." />
+                        <WrapPanel Margin="0,12,0,0" Orientation="Horizontal">
+                            <Button Classes="primary" Command="{Binding Main.NewFromInstallerCommand}" Margin="0,0,8,8">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="file-plus" />
+                                    <TextBlock Text="Choose an installer" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{Binding Main.ImportPackageCommand}" Margin="0,0,8,8">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="file-input" />
+                                    <TextBlock Text="Import a PSADT package" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{Binding Main.NewEmptyProjectCommand}" Margin="0,0,8,8">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="plus" />
+                                    <TextBlock Text="Start blank" />
+                                </StackPanel>
+                            </Button>
+                            <Button Classes="ghost" Command="{Binding Main.OpenProjectCommand}" Margin="0,0,8,8">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="folder-open" />
+                                    <TextBlock Text="Open a project" />
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                        <TextBlock Classes="caption" Margin="0,2,0,0"
+                                   Text="You can also drop an Invoke-AppDeployToolkit.ps1 or Deploy-Application.ps1 package, a .pwproj project, or a log file." />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <StackPanel Spacing="10" IsVisible="{Binding HasRecent}">
+                <TextBlock Classes="h3" Text="Recent packages" />
+                <Border Classes="card" Padding="6">
+                    <ItemsControl ItemsSource="{Binding Recent}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RecentProjectViewModel">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Button Classes="row" Command="{Binding Home.OpenRecentCommand}" CommandParameter="{Binding}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                            <c:LucideIcon NameKey="package" Width="18" Height="18" Margin="2,0,14,0" Foreground="{DynamicResource SlateBrush}" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="1">
+                                                <TextBlock Text="{Binding Name}" FontWeight="Medium" />
+                                                <TextBlock Classes="caption" Text="{Binding Folder}" TextTrimming="PathSegmentEllipsis" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Modified}" VerticalAlignment="Center" Margin="16,0,8,0" />
+                                        </Grid>
+                                    </Button>
+                                    <Button Grid.Column="1" Classes="icon" VerticalAlignment="Center" Margin="2,0,4,0"
+                                            Command="{Binding Home.ForgetRecentCommand}" CommandParameter="{Binding}" ToolTip.Tip="Remove from this list">
+                                        <c:LucideIcon NameKey="x" Width="14" Height="14" Foreground="{DynamicResource MutedBrush}" />
+                                    </Button>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </StackPanel>
+
+            <Grid ColumnDefinitions="*,24,*,24,*">
+                <StackPanel Spacing="6">
+                    <c:LucideIcon NameKey="scan-search" Width="20" Height="20" HorizontalAlignment="Left" Foreground="{DynamicResource AccentBrush}" />
+                    <TextBlock Classes="h3" Text="Reads your installer" />
+                    <TextBlock Classes="help" Margin="0" Text="Recognises MSI, MSIX, Inno Setup, NSIS, InstallShield, WiX bundles and more, and fills in the silent switches." />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="6">
+                    <c:LucideIcon NameKey="git-branch" Width="20" Height="20" HorizontalAlignment="Left" Foreground="{DynamicResource AccentBrush}" />
+                    <TextBlock Classes="h3" Text="Shows the whole route" />
+                    <TextBlock Classes="help" Margin="0" Text="See what happens before, during and after the install, including the dialogs people see, in one place." />
+                </StackPanel>
+                <StackPanel Grid.Column="4" Spacing="6">
+                    <c:LucideIcon NameKey="cloud-upload" Width="20" Height="20" HorizontalAlignment="Left" Foreground="{DynamicResource AccentBrush}" />
+                    <TextBlock Classes="h3" Text="Ready for Intune" />
+                    <TextBlock Classes="help" Margin="0" Text="Builds the .intunewin file, detection script and a publish script, and tests the package in Windows Sandbox." />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

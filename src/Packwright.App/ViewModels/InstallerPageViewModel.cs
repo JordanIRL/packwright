@@ -422,6 +422,20 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     }
 
     [RelayCommand]
+    private void SkipAttempt()
+    {
+        try
+        {
+            SwitchProbe.RequestSkip(FinderFolder);
+            _main.ShowToast("Skipping this attempt. The switch finder moves on within a few seconds.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _main.ShowToast($"Couldn't skip the attempt: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
     private void OpenFinderFolder()
     {
         Directory.CreateDirectory(FinderFolder);

@@ -5,7 +5,6 @@ using Avalonia.Data;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
 using Packwright.Core.Logs;
-using Packwright.Core.Models;
 using Packwright.Core.Validation;
 
 namespace Packwright.App.Converters;
@@ -112,15 +111,4 @@ public sealed class SeverityIconConverter : IValueConverter
     };
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
-}
-
-public static class BoolConverters2
-{
-    public static readonly IValueConverter Not = new FuncValueConverter<bool, bool>(b => !b);
-
-    public static readonly IValueConverter ToOpacity = new FuncValueConverter<bool, double>(b => b ? 1.0 : 0.45);
-
-    public static readonly IValueConverter IsNotNullOrEmpty = new FuncValueConverter<string?, bool>(s => !string.IsNullOrWhiteSpace(s));
-
-    public static readonly IValueConverter IsPositive = new FuncValueConverter<int, bool>(i => i > 0);
 }

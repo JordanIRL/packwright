@@ -4,11 +4,46 @@
              xmlns:c="using:Packwright.App.Controls"
              x:Class="Packwright.App.Views.InstallerView"
              x:DataType="vm:InstallerPageViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="OptionRow" x:DataType="vm:InstallerOptionRowViewModel">
+            <Border Classes="suggestion">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="3" Margin="0,0,24,0">
+                        <WrapPanel>
+                            <TextBlock Text="{Binding Label}" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <Border Classes="chip" VerticalAlignment="Center"><TextBlock Text="{Binding SourceText}" /></Border>
+                        </WrapPanel>
+                        <TextBlock Classes="caption" Text="{Binding Description}" TextWrapping="Wrap" IsVisible="{Binding HasDescription}" />
+                        <TextBlock Classes="code token" FontSize="12" Margin="0,2,0,0" Text="{Binding AddsText}" TextWrapping="Wrap"
+                                   Classes.set="{Binding IsSet}" />
+                    </StackPanel>
+                    <Panel Grid.Column="1" Width="240" VerticalAlignment="Top">
+                        <ComboBox ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" IsVisible="{Binding IsChoice}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:OptionChoiceItem">
+                                    <TextBlock Text="{Binding Label}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <CheckBox IsChecked="{Binding IsOn}" IsVisible="{Binding IsFlag}" Content="{Binding FlagText}" />
+                        <TextBox Classes="code" Text="{Binding Text, UpdateSourceTrigger=LostFocus}" PlaceholderText="{Binding Placeholder}" IsVisible="{Binding IsText}" />
+                    </Panel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
     <UserControl.Styles>
         <Style Selector="Border.suggestion">
             <Setter Property="Padding" Value="0,12" />
             <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
             <Setter Property="BorderThickness" Value="0,1,0,0" />
+        </Style>
+        <Style Selector="TextBlock.token">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.token.set">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
         </Style>
     </UserControl.Styles>
 
@@ -200,6 +235,81 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Options read from the files packed inside the installer -->
+            <Border Classes="card" IsVisible="{Binding ShowsOptionsCard}">
+                <StackPanel Spacing="14">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="3">
+                            <TextBlock Classes="h3" Text="Installer options" />
+                            <TextBlock Classes="help" Margin="0" Text="{Binding OptionsIntro}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="ghost" Margin="16,0,0,0" VerticalAlignment="Top" Command="{Binding ScanOptionsCommand}"
+                                IsVisible="{Binding HasOptionFinding}" IsEnabled="{Binding CanScanOptions}"
+                                ToolTip.Tip="Unpack the installer and read its options again">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <c:LucideIcon NameKey="refresh-cw" />
+                                <TextBlock Text="Look again" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <Button HorizontalAlignment="Left" Command="{Binding ScanOptionsCommand}" IsVisible="{Binding ShowsLookInside}" IsEnabled="{Binding CanScanOptions}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <c:LucideIcon NameKey="package" />
+                            <TextBlock Text="Look inside the installer" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Classes="notice accent" IsVisible="{Binding IsScanningOptions}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="body" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding OptionScanText}" />
+                                <Button Grid.Column="1" Classes="ghost" Margin="16,0,0,0" VerticalAlignment="Center" Command="{Binding CancelOptionScanCommand}">Stop</Button>
+                            </Grid>
+                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding OptionScanPercent}" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Classes="caption" Text="{Binding OptionsSummary}" TextWrapping="Wrap" IsVisible="{Binding !IsScanningOptions}" />
+
+                    <ItemsControl ItemsSource="{Binding MainOptions}" IsVisible="{Binding HasMainOptions}" ItemTemplate="{StaticResource OptionRow}" />
+
+                    <StackPanel Spacing="0" IsVisible="{Binding HasMoreOptions}">
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,6">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Classes="label" Margin="0" Text="More options found in its code" />
+                                <TextBlock Classes="help" Margin="0" Text="The installer reads these, but nothing says what they do. Test the package after setting one." />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="ghost" Margin="16,0,0,0" VerticalAlignment="Center" Command="{Binding ToggleMoreOptionsCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:LucideIcon NameKey="chevron-down" IsVisible="{Binding !ShowsMoreOptions}" />
+                                    <c:LucideIcon NameKey="chevron-up" IsVisible="{Binding ShowsMoreOptions}" />
+                                    <TextBlock Text="{Binding MoreOptionsToggleText}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding MoreOptions}" IsVisible="{Binding ShowsMoreOptions}" ItemTemplate="{StaticResource OptionRow}" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="0" IsVisible="{Binding HasMsiOptions}">
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,6">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Classes="label" Margin="0" Text="Settings of the MSI packages inside" />
+                                <TextBlock Classes="help" Margin="0" Text="{Binding MsiOptionsIntro}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="ghost" Margin="16,0,0,0" VerticalAlignment="Center" Command="{Binding ToggleMsiOptionsCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:LucideIcon NameKey="chevron-down" IsVisible="{Binding !ShowsMsiOptions}" />
+                                    <c:LucideIcon NameKey="chevron-up" IsVisible="{Binding ShowsMsiOptions}" />
+                                    <TextBlock Text="{Binding MsiOptionsToggleText}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding MsiOptions}" IsVisible="{Binding ShowsMsiOptions}" ItemTemplate="{StaticResource OptionRow}" />
                     </StackPanel>
                 </StackPanel>
             </Border>

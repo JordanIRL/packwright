@@ -1,0 +1,1 @@
+Contoso Workspace licence terms. /accepteula /silentinstall /quietmode /fake are words in a licence, not options.

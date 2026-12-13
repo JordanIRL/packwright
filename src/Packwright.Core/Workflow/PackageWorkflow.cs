@@ -73,13 +73,13 @@ public static class PackageWorkflow
         List<GuideStep> steps =
         [
             InstallerStep(project),
-            AreaStep("application", "Name and version", project, errors, [IssueArea.Application, IssueArea.Files],
+            AreaStep("application", "Name and version", errors, [IssueArea.Application, IssueArea.Files],
                 string.IsNullOrWhiteSpace(project.App.Name) ? null : project.App.DisplayTitle,
                 "Give the app a name and version."),
             StepsStep(project, errors),
-            AreaStep("experience", "What people see", project, errors, [IssueArea.Experience], ExperienceSummary(project), null),
+            AreaStep("experience", "What people see", errors, [IssueArea.Experience], ExperienceSummary(project), null),
             DetectionStep(project, errors),
-            AreaStep("intune", "Intune settings", project, errors, [IssueArea.Intune, IssueArea.Toolkit], IntuneSummary(project), null),
+            AreaStep("intune", "Intune settings", errors, [IssueArea.Intune, IssueArea.Toolkit], IntuneSummary(project), null),
             BuildStep(project, errors.Count, built, changedSinceBuild),
             TestStep(built, test),
             PublishStep(project, built, published),
@@ -136,7 +136,7 @@ public static class PackageWorkflow
             : new("installer", "Installer", $"{installer.FileName}. {a.FrameworkDisplayName}, silent with {switches}{from}.", GuideState.Done, "Review");
     }
 
-    private static GuideStep AreaStep(string key, string title, PackageProject project, List<ValidationIssue> errors, IssueArea[] areas, string? summary, string? todo)
+    private static GuideStep AreaStep(string key, string title, List<ValidationIssue> errors, IssueArea[] areas, string? summary, string? todo)
     {
         var problem = errors.FirstOrDefault(e => areas.Contains(e.Area));
         if (problem is not null)

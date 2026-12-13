@@ -126,6 +126,101 @@ public class SwitchProbeTests
         Assert.Equal(3600, config.RootElement.GetProperty("timeoutSeconds").GetInt32());
         Assert.Equal(300, config.RootElement.GetProperty("quietSeconds").GetInt32());
         Assert.Equal(SwitchProbe.PrerequisitePattern, config.RootElement.GetProperty("prerequisitePattern").GetString());
+        var check = config.RootElement.GetProperty("sandboxCheck");
+        Assert.Equal(SandboxPrep.CheckMsiFileName, check.GetProperty("msi").GetString());
+        Assert.Equal(SandboxPrep.CheckProductCode, check.GetProperty("productCode").GetString());
+    }
+
+    [Fact]
+    public void TheSandboxIsPreparedCheckedAndItsLogsCollected()
+    {
+        var output = TestPaths.NewTempDirectory();
+        SwitchProbe.Write(TestPaths.NsisExe, InstallerAnalyzer.Analyze(TestPaths.NsisExe).SwitchCandidates, output, "Fabrikam Notes");
+
+        var prep = File.ReadAllText(Path.Combine(output, SandboxPrep.ScriptFileName));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(prep));
+        Assert.Contains("VerifiedAndReputablePolicyState", prep);
+        Assert.Contains("CiTool.exe", prep);
+        Assert.Contains("'voicewarmup'", prep);
+
+        var finder = File.ReadAllText(Path.Combine(output, "Find-Switches.ps1"));
+        Assert.Contains(SandboxPrep.ScriptFileName, finder);
+        Assert.Contains("Initialize-Sandbox", finder);
+        Assert.Contains("Test-SandboxInstall", finder);
+        Assert.Contains("Save-InstallerLogs", finder);
+
+        // Windows Installer merely being in the middle of an install isn't progress: a stalled package holds it too.
+        Assert.DoesNotContain("$busyWith.Add('Windows Installer')", finder);
+
+        var msi = MsiReader.Open(Path.Combine(output, SandboxPrep.CheckMsiFileName));
+        Assert.Equal(SandboxPrep.CheckProductCode, msi.Get("ProductCode"));
+        Assert.Equal("Packwright Sandbox Check", msi.Get("ProductName"));
+    }
+
+    [Fact]
+    public void AStuckRunShowsWhatWasRunningAndHowTheSandboxDid()
+    {
+        var output = TestPaths.NewTempDirectory();
+        var folder = Path.Combine(output, "Results", "20261213-181342");
+        Directory.CreateDirectory(Path.Combine(folder, "Logs"));
+        File.WriteAllText(Path.Combine(folder, "switches.json"),
+            """
+            {
+              "installer": "CitrixWorkspaceApp.exe",
+              "started": "2026-12-13T18:13:42+00:00",
+              "finished": false,
+              "sandbox": { "windows": "24H2, build 26100.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
+                           "msiLogging": true, "internet": "NotReachable: The remote name could not be resolved", "webView2": "",
+                           "selfTest": { "outcome": "Passed", "installSeconds": 6.2, "uninstallSeconds": 3.9, "exitCode": 0, "detail": "" } },
+              "current": { "label": "Your switches", "install": "/silent /noreboot", "phase": "Installing", "seconds": 1000, "busy": false, "busyWith": "",
+                           "quietSeconds": 420, "windowsInstaller": true,
+                           "running": [ { "name": "windowsdesktop-runtime-10.0.9-win-x64.exe", "commandLine": "\"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\dotnet.exe\" /install /quiet /norestart", "quietSeconds": 420 } ],
+                           "lastLog": { "file": "MSI4a1b2.LOG", "line": "MSI (s) (A4:2C) [18:20:11:250]: SOFTWARE RESTRICTION POLICY: Verifying package", "at": "2026-12-13T18:20:11+00:00" } },
+              "attempts": [
+                { "label": "Common", "install": "/S", "outcome": "Stalled", "exitCode": null, "seconds": 600, "stuckOn": "vc_redist.x64.exe \"C:\\Temp\\vc_redist.x64.exe\" /install /quiet", "lastLog": { "file": "dd_vcredist_amd64.log", "line": "Applying execute package" }, "newApps": [] }
+              ]
+            }
+            """);
+
+        var report = SwitchProbe.ReadLatest(output)!;
+
+        Assert.Equal("Installing for 17 min. Nothing has happened for 7 min.", report.Current!.Text);
+        Assert.Equal("Running now: windowsdesktop-runtime-10.0.9-win-x64.exe /install /quiet /norestart, which has done nothing for 7 min", report.Current.RunningText);
+        Assert.Equal("MSI4a1b2.LOG", report.Current.LastLog!.File);
+        Assert.True(report.Current.WindowsInstaller);
+
+        var sandbox = report.Sandbox!;
+        Assert.True(sandbox.SelfTest!.Works);
+        Assert.Equal("A test package installed in 6 s and was removed in 4 s.", sandbox.SelfTest.Text);
+        Assert.False(sandbox.InternetReachable);
+        Assert.Contains(sandbox.Warnings, w => w.Contains("internet", StringComparison.Ordinal));
+
+        var attempt = report.Attempts[0];
+        Assert.Equal("vc_redist.x64.exe", attempt.StuckOnName);
+        Assert.Equal("Stopped after 10 min: vc_redist.x64.exe did nothing for several minutes", attempt.OutcomeText);
+        Assert.Equal("Applying execute package", attempt.LastLog!.Line);
+    }
+
+    [Theory]
+    [InlineData("Missing", true)]
+    [InlineData("Failed", false)]
+    [InlineData("TimedOut", false)]
+    public void ASandboxThatCannotInstallIsToldApart(string outcome, bool missing)
+    {
+        var test = new SandboxSelfTest { Outcome = outcome, InstallSeconds = 600, ExitCode = 1603 };
+
+        Assert.False(test.Works);
+        Assert.Equal(missing, test.Text.Length == 0);
+    }
+
+    [Theory]
+    [InlineData("msiexec.exe /i \"C:\\Temp\\a b.msi\" /qn", "msiexec.exe", "/i \"C:\\Temp\\a b.msi\" /qn")]
+    [InlineData("\"C:\\Program Files\\Setup\\setup.exe\" /quiet", "C:\\Program Files\\Setup\\setup.exe", "/quiet")]
+    [InlineData("C:\\Windows\\system32\\msiexec.exe /V", "C:\\Windows\\system32\\msiexec.exe", "/V")]
+    public void CommandLinesAreSplitIntoProgramAndArguments(string line, string program, string arguments)
+    {
+        Assert.Equal(program, SwitchProbe.ProgramName(line));
+        Assert.Equal(arguments, SwitchProbe.Arguments(line));
     }
 
     [Fact]
@@ -327,6 +422,40 @@ public class PackageTestTests
         Assert.Contains("Get-PwUninstallKey", detection);
         Assert.Contains("'It''s managed'", detection);
         Assert.Contains("\"maxRuntimeMinutes\": 60", File.ReadAllText(Path.Combine(sandbox, "test-config.json")));
+
+        // The same preparation as the switch finder: the slow check off, a test package first, the logs collected.
+        Assert.True(File.Exists(Path.Combine(sandbox, SandboxPrep.ScriptFileName)));
+        Assert.True(File.Exists(Path.Combine(sandbox, SandboxPrep.CheckMsiFileName)));
+        Assert.Contains(SandboxPrep.CheckProductCode, File.ReadAllText(Path.Combine(sandbox, "test-config.json")));
+        var runner = File.ReadAllText(Path.Combine(sandbox, "Run-Test.ps1"));
+        Assert.Contains("Initialize-Sandbox", runner);
+        Assert.Contains("Test-SandboxInstall", runner);
+        Assert.Contains("Save-InstallerLogs", runner);
+        Assert.DoesNotContain("-Wait -PassThru", runner);
+    }
+
+    [Fact]
+    public void APackageStoppedAtTheTimeLimitIsReadAsStopped()
+    {
+        var sandbox = TestPaths.NewTempDirectory();
+        var folder = Path.Combine(sandbox, "Results", "20261213-190000-Install");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "results.json"),
+            """
+            { "scenario": "Install", "started": "2026-12-13T19:00:00+00:00", "finished": "2026-12-13T20:15:00+00:00",
+              "sandbox": { "smartAppControl": "TurnedOff", "internet": "Reachable", "selfTest": { "outcome": "Passed", "installSeconds": 5, "uninstallSeconds": 3 } },
+              "runs": [ { "run": "Install", "deploymentType": "Install", "deployMode": "Silent", "exitCode": null, "result": "timedOut", "seconds": 4500 } ],
+              "checks": [
+                { "id": "sandbox-check", "title": "Windows Sandbox can install apps", "status": "passed", "run": "Sandbox" },
+                { "id": "Install-exit", "title": "Install finished", "status": "failed", "detail": "Still running after 75 minutes", "run": "Install" }
+              ] }
+            """);
+
+        var report = TestReport.ReadAll(sandbox).Single();
+
+        Assert.Null(report.Runs[0].ExitCode);
+        Assert.True(report.Sandbox!.SelfTest!.Works);
+        Assert.Equal("1 failed, 0 warnings, 1 passed", report.Summary);
     }
 
     [Fact]

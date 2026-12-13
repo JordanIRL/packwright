@@ -187,9 +187,15 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
+        // The toolkit's own log first; the logs other installers wrote are kept apart in Logs\Installers.
         var logs = Path.Combine(SelectedReport.Folder, "Logs");
+        var installers = Path.Combine(logs, "Installers") + Path.DirectorySeparatorChar;
         var newest = Directory.Exists(logs)
-            ? new DirectoryInfo(logs).EnumerateFiles("*.log", SearchOption.AllDirectories).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()
+            ? new DirectoryInfo(logs).EnumerateFiles("*.log", SearchOption.AllDirectories)
+                .Where(f => !f.FullName.StartsWith(installers, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.Name.Contains("PSAppDeployToolkit", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault()
             : null;
         if (newest is null)
         {
@@ -674,7 +680,7 @@ public sealed class TestRunView(TestRun run)
         get
         {
             var seconds = Run.Seconds >= 90 ? $"{Run.Seconds / 60:0.#} min" : $"{Run.Seconds:0} s";
-            return $"Exit code {Run.ExitCode}, {seconds}";
+            return Run.ExitCode is { } code ? $"Exit code {code}, {seconds}" : $"Stopped after {seconds}";
         }
     }
 }

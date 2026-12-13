@@ -623,7 +623,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     /// <summary>The run's small test package didn't install, so the sandbox itself is the problem.</summary>
     public bool SandboxFailed => Report?.Sandbox?.SelfTest is { Works: false, Outcome: not "Missing" } && !IsReportRunning;
 
-    public bool ShowsFailureIcon => ReportFoundNothing || SandboxFailed;
+    public bool ShowsFailureIcon => ReportFoundNothing || SandboxFailed || StoppedEarly && Report?.Best is null;
+
+    /// <summary>The run stopped writing before it finished: Windows Sandbox was closed or the script hit an error.</summary>
+    public bool StoppedEarly => Report is { Finished: false } && !IsReportRunning;
 
     public bool HasSandboxInfo => Report?.Sandbox is not null;
 
@@ -695,7 +698,9 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             : Report.Best is { } best
                 ? best.Removed ? $"{SwitchesText(best.Install)} installs and uninstalls without asking anything" : $"{SwitchesText(best.Install)} installs without asking anything"
                 : SandboxFailed ? "Windows Sandbox couldn't install apps, so no switches were tried"
-                : Report.Attempts.Count == 0 ? "The switch finder didn't get to try any switches" : "None of the switches installed silently";
+                : Report.Attempts.Count == 0
+                    ? StoppedEarly ? "The switch check stopped before it finished" : "The switch finder didn't get to try any switches"
+                    : "None of the switches installed silently";
 
     public string ReportDetail
     {
@@ -718,7 +723,20 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             }
 
             var tried = $"Tried {Core.Workflow.PackageWorkflow.Plural(Report.Attempts.Count, "set")} of switches {Core.Workflow.PackageWorkflow.When(new DateTimeOffset(Report.Started))}.";
-            return string.IsNullOrWhiteSpace(Report.StopReason) ? tried : $"{tried} {Report.StopReason}";
+            if (!string.IsNullOrWhiteSpace(Report.StopReason))
+            {
+                return $"{tried} {Report.StopReason}";
+            }
+
+            if (StoppedEarly)
+            {
+                var doing = Report.Current is { Phase.Length: > 0 } last
+                    ? string.IsNullOrWhiteSpace(last.Install) ? $" while {last.Phase.ToLowerInvariant()}" : $" while {last.Phase.ToLowerInvariant()} with {last.Install}"
+                    : string.Empty;
+                return $"{tried} It stopped{doing}, before it finished: Windows Sandbox was closed, or the check hit an error. The transcript in the logs says which.";
+            }
+
+            return tried;
         }
     }
 
@@ -748,7 +766,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ReportDetail));
         foreach (var name in new[]
         {
-            nameof(SandboxFailed), nameof(ShowsFailureIcon), nameof(HasSandboxInfo), nameof(SandboxWorks), nameof(SandboxHasProblem), nameof(SandboxIcon),
+            nameof(SandboxFailed), nameof(ShowsFailureIcon), nameof(StoppedEarly), nameof(HasSandboxInfo), nameof(SandboxWorks), nameof(SandboxHasProblem), nameof(SandboxIcon),
             nameof(SandboxTitle), nameof(SandboxDetail), nameof(SandboxWarnings), nameof(SandboxHasWarnings), nameof(RunningNow),
             nameof(HasRunningNow), nameof(LatestLogLine), nameof(HasLatestLogLine), nameof(LogsFolder), nameof(HasLogs),
         })

@@ -152,6 +152,16 @@ public class SwitchProbeTests
         // Windows Installer merely being in the middle of an install isn't progress: a stalled package holds it too.
         Assert.DoesNotContain("$busyWith.Add('Windows Installer')", finder);
 
+        // Stopping a process that already ended must not end the run: Windows PowerShell turns taskkill's
+        // complaint into an error that stops the script, which left an installed app never uninstalled.
+        Assert.DoesNotContain("2>&1", finder);
+        Assert.Contains("if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { continue }", finder);
+        Assert.Contains("The switch check stopped on an error while trying", finder);
+
+        // Once the installer has ended, the app it started doesn't keep the attempt going, and nor does Task Manager.
+        Assert.Contains("$settled = ($now - $lastInstalling).TotalSeconds -ge 20 -and (Test-Goal -Goal $Goal -Keys $Keys)", finder);
+        Assert.Contains("'Taskmgr.exe'", finder);
+
         var msi = MsiReader.Open(Path.Combine(output, SandboxPrep.CheckMsiFileName));
         Assert.Equal(SandboxPrep.CheckProductCode, msi.Get("ProductCode"));
         Assert.Equal("Packwright Sandbox Check", msi.Get("ProductName"));

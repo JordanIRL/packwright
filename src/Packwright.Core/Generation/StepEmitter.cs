@@ -1,0 +1,178 @@
+using Packwright.Core.Catalog;
+using Packwright.Core.Models;
+
+namespace Packwright.Core.Generation;
+
+/// <summary>Turns a single step into PowerShell lines (comment, optional condition and error handling).</summary>
+public static class StepEmitter
+{
+    /// <summary>Lines longer than this are written with a splatted hashtable instead.</summary>
+    public const int MaxInlineLength = 150;
+
+    public static IReadOnlyList<string> Emit(Step step, bool includeComment = true)
+    {
+        var def = StepCatalog.Find(step.Type);
+        var lines = new List<string>();
+        if (def is null)
+        {
+            lines.Add($"## Unknown step type '{Ps.Comment(step.Type)}' was skipped.");
+            return lines;
+        }
+
+        if (includeComment)
+        {
+            var summary = def.GetSummary(step);
+            lines.Add($"## {Ps.Comment(summary)}");
+            if (!string.IsNullOrWhiteSpace(step.Note))
+            {
+                foreach (var noteLine in step.Note.Replace("\r\n", "\n").Split('\n'))
+                {
+                    lines.Add($"## {Ps.Comment(noteLine)}");
+                }
+            }
+        }
+
+        var body = Body(def, step).ToList();
+        if (step.ContinueOnError)
+        {
+            var label = Ps.SingleQuote(def.GetSummary(step)).Trim('\'').Replace("\"", "`\"").Replace("$", "`$");
+            body =
+            [
+                "try",
+                "{",
+                .. Ps.Indent(body),
+                "}",
+                "catch",
+                "{",
+                $"    Write-ADTLogEntry -Message \"Step [{label}] failed and was skipped: $($_.Exception.Message)\" -Severity 2",
+                "}",
+            ];
+        }
+
+        if (step.Condition.IsActive)
+        {
+            var expression = ConditionExpression(step.Condition);
+            body =
+            [
+                $"if ({expression})",
+                "{",
+                .. Ps.Indent(body),
+                "}",
+            ];
+        }
+
+        lines.AddRange(body);
+        return lines;
+    }
+
+    /// <summary>The command and parameters a standard step passes, for validation.</summary>
+    public static (string Command, List<(string Name, string Value)> Parameters)? GetInvocation(Step step)
+    {
+        var def = StepCatalog.Find(step.Type);
+        if (def?.Command is null)
+        {
+            return null;
+        }
+
+        return (def.Command, StepCatalog.DefaultParameters(def, step));
+    }
+
+    private static IEnumerable<string> Body(StepDefinition def, Step step)
+    {
+        if (def.Emit is not null)
+        {
+            return def.Emit(step);
+        }
+
+        if (def.Command is null)
+        {
+            return [];
+        }
+
+        return FormatCall(def.Command, StepCatalog.DefaultParameters(def, step));
+    }
+
+    public static IReadOnlyList<string> FormatCall(string command, IReadOnlyList<(string Name, string Value)> parameters, string splatName = "params")
+    {
+        var inline = StepCatalog.CommandLine(command, parameters);
+        if (inline.Length <= MaxInlineLength && !inline.Contains('\n'))
+        {
+            return [inline];
+        }
+
+        var lines = new List<string> { $"${splatName} = @{{" };
+        foreach (var (name, value) in parameters)
+        {
+            var v = value.Length == 0 ? "$true" : value;
+            if (v.Contains(", ", StringComparison.Ordinal) && !v.StartsWith("@(", StringComparison.Ordinal) && !v.StartsWith('{') && !v.StartsWith('(') && LooksLikeList(v))
+            {
+                v = $"@({v})";
+            }
+
+            var valueLines = v.Split('\n');
+            lines.Add($"    {name} = {valueLines[0]}");
+            lines.AddRange(valueLines.Skip(1).Select(l => "    " + l));
+        }
+
+        lines.Add("}");
+        lines.Add($"{command} @{splatName}");
+        return lines;
+    }
+
+    private static bool LooksLikeList(string v)
+    {
+        // A list is a comma separated sequence of quoted strings or numbers produced by Ps.QuoteList / Ps.IntList.
+        var trimmed = v.Trim();
+        if (trimmed.StartsWith('\'') || trimmed.StartsWith('"'))
+        {
+            return trimmed.EndsWith('\'') || trimmed.EndsWith('"');
+        }
+
+        return trimmed.Split(", ").All(part => int.TryParse(part, out _));
+    }
+
+    public static string ConditionExpression(StepCondition c)
+    {
+        var expr = c.Kind switch
+        {
+            ConditionKind.ApplicationInstalled => $"Get-ADTApplication -Name {Ps.Quote(c.Value)}" + (string.IsNullOrWhiteSpace(c.Value2) ? string.Empty : $" -NameMatch {Ps.Quote(c.Value2)}"),
+            ConditionKind.FileExists => $"Test-Path -LiteralPath {Ps.Quote(c.Value)} -PathType Leaf",
+            ConditionKind.FolderExists => $"Test-Path -LiteralPath {Ps.Quote(c.Value)} -PathType Container",
+            ConditionKind.RegistryKeyExists => $"Test-Path -LiteralPath {Ps.Quote(NormalizeRegistryProviderPath(c.Value))}",
+            ConditionKind.RegistryValueExists => $"Test-ADTRegistryValue -Key {Ps.Quote(c.Value)} -Name {Ps.Quote(c.Value2)}",
+            ConditionKind.ProcessRunning => $"Get-Process -Name {Ps.Quote(c.Value.Replace(".exe", string.Empty, StringComparison.OrdinalIgnoreCase))} -ErrorAction Ignore",
+            ConditionKind.OperatingSystem64Bit => "$Is64Bit",
+            ConditionKind.UserLoggedOn => "$RunAsActiveUser",
+            ConditionKind.Expression => string.IsNullOrWhiteSpace(c.Value) ? "$true" : c.Value.Trim(),
+            _ => "$true",
+        };
+
+        return c.Negate ? $"!({expr})" : expr;
+    }
+
+    /// <summary>Converts HKLM\... style paths into PowerShell provider paths (HKLM:\...).</summary>
+    public static string NormalizeRegistryProviderPath(string path)
+    {
+        var p = path.Trim();
+        string[] hives = ["HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKLM", "HKCU", "HKCR", "HKU"];
+        foreach (var hive in hives)
+        {
+            if (p.StartsWith(hive + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                var shortHive = hive switch
+                {
+                    "HKEY_LOCAL_MACHINE" => "HKLM",
+                    "HKEY_CURRENT_USER" => "HKCU",
+                    "HKEY_CLASSES_ROOT" => "Registry::HKEY_CLASSES_ROOT",
+                    "HKEY_USERS" or "HKU" => "Registry::HKEY_USERS",
+                    "HKCR" => "Registry::HKEY_CLASSES_ROOT",
+                    _ => hive.ToUpperInvariant(),
+                };
+                var rest = p[(hive.Length + 1)..];
+                return shortHive.StartsWith("Registry::", StringComparison.Ordinal) ? $"{shortHive}\\{rest}" : $"{shortHive}:\\{rest}";
+            }
+        }
+
+        return p;
+    }
+}

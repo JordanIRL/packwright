@@ -1,0 +1,1836 @@
+using System.Globalization;
+using System.Management.Automation.Language;
+using System.Text;
+using System.Text.RegularExpressions;
+using Packwright.Core.Catalog;
+using Packwright.Core.Models;
+using Packwright.Core.Validation;
+
+namespace Packwright.Core.Import;
+
+/// <summary>Walks a parsed deployment script and fills a project.</summary>
+internal sealed partial class Importer
+{
+    private static readonly Dictionary<string, List<StepDefinition>> StepsByCommand = BuildStepsByCommand();
+
+    private static readonly HashSet<string> V3Switches = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AllowDefer", "AllowDeferCloseApps", "CheckDiskSpace", "PersistPrompt", "PromptToSave", "BlockExecution", "Silent", "NoWait", "PassThru",
+        "Recurse", "Flatten", "ContinueFileCopyOnError", "SkipMSIAlreadyInstalledCheck", "IncludeUpdatesAndHotfixes", "SecureParameters",
+        "CreateNoWindow", "WaitForMsiExec", "UseShellExecute", "Wait", "RunAsAdmin", "Exact", "WildCard", "NoCountdown", "Wow6432Node",
+        "SkipServiceExistsTest", "SkipDependentServices", "DisableRecursion", "ExcludeDefaultUser", "CustomText", "Add", "Remove",
+        "DisableActiveSetup", "PurgeActiveSetupKey", "EnableInheritance", "LogDebugMessage", "Quiet",
+    };
+
+    private static readonly string[] TemplateComments =
+    [
+        "<Perform ", "Show Welcome Message", "Show Progress Message", "Handle Zero-Config MSI", "Display a message at the end of the install",
+        "If there are processes to close", "MARK:", "Prompt the user to restart the device", "Repair-ADTDeployment", "Install-ADTDeployment",
+    ];
+
+    private readonly string _text;
+    private readonly ScriptBlockAst _ast;
+    private readonly Token[] _comments;
+    private readonly ImportResult _result;
+    private readonly PackageProject _project;
+    private readonly string? _folder;
+    private ScriptFormat _format;
+    private int _commentCursor;
+
+    public Importer(string text, ScriptBlockAst ast, Token[] tokens, ImportResult result, string? folder)
+    {
+        _text = text;
+        _ast = ast;
+        _comments = tokens.Where(t => t.Kind == TokenKind.Comment).ToArray();
+        _result = result;
+        _project = result.Project;
+        _folder = folder;
+    }
+
+    private bool IsV3 => _format == ScriptFormat.V3;
+
+    public void Run()
+    {
+        _format = ScriptImporter.DetectFormat(_ast);
+        _result.Format = _format;
+        if (_format == ScriptFormat.Unknown)
+        {
+            _result.Add(IssueSeverity.Error, "This doesn't look like a PSAppDeployToolkit deployment script. Choose Invoke-AppDeployToolkit.ps1 (v4) or Deploy-Application.ps1 (v3).");
+            return;
+        }
+
+        // Nothing is shown unless the script asks for it.
+        var ux = _project.Experience;
+        ux.InstallWelcome = new WelcomeOptions { Mode = WelcomeMode.Never };
+        ux.UninstallWelcome = new WelcomeOptions { Mode = WelcomeMode.Never };
+        ux.RepairWelcome = new WelcomeOptions { Mode = WelcomeMode.Never };
+        ux.InstallProgress.Enabled = false;
+        ux.UninstallProgress.Enabled = false;
+        ux.RepairProgress.Enabled = false;
+        ux.CompletionPrompt.Enabled = false;
+        ux.RestartPrompt.Enabled = false;
+
+        if (_format == ScriptFormat.V4)
+        {
+            ImportV4();
+        }
+        else
+        {
+            ImportV3();
+        }
+
+        foreach (var (_, _, step) in _project.AllSteps())
+        {
+            _result.StepCount++;
+            if (step.Type == "custom")
+            {
+                _result.CustomStepCount++;
+            }
+        }
+    }
+
+    // ================================================================== v4
+
+    private void ImportV4()
+    {
+        var session = ScriptImporter.FindSessionHashtable(_ast);
+        if (session is null)
+        {
+            _result.Add(IssueSeverity.Warning, "The $adtSession block wasn't found, so the application details are empty.");
+        }
+        else
+        {
+            ImportSessionTable(session);
+        }
+
+        foreach (var (type, name) in new[] { (DeploymentType.Install, "Install-ADTDeployment"), (DeploymentType.Uninstall, "Uninstall-ADTDeployment"), (DeploymentType.Repair, "Repair-ADTDeployment") })
+        {
+            var fn = _ast.Find(a => a is FunctionDefinitionAst f && f.Name.Equals(name, StringComparison.OrdinalIgnoreCase), true) as FunctionDefinitionAst;
+            if (fn?.Body.EndBlock is null)
+            {
+                if (type != DeploymentType.Repair)
+                {
+                    _result.Add(IssueSeverity.Warning, $"The function {name} wasn't found.");
+                }
+
+                continue;
+            }
+
+            _commentCursor = 0;
+            ImportBlock(type, fn.Body.EndBlock.Statements, fn.Body.EndBlock.Extent.StartOffset);
+        }
+
+        ReportUnknownTopLevelFunctions();
+    }
+
+    private void ImportSessionTable(HashtableAst table)
+    {
+        var app = _project.App;
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "DeployAppScriptFriendlyName", "DeployAppScriptParameters", "DeployAppScriptVersion",
+        };
+
+        foreach (var (keyAst, valueAst) in table.KeyValuePairs)
+        {
+            var key = keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text;
+            var value = ScriptImporter.PureExpression(valueAst);
+            var text = value is null ? null : Scalar(value);
+            known.Add(key);
+            switch (key.ToLowerInvariant())
+            {
+                case "appvendor": SetIfValue(text, v => app.Vendor = v); break;
+                case "appname": SetIfValue(text, v => app.Name = v); break;
+                case "appversion": SetIfValue(text, v => app.Version = v); break;
+                case "apparch": SetIfValue(text, v => app.Architecture = v); break;
+                case "applang": SetIfValue(text, v => app.Language = v); break;
+                case "apprevision": SetIfValue(text, v => app.Revision = v); break;
+                case "appscriptversion": SetIfValue(text, v => app.ScriptVersion = v); break;
+                case "appscriptdate": app.ScriptDate = ParseDate(text) ?? DateTime.Today; break;
+                case "appscriptauthor": SetIfValue(text == "<author name>" ? null : text, v => app.ScriptAuthor = v); break;
+                case "installname": SetIfValue(text, v => app.InstallName = v); break;
+                case "installtitle": SetIfValue(text, v => app.InstallTitle = v); break;
+                case "requireadmin": app.RequireAdmin = value is null || (BoolValue(value) ?? true); break;
+                case "appsuccessexitcodes": app.SuccessExitCodes = IntListText(value) ?? app.SuccessExitCodes; break;
+                case "apprebootexitcodes": app.RebootExitCodes = IntListText(value) ?? app.RebootExitCodes; break;
+                case "appprocessestoclose": ImportProcesses(value); break;
+                default:
+                    if (!known.Contains(key) || key.StartsWith("DeployApp", StringComparison.OrdinalIgnoreCase))
+                    {
+                        break;
+                    }
+
+                    _result.Add(IssueSeverity.Warning, $"The session setting '{key}' isn't available in Packwright and was not imported.", keyAst.Extent.StartLineNumber);
+                    break;
+            }
+        }
+    }
+
+    private void ImportProcesses(ExpressionAst? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        foreach (var element in Elements(value))
+        {
+            switch (element)
+            {
+                case HashtableAst h:
+                    string? name = null, description = null;
+                    foreach (var (k, v) in h.KeyValuePairs)
+                    {
+                        var keyName = k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text;
+                        var keyValue = ScriptImporter.PureExpression(v) is { } ve ? Scalar(ve) : null;
+                        if (keyName.Equals("Name", StringComparison.OrdinalIgnoreCase))
+                        {
+                            name = keyValue;
+                        }
+                        else if (keyName.Equals("Description", StringComparison.OrdinalIgnoreCase))
+                        {
+                            description = keyValue;
+                        }
+                    }
+
+                    AddProcess(name, description);
+                    break;
+                default:
+                    AddProcess(Scalar(element), null);
+                    break;
+            }
+        }
+    }
+
+    private void AddProcess(string? name, string? description)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        name = name.Trim();
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            name = name[..^4];
+        }
+
+        if (_project.Experience.ProcessesToClose.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        _project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = name, Description = description?.Trim() ?? string.Empty });
+    }
+
+    private void ReportUnknownTopLevelFunctions()
+    {
+        var standard = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Install-ADTDeployment", "Uninstall-ADTDeployment", "Repair-ADTDeployment" };
+        foreach (var fn in _ast.EndBlock.Statements.OfType<FunctionDefinitionAst>().Where(f => !standard.Contains(f.Name)))
+        {
+            _result.Add(IssueSeverity.Warning, $"The script defines its own function {fn.Name}. Move it into PSAppDeployToolkit.Extensions or a script step so the steps that use it keep working.", fn.Extent.StartLineNumber);
+        }
+    }
+
+    // ================================================================== v3
+
+    private void ImportV3()
+    {
+        ImportV3Variables();
+        var deploymentIf = ScriptImporter.FindV3DeploymentIf(_ast)!;
+        foreach (var (condition, body) in deploymentIf.Clauses)
+        {
+            var text = condition.Extent.Text;
+            var type = Regex.IsMatch(text, @"-i?eq\s+['""]Uninstall['""]", RegexOptions.IgnoreCase) ? DeploymentType.Uninstall
+                : Regex.IsMatch(text, @"-i?eq\s+['""]Repair['""]", RegexOptions.IgnoreCase) ? DeploymentType.Repair
+                : DeploymentType.Install;
+            _commentCursor = 0;
+            ImportBlock(type, body.Statements, body.Extent.StartOffset);
+        }
+
+        if (deploymentIf.ElseClause is not null)
+        {
+            _result.Add(IssueSeverity.Warning, "The script's final Else block isn't part of install, uninstall or repair and was not imported.", deploymentIf.ElseClause.Extent.StartLineNumber);
+        }
+
+        var extensions = _folder is null ? null : Path.Combine(_folder, "AppDeployToolkit", "AppDeployToolkitExtensions.ps1");
+        if (extensions is not null && File.Exists(extensions) && Regex.Matches(File.ReadAllText(extensions), @"^\s*function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 0)
+        {
+            _result.Add(IssueSeverity.Warning, "AppDeployToolkitExtensions.ps1 contains custom functions. Version 4 loads extensions from PSAppDeployToolkit.Extensions, so move them there if the script uses them.");
+        }
+
+        _result.Add(IssueSeverity.Info, "Converted from PSAppDeployToolkit 3 to 4. Script steps carried over as PowerShell use the new function and variable names, and are marked for review.");
+    }
+
+    private void ImportV3Variables()
+    {
+        var app = _project.App;
+        var assignments = _ast.FindAll(a => a is AssignmentStatementAst, true).Cast<AssignmentStatementAst>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var assignment in assignments)
+        {
+            var name = AssignedVariable(assignment.Left);
+            if (name is null || !seen.Add(name))
+            {
+                continue;
+            }
+
+            var value = ScriptImporter.PureExpression(assignment.Right);
+            var text = value is null ? null : Scalar(value);
+            switch (name.ToLowerInvariant())
+            {
+                case "appvendor": SetIfValue(text, v => app.Vendor = v); break;
+                case "appname": SetIfValue(text, v => app.Name = v); break;
+                case "appversion": SetIfValue(text, v => app.Version = v); break;
+                case "apparch": SetIfValue(text, v => app.Architecture = v); break;
+                case "applang": SetIfValue(text, v => app.Language = v); break;
+                case "apprevision": SetIfValue(text, v => app.Revision = v); break;
+                case "appscriptversion": SetIfValue(text, v => app.ScriptVersion = v); break;
+                case "appscriptdate": app.ScriptDate = ParseDate(text) ?? DateTime.Today; break;
+                case "appscriptauthor": SetIfValue(text == "<author name>" ? null : text, v => app.ScriptAuthor = v); break;
+                case "installname": SetIfValue(text, v => app.InstallName = v); break;
+                case "installtitle": SetIfValue(text, v => app.InstallTitle = v); break;
+                default:
+                    seen.Remove(name);
+                    break;
+            }
+        }
+    }
+
+    private static string? AssignedVariable(ExpressionAst left) => left switch
+    {
+        VariableExpressionAst v => v.VariablePath.UserPath,
+        ConvertExpressionAst { Child: VariableExpressionAst v } => v.VariablePath.UserPath,
+        _ => null,
+    };
+
+    // ================================================================== deployment blocks
+
+    private void ImportBlock(DeploymentType type, IReadOnlyList<StatementAst> statements, int blockStart)
+    {
+        var phase = Phase.Pre;
+        var flow = _project.GetFlow(type);
+        var custom = new List<StatementAst>();
+        var previousEnd = blockStart;
+        var customNotes = string.Empty;
+
+        void FlushCustom()
+        {
+            if (custom.Count == 0)
+            {
+                return;
+            }
+
+            var step = CustomStep(custom);
+            step.Note = DropSummaryLine(customNotes, StepCatalog.Get("custom").GetSummary(step));
+            flow.Get(phase).Add(step);
+            custom.Clear();
+            customNotes = string.Empty;
+        }
+
+        for (var i = 0; i < statements.Count; i++)
+        {
+            var statement = statements[i];
+            if (PhaseOf(statement) is { } newPhase)
+            {
+                FlushCustom();
+                phase = newPhase;
+                previousEnd = statement.Extent.EndOffset;
+                continue;
+            }
+
+            // Code written as one block (no comment in between) stays together in one script step.
+            var commented = _comments.Any(t => t.Extent.StartOffset >= previousEnd && t.Extent.EndOffset <= statement.Extent.StartOffset);
+            var remaining = RemainingInPhase(statements, i + 1);
+            var outcome = custom.Count > 0 && !commented ? null : TryImport(type, phase, statements, i, remaining);
+            var consumed = outcome?.Consumed ?? 1;
+            var lastStatement = statements[i + consumed - 1];
+            var notes = NotesBetween(previousEnd, statement.Extent.StartOffset);
+
+            if (outcome is null)
+            {
+                if (custom.Count == 0)
+                {
+                    customNotes = notes;
+                }
+
+                custom.Add(statement);
+            }
+            else
+            {
+                FlushCustom();
+                foreach (var step in outcome.Steps)
+                {
+                    var summary = StepCatalog.Find(step.Type)?.GetSummary(step) ?? string.Empty;
+                    step.Note = DropSummaryLine(notes, summary);
+                    flow.Get(phase).Add(step);
+                    if (outcome.Review)
+                    {
+                        _result.StepsToReview.Add(step.Id);
+                    }
+                }
+            }
+
+            previousEnd = lastStatement.Extent.EndOffset;
+            i += consumed - 1;
+        }
+
+        FlushCustom();
+    }
+
+    private Phase? PhaseOf(StatementAst statement)
+    {
+        if (statement is not AssignmentStatementAst assignment)
+        {
+            return null;
+        }
+
+        var isPhase = assignment.Left switch
+        {
+            MemberExpressionAst { Expression: VariableExpressionAst v, Member: StringConstantExpressionAst m } =>
+                v.VariablePath.UserPath.Equals("adtSession", StringComparison.OrdinalIgnoreCase) && m.Value.Equals("InstallPhase", StringComparison.OrdinalIgnoreCase),
+            _ => AssignedVariable(assignment.Left)?.Equals("installPhase", StringComparison.OrdinalIgnoreCase) == true,
+        };
+        if (!isPhase)
+        {
+            return null;
+        }
+
+        var text = assignment.Right.Extent.Text;
+        return text.Contains("Pre-", StringComparison.OrdinalIgnoreCase) ? Phase.Pre
+            : text.Contains("Post-", StringComparison.OrdinalIgnoreCase) ? Phase.Post
+            : Phase.Main;
+    }
+
+    private List<StatementAst> RemainingInPhase(IReadOnlyList<StatementAst> statements, int start)
+    {
+        var list = new List<StatementAst>();
+        for (var i = start; i < statements.Count && PhaseOf(statements[i]) is null; i++)
+        {
+            list.Add(statements[i]);
+        }
+
+        return list;
+    }
+
+    private sealed class Outcome
+    {
+        public List<Step> Steps { get; } = [];
+
+        public int Consumed { get; set; } = 1;
+
+        public bool Review { get; set; }
+    }
+
+    private Outcome? TryImport(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
+    {
+        var statement = statements[index];
+
+        // A splat built over several statements and then passed to a command.
+        if (TryCollectSplat(statements, index, out var splatCall, out var consumed))
+        {
+            if (splatCall is null)
+            {
+                return null;
+            }
+
+            var result = ImportCall(type, phase, splatCall, remaining.Skip(consumed - 1).ToList(), whenAppsToClose: false);
+            if (result is not null)
+            {
+                result.Consumed = consumed;
+            }
+
+            return result;
+        }
+
+        switch (statement)
+        {
+            case IfStatementAst ifStatement:
+                return ImportIf(type, phase, ifStatement, remaining);
+            case TryStatementAst tryStatement:
+                return ImportTry(type, phase, tryStatement);
+            case AssignmentStatementAst assignment when AssignedVariable(assignment.Left) is { } variable
+                && variable.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
+                && assignment.Right is PipelineAst { PipelineElements.Count: 1 } p && p.PipelineElements[0] is CommandAst dialog:
+                var call = ParseCommand(dialog);
+                if (call?.Command.Equals(IsV3 ? "Show-DialogBox" : "Show-ADTDialogBox", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    return ImportCall(type, phase, call, remaining, whenAppsToClose: false);
+                }
+
+                return null;
+            case PipelineAst { PipelineElements.Count: 1 } pipeline when pipeline.PipelineElements[0] is CommandAst command && command.InvocationOperator == TokenKind.Unknown:
+                var parsed = ParseCommand(command);
+                return parsed is null ? null : ImportCall(type, phase, parsed, remaining, whenAppsToClose: false);
+            default:
+                return null;
+        }
+    }
+
+    private Outcome? ImportIf(DeploymentType type, Phase phase, IfStatementAst ifStatement, List<StatementAst> remaining)
+    {
+        if (ifStatement.Clauses.Count != 1 || ifStatement.ElseClause is not null)
+        {
+            return null;
+        }
+
+        var (condition, body) = ifStatement.Clauses[0];
+        var conditionText = Regex.Replace(condition.Extent.Text, @"\s+", " ").Trim();
+
+        // Zero-config MSI handling from the template.
+        if (Regex.IsMatch(conditionText, @"^\$(adtSession\.)?useDefaultMsi$", RegexOptions.IgnoreCase))
+        {
+            return ImportZeroConfigMsi(type);
+        }
+
+        var inner = body.Statements;
+        if (inner.Count == 0)
+        {
+            return new Outcome();
+        }
+
+        // Template: welcome only when there are processes to close.
+        if (Regex.IsMatch(conditionText, @"^\$adtSession\.AppProcessesToClose\.Count -gt 0$", RegexOptions.IgnoreCase)
+            && SingleCall(inner) is { } welcome && IsWelcome(welcome.Command))
+        {
+            return ImportCall(type, phase, welcome, remaining, whenAppsToClose: true);
+        }
+
+        // Template: completion prompt only when no zero-config MSI was used.
+        if (Regex.IsMatch(conditionText, @"^(!|-not )\s*\$(adtSession\.)?useDefaultMsi$", RegexOptions.IgnoreCase) && SingleCall(inner) is { } prompt)
+        {
+            return ImportCall(type, phase, prompt, remaining, whenAppsToClose: false);
+        }
+
+        var innerOutcome = TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
+        if (innerOutcome is null || innerOutcome.Consumed != inner.Count || innerOutcome.Steps.Count != 1 || innerOutcome.Steps[0].Condition.IsActive)
+        {
+            return null;
+        }
+
+        innerOutcome.Steps[0].Condition = ParseCondition(condition);
+        innerOutcome.Consumed = 1;
+        return innerOutcome;
+    }
+
+    private Outcome? ImportTry(DeploymentType type, Phase phase, TryStatementAst tryStatement)
+    {
+        if (tryStatement.CatchClauses.Count != 1 || tryStatement.Finally is not null || !tryStatement.CatchClauses[0].IsCatchAll)
+        {
+            return null;
+        }
+
+        var catchBody = tryStatement.CatchClauses[0].Body.Statements;
+        var onlyLogs = catchBody.All(s => s is PipelineAst { PipelineElements.Count: 1 } p && p.PipelineElements[0] is CommandAst c
+            && c.GetCommandName() is { } n && (n.Equals("Write-ADTLogEntry", StringComparison.OrdinalIgnoreCase) || n.Equals("Write-Log", StringComparison.OrdinalIgnoreCase)));
+        if (!onlyLogs)
+        {
+            return null;
+        }
+
+        var inner = tryStatement.Body.Statements;
+        var innerOutcome = inner.Count == 0 ? null : TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
+        if (innerOutcome is null || innerOutcome.Consumed != inner.Count || innerOutcome.Steps.Count != 1)
+        {
+            return null;
+        }
+
+        innerOutcome.Steps[0].ContinueOnError = true;
+        innerOutcome.Consumed = 1;
+        return innerOutcome;
+    }
+
+    private Outcome ImportZeroConfigMsi(DeploymentType type)
+    {
+        var outcome = new Outcome();
+        var msi = _project.Files.FirstOrDefault(f => !f.IsDirectory && f.Folder == PackageFolder.Files && f.FileName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase));
+        if (msi is null)
+        {
+            if (type == DeploymentType.Install)
+            {
+                _result.Add(IssueSeverity.Warning, "The script relies on zero-config MSI handling, but no MSI was found in the Files folder. Add the MSI and an MSI step.");
+            }
+
+            return outcome;
+        }
+
+        var mst = _project.Files.FirstOrDefault(f => !f.IsDirectory && f.Folder == PackageFolder.Files && f.FileName.EndsWith(".mst", StringComparison.OrdinalIgnoreCase));
+        var step = StepCatalog.Create("msi", new Dictionary<string, string>
+        {
+            ["Action"] = type.ToString(),
+            ["FilePath"] = msi.FileName,
+            ["Transforms"] = mst?.FileName ?? string.Empty,
+        });
+        outcome.Steps.Add(step);
+
+        if (type == DeploymentType.Install)
+        {
+            foreach (var msp in _project.Files.Where(f => !f.IsDirectory && f.Folder == PackageFolder.Files && f.FileName.EndsWith(".msp", StringComparison.OrdinalIgnoreCase)))
+            {
+                outcome.Steps.Add(StepCatalog.Create("msi", new Dictionary<string, string> { ["Action"] = "Patch", ["FilePath"] = msp.FileName }));
+            }
+        }
+
+        return outcome;
+    }
+
+    // ================================================================== commands
+
+    private sealed record ParsedArg(string Name, ExpressionAst? Value, string? Raw = null);
+
+    private sealed class ParsedCall
+    {
+        public required string Command { get; set; }
+
+        public List<ParsedArg> Args { get; } = [];
+
+        public List<ExpressionAst> Positional { get; } = [];
+
+        public bool UnresolvedSplat { get; set; }
+
+        public bool ContinueOnError { get; set; }
+
+        public ParsedArg? Arg(string name) => Args.LastOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        public bool Has(string name) => Arg(name) is not null;
+
+        public void Remove(string name) => Args.RemoveAll(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        public void Set(string name, string raw)
+        {
+            Remove(name);
+            Args.Add(new ParsedArg(name, null, raw));
+        }
+    }
+
+    private ParsedCall? SingleCall(IReadOnlyList<StatementAst> statements)
+    {
+        if (TryCollectSplat(statements, 0, out var splat, out var consumed))
+        {
+            return consumed == statements.Count ? splat : null;
+        }
+
+        return statements.Count == 1 && statements[0] is PipelineAst { PipelineElements.Count: 1 } p && p.PipelineElements[0] is CommandAst c ? ParseCommand(c) : null;
+    }
+
+    private ParsedCall? ParseCommand(CommandAst command)
+    {
+        var name = command.GetCommandName();
+        if (name is null)
+        {
+            return null;
+        }
+
+        var call = new ParsedCall { Command = name };
+        var elements = command.CommandElements;
+        for (var i = 1; i < elements.Count; i++)
+        {
+            switch (elements[i])
+            {
+                case CommandParameterAst p when p.Argument is not null:
+                    call.Args.Add(new ParsedArg(p.ParameterName, p.Argument));
+                    break;
+                case CommandParameterAst p:
+                    if (i + 1 < elements.Count && elements[i + 1] is ExpressionAst next && !IsSwitch(name, p.ParameterName))
+                    {
+                        call.Args.Add(new ParsedArg(p.ParameterName, next));
+                        i++;
+                    }
+                    else
+                    {
+                        call.Args.Add(new ParsedArg(p.ParameterName, null));
+                    }
+
+                    break;
+                case VariableExpressionAst { Splatted: true }:
+                    call.UnresolvedSplat = true;
+                    break;
+                case ExpressionAst e:
+                    call.Positional.Add(e);
+                    break;
+            }
+        }
+
+        return call;
+    }
+
+    private bool IsSwitch(string command, string parameter)
+    {
+        if (V3CommandMap.Find(command) is { } v3)
+        {
+            if (V3Switches.Contains(parameter))
+            {
+                return true;
+            }
+
+            if (v3.BoolParameters.Contains(parameter))
+            {
+                return false;
+            }
+
+            var mapped = v3.Parameters.TryGetValue(parameter, out var to) ? to ?? parameter : parameter;
+            return PsadtCommandCatalog.Default.Get(v3.V4Name)?.Find(mapped)?.IsSwitch ?? false;
+        }
+
+        return PsadtCommandCatalog.Default.Get(command)?.Find(parameter)?.IsSwitch ?? false;
+    }
+
+    /// <summary>
+    /// Recognises "$x = @{...}", optional "$x.Add(...)" / "$x.Key = ..." / "if (...) { $x.Add(...) }" and a final "Command @x".
+    /// Returns true when statement <paramref name="index"/> starts such a group; the call is null when it can't be represented.
+    /// </summary>
+    private bool TryCollectSplat(IReadOnlyList<StatementAst> statements, int index, out ParsedCall? call, out int consumed)
+    {
+        call = null;
+        consumed = 0;
+        if (statements[index] is not AssignmentStatementAst { Operator: TokenKind.Equals } assignment
+            || AssignedVariable(assignment.Left) is not { } variable
+            || ScriptImporter.PureExpression(assignment.Right) is not HashtableAst table)
+        {
+            return false;
+        }
+
+        var args = new List<ParsedArg>();
+        foreach (var (k, v) in table.KeyValuePairs)
+        {
+            args.Add(new ParsedArg(k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text, ScriptImporter.PureExpression(v)));
+        }
+
+        var representable = args.All(a => a.Value is not null);
+        for (var j = index + 1; j < statements.Count; j++)
+        {
+            var st = statements[j];
+            if (SplatAddition(st, variable) is { } added)
+            {
+                args.Add(added);
+                continue;
+            }
+
+            if (st is IfStatementAst { Clauses.Count: 1, ElseClause: null } conditional
+                && conditional.Clauses[0].Item2.Statements.Count > 0
+                && conditional.Clauses[0].Item2.Statements.All(s => SplatAddition(s, variable) is not null))
+            {
+                var conditionText = Regex.Replace(conditional.Clauses[0].Item1.Extent.Text, @"\s+", " ").Trim();
+                var harmless = Regex.IsMatch(conditionText, @"^\$adtSession\.AppProcessesToClose\.Count -gt 0$|^\$(adtSession\.)?defaultMstFile$", RegexOptions.IgnoreCase);
+                representable &= harmless;
+                args.AddRange(conditional.Clauses[0].Item2.Statements.Select(s => SplatAddition(s, variable)!));
+                continue;
+            }
+
+            if (st is PipelineAst { PipelineElements.Count: 1 } pipeline && pipeline.PipelineElements[0] is CommandAst command
+                && command.CommandElements.OfType<VariableExpressionAst>().Count(v => v.Splatted) == 1
+                && command.CommandElements.OfType<VariableExpressionAst>().First(v => v.Splatted).VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase))
+            {
+                consumed = j - index + 1;
+                var parsed = ParseCommand(command);
+                if (parsed is null || !representable)
+                {
+                    return true;
+                }
+
+                parsed.UnresolvedSplat = false;
+                var explicitArgs = parsed.Args.ToList();
+                parsed.Args.Clear();
+                parsed.Args.AddRange(args);
+                parsed.Args.AddRange(explicitArgs);
+                call = parsed;
+                return true;
+            }
+
+            break;
+        }
+
+        return false;
+    }
+
+    private static ParsedArg? SplatAddition(StatementAst statement, string variable)
+    {
+        // $x.Add('Key', value)
+        if (ScriptImporter.PureExpression(statement) is InvokeMemberExpressionAst { Expression: VariableExpressionAst target, Member: StringConstantExpressionAst { Value: var method }, Arguments.Count: 2 } invoke
+            && target.VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase)
+            && method.Equals("Add", StringComparison.OrdinalIgnoreCase)
+            && invoke.Arguments[0] is StringConstantExpressionAst key)
+        {
+            return new ParsedArg(key.Value, invoke.Arguments[1]);
+        }
+
+        // $x.Key = value  /  $x['Key'] = value
+        if (statement is AssignmentStatementAst { Operator: TokenKind.Equals } assignment)
+        {
+            var name = assignment.Left switch
+            {
+                MemberExpressionAst { Expression: VariableExpressionAst v, Member: StringConstantExpressionAst m } when v.VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase) => m.Value,
+                IndexExpressionAst { Target: VariableExpressionAst v, Index: StringConstantExpressionAst m } when v.VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase) => m.Value,
+                _ => null,
+            };
+            if (name is not null && ScriptImporter.PureExpression(assignment.Right) is { } value)
+            {
+                return new ParsedArg(name, value);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsWelcome(string command) =>
+        command.Equals("Show-ADTInstallationWelcome", StringComparison.OrdinalIgnoreCase) || command.Equals("Show-InstallationWelcome", StringComparison.OrdinalIgnoreCase);
+
+    private Outcome? ImportCall(DeploymentType type, Phase phase, ParsedCall call, List<StatementAst> remaining, bool whenAppsToClose)
+    {
+        if (call.UnresolvedSplat)
+        {
+            return null;
+        }
+
+        var review = false;
+        if (IsV3)
+        {
+            if (!ConvertV3Call(call))
+            {
+                return null;
+            }
+        }
+
+        var command = call.Command;
+        var catalogCommand = PsadtCommandCatalog.Default.Get(command);
+
+        // Built-in experience settings, recognised in their usual places.
+        if (command.Equals("Show-ADTInstallationWelcome", StringComparison.OrdinalIgnoreCase))
+        {
+            var welcome = _project.Experience.GetWelcome(type);
+            if (phase != Phase.Pre || welcome.Mode != WelcomeMode.Never || call.Positional.Count > 0)
+            {
+                return null;
+            }
+
+            return ApplyWelcome(type, call, whenAppsToClose) ? new Outcome() : null;
+        }
+
+        if (command.Equals("Show-ADTInstallationProgress", StringComparison.OrdinalIgnoreCase) && phase == Phase.Pre && !_project.Experience.GetProgress(type).Enabled
+            && call.Positional.Count == 0 && OnlyArgs(call, "StatusMessage", "StatusMessageDetail", "WindowLocation"))
+        {
+            var progress = _project.Experience.GetProgress(type);
+            progress.Enabled = true;
+            progress.StatusMessage = ArgText(call, "StatusMessage") ?? string.Empty;
+            progress.StatusMessageDetail = ArgText(call, "StatusMessageDetail") ?? string.Empty;
+            progress.WindowLocation = ArgText(call, "WindowLocation") ?? string.Empty;
+            return new Outcome();
+        }
+
+        if (type == DeploymentType.Install && phase == Phase.Post)
+        {
+            if (command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase) && !_project.Experience.CompletionPrompt.Enabled
+                && remaining.All(IsRestartPromptStatement)
+                && call.Positional.Count == 0 && OnlyArgs(call, "Message", "ButtonRightText", "NoWait", "Icon")
+                && ArgText(call, "Message") is { Length: > 0 } message)
+            {
+                var completion = _project.Experience.CompletionPrompt;
+                completion.Enabled = true;
+                completion.Message = message;
+                completion.ButtonText = ArgText(call, "ButtonRightText") ?? "OK";
+                completion.NoWait = call.Has("NoWait");
+                return new Outcome();
+            }
+
+            if (command.Equals("Show-ADTInstallationRestartPrompt", StringComparison.OrdinalIgnoreCase) && !_project.Experience.RestartPrompt.Enabled
+                && remaining.Count == 0 && call.Positional.Count == 0
+                && OnlyArgs(call, "CountdownSeconds", "CountdownNoHideSeconds", "NoCountdown", "SilentRestart", "SilentCountdownSeconds"))
+            {
+                var restart = _project.Experience.RestartPrompt;
+                restart.Enabled = true;
+                restart.NoCountdown = call.Has("NoCountdown");
+                restart.CountdownSeconds = ArgInt(call, "CountdownSeconds") ?? (restart.NoCountdown ? null : 60);
+                restart.CountdownNoHideSeconds = ArgInt(call, "CountdownNoHideSeconds") ?? (restart.NoCountdown ? null : 30);
+                restart.SilentRestart = SwitchOn(call, "SilentRestart");
+                restart.SilentCountdownSeconds = ArgInt(call, "SilentCountdownSeconds");
+                return new Outcome();
+            }
+        }
+
+        // HKCU for every user.
+        if (command.Equals("Invoke-ADTAllUsersRegistryAction", StringComparison.OrdinalIgnoreCase))
+        {
+            return ImportAllUsersRegistry(call);
+        }
+
+        if (!StepsByCommand.TryGetValue(command, out var definitions))
+        {
+            return null;
+        }
+
+        // Start-ADTMsiProcess accepts a product code in -FilePath in v3 scripts; keep the dedicated field.
+        if (command.Equals("Start-ADTMsiProcess", StringComparison.OrdinalIgnoreCase) && ArgText(call, "FilePath") is { } msiPath && Guid.TryParse(msiPath, out _))
+        {
+            call.Set("ProductCode", msiPath);
+            call.Remove("FilePath");
+        }
+
+        foreach (var definition in definitions)
+        {
+            var step = BuildStep(definition, call, catalogCommand);
+            if (step is null)
+            {
+                continue;
+            }
+
+            step.ContinueOnError = call.ContinueOnError;
+            var outcome = new Outcome { Review = review };
+            outcome.Steps.Add(step);
+            return outcome;
+        }
+
+        return null;
+    }
+
+    private static bool OnlyArgs(ParsedCall call, params string[] names) =>
+        call.Args.All(a => names.Contains(a.Name, StringComparer.OrdinalIgnoreCase));
+
+    private static bool IsRestartPromptStatement(StatementAst statement) =>
+        statement is PipelineAst { PipelineElements.Count: 1 } p && p.PipelineElements[0] is CommandAst c
+        && c.GetCommandName() is { } n
+        && (n.Equals("Show-ADTInstallationRestartPrompt", StringComparison.OrdinalIgnoreCase) || n.Equals("Show-InstallationRestartPrompt", StringComparison.OrdinalIgnoreCase));
+
+    private Step? BuildStep(StepDefinition definition, ParsedCall call, CommandInfo? catalogCommand)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var positional = call.Positional.ToList();
+        if (positional.Count > 0)
+        {
+            if (positional.Count == 1 && definition.Id == "log")
+            {
+                if (Scalar(positional[0]) is not { } message)
+                {
+                    return null;
+                }
+
+                values["Message"] = message;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        foreach (var arg in call.Args)
+        {
+            var field = definition.Fields.FirstOrDefault(f => f.Parameter is not null && f.Parameter.Equals(arg.Name, StringComparison.OrdinalIgnoreCase));
+            if (field is null && catalogCommand?.Find(arg.Name) is { } parameter)
+            {
+                field = definition.Fields.FirstOrDefault(f => f.Parameter is not null && f.Parameter.Equals(parameter.Name, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (field is null)
+            {
+                return null;
+            }
+
+            var raw = definition.Id is "set-reg" && field.Name == "Value" ? RegistryValue(arg) : FieldValue(arg, field);
+            if (raw is null)
+            {
+                return null;
+            }
+
+            values[field.Name] = raw;
+        }
+
+        var step = StepCatalog.Create(definition.Id);
+
+        // Imported steps only carry what the script set, not the catalogue's suggested defaults.
+        foreach (var field in definition.Fields)
+        {
+            step.Set(field.Name, values.TryGetValue(field.Name, out var v) ? v : string.Empty);
+        }
+
+        return step;
+    }
+
+    private Outcome? ImportAllUsersRegistry(ParsedCall call)
+    {
+        if (call.Args.Count != 1 || !call.Args[0].Name.Equals("ScriptBlock", StringComparison.OrdinalIgnoreCase)
+            || call.Args[0].Value is not ScriptBlockExpressionAst block
+            || block.ScriptBlock.EndBlock?.Statements is not { Count: 1 } inner
+            || inner[0] is not PipelineAst { PipelineElements.Count: 1 } pipeline
+            || pipeline.PipelineElements[0] is not CommandAst command
+            || ParseCommand(command) is not { } innerCall)
+        {
+            return null;
+        }
+
+        if (IsV3 && !ConvertV3Call(innerCall))
+        {
+            return null;
+        }
+
+        var sid = innerCall.Arg("SID");
+        if (sid?.Value is null || !Regex.IsMatch(sid.Value.Extent.Text, @"^\$(_|UserProfile|PSItem)\.SID$", RegexOptions.IgnoreCase))
+        {
+            return null;
+        }
+
+        innerCall.Remove("SID");
+        var id = innerCall.Command.Equals("Set-ADTRegistryKey", StringComparison.OrdinalIgnoreCase) ? "set-reg-allusers"
+            : innerCall.Command.Equals("Remove-ADTRegistryKey", StringComparison.OrdinalIgnoreCase) ? "remove-reg-allusers"
+            : null;
+        if (id is null)
+        {
+            return null;
+        }
+
+        var definition = StepCatalog.Get(id);
+        var step = StepCatalog.Create(id);
+        foreach (var field in definition.Fields)
+        {
+            step.Set(field.Name, string.Empty);
+        }
+
+        foreach (var arg in innerCall.Args)
+        {
+            var field = definition.Fields.FirstOrDefault(f => f.Name.Equals(arg.Name, StringComparison.OrdinalIgnoreCase));
+            var raw = field is null ? null : field.Name == "Value" ? RegistryValue(arg) : FieldValue(arg, field);
+            if (field is null || raw is null)
+            {
+                return null;
+            }
+
+            step.Set(field.Name, raw);
+        }
+
+        var outcome = new Outcome();
+        outcome.Steps.Add(step);
+        return outcome;
+    }
+
+    private bool ApplyWelcome(DeploymentType type, ParsedCall call, bool whenAppsToClose)
+    {
+        var o = new WelcomeOptions { Mode = whenAppsToClose ? WelcomeMode.WhenAppsToClose : WelcomeMode.Always };
+        foreach (var arg in call.Args)
+        {
+            switch (arg.Name.ToLowerInvariant())
+            {
+                case "closeprocesses":
+                    if (arg.Raw is not null)
+                    {
+                        foreach (var entry in arg.Raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        {
+                            var parts = entry.Split('=', 2, StringSplitOptions.TrimEntries);
+                            AddProcess(parts[0], parts.Length > 1 ? parts[1] : null);
+                        }
+                    }
+                    else if (arg.Value is not null && !Regex.IsMatch(arg.Value.Extent.Text, @"^\$adtSession\.AppProcessesToClose$", RegexOptions.IgnoreCase))
+                    {
+                        ImportProcesses(arg.Value);
+                    }
+
+                    break;
+                case "silent": o.Silent = SwitchOn(arg); break;
+                case "allowdefer": o.AllowDefer = SwitchOn(arg); break;
+                case "allowdefercloseprocesses": o.AllowDeferOnlyWhenAppsOpen = SwitchOn(arg); break;
+                case "defertimes": o.DeferTimes = IntOf(arg); break;
+                case "deferdays": o.DeferDays = double.TryParse(TextOf(arg), NumberStyles.Float, CultureInfo.InvariantCulture, out var days) ? days : null; break;
+                case "deferdeadline": o.DeferDeadline = ParseDate(TextOf(arg)); break;
+                case "deferruninterval": o.DeferRunIntervalMinutes = SecondsOf(arg) is { } s ? Math.Max(1, s / 60) : null; break;
+                case "closeprocessescountdown": o.CloseProcessesCountdown = IntOf(arg); break;
+                case "forcecloseprocessescountdown": o.ForceCloseProcessesCountdown = IntOf(arg); break;
+                case "forcecountdown": o.ForceCountdown = IntOf(arg); break;
+                case "prompttosave": o.PromptToSave = SwitchOn(arg); break;
+                case "persistprompt": o.PersistPrompt = SwitchOn(arg); break;
+                case "blockexecution": o.BlockExecution = SwitchOn(arg); break;
+                case "minimizewindows": o.MinimizeWindows = SwitchOn(arg); break;
+                case "hideclosebutton": o.HideCloseButton = SwitchOn(arg); break;
+                case "nottopmost": o.NotTopMost = SwitchOn(arg); break;
+                case "allowmove": o.AllowMove = SwitchOn(arg); break;
+                case "windowlocation": o.WindowLocation = TextOf(arg) ?? string.Empty; break;
+                case "checkdiskspace": o.CheckDiskSpace = SwitchOn(arg); break;
+                case "requireddiskspace": o.RequiredDiskSpaceMB = IntOf(arg); break;
+                case "customtext": break;
+                default:
+                    _result.Add(IssueSeverity.Warning, $"The welcome option -{arg.Name} ({type}) isn't available in Packwright and was not imported.", arg.Value?.Extent.StartLineNumber ?? 0);
+                    break;
+            }
+        }
+
+        if (o.AllowDeferOnlyWhenAppsOpen)
+        {
+            o.AllowDefer = true;
+        }
+
+        switch (type)
+        {
+            case DeploymentType.Install: _project.Experience.InstallWelcome = o; break;
+            case DeploymentType.Uninstall: _project.Experience.UninstallWelcome = o; break;
+            default: _project.Experience.RepairWelcome = o; break;
+        }
+
+        return true;
+    }
+
+    /// <summary>Rewrites a v3 call into its v4 command and parameters. Returns false when it can't be represented as a step.</summary>
+    private bool ConvertV3Call(ParsedCall call)
+    {
+        var map = V3CommandMap.Find(call.Command);
+        if (map is null)
+        {
+            return !call.Command.Contains('-') || call.Command.Contains("-ADT", StringComparison.OrdinalIgnoreCase);
+        }
+
+        var original = call.Command;
+        var args = call.Args.ToList();
+        call.Args.Clear();
+
+        // Error handling: 3.x continued on error for many functions unless told otherwise.
+        var continueArg = args.LastOrDefault(a => a.Name.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase));
+        call.ContinueOnError = continueArg is null ? map.ContinueOnErrorByDefault : BoolOf(continueArg) ?? map.ContinueOnErrorByDefault;
+        if (args.LastOrDefault(a => a.Name.Equals("ExitOnProcessFailure", StringComparison.OrdinalIgnoreCase)) is { } exitOnFailure && BoolOf(exitOnFailure) == false)
+        {
+            call.ContinueOnError = true;
+        }
+
+        call.Command = map.V4Name;
+        foreach (var arg in args)
+        {
+            var target = map.Parameters.TryGetValue(arg.Name, out var to) ? to : arg.Name;
+            if (target is null)
+            {
+                continue;
+            }
+
+            call.Args.Add(arg with { Name = target });
+        }
+
+        switch (original.ToLowerInvariant())
+        {
+            case "execute-msi":
+                if (call.Arg("Transforms") is { } transform && TextOf(transform) is { } t)
+                {
+                    call.Set("Transforms", string.Join('\n', t.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+                }
+
+                if (call.Arg("Patches") is { } patch && TextOf(patch) is { } pt)
+                {
+                    call.Set("Patches", string.Join('\n', pt.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+                }
+
+                if (call.Arg("RepairFromSource") is { } rfs)
+                {
+                    call.Set("RepairFromSource", BoolOf(rfs) == true ? "true" : "false");
+                }
+
+                if (call.Arg("IgnoreExitCodes") is { } ignore && TextOf(ignore) is { } codes)
+                {
+                    call.Set("IgnoreExitCodes", codes);
+                }
+
+                break;
+            case "execute-process":
+                if (call.Arg("MsiExecWaitTime") is { } wait && IntOf(wait) is { } seconds)
+                {
+                    call.Set("MsiExecWaitTime", seconds.ToString(CultureInfo.InvariantCulture));
+                }
+
+                if (call.Arg("IgnoreExitCodes") is { } ignoreCodes && TextOf(ignoreCodes) is { } list)
+                {
+                    call.Set("IgnoreExitCodes", list);
+                }
+
+                break;
+            case "execute-processasuser":
+                var waitArg = call.Arg("Wait");
+                call.Remove("Wait");
+                if (waitArg is null || !SwitchOn(waitArg))
+                {
+                    call.Set("NoWait", "true");
+                }
+
+                if (call.Arg("RunLevel") is { } runLevel)
+                {
+                    call.Remove("RunLevel");
+                    if (TextOf(runLevel)?.Equals("HighestAvailable", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        call.Set("UseHighestAvailableToken", "true");
+                    }
+                }
+
+                break;
+            case "remove-msiapplications":
+                if (call.Arg("FilterApplication") is not null || call.Arg("ExcludeFromUninstall") is not null)
+                {
+                    return false;
+                }
+
+                var exact = call.Arg("Exact");
+                var wildcard = call.Arg("WildCard");
+                call.Remove("Exact");
+                call.Remove("WildCard");
+                if (exact is not null && SwitchOn(exact))
+                {
+                    call.Set("NameMatch", "Exact");
+                }
+                else if (wildcard is not null && SwitchOn(wildcard))
+                {
+                    call.Set("NameMatch", "Wildcard");
+                }
+
+                call.Set("ApplicationType", "MSI");
+                break;
+            case "show-installationwelcome":
+                if (call.Arg("CloseProcesses") is { } apps && TextOf(apps) is { } appList)
+                {
+                    call.Set("CloseProcesses", appList);
+                }
+
+                var minimize = call.Arg("MinimizeWindows");
+                call.Remove("MinimizeWindows");
+                if (minimize is null || BoolOf(minimize) != false)
+                {
+                    call.Set("MinimizeWindows", "true");
+                }
+
+                ConvertTopMost(call);
+                break;
+            case "show-installationprogress" or "show-dialogbox":
+                ConvertTopMost(call);
+                break;
+            case "show-installationprompt":
+                ConvertTopMost(call);
+                if (call.Arg("ExitOnTimeout") is { } exitOnTimeout)
+                {
+                    call.Remove("ExitOnTimeout");
+                    if (BoolOf(exitOnTimeout) == false)
+                    {
+                        call.Set("NoExitOnTimeout", "true");
+                    }
+                }
+
+                if (call.Arg("MinimizeWindows") is { } minimizePrompt)
+                {
+                    call.Remove("MinimizeWindows");
+                    if (BoolOf(minimizePrompt) == true)
+                    {
+                        call.Set("MinimizeWindows", "true");
+                    }
+                }
+
+                break;
+            case "show-installationrestartprompt":
+                ConvertTopMost(call);
+                if (call.Arg("NoSilentRestart") is { } noSilent)
+                {
+                    call.Remove("NoSilentRestart");
+                    if (BoolOf(noSilent) == false)
+                    {
+                        call.Set("SilentRestart", "true");
+                    }
+                }
+
+                break;
+            case "copy-file" or "copy-filetouserprofiles":
+                if (call.Arg("UseRobocopy") is { } robocopy)
+                {
+                    call.Remove("UseRobocopy");
+                    call.Set("FileCopyMode", BoolOf(robocopy) == false ? "Native" : "Robocopy");
+                }
+
+                ConvertExcludeProfiles(call);
+                break;
+            case "remove-filefromuserprofiles":
+                ConvertExcludeProfiles(call);
+                break;
+            case "set-activesetup":
+                if (call.Arg("ExecuteForCurrentUser") is { } forCurrentUser)
+                {
+                    call.Remove("ExecuteForCurrentUser");
+                    if (BoolOf(forCurrentUser) == false)
+                    {
+                        call.Set("NoExecuteForCurrentUser", "true");
+                    }
+                }
+
+                break;
+            case "write-log":
+                if (call.Arg("Severity") is { } severity && IntOf(severity) is { } level)
+                {
+                    call.Set("Severity", level switch { 0 => "Success", 2 => "Warning", 3 => "Error", _ => "Info" });
+                }
+
+                call.Remove("DebugMessage");
+                break;
+            case "set-itempermission":
+                if (call.Arg("Method") is { } method && TextOf(method) is { } m)
+                {
+                    call.Set("Method", Regex.Replace(m, "^(Add|Set|Reset|Remove)(Specific|All)?$", "$1AccessRule$2", RegexOptions.IgnoreCase));
+                }
+
+                break;
+            case "configure-edgeextension":
+                var remove = call.Arg("Remove");
+                call.Remove("Add");
+                call.Remove("Remove");
+                if (remove is not null && SwitchOn(remove))
+                {
+                    call.Command = "Remove-ADTEdgeExtension";
+                }
+
+                break;
+        }
+
+        return true;
+    }
+
+    private void ConvertTopMost(ParsedCall call)
+    {
+        if (call.Arg("TopMost") is { } topMost)
+        {
+            call.Remove("TopMost");
+            if (BoolOf(topMost) == false)
+            {
+                call.Set("NotTopMost", "true");
+            }
+        }
+    }
+
+    private void ConvertExcludeProfiles(ParsedCall call)
+    {
+        foreach (var kind in new[] { "System", "Service" })
+        {
+            if (call.Arg($"Exclude{kind}Profiles") is { } exclude)
+            {
+                call.Remove($"Exclude{kind}Profiles");
+                if (BoolOf(exclude) == false)
+                {
+                    call.Set($"Include{kind}Profiles", "true");
+                }
+            }
+        }
+    }
+
+    // ================================================================== conditions
+
+    private StepCondition ParseCondition(PipelineBaseAst condition)
+    {
+        var c = new StepCondition();
+        var pipeline = condition as PipelineAst;
+        var expression = pipeline?.GetPureExpression();
+
+        if (expression is UnaryExpressionAst { TokenKind: TokenKind.Exclaim or TokenKind.Not } unary)
+        {
+            var inner = unary.Child is ParenExpressionAst paren ? paren.Pipeline : null;
+            var innerCondition = inner is not null ? ParseCondition(inner) : ParseSimpleCondition(null, unary.Child);
+            if (innerCondition.Kind != ConditionKind.Expression)
+            {
+                innerCondition.Negate = !innerCondition.Negate;
+                return innerCondition;
+            }
+
+            c.Kind = ConditionKind.Expression;
+            c.Value = ConditionText(condition);
+            return c;
+        }
+
+        return ParseSimpleCondition(pipeline, expression) is { Kind: not ConditionKind.Expression } simple ? simple : new StepCondition { Kind = ConditionKind.Expression, Value = ConditionText(condition) };
+    }
+
+    private StepCondition ParseSimpleCondition(PipelineAst? pipeline, ExpressionAst? expression)
+    {
+        if (expression is VariableExpressionAst variable)
+        {
+            switch (variable.VariablePath.UserPath.ToLowerInvariant())
+            {
+                case "is64bit": return new StepCondition { Kind = ConditionKind.OperatingSystem64Bit };
+                case "runasactiveuser": return new StepCondition { Kind = ConditionKind.UserLoggedOn };
+            }
+        }
+
+        if (pipeline is not { PipelineElements.Count: 1 } || pipeline.PipelineElements[0] is not CommandAst command || ParseCommand(command) is not { } call || call.Positional.Count > 0)
+        {
+            return new StepCondition { Kind = ConditionKind.Expression };
+        }
+
+        string? A(string name) => call.Arg(name) is { } a ? TextOf(a) : null;
+        var names = call.Args.Select(a => a.Name.ToLowerInvariant()).ToHashSet();
+        switch (call.Command.ToLowerInvariant())
+        {
+            case "get-adtapplication" or "get-installedapplication" when A("Name") is { } app && names.IsSubsetOf(["name", "namematch"]):
+                return new StepCondition { Kind = ConditionKind.ApplicationInstalled, Value = app, Value2 = A("NameMatch") ?? string.Empty };
+            case "test-path" when (A("LiteralPath") ?? A("Path")) is { } path && names.IsSubsetOf(["literalpath", "path", "pathtype"]):
+                var pathType = A("PathType");
+                if (pathType is null && Regex.IsMatch(path, @"^(HK[A-Z_]*:?\\|Registry::)", RegexOptions.IgnoreCase))
+                {
+                    return new StepCondition { Kind = ConditionKind.RegistryKeyExists, Value = path };
+                }
+
+                return pathType?.Equals("Leaf", StringComparison.OrdinalIgnoreCase) == true ? new StepCondition { Kind = ConditionKind.FileExists, Value = path }
+                    : pathType?.Equals("Container", StringComparison.OrdinalIgnoreCase) == true ? new StepCondition { Kind = ConditionKind.FolderExists, Value = path }
+                    : new StepCondition { Kind = ConditionKind.Expression };
+            case "test-adtregistryvalue" or "test-registryvalue" when A("Key") is { } key && A("Value") is null && A("Name") is { } valueName && names.IsSubsetOf(["key", "name"]):
+                return new StepCondition { Kind = ConditionKind.RegistryValueExists, Value = key, Value2 = valueName };
+            case "test-adtregistryvalue" or "test-registryvalue" when A("Key") is { } key && A("Value") is { } valueName && names.IsSubsetOf(["key", "value"]):
+                return new StepCondition { Kind = ConditionKind.RegistryValueExists, Value = key, Value2 = valueName };
+            case "get-process" when A("Name") is { } process && names.IsSubsetOf(["name", "erroraction"]):
+                return new StepCondition { Kind = ConditionKind.ProcessRunning, Value = process };
+        }
+
+        return new StepCondition { Kind = ConditionKind.Expression };
+    }
+
+    private string ConditionText(PipelineBaseAst condition) => IsV3 ? RewriteV3(condition.Extent) : condition.Extent.Text.Trim();
+
+    // ================================================================== custom steps
+
+    private Step CustomStep(List<StatementAst> statements)
+    {
+        var first = statements[0].Extent;
+        var last = statements[^1].Extent;
+        var text = IsV3 ? RewriteV3(first, last) : _text[first.StartOffset..last.EndOffset];
+        text = Dedent(text, first.StartColumnNumber - 1);
+        var step = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = text });
+        if (IsV3)
+        {
+            _result.StepsToReview.Add(step.Id);
+        }
+
+        return step;
+    }
+
+    private string RewriteV3(IScriptExtent first, IScriptExtent? last = null)
+    {
+        last ??= first;
+        var start = first.StartOffset;
+        var end = last.EndOffset;
+        var edits = new List<(int Start, int Length, string Replacement)>();
+        var removed = new List<(int Start, int End)>();
+
+        foreach (var command in _ast.FindAll(a => a is CommandAst c && c.Extent.StartOffset >= start && c.Extent.EndOffset <= end, true).Cast<CommandAst>())
+        {
+            if (command.CommandElements[0] is not StringConstantExpressionAst nameAst || V3CommandMap.Find(nameAst.Value) is not { } map)
+            {
+                continue;
+            }
+
+            var v4Name = map.V4Name.Contains('$') ? (command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase)) ? "Remove-ADTEdgeExtension" : "Add-ADTEdgeExtension") : map.V4Name;
+            edits.Add((nameAst.Extent.StartOffset, nameAst.Extent.EndOffset - nameAst.Extent.StartOffset, v4Name));
+            var elements = command.CommandElements;
+            for (var i = 1; i < elements.Count; i++)
+            {
+                if (elements[i] is not CommandParameterAst parameter || !map.Parameters.TryGetValue(parameter.ParameterName, out var to))
+                {
+                    continue;
+                }
+
+                if (to is null)
+                {
+                    // Parameters that no longer exist are dropped with their value; ContinueOnError becomes -ErrorAction.
+                    var argument = parameter.Argument;
+                    if (argument is null && i + 1 < elements.Count && elements[i + 1] is ExpressionAst next && !IsSwitch(nameAst.Value, parameter.ParameterName))
+                    {
+                        argument = next;
+                    }
+
+                    var removeStart = parameter.Extent.StartOffset;
+                    var removeEnd = argument?.Extent.EndOffset ?? parameter.Extent.EndOffset;
+                    var replacement = parameter.ParameterName.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase) && argument is not null && BoolValue(argument) == true
+                        ? "-ErrorAction SilentlyContinue"
+                        : string.Empty;
+                    if (replacement.Length == 0)
+                    {
+                        // Also remove the space in front of the parameter.
+                        while (removeStart > start && _text[removeStart - 1] == ' ')
+                        {
+                            removeStart--;
+                        }
+                    }
+
+                    edits.Add((removeStart, removeEnd - removeStart, replacement));
+                    removed.Add((removeStart, removeEnd));
+                }
+                else if (!to.Equals(parameter.ParameterName, StringComparison.OrdinalIgnoreCase))
+                {
+                    edits.Add((parameter.Extent.StartOffset + 1, parameter.ParameterName.Length, to));
+                }
+            }
+        }
+
+        foreach (var variable in _ast.FindAll(a => a is VariableExpressionAst v && v.Extent.StartOffset >= start && v.Extent.EndOffset <= end, true).Cast<VariableExpressionAst>())
+        {
+            if (variable.Splatted || !V3CommandMap.Variables.TryGetValue(variable.VariablePath.UserPath, out var replacement)
+                || removed.Any(r => variable.Extent.StartOffset >= r.Start && variable.Extent.EndOffset <= r.End))
+            {
+                continue;
+            }
+
+            if (variable.Parent is ConvertExpressionAst convert && convert.Parent is AssignmentStatementAst assignment && ReferenceEquals(assignment.Left, convert))
+            {
+                // [String]$appName = ... becomes $adtSession.AppName = ...
+                edits.Add((convert.Extent.StartOffset, convert.Extent.EndOffset - convert.Extent.StartOffset, "$" + replacement));
+                continue;
+            }
+
+            var inString = HasAncestor<ExpandableStringExpressionAst>(variable) && !HasAncestor<SubExpressionAst>(variable, stopAt: typeof(ExpandableStringExpressionAst));
+            edits.Add((variable.Extent.StartOffset, variable.Extent.EndOffset - variable.Extent.StartOffset, inString ? $"$(${replacement})" : "$" + replacement));
+        }
+
+        var sb = new StringBuilder(_text[start..end]);
+        foreach (var (editStart, length, replacement) in edits.OrderByDescending(e => e.Start))
+        {
+            sb.Remove(editStart - start, length).Insert(editStart - start, replacement);
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool HasAncestor<T>(Ast ast, Type? stopAt = null)
+        where T : Ast
+    {
+        for (var parent = ast.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (stopAt is not null && stopAt.IsInstanceOfType(parent))
+            {
+                return false;
+            }
+
+            if (parent is T)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string Dedent(string text, int firstLineIndent)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+        lines[0] = new string(' ', Math.Max(0, firstLineIndent)) + lines[0];
+        var indent = lines.Where(l => l.Trim().Length > 0).Select(l => l.Length - l.TrimStart(' ', '\t').Length).DefaultIfEmpty(0).Min();
+        return string.Join('\n', lines.Select(l => l.Length >= indent && l[..indent].Trim().Length == 0 ? l[indent..] : l.TrimStart())).TrimEnd();
+    }
+
+    // ================================================================== comments
+
+    private string NotesBetween(int start, int end)
+    {
+        var lines = new List<string>();
+        for (; _commentCursor < _comments.Length && _comments[_commentCursor].Extent.StartOffset < end; _commentCursor++)
+        {
+            var token = _comments[_commentCursor];
+            if (token.Extent.StartOffset < start)
+            {
+                continue;
+            }
+
+            foreach (var raw in token.Text.Replace("\r\n", "\n").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith("<#", StringComparison.Ordinal) || line.StartsWith("#>", StringComparison.Ordinal) || line.StartsWith("#region", StringComparison.OrdinalIgnoreCase) || line.StartsWith("#endregion", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                line = line.TrimStart('#', '*').Trim();
+                if (line.Length == 0 || line.All(ch => ch is '=' or '-' or '*') || TemplateComments.Any(t => line.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                lines.Add(line);
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    private static string DropSummaryLine(string notes, string summary)
+    {
+        if (notes.Length == 0)
+        {
+            return notes;
+        }
+
+        var lines = notes.Split('\n').ToList();
+        if (lines[0].TrimEnd('.').Equals(summary.TrimEnd('.'), StringComparison.OrdinalIgnoreCase))
+        {
+            lines.RemoveAt(0);
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    // ================================================================== values
+
+    private string? FieldValue(ParsedArg arg, FieldDefinition field)
+    {
+        if (arg.Raw is not null)
+        {
+            return arg.Raw;
+        }
+
+        if (field.Kind == FieldKind.Switch)
+        {
+            return arg.Value is null ? "true" : BoolValue(arg.Value) switch { true => "true", false => "false", null => null };
+        }
+
+        if (arg.Value is null)
+        {
+            return null;
+        }
+
+        switch (field.Kind)
+        {
+            case FieldKind.Integer:
+                return IntOf(arg)?.ToString(CultureInfo.InvariantCulture);
+            case FieldKind.Number:
+                return double.TryParse(TextOf(arg), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d.ToString(CultureInfo.InvariantCulture) : null;
+            case FieldKind.Seconds:
+                return SecondsOf(arg)?.ToString(CultureInfo.InvariantCulture);
+            case FieldKind.Minutes:
+                return SecondsOf(arg) is { } s ? (s / 60).ToString(CultureInfo.InvariantCulture) : null;
+            case FieldKind.List:
+                return ListOf(arg.Value) is { } items ? string.Join('\n', items) : null;
+            case FieldKind.IntList or FieldKind.CsvStrings:
+                return ListOf(arg.Value) is { } values ? string.Join(", ", values) : null;
+            case FieldKind.Code:
+                return arg.Value is ScriptBlockExpressionAst block ? ScriptBlockBody(block) : null;
+            case FieldKind.Choice:
+                var choice = Scalar(arg.Value);
+                if (choice is null)
+                {
+                    return null;
+                }
+
+                if (field.Name == "Severity" && int.TryParse(choice, out var level))
+                {
+                    return level switch { 0 => "Success", 2 => "Warning", 3 => "Error", _ => "Info" };
+                }
+
+                return field.Choices.FirstOrDefault(c => c.Equals(choice, StringComparison.OrdinalIgnoreCase)) ?? choice;
+            case FieldKind.PackageFile:
+                return Scalar(arg.Value) is { } file ? StripFilesFolder(file) : null;
+            case FieldKind.Guid:
+                return Scalar(arg.Value);
+            default:
+                return Scalar(arg.Value);
+        }
+    }
+
+    private static string StripFilesFolder(string path)
+    {
+        foreach (var prefix in new[] { "$($adtSession.DirFiles)\\", "$($adtSession.DirFiles)/" })
+        {
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !path[prefix.Length..].Contains('$'))
+            {
+                return path[prefix.Length..];
+            }
+        }
+
+        return path;
+    }
+
+    private string? RegistryValue(ParsedArg arg)
+    {
+        if (arg.Raw is not null)
+        {
+            return arg.Raw;
+        }
+
+        var value = Unwrap(arg.Value);
+        switch (value)
+        {
+            case null:
+                return null;
+            case ConvertExpressionAst convert when convert.Type.TypeName.FullName.Equals("byte[]", StringComparison.OrdinalIgnoreCase):
+                return string.Join(", ", Elements(convert.Child).Select(e => e.Extent.Text));
+            case ArrayLiteralAst or ArrayExpressionAst:
+                return ListOf(value) is { } list ? string.Join('\n', list) : null;
+            default:
+                return Scalar(value);
+        }
+    }
+
+    private string? ArgText(ParsedCall call, string name) => call.Arg(name) is { } a ? TextOf(a) : null;
+
+    private int? ArgInt(ParsedCall call, string name) => call.Arg(name) is { } a ? IntOf(a) : null;
+
+    private bool SwitchOn(ParsedCall call, string name) => call.Arg(name) is { } a && SwitchOn(a);
+
+    private bool SwitchOn(ParsedArg arg) => arg.Raw is not null ? arg.Raw.Equals("true", StringComparison.OrdinalIgnoreCase) : arg.Value is null || BoolValue(arg.Value) == true;
+
+    private bool? BoolOf(ParsedArg arg) => arg.Raw is not null ? bool.TryParse(arg.Raw, out var b) ? b : null : arg.Value is null ? true : BoolValue(arg.Value);
+
+    private string? TextOf(ParsedArg arg) => arg.Raw ?? (arg.Value is null ? null : Scalar(arg.Value));
+
+    private int? IntOf(ParsedArg arg) => int.TryParse(TextOf(arg), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : null;
+
+    private int? SecondsOf(ParsedArg arg)
+    {
+        if (arg.Raw is not null)
+        {
+            return int.TryParse(arg.Raw, out var r) ? r : null;
+        }
+
+        if (Unwrap(arg.Value) is InvokeMemberExpressionAst { Static: true, Expression: TypeExpressionAst type, Member: StringConstantExpressionAst member, Arguments.Count: 1 } invoke
+            && type.TypeName.FullName.TrimStart('[').TrimEnd(']').Replace("System.", string.Empty, StringComparison.OrdinalIgnoreCase).Equals("TimeSpan", StringComparison.OrdinalIgnoreCase)
+            && invoke.Arguments[0] is ConstantExpressionAst { Value: int or long or double } constant)
+        {
+            var n = Convert.ToDouble(constant.Value, CultureInfo.InvariantCulture);
+            return member.Value.ToLowerInvariant() switch
+            {
+                "fromseconds" => (int)n,
+                "fromminutes" => (int)(n * 60),
+                "fromhours" => (int)(n * 3600),
+                "frommilliseconds" => (int)(n / 1000),
+                _ => null,
+            };
+        }
+
+        return null;
+    }
+
+    private static ExpressionAst? Unwrap(ExpressionAst? e)
+    {
+        while (e is ParenExpressionAst { Pipeline: PipelineAst p } && p.GetPureExpression() is { } inner)
+        {
+            e = inner;
+        }
+
+        return e;
+    }
+
+    private static IEnumerable<ExpressionAst> Elements(ExpressionAst value)
+    {
+        switch (Unwrap(value))
+        {
+            case ArrayLiteralAst array:
+                foreach (var e in array.Elements)
+                {
+                    yield return e;
+                }
+
+                break;
+            case ArrayExpressionAst arrayExpression:
+                foreach (var statement in arrayExpression.SubExpression.Statements)
+                {
+                    if (ScriptImporter.PureExpression(statement) is { } inner)
+                    {
+                        foreach (var e in Elements(inner))
+                        {
+                            yield return e;
+                        }
+                    }
+                }
+
+                break;
+            case { } single:
+                yield return single;
+                break;
+        }
+    }
+
+    private List<string>? ListOf(ExpressionAst value)
+    {
+        var items = new List<string>();
+        foreach (var element in Elements(value))
+        {
+            if (Scalar(element) is not { } text)
+            {
+                return null;
+            }
+
+            items.Add(text);
+        }
+
+        return items;
+    }
+
+    private string? IntListText(ExpressionAst? value) => value is not null && ListOf(value) is { } list && list.All(v => int.TryParse(v, out _)) ? string.Join(", ", list) : null;
+
+    private static bool? BoolValue(ExpressionAst value) => Unwrap(value) switch
+    {
+        VariableExpressionAst v when v.VariablePath.UserPath.Equals("true", StringComparison.OrdinalIgnoreCase) => true,
+        VariableExpressionAst v when v.VariablePath.UserPath.Equals("false", StringComparison.OrdinalIgnoreCase) => false,
+        ConstantExpressionAst { Value: int i } => i != 0,
+        _ => null,
+    };
+
+    /// <summary>The value of a literal, variable or simple member expression, written the way a user would type it into a field.</summary>
+    private string? Scalar(ExpressionAst value)
+    {
+        string? text = Unwrap(value) switch
+        {
+            StringConstantExpressionAst s => s.Value,
+            ExpandableStringExpressionAst x => x.Value,
+            ConstantExpressionAst c => Convert.ToString(c.Value, CultureInfo.InvariantCulture),
+            VariableExpressionAst v when v.VariablePath.UserPath is "true" or "false" or "null" => null,
+            VariableExpressionAst v => "$" + v.VariablePath.UserPath,
+            MemberExpressionAst { Static: false, Expression: VariableExpressionAst, Member: StringConstantExpressionAst } m when !m.Extent.Text.Contains('"') && !m.Extent.Text.Contains('\'') => $"$({m.Extent.Text})",
+            _ => null,
+        };
+
+        return text is not null && IsV3 ? V3CommandMap.RenameVariablesInText(text) : text;
+    }
+
+    private string ScriptBlockBody(ScriptBlockExpressionAst block)
+    {
+        var extent = block.ScriptBlock.Extent;
+        var inner = IsV3 ? RewriteV3(extent) : extent.Text;
+        inner = inner.Trim();
+        if (inner.StartsWith('{') && inner.EndsWith('}'))
+        {
+            inner = inner[1..^1];
+        }
+
+        var lines = inner.Replace("\r\n", "\n").Split('\n').ToList();
+        while (lines.Count > 0 && lines[0].Trim().Length == 0)
+        {
+            lines.RemoveAt(0);
+        }
+
+        var indent = lines.Where(l => l.Trim().Length > 0).Select(l => l.Length - l.TrimStart().Length).DefaultIfEmpty(0).Min();
+        return string.Join('\n', lines.Select(l => l.Length >= indent ? l[indent..] : l.TrimStart())).Trim();
+    }
+
+    // ================================================================== helpers
+
+    private static void SetIfValue(string? value, Action<string> set)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            set(value.Trim());
+        }
+    }
+
+    private static DateTime? ParseDate(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        string[] formats = ["yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss", "MM/dd/yyyy", "dd/MM/yyyy", "M/d/yyyy", "d/M/yyyy", "dd.MM.yyyy", "yyyy/MM/dd"];
+        if (DateTime.TryParseExact(text.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var exact))
+        {
+            return exact;
+        }
+
+        return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) ? parsed : null;
+    }
+
+    private static Dictionary<string, List<StepDefinition>> BuildStepsByCommand()
+    {
+        var map = new Dictionary<string, List<StepDefinition>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var definition in StepCatalog.All)
+        {
+            if (definition.Command is null || (definition.Emit is not null && definition.Id != "set-reg"))
+            {
+                continue;
+            }
+
+            if (!map.TryGetValue(definition.Command, out var list))
+            {
+                map[definition.Command] = list = [];
+            }
+
+            list.Add(definition);
+        }
+
+        return map;
+    }
+}

@@ -1,0 +1,134 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Packwright.Core.Models;
+
+/// <summary>Everything the end user sees: the welcome dialog, progress, completion and restart prompts.</summary>
+public partial class UserExperience : ObservableObject
+{
+    /// <summary>Applications that must be closed before the deployment runs. Becomes <c>AppProcessesToClose</c>.</summary>
+    [ObservableProperty] public partial ObservableCollection<ProcessToClose> ProcessesToClose { get; set; } = [];
+
+    [ObservableProperty] public partial WelcomeOptions InstallWelcome { get; set; } = WelcomeOptions.InstallDefaults();
+    [ObservableProperty] public partial WelcomeOptions UninstallWelcome { get; set; } = WelcomeOptions.MaintenanceDefaults();
+    [ObservableProperty] public partial WelcomeOptions RepairWelcome { get; set; } = WelcomeOptions.MaintenanceDefaults();
+
+    [ObservableProperty] public partial ProgressOptions InstallProgress { get; set; } = new();
+    [ObservableProperty] public partial ProgressOptions UninstallProgress { get; set; } = new();
+    [ObservableProperty] public partial ProgressOptions RepairProgress { get; set; } = new();
+
+    [ObservableProperty] public partial CompletionPromptOptions CompletionPrompt { get; set; } = new();
+    [ObservableProperty] public partial RestartPromptOptions RestartPrompt { get; set; } = new();
+
+    /// <summary>Optional extra text shown under the welcome message (written to strings.psd1).</summary>
+    [ObservableProperty] public partial string WelcomeCustomMessage { get; set; } = string.Empty;
+
+    public WelcomeOptions GetWelcome(DeploymentType type) => type switch
+    {
+        DeploymentType.Install => InstallWelcome,
+        DeploymentType.Uninstall => UninstallWelcome,
+        _ => RepairWelcome,
+    };
+
+    public ProgressOptions GetProgress(DeploymentType type) => type switch
+    {
+        DeploymentType.Install => InstallProgress,
+        DeploymentType.Uninstall => UninstallProgress,
+        _ => RepairProgress,
+    };
+}
+
+public partial class ProcessToClose : ObservableObject
+{
+    /// <summary>Process name without the .exe extension.</summary>
+    [ObservableProperty] public partial string Name { get; set; } = string.Empty;
+
+    /// <summary>Friendly name shown to the user. Optional.</summary>
+    [ObservableProperty] public partial string Description { get; set; } = string.Empty;
+}
+
+public enum WelcomeMode
+{
+    /// <summary>Always show the welcome dialog (needed for deferrals).</summary>
+    Always,
+
+    /// <summary>Only show the dialog when there are processes to close.</summary>
+    WhenAppsToClose,
+
+    /// <summary>Never show the welcome dialog.</summary>
+    Never,
+}
+
+public partial class WelcomeOptions : ObservableObject
+{
+    [ObservableProperty] public partial WelcomeMode Mode { get; set; } = WelcomeMode.Always;
+
+    // Deferral
+    [ObservableProperty] public partial bool AllowDefer { get; set; }
+    [ObservableProperty] public partial bool AllowDeferOnlyWhenAppsOpen { get; set; }
+    [ObservableProperty] public partial int? DeferTimes { get; set; }
+    [ObservableProperty] public partial double? DeferDays { get; set; }
+    [ObservableProperty] public partial DateTime? DeferDeadline { get; set; }
+    [ObservableProperty] public partial int? DeferRunIntervalMinutes { get; set; }
+
+    // Countdowns (seconds)
+    [ObservableProperty] public partial int? CloseProcessesCountdown { get; set; }
+    [ObservableProperty] public partial int? ForceCloseProcessesCountdown { get; set; }
+    [ObservableProperty] public partial int? ForceCountdown { get; set; }
+
+    // Behaviour
+    [ObservableProperty] public partial bool Silent { get; set; }
+    [ObservableProperty] public partial bool BlockExecution { get; set; }
+    [ObservableProperty] public partial bool PromptToSave { get; set; }
+    [ObservableProperty] public partial bool PersistPrompt { get; set; }
+    [ObservableProperty] public partial bool MinimizeWindows { get; set; }
+    [ObservableProperty] public partial bool HideCloseButton { get; set; }
+    [ObservableProperty] public partial bool NotTopMost { get; set; }
+    [ObservableProperty] public partial bool AllowMove { get; set; }
+    [ObservableProperty] public partial string WindowLocation { get; set; } = string.Empty;
+
+    // Disk space
+    [ObservableProperty] public partial bool CheckDiskSpace { get; set; }
+    [ObservableProperty] public partial int? RequiredDiskSpaceMB { get; set; }
+
+    public static WelcomeOptions InstallDefaults() => new()
+    {
+        Mode = WelcomeMode.Always,
+        AllowDefer = true,
+        DeferTimes = 3,
+        CheckDiskSpace = true,
+        PersistPrompt = true,
+    };
+
+    public static WelcomeOptions MaintenanceDefaults() => new()
+    {
+        Mode = WelcomeMode.WhenAppsToClose,
+        CloseProcessesCountdown = 60,
+    };
+}
+
+public partial class ProgressOptions : ObservableObject
+{
+    [ObservableProperty] public partial bool Enabled { get; set; } = true;
+    [ObservableProperty] public partial string StatusMessage { get; set; } = string.Empty;
+    [ObservableProperty] public partial string StatusMessageDetail { get; set; } = string.Empty;
+    [ObservableProperty] public partial string WindowLocation { get; set; } = string.Empty;
+}
+
+public partial class CompletionPromptOptions : ObservableObject
+{
+    [ObservableProperty] public partial bool Enabled { get; set; }
+    [ObservableProperty] public partial string Message { get; set; } = "The installation completed successfully.";
+    [ObservableProperty] public partial string ButtonText { get; set; } = "OK";
+    [ObservableProperty] public partial bool NoWait { get; set; } = true;
+}
+
+public partial class RestartPromptOptions : ObservableObject
+{
+    [ObservableProperty] public partial bool Enabled { get; set; }
+    [ObservableProperty] public partial int? CountdownSeconds { get; set; } = 600;
+    [ObservableProperty] public partial int? CountdownNoHideSeconds { get; set; } = 60;
+    [ObservableProperty] public partial bool NoCountdown { get; set; }
+    [ObservableProperty] public partial bool SilentRestart { get; set; }
+    [ObservableProperty] public partial int? SilentCountdownSeconds { get; set; }
+}

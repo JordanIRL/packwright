@@ -1,0 +1,361 @@
+using Packwright.Core.Catalog;
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
+
+namespace Packwright.Core.Validation;
+
+public enum IssueSeverity
+{
+    Info,
+    Warning,
+    Error,
+}
+
+/// <summary>Where in the app an issue can be fixed.</summary>
+public enum IssueArea
+{
+    Application,
+    Files,
+    Experience,
+    Install,
+    Uninstall,
+    Repair,
+    Detection,
+    Intune,
+    Toolkit,
+    Script,
+}
+
+public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, string Message, Step? Step = null, object? Target = null);
+
+/// <summary>Checks a project for problems before it is built.</summary>
+public static class ProjectValidator
+{
+    public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true)
+    {
+        var issues = new List<ValidationIssue>();
+        ValidateApp(project, issues);
+        ValidateFiles(project, issues, checkFilesOnDisk);
+        ValidateExperience(project, issues);
+        ValidateSteps(project, issues);
+        ValidateDetection(project, issues);
+        ValidateIntune(project, issues);
+
+        if (checkGeneratedScript)
+        {
+            var script = ScriptGenerator.Generate(project);
+            foreach (var problem in ScriptAnalyzer.SyntaxErrors(script))
+            {
+                issues.Add(new ValidationIssue(IssueSeverity.Error, IssueArea.Script, $"Line {problem.Line}: {problem.Message}"));
+            }
+        }
+
+        return issues
+            .OrderByDescending(i => i.Severity)
+            .ThenBy(i => i.Area)
+            .ToList();
+    }
+
+    private static void ValidateApp(PackageProject project, List<ValidationIssue> issues)
+    {
+        var app = project.App;
+        if (string.IsNullOrWhiteSpace(app.Name))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Application, "Give the application a name. Without one the toolkit falls back to Zero-Config MSI mode."));
+        }
+
+        if (string.IsNullOrWhiteSpace(app.Vendor))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "Add the vendor. It's used in the log file name and dialog titles."));
+        }
+
+        if (string.IsNullOrWhiteSpace(app.Version))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "Add the application version."));
+        }
+
+        if (!string.IsNullOrWhiteSpace(app.ScriptVersion) && !Version.TryParse(app.ScriptVersion, out _))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Script version '{app.ScriptVersion}' must look like 1.0.0."));
+        }
+
+        foreach (var (label, value) in new[] { ("Success exit codes", app.SuccessExitCodes), ("Reboot exit codes", app.RebootExitCodes) })
+        {
+            if (Ps.SplitCsv(value).Any(v => !int.TryParse(v, out _)))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"{label} must be whole numbers separated by commas."));
+            }
+        }
+    }
+
+    private static void ValidateFiles(PackageProject project, List<ValidationIssue> issues, bool onDisk)
+    {
+        if (!onDisk)
+        {
+            return;
+        }
+
+        foreach (var file in project.Files)
+        {
+            var path = project.ResolvePath(file.SourcePath);
+            if (!File.Exists(path) && !Directory.Exists(path))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{file.FileName} can't be found at {path}.", Target: file));
+            }
+        }
+
+        var duplicates = project.Files.GroupBy(f => (f.Folder, f.RelativeTarget.ToLowerInvariant())).Where(g => g.Count() > 1);
+        foreach (var dup in duplicates)
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{dup.Key.Item2} is added more than once to {dup.Key.Folder}."));
+        }
+    }
+
+    private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues)
+    {
+        var ux = project.Experience;
+        foreach (var p in ux.ProcessesToClose)
+        {
+            if (string.IsNullOrWhiteSpace(p.Name))
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, "A process to close has no name and will be ignored.", Target: p));
+            }
+            else if (p.Name.Contains('\\') || p.Name.Contains('/'))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"'{p.Name}' must be a process name such as winword, not a path.", Target: p));
+            }
+        }
+
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            var o = ux.GetWelcome(type);
+            if (o.Mode == WelcomeMode.Never)
+            {
+                continue;
+            }
+
+            var parameters = ScriptGenerator.WelcomeParameters(project, type).Select(p => p.Name).ToList();
+            var check = PsadtCommandCatalog.Default.Check("Show-ADTInstallationWelcome", parameters);
+            if (!check.IsValid)
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"{type} welcome dialog: {check.Message}"));
+            }
+
+            if (o.AllowDefer && o.DeferTimes is null && o.DeferDays is null && o.DeferDeadline is null)
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"{type} welcome dialog allows deferral without a limit. Set a number of deferrals, days or a deadline."));
+            }
+
+            if (o.DeferDeadline is { } deadline && deadline < DateTime.Now)
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"{type} deferral deadline {deadline:d} is in the past, so users can't defer."));
+            }
+        }
+    }
+
+    private static void ValidateSteps(PackageProject project, List<ValidationIssue> issues)
+    {
+        var files = project.Files.Select(f => f.RelativeTarget).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var (type, phase, step) in project.AllSteps())
+        {
+            var area = type switch
+            {
+                DeploymentType.Install => IssueArea.Install,
+                DeploymentType.Uninstall => IssueArea.Uninstall,
+                _ => IssueArea.Repair,
+            };
+            var where = $"{type} › {PhaseName(phase)}";
+            var def = StepCatalog.Find(step.Type);
+            if (def is null)
+            {
+                issues.Add(new(IssueSeverity.Error, area, $"{where}: unknown step type '{step.Type}'.", step));
+                continue;
+            }
+
+            if (!step.Enabled)
+            {
+                continue;
+            }
+
+            var summary = def.GetSummary(step);
+            foreach (var field in def.Fields.Where(f => f.Required && f.IsVisible(step.Get) && f.Kind != FieldKind.Switch))
+            {
+                if (!step.Has(field.Name))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{def.Title}\" needs {field.Label.ToLowerInvariant()}.", step));
+                }
+            }
+
+            foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.PackageFile && step.Has(f.Name)))
+            {
+                var value = step.Get(field.Name).Trim();
+                if (!value.Contains('$') && !Path.IsPathRooted(value) && !(value.Length > 1 && value[1] == ':') && !files.Contains(value.Replace('/', '\\')))
+                {
+                    issues.Add(new(IssueSeverity.Warning, area, $"{where}: {value} isn't in the package files. Add it on the Files page or use a full path.", step));
+                }
+            }
+
+            foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Guid && step.Has(f.Name)))
+            {
+                if (!Guid.TryParse(step.Get(field.Name).Trim(), out _))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: {field.Label} '{step.Get(field.Name)}' isn't a valid GUID.", step));
+                }
+            }
+
+            foreach (var field in def.Fields.Where(f => f.Kind is FieldKind.Integer or FieldKind.Seconds && step.Has(f.Name)))
+            {
+                if (!int.TryParse(step.Get(field.Name).Trim(), out _))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: {field.Label} must be a whole number.", step));
+                }
+            }
+
+            if (step.Type == "msi" && !step.Has("FilePath") && !step.Has("ProductCode"))
+            {
+                issues.Add(new(IssueSeverity.Error, area, $"{where}: choose an MSI file or enter a product code.", step));
+            }
+
+            if (step.Type == "uninstall-app" && !step.Has("Name") && !step.Has("ProductCode") && !step.Has("FilterScript"))
+            {
+                issues.Add(new(IssueSeverity.Error, area, $"{where}: enter the application name, a product code or a filter.", step));
+            }
+
+            if (StepEmitter.GetInvocation(step) is { } call && def.Emit is null)
+            {
+                var check = PsadtCommandCatalog.Default.Check(call.Command, call.Parameters.Select(p => p.Name));
+                if (!check.IsValid)
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\": {check.Message}", step));
+                }
+            }
+
+            foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
+            {
+                foreach (var problem in ScriptAnalyzer.Analyze(step.Get(field.Name)))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step));
+                }
+            }
+
+            if (step.Condition.IsActive && step.Condition.Kind is not ConditionKind.OperatingSystem64Bit and not ConditionKind.UserLoggedOn && string.IsNullOrWhiteSpace(step.Condition.Value))
+            {
+                issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" has a condition with no value.", step));
+            }
+
+            if (step.Condition.Kind == ConditionKind.Expression && !string.IsNullOrWhiteSpace(step.Condition.Value))
+            {
+                foreach (var problem in ScriptAnalyzer.SyntaxErrors($"if ({step.Condition.Value}) {{ }}"))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: condition: {problem.Message}", step));
+                }
+            }
+        }
+
+        if (!project.Install.Main.Any(s => s.Enabled))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Install, "The Install phase has no steps, so nothing will be installed."));
+        }
+
+        if (!project.Uninstall.Main.Any(s => s.Enabled))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Uninstall, "The Uninstall phase has no steps. Intune and Company Portal uninstalls won't remove anything."));
+        }
+    }
+
+    public static string PhaseName(Phase phase) => phase switch
+    {
+        Phase.Pre => "Before",
+        Phase.Main => "Main",
+        _ => "After",
+    };
+
+    private static void ValidateDetection(PackageProject project, List<ValidationIssue> issues)
+    {
+        var rules = project.Detection.Rules;
+        if (rules.Count == 0)
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Detection, "Add a detection rule. Intune needs one to know whether the app is installed."));
+            return;
+        }
+
+        var scriptRules = rules.Count(r => r.IsScriptBased);
+        if (scriptRules > 1 || (scriptRules == 1 && rules.Count > 1))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Intune allows either one detection script or a set of manual rules, not both."));
+        }
+
+        foreach (var r in rules)
+        {
+            switch (r.Kind)
+            {
+                case DetectionKind.Msi when !Guid.TryParse(r.ProductCode.Trim(), out _):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"'{r.ProductCode}' isn't a valid MSI product code.", Target: r));
+                    break;
+                case DetectionKind.Msi when r.CheckProductVersion && !IsVersion(r.ProductVersion):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"MSI version '{r.ProductVersion}' must look like 1.2.3.", Target: r));
+                    break;
+                case DetectionKind.File when string.IsNullOrWhiteSpace(r.Path) || string.IsNullOrWhiteSpace(r.Item):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "File rules need both a folder and a file or folder name.", Target: r));
+                    break;
+                case DetectionKind.File when r.FileType == FileDetectionType.Version && !IsVersion(r.Value):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"File version '{r.Value}' must look like 1.2.3.", Target: r));
+                    break;
+                case DetectionKind.Registry when string.IsNullOrWhiteSpace(r.Path):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Registry rules need a key path.", Target: r));
+                    break;
+                case DetectionKind.Registry when !IntuneArtifacts.IntuneRegistryPath(r.Path).StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Registry key '{r.Path}' must start with a hive such as HKEY_LOCAL_MACHINE or HKLM.", Target: r));
+                    break;
+                case DetectionKind.UninstallEntry when string.IsNullOrWhiteSpace(r.DisplayName):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Enter the name the app shows in Installed apps.", Target: r));
+                    break;
+                case DetectionKind.Script when string.IsNullOrWhiteSpace(r.Script):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "The detection script is empty.", Target: r));
+                    break;
+                case DetectionKind.Script:
+                    foreach (var problem in ScriptAnalyzer.SyntaxErrors(r.Script))
+                    {
+                        issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Detection script line {problem.Line}: {problem.Message}", Target: r));
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    private static bool IsVersion(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+(\.\d+){0,3}$");
+
+    private static void ValidateIntune(PackageProject project, List<ValidationIssue> issues)
+    {
+        var i = project.Intune;
+        if (string.IsNullOrWhiteSpace(IntuneArtifacts.Publisher(project)))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Intune needs a publisher. Set the vendor or the Intune publisher."));
+        }
+
+        foreach (var (label, url) in new[] { ("Information URL", i.InformationUrl), ("Privacy URL", i.PrivacyUrl) })
+        {
+            if (!string.IsNullOrWhiteSpace(url) && !Uri.TryCreate(url.Trim(), UriKind.Absolute, out _))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"{label} must be a full URL starting with https://."));
+            }
+        }
+
+        if (i.MaxRuntimeMinutes is < 1 or > 1440)
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Maximum run time must be between 1 and 1440 minutes."));
+        }
+
+        var dupes = i.ReturnCodes.GroupBy(r => r.Code).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+        if (dupes.Count > 0)
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Return code {string.Join(", ", dupes)} is listed more than once."));
+        }
+
+        if (i.InstallExperience == "user" && project.App.RequireAdmin)
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "The app installs as the user but the script requires admin rights. Turn off 'Require administrator' on the Application page."));
+        }
+    }
+}

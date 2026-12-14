@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
+using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 using Packwright.Core.Workflow;
 
@@ -140,7 +141,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         if (latest?.Finished is { } finished && (Project.Status.LastTest is null || Project.Status.LastTest.Finished < finished)
             && IsBuiltForCurrentVersion)
         {
-            _main.RecordStatus(st => st.LastTest = new TestSummary
+            _main.RecordStatus(_session, st => st.LastTest = new TestSummary
             {
                 Scenario = latest.Scenario,
                 Finished = finished,
@@ -239,7 +240,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private void MarkPublished()
     {
         var fingerprint = ProjectFingerprint.Compute(Project);
-        _main.RecordStatus(st =>
+        _main.RecordStatus(_session, st =>
         {
             st.Published = DateTimeOffset.Now;
             st.PublishedFingerprint = fingerprint;
@@ -251,7 +252,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand]
     private void MarkNotPublished()
     {
-        _main.RecordStatus(st =>
+        _main.RecordStatus(_session, st =>
         {
             st.Published = null;
             st.PublishedFingerprint = string.Empty;
@@ -321,6 +322,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string CheckHeadline => HasErrors
         ? (Errors.Count == 1 ? "1 problem stops the build" : $"{Errors.Count} problems stop the build")
+        : !HasToolkits ? "Add a toolkit to build this package"
         : HasWarnings
             ? (Warnings.Count == 1 ? "Ready to build, with 1 warning" : $"Ready to build, with {Warnings.Count} warnings")
             : "Ready to build";
@@ -456,6 +458,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             ?? Toolkits.FirstOrDefault();
         _loadingToolkits = false;
         OnPropertyChanged(nameof(HasToolkits));
+        OnPropertyChanged(nameof(CheckHeadline));
     }
 
     private bool CanBuild() => !IsBuilding && SelectedToolkit is not null && !HasErrors;
@@ -463,7 +466,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanBuild))]
     private async Task Build()
     {
-        if (SelectedToolkit is not { } toolkit)
+        _main.RefreshSession(force: true);
+        if (SelectedToolkit is not { } toolkit || HasErrors)
         {
             return;
         }
@@ -487,7 +491,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
             Project.Toolkit.Version = toolkit.Version;
         }
 
-        var fingerprint = ProjectFingerprint.Compute(Project);
+        // The user can keep editing or save a copy while the build runs.
+        var snapshot = ProjectSerializer.Snapshot(Project);
+        var fingerprint = ProjectFingerprint.Compute(snapshot);
         IsBuilding = true;
         BuildError = null;
         Result = null;
@@ -504,8 +510,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 CreateIntuneWin = CreateIntuneWin,
                 CreateSandboxFiles = CreateSandboxFiles,
             };
-            var result = await Task.Run(() => PackageBuilder.BuildAsync(Project, options, progress, _cts.Token));
-            _main.RecordStatus(st =>
+            var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, _cts.Token));
+            if (_main.Session != _session)
+            {
+                return;
+            }
+
+            _main.RecordStatus(_session, st =>
             {
                 st.LastBuilt = DateTimeOffset.Now;
                 st.LastBuildFingerprint = fingerprint;
@@ -521,6 +532,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         catch (Exception ex)
         {
             BuildError = ex.Message;
+            _main.RefreshSession(force: true);
         }
         finally
         {

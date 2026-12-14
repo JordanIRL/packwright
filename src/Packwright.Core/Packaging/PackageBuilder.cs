@@ -54,6 +54,35 @@ public static partial class PackageBuilder
         result.IntunePath = intuneDir;
         result.SandboxPath = sandboxDir;
 
+        // The Package directory is replaced on every build. Never use it as a source
+        // or recursively copy a source folder into itself.
+        void CheckSource(string? source, bool directory = false)
+        {
+            if (!string.IsNullOrWhiteSpace(source)
+                && (ContainsPath(packageDir, source) || (directory && ContainsPath(source, packageDir))))
+            {
+                throw new InvalidOperationException($"The package output overlaps {source}. Choose an output folder separate from your source files.");
+            }
+        }
+
+        CheckSource(toolkit.Path, directory: true);
+        CheckSource(project.FilePath);
+        CheckSource(project.ResolvePath(project.Intune.IconPath));
+        CheckSource(project.ResolvePath(project.Toolkit.LogoPath));
+        CheckSource(project.ResolvePath(project.Toolkit.LogoDarkPath));
+        CheckSource(project.ResolvePath(project.Toolkit.BannerPath));
+        foreach (var file in project.Files)
+        {
+            ct.ThrowIfCancellationRequested();
+            var source = project.ResolvePath(file.SourcePath);
+            CheckSource(source, file.IsDirectory);
+            if (!file.ExistsAt(source))
+            {
+                throw new FileNotFoundException($"Can't find {file.FileName} at {source}. Locate it on the Files page and build again.", source);
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
         Report($"Using PSAppDeployToolkit {toolkit.Version} from {toolkit.Path}");
         if (Directory.Exists(packageDir))
         {
@@ -81,19 +110,15 @@ public static partial class PackageBuilder
             }
 
             Directory.CreateDirectory(folder);
-            if (Directory.Exists(source))
+            if (file.IsDirectory)
             {
                 ToolkitLibrary.CopyDirectory(source, Path.Combine(folder, Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, '/'))));
                 Report($"Copied folder {file.FileName} to {file.Folder}");
             }
-            else if (File.Exists(source))
+            else
             {
                 File.Copy(source, Path.Combine(folder, Path.GetFileName(source)), overwrite: true);
                 Report($"Copied {file.FileName} to {file.Folder}");
-            }
-            else
-            {
-                result.Warnings.Add($"{file.FileName} wasn't found at {source} and was skipped.");
             }
         }
 
@@ -180,6 +205,13 @@ public static partial class PackageBuilder
         result.Duration = sw.Elapsed;
         Report($"Build finished in {sw.Elapsed.TotalSeconds:0.0} s");
         return result;
+    }
+
+    private static bool ContainsPath(string folder, string path)
+    {
+        var relative = Path.GetRelativePath(folder, path);
+        return !Path.IsPathRooted(relative) && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
     public static async Task<string> CreateIntuneWinAsync(string packageDir, string outputDir, string name, CancellationToken ct)

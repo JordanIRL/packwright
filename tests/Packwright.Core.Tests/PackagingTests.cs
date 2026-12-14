@@ -57,6 +57,69 @@ public class PackagingTests
     }
 
     [Fact]
+    public async Task MissingSourceStopsTheBuildBeforeReplacingAnExistingPackage()
+    {
+        var output = TestPaths.NewTempDirectory();
+        var previous = Directory.CreateDirectory(Path.Combine(output, "Package")).FullName;
+        var existing = Path.Combine(previous, "previous.txt");
+        File.WriteAllText(existing, "original");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var missing = Path.Combine(output, "missing.json");
+        project.Files.Add(new PackageFile { SourcePath = missing, Folder = PackageFolder.SupportFiles });
+
+        var error = await Assert.ThrowsAsync<FileNotFoundException>(() => PackageBuilder.BuildAsync(project,
+            new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = output }));
+
+        Assert.Equal(missing, error.FileName);
+        Assert.Equal("original", File.ReadAllText(existing));
+    }
+
+    [Fact]
+    public async Task RebuildingNeverDeletesAnInstallerLocatedInsideThePreviousPackage()
+    {
+        var output = TestPaths.NewTempDirectory();
+        var files = Directory.CreateDirectory(Path.Combine(output, "Package", "Files"));
+        var installer = Path.Combine(files.FullName, Path.GetFileName(TestPaths.Msi));
+        File.Copy(TestPaths.Msi, installer);
+        var project = ProjectFactory.CreateFromInstaller(installer);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PackageBuilder.BuildAsync(project,
+            new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = output }));
+
+        Assert.True(File.Exists(installer));
+    }
+
+    [Fact]
+    public void LocatingAnInstallerRejectsADifferentNameOrVersion()
+    {
+        var file = ProjectFactory.CreateFromInstaller(TestPaths.Msi).Files[0];
+        var dir = TestPaths.NewTempDirectory();
+        var copy = Path.Combine(dir, file.FileName);
+        File.Copy(TestPaths.Msi, copy);
+        var renamed = Path.Combine(dir, "different.msi");
+        File.Copy(TestPaths.Msi, renamed);
+
+        Assert.Null(ProjectValidator.CheckRelocation(file, copy));
+        Assert.NotNull(ProjectValidator.CheckRelocation(file, renamed));
+        file.Analysis!.ProductVersion = "1.0.0";
+        Assert.NotNull(ProjectValidator.CheckRelocation(file, copy));
+    }
+
+    [Fact]
+    public void LocatingAFolderRequiresAFolderWithTheOriginalName()
+    {
+        var dir = TestPaths.NewTempDirectory();
+        var file = new PackageFile { SourcePath = "Data", IsDirectory = true };
+        var matching = Directory.CreateDirectory(Path.Combine(dir, "Data")).FullName;
+        var wrongKind = Path.Combine(TestPaths.NewTempDirectory(), "Data");
+        File.WriteAllText(wrongKind, "file");
+
+        Assert.Null(ProjectValidator.CheckRelocation(file, matching + Path.DirectorySeparatorChar));
+        Assert.NotNull(ProjectValidator.CheckRelocation(file, dir));
+        Assert.NotNull(ProjectValidator.CheckRelocation(file, wrongKind));
+    }
+
+    [Fact]
     public async Task BuildProducesPackageIntuneAndSandboxOutput()
     {
         var project = GeneratorTests.RichProject();

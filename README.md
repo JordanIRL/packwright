@@ -75,13 +75,15 @@ Packwright builds with PSAppDeployToolkit 4.1. Add a toolkit version from **Sett
 
 ## Getting started
 
-1. Open **Settings** and select **Download from GitHub** to add the latest toolkit.
-2. On **Start**, choose or drop your installer. The package opens on its **Overview**.
-3. Work through the steps the overview lists. Each opens the page where it's done, and **Next** at the bottom of each page moves on to the following one.
+1. On **Start**, choose or drop your installer. On **Overview**, select **Save project** to create a `.pwproj` file.
+2. Follow the checklist on **Overview**. Problems that block a build come first. Open a problem to jump to the affected file, step or detection rule.
+3. Before your first build, open **Settings** and add PSAppDeployToolkit from GitHub, a ZIP file or a folder. You can also do this from the **Open Settings** shortcut on **Start**.
 4. On **Build & test**, select **Build package**, then run the full lifecycle test in Windows Sandbox.
 5. Publish to Intune with the publish script, then select **Mark as published**.
 
-Save your work as a `.pwproj` project file. Files inside the project's folder are saved with relative paths, so the folder can be moved or shared.
+Packwright stores paths to files, folders and branding images inside the project folder as relative paths. Move the whole folder to share those files with the project. **Save as…** on **Overview** creates a project that still points to the original files. It doesn't copy them.
+
+If a source moves, open **Files**, select the missing item and choose **Locate file** or **Locate folder**. Pick the original item under the same name to keep its destination and deployment steps. If you already moved it back, use the refresh button to check again.
 
 ## What a build contains
 

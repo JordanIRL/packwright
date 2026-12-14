@@ -145,6 +145,26 @@ public class RegistryDetectionTests
     }
 
     [Fact]
+    public void SharedRegistryTargetsRejectConflictingOwnershipEvenWhenPastedFromRegedit()
+    {
+        var project = App();
+        var first = project.Detection.Rules.Single();
+        first.RegistryMarkerId = Guid.NewGuid();
+        first.Check32BitOn64System = true;
+        var other = new DetectionRule
+        {
+            Kind = DetectionKind.Registry,
+            Path = @"Computer\HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Contoso\Agent",
+            Item = "installedversion",
+            RegistryMarkerId = Guid.NewGuid(),
+        };
+        project.Detection.Rules.Add(other);
+        Assert.Contains(ProjectValidator.Validate(project), i => i.Target == other && i.Message.Contains("same registry entry"));
+        other.Item = "Enabled";
+        Assert.DoesNotContain(ProjectValidator.Validate(project), i => i.Area == IssueArea.Detection);
+    }
+
+    [Fact]
     public async Task WindowsPowerShellCreatesDetectsUpdatesAndRemovesOnlyOwnedEntries()
     {
         if (!OperatingSystem.IsWindows())
@@ -174,6 +194,12 @@ public class RegistryDetectionTests
         };
         project.Detection.Rules.Add(key);
         project.Detection.Rules.Add(integer);
+        var text = new DetectionRule
+        {
+            Kind = DetectionKind.Registry, Path = @"HKCU\" + root + @"\Text", RegistryMarkerId = Guid.NewGuid(),
+            RegistryType = RegistryDetectionType.String, Operator = ComparisonOperator.Equal, Value = "User's $literal",
+        };
+        project.Detection.Rules.Add(text);
         File.WriteAllText(Path.Combine(folder, "Detect.ps1"), DetectionTestGenerator.Script(project), new UTF8Encoding(true));
         var script = $$"""
             $ErrorActionPreference = 'Stop'
@@ -182,6 +208,7 @@ public class RegistryDetectionTests
             $test = 'HKCU:\{{root}}'
             if (Test-Path -LiteralPath $test) { throw 'Test path already exists' }
             try {
+                New-Item -Path "$test\Text" -Force | Out-Null
                 {{add}}
                 {{add}}
                 {{RegistryMarker.Command(key, DeploymentType.Install)}}
@@ -189,8 +216,12 @@ public class RegistryDetectionTests
                 if ((Test-PackwrightDetection).detected) { throw 'Older version matched' }
                 {{newAdd}}
                 {{remove}}
+                if ((Test-PackwrightDetection).detected) { throw 'Missing default registry value matched' }
+                {{RegistryMarker.Command(text, DeploymentType.Install)}}
                 $result = Test-PackwrightDetection
                 if (!$result.detected) { throw ($result | ConvertTo-Json -Depth 4) }
+                {{RegistryMarker.Command(text, DeploymentType.Uninstall)}}
+                if (!(Test-Path "$test\Text") -or (Get-Item "$test\Text").ValueCount -ne 0) { throw 'Lost existing key or retained default value' }
                 Set-ItemProperty -LiteralPath "$test\App" -Name 'Unrelated' -Value 'keep'
                 {{newRemove}}
                 {{newRemove}}
@@ -200,6 +231,13 @@ public class RegistryDetectionTests
                 if ((Test-Path "$test\KeyOnly") -or (Test-Path "$test\Flags")) { throw 'Empty keys left behind' }
                 $values = Get-ItemProperty -LiteralPath "$test\App"
                 if ($values.InstalledVersion -or $values.Unrelated -ne 'keep') { throw 'Wrong value removed' }
+                {{add}}
+                Set-ItemProperty -LiteralPath "$test\App" -Name 'InstalledVersion' -Value 'changed elsewhere'
+                $rejected = $false
+                try { {{newAdd}} } catch { $rejected = $true }
+                {{remove}}
+                if (!$rejected -or (Get-ItemProperty "$test\App").InstalledVersion -ne 'changed elsewhere') { throw 'Overwrote an external change' }
+                if ((Get-Item "$test\App").ValueCount -ne 2) { throw 'Ownership value left behind' }
                 Set-ItemProperty -LiteralPath "$test\App" -Name 'InstalledVersion' -Value 'pre-existing'
                 $rejected = $false
                 try { {{add}} } catch { $rejected = $true }

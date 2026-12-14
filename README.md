@@ -47,6 +47,14 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Detection by the app's name in Installed apps, filled in from the installer](docs/images/detection.png)
 
+**Create a custom registry entry.** Registry rules are read-only by default. If the installer already writes the value you want to check, leave the rule that way. To have the package create its own entry, open **Detection**, turn on **Advanced settings** and choose **Registry**.
+
+1. Use a dedicated key such as `HKLM\Software\Contoso\Agent` for a System installation. For a signed-in user installation, use `HKCU\Software\Contoso\Agent`.
+2. For example, enter `InstalledVersion` as the value name, select **Version comparison**, choose **Greater than or equal to** and enter `2.4.1`. For a key-only check, choose **Key or value exists** and leave the name blank.
+3. Select **Create this entry after installation**, then rebuild and install the package. The entry appears on the device where the package runs. Use **Registry Editor path** to copy the location, including the 32-bit view when selected. In Windows Sandbox, check inside the sandbox before uninstalling.
+
+The package records ownership in a separate `Packwright.<id>` value. It refuses to overwrite an existing entry it doesn't own. Uninstall removes its own unchanged entry and deletes a key it created only if the key is empty. Keep the same rule when updating the package version so upgrades retain that ownership.
+
 **Gets Intune settings right.** Set the install experience, restart behaviour, return codes, maximum run time and icon. Each build writes an `.intunewin` file, an app definition and a publish script.
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.

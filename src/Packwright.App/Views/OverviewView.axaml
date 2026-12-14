@@ -46,116 +46,134 @@
             <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
         </Style>
         <Style Selector="Border.guiderow">
-            <Setter Property="Padding" Value="0,14" />
+            <Setter Property="Padding" Value="0,12" />
             <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
         </Style>
     </UserControl.Styles>
 
     <ScrollViewer>
-        <StackPanel Margin="40,4,40,48" MaxWidth="900" HorizontalAlignment="Left" Spacing="20">
+        <Grid Margin="40,4,40,48">
+            <Grid.ColumnDefinitions><ColumnDefinition MaxWidth="940" /></Grid.ColumnDefinitions>
+            <StackPanel Spacing="16">
 
-            <!-- Stage track -->
-            <Border Classes="card" Padding="24,20,24,18">
-                <StackPanel Spacing="16">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <StackPanel Spacing="2">
-                            <TextBlock Classes="h3" Text="{Binding AppTitle}" />
-                            <TextBlock Classes="caption" Text="{Binding StageDescription}" />
-                        </StackPanel>
-                        <Button Grid.Column="1" Classes="ghost" VerticalAlignment="Top" Command="{Binding ShowAppsCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <c:LucideIcon NameKey="square-kanban" />
-                                <TextBlock Text="All apps" />
+                <!-- Stage track -->
+                <Border Classes="card" Padding="24,20,24,18">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                            <StackPanel Spacing="2">
+                                <TextBlock Classes="h2 wrap" Text="{Binding AppTitle}" />
+                                <TextBlock Classes="body muted" FontSize="13.5" Text="{Binding StageDescription}" />
                             </StackPanel>
+                            <Button Grid.Column="1" VerticalAlignment="Top" Command="{Binding SaveAsCommand}" Margin="12,0,8,0">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="save" />
+                                    <TextBlock Text="{Binding SaveLabel}" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Classes="ghost" VerticalAlignment="Top" Command="{Binding ShowAppsCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="square-kanban" />
+                                    <TextBlock Text="All apps" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding Stages}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:StageViewModel">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="Auto,*">
+                                            <Border Classes="stagedot" Classes.done="{Binding IsDone}" Classes.current="{Binding IsCurrent}">
+                                                <c:LucideIcon NameKey="check" Width="12" Height="12" StrokeWidth="3" Foreground="{DynamicResource OnAccentBrush}" IsVisible="{Binding IsDone}" />
+                                            </Border>
+                                            <Border Grid.Column="1" Classes="stageline" Classes.done="{Binding IsDone}" IsVisible="{Binding HasConnector}" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="Medium" Classes.muted="{Binding IsAhead}" Classes.accent="{Binding IsCurrent}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- Next step -->
+                <Border Classes="card" Padding="24,18" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5" IsVisible="{Binding HasNext}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" DataContext="{Binding Next}" x:DataType="vm:GuideStepViewModel">
+                        <Border Width="44" Height="44" CornerRadius="10" Classes="notice" Classes.accent="{Binding !NeedsAttention}" Classes.warning="{Binding NeedsAttention}" Padding="0" Margin="0,0,18,0" VerticalAlignment="Center">
+                            <Panel>
+                                <c:LucideIcon NameKey="arrow-right" Width="22" Height="22" Classes="accent" IsVisible="{Binding !NeedsAttention}" />
+                                <c:LucideIcon NameKey="triangle-alert" Width="22" Height="22" Classes="warning" IsVisible="{Binding NeedsAttention}" />
+                            </Panel>
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock FontSize="13" FontWeight="SemiBold" Classes.accent="{Binding !NeedsAttention}" Classes.warning="{Binding NeedsAttention}" Text="{Binding NextLabel}" />
+                            <TextBlock Classes="h2 wrap" Text="{Binding Title}" />
+                            <TextBlock Classes="body" Text="{Binding Summary}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="2" Classes="primary" Margin="18,0,0,0" VerticalAlignment="Center" Padding="18,9"
+                                AutomationProperties.Name="{Binding ActionLabel}" Command="{Binding Owner.GoCommand}" CommandParameter="{Binding}">
+                            <TextBlock Text="{Binding Action}" />
                         </Button>
                     </Grid>
-                    <ItemsControl ItemsSource="{Binding Stages}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:StageViewModel">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnDefinitions="Auto,*">
-                                        <Border Classes="stagedot" Classes.done="{Binding IsDone}" Classes.current="{Binding IsCurrent}">
-                                            <c:LucideIcon NameKey="check" Width="12" Height="12" StrokeWidth="3" Foreground="{DynamicResource OnAccentBrush}" IsVisible="{Binding IsDone}" />
-                                        </Border>
-                                        <Border Grid.Column="1" Classes="stageline" Classes.done="{Binding IsDone}" IsVisible="{Binding HasConnector}" />
-                                    </Grid>
-                                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Medium" Classes.muted="{Binding IsAhead}" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- Next step -->
-            <Border Classes="card" Padding="24,22" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5" IsVisible="{Binding HasNext}">
-                <Grid ColumnDefinitions="Auto,*,Auto" DataContext="{Binding Next}" x:DataType="vm:GuideStepViewModel">
-                    <Border Width="44" Height="44" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,18,0" VerticalAlignment="Top">
-                        <c:LucideIcon NameKey="arrow-right" Width="22" Height="22" Foreground="{DynamicResource AccentBrush}" />
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Classes="caption" Text="Next" />
-                        <TextBlock Classes="h2" Text="{Binding Title}" />
-                        <TextBlock Classes="body" Text="{Binding Summary}" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <Button Grid.Column="2" Classes="primary" Margin="18,0,0,0" VerticalAlignment="Center" Padding="18,9"
-                            Command="{Binding $parent[UserControl].((vm:OverviewPageViewModel)DataContext).GoCommand}" CommandParameter="{Binding}">
-                        <TextBlock Text="{Binding Action}" />
-                    </Button>
-                </Grid>
-            </Border>
+                <Border Classes="card" Padding="24,22" IsVisible="{Binding IsComplete}">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <c:LucideIcon NameKey="badge-check" Width="28" Height="28" Classes="success" Margin="0,0,16,0" VerticalAlignment="Top" />
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Classes="h2" Text="This package is done" />
+                            <TextBlock Classes="body" Text="It's built, tested and published. When a new version of the app comes out, add its installer on the Installer page and work through the steps again." />
+                        </StackPanel>
+                    </Grid>
+                </Border>
 
-            <Border Classes="card" Padding="24,22" IsVisible="{Binding IsComplete}">
-                <Grid ColumnDefinitions="Auto,*">
-                    <c:LucideIcon NameKey="badge-check" Width="28" Height="28" Classes="success" Margin="0,0,16,0" VerticalAlignment="Top" />
-                    <StackPanel Grid.Column="1" Spacing="4">
-                        <TextBlock Classes="h2" Text="This package is done" />
-                        <TextBlock Classes="body" Text="It's built, tested and published. When a new version of the app comes out, add its installer on the Installer page and work through the steps again." />
-                    </StackPanel>
-                </Grid>
-            </Border>
+                <Border Classes="notice warning" IsVisible="{Binding ChangedSinceBuild}">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
+                        <TextBlock Grid.Column="1" Classes="body" FontSize="13.5"
+                                   Text="The package has changed since it was last built. Build it again so the .intunewin file and the tests include your changes." />
+                    </Grid>
+                </Border>
 
-            <Border Classes="notice warning" IsVisible="{Binding ChangedSinceBuild}">
-                <Grid ColumnDefinitions="Auto,*">
-                    <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
-                    <TextBlock Grid.Column="1" Classes="body" FontSize="13.5"
-                               Text="The package has changed since it was last built. Build it again so the .intunewin file and the tests include your changes." />
-                </Grid>
-            </Border>
-
-            <!-- Every step -->
-            <Border Classes="card" Padding="24,8,24,8">
-                <ItemsControl ItemsSource="{Binding Steps}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:GuideStepViewModel">
-                            <Border Classes="guiderow">
-                                <Grid ColumnDefinitions="Auto,*,Auto">
-                                    <Border Classes="marker" Classes.done="{Binding IsDone}" Classes.attention="{Binding NeedsAttention}" Margin="0,0,16,0" VerticalAlignment="Top">
-                                        <Panel>
-                                            <c:LucideIcon NameKey="check" Width="14" Height="14" StrokeWidth="2.5" Classes="accent" IsVisible="{Binding IsDone}" />
-                                            <c:LucideIcon NameKey="circle-alert" Width="15" Height="15" Classes="warning" IsVisible="{Binding NeedsAttention}" />
-                                            <TextBlock Text="{Binding Number}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource SlateBrush}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsTodo}" />
-                                        </Panel>
+                <!-- Every step -->
+                <Border Classes="card" Padding="24,16,24,4">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,4">
+                            <TextBlock Classes="h3" Text="Package checklist" />
+                            <TextBlock Grid.Column="1" Classes="body muted" FontSize="13.5" Text="{Binding ProgressText}" />
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding Steps}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:GuideStepViewModel">
+                                    <Border Classes="guiderow">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                            <Border Classes="marker" Classes.done="{Binding IsDone}" Classes.attention="{Binding NeedsAttention}" Margin="0,0,16,0" VerticalAlignment="Top">
+                                                <Panel>
+                                                    <c:LucideIcon NameKey="check" Width="14" Height="14" StrokeWidth="2.5" Classes="accent" IsVisible="{Binding IsDone}" />
+                                                    <c:LucideIcon NameKey="circle-alert" Width="15" Height="15" Classes="warning" IsVisible="{Binding NeedsAttention}" />
+                                                    <TextBlock Text="{Binding Number}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource SlateBrush}"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsTodo}" />
+                                                </Panel>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Title}" FontWeight="Medium" />
+                                                <TextBlock Classes="body muted" FontSize="13" LineHeight="18" Text="{Binding Summary}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Margin="16,0,0,0" VerticalAlignment="Center" Classes="ghost"
+                                                    AutomationProperties.Name="{Binding ActionLabel}" Command="{Binding Owner.GoCommand}" CommandParameter="{Binding}">
+                                                <TextBlock Text="{Binding Action}" />
+                                            </Button>
+                                        </Grid>
                                     </Border>
-                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Title}" FontWeight="Medium" />
-                                        <TextBlock Classes="caption" Text="{Binding Summary}" TextWrapping="Wrap" />
-                                    </StackPanel>
-                                    <Button Grid.Column="2" Margin="16,0,0,0" VerticalAlignment="Center" Classes="ghost"
-                                            Command="{Binding $parent[UserControl].((vm:OverviewPageViewModel)DataContext).GoCommand}" CommandParameter="{Binding}">
-                                        <TextBlock Text="{Binding Action}" />
-                                    </Button>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </Border>
-        </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>

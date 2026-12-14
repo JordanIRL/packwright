@@ -26,7 +26,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
     public override string Title => "Overview";
 
-    public override string Subtitle => "Where this package is up to, and what to do next. Each step opens the page where it's done.";
+    public override string Subtitle => "Follow the next step or open any part of the package to review it.";
 
     public override string Icon => "route";
 
@@ -44,11 +44,17 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
     [ObservableProperty] public partial bool ChangedSinceBuild { get; set; }
 
+    [ObservableProperty] public partial string ProgressText { get; set; } = string.Empty;
+
     public bool HasNext => Next is not null;
 
     public bool IsComplete => Next is null;
 
     public string AppTitle => _session.DisplayName;
+
+    public string SaveLabel => _session.FilePath is null ? "Save project" : "Save as…";
+
+    public IAsyncRelayCommand SaveAsCommand => _main.SaveAsCommand;
 
     public string AppDetail
     {
@@ -75,20 +81,25 @@ public sealed partial class OverviewPageViewModel : PageViewModel
             return;
         }
 
-        var current = (int)state.Stage;
+        var needsToolkit = state.Stage == WorkflowStage.ReadyToBuild && !_main.SettingsPage.HasToolkits;
+        var stage = needsToolkit ? WorkflowStage.SettingUp : state.Stage;
+        var current = (int)stage;
         Stages = PackageWorkflow.Stages.Select(s => new StageViewModel(s, (int)s < current, (int)s == current, (int)s == PackageWorkflow.Stages.Count - 1)).ToList();
         var next = state.Next;
-        Steps = state.Steps.Select((s, i) => new GuideStepViewModel(this, s, i + 1, next is not null && s.Key == next.Key && s.Title == next.Title)).ToList();
+        var setup = new GuideStep("toolkit", "Add PSAppDeployToolkit", "Choose a toolkit version in Settings before your first build.", GuideState.Todo, "Open Settings");
+        Steps = state.Steps.Select((s, i) => new GuideStepViewModel(this, needsToolkit && s.Key == "build" ? setup : s, i + 1, s == next)).ToList();
         Next = Steps.FirstOrDefault(s => s.IsNext);
-        StageTitle = state.StageTitle;
-        StageDescription = PackageWorkflow.StageDescription(state.Stage);
+        ProgressText = $"{Steps.Count(s => s.IsDone)} of {Steps.Count} complete";
+        StageTitle = PackageWorkflow.StageTitle(stage);
+        StageDescription = needsToolkit ? "Add a toolkit on this computer to build the package." : PackageWorkflow.StageDescription(stage);
         ChangedSinceBuild = state.ChangedSinceBuild;
         OnPropertyChanged(nameof(AppTitle));
+        OnPropertyChanged(nameof(SaveLabel));
         OnPropertyChanged(nameof(AppDetail));
     }
 
     [RelayCommand]
-    private void Go(GuideStepViewModel step) => _main.GoToGuideStep(step.Key);
+    private void Go(GuideStepViewModel step) => _main.GoToGuideStep(step.Step);
 
     [RelayCommand]
     private void ShowApps() => _main.Navigate<AppsPageViewModel>();
@@ -126,6 +137,10 @@ public sealed class GuideStepViewModel(OverviewPageViewModel owner, GuideStep st
     public string Summary => Step.Summary;
 
     public string Action => Step.Action;
+
+    public string ActionLabel => $"{Action} — {Title}";
+
+    public string NextLabel => Step.Issue is not null ? "Fix before building" : NeedsAttention ? "Needs attention" : "Next step";
 
     public bool IsNext { get; } = isNext;
 

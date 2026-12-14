@@ -9,6 +9,7 @@ using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
+using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
@@ -26,6 +27,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         AppsPage = new AppsPageViewModel(this);
         LogsPage = new LogsPageViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
+        SettingsPage.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SettingsPage.HasToolkits))
+            {
+                UpdateBadges();
+            }
+        };
         RebuildNavigation();
         SelectedNav = NavItems[0];
         Ui.PropertyChanged += (_, e) =>
@@ -116,8 +124,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNextItem));
         OnPropertyChanged(nameof(NextTitle));
         OnPropertyChanged(nameof(ShowsAdvancedToggle));
-        var value = newValue;
-        value?.Page.OnShown();
+        if (newValue?.Page is FilesPageViewModel or OverviewPageViewModel or BuildPageViewModel)
+        {
+            // Files can move outside Packwright without changing the project snapshot.
+            RefreshSession(force: true);
+        }
+
+        newValue?.Page.OnShown();
     }
 
     partial void OnSessionChanged(ProjectSession? value)
@@ -194,11 +207,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>Opens the page for a step of the packaging guide.</summary>
-    public void GoToGuideStep(string key)
+    public void GoToGuideStep(GuideStep step)
     {
+        if (step.Issue is { } problem)
+        {
+            GoTo(problem);
+            return;
+        }
+
+        var key = step.Key;
         PageViewModel? page = key switch
         {
+            "toolkit" => SettingsPage,
             "installer" => NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault(),
+            "files" => NavItems.Select(n => n.Page).OfType<FilesPageViewModel>().FirstOrDefault(),
             "application" => NavItems.Select(n => n.Page).OfType<ApplicationPageViewModel>().FirstOrDefault(),
             "install" => NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault(f => f.Type == DeploymentType.Install),
             "uninstall" => NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault(f => f.Type == DeploymentType.Uninstall),
@@ -224,9 +246,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// Records a build, test or publish in the project. The project file is updated straight away when it
     /// has no other unsaved changes.
     /// </summary>
-    public void RecordStatus(Action<ProjectStatus> update)
+    public void RecordStatus(ProjectSession s, Action<ProjectStatus> update)
     {
-        if (Session is not { } s)
+        if (Session != s)
         {
             return;
         }
@@ -235,8 +257,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         update(s.Project.Status);
         if (clean && s.FilePath is { } path)
         {
-            s.Save(path);
-            Settings.AddRecentProject(path);
+            if (TrySave(s, path) is { } error)
+            {
+                _ = Dialogs.AskAsync("Couldn't save the package status", error, "OK");
+            }
         }
         else
         {
@@ -244,8 +268,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         UpdateBadges();
-        OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(ProjectState));
         CurrentPage?.OnProjectChanged();
     }
 
@@ -281,6 +303,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             flow.Select(issue.Step);
         }
+        else if (item.Page is FilesPageViewModel files && issue.Target is PackageFile file)
+        {
+            files.SelectedFile = files.Files.FirstOrDefault(f => f.File == file);
+        }
+        else if (item.Page is DetectionPageViewModel detection && issue.Target is DetectionRule rule)
+        {
+            detection.SelectedRule = detection.Rules.FirstOrDefault(r => r.Rule == rule);
+        }
     }
 
     /// <summary>Recreates the pages after a change made outside them, keeping the current page.</summary>
@@ -308,24 +338,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // ------------------------------------------------------------------ session
 
-    private void RefreshSession()
+    public void RefreshSession(bool force = false)
     {
         if (Session is not { } s)
         {
             return;
         }
 
-        var wasDirty = s.IsDirty;
-        if (s.Refresh())
+        if (s.Refresh(force))
         {
             UpdateBadges();
             CurrentPage?.OnProjectChanged();
-        }
-
-        if (wasDirty != s.IsDirty)
-        {
-            OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(ProjectState));
         }
     }
 
@@ -349,9 +372,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
-        StatusText = s.ErrorCount == 0 && s.WarningCount == 0
-            ? "Ready to build"
-            : $"{Plural(s.ErrorCount, "problem")} to fix, {Plural(s.WarningCount, "warning")}";
+        var status = s.ErrorCount > 0 ? $"{Plural(s.ErrorCount, "problem")} to fix"
+            : s.Workflow?.Stage == WorkflowStage.ReadyToBuild && !SettingsPage.HasToolkits ? "Toolkit needed"
+            : s.Workflow?.StageTitle ?? string.Empty;
+        StatusText = s.WarningCount == 0 ? status : $"{status}, {Plural(s.WarningCount, "warning")}";
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(ProjectState));
     }
@@ -532,13 +556,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return await SaveAsAsync();
         }
 
-        s.Save(s.FilePath);
-        Settings.AddRecentProject(s.FilePath);
-        Home.RefreshRecent();
-        OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(ProjectState));
-        ShowToast($"Saved {Path.GetFileName(s.FilePath)}.");
-        return true;
+        return await SaveToAsync(s, s.FilePath);
     }
 
     [RelayCommand]
@@ -556,13 +574,39 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
-        s.Save(path);
-        Settings.AddRecentProject(path);
-        Home.RefreshRecent();
-        OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(ProjectState));
+        return await SaveToAsync(s, path);
+    }
+
+    private async Task<bool> SaveToAsync(ProjectSession session, string path)
+    {
+        var error = TrySave(session, path);
+        UpdateBadges();
+        CurrentPage?.OnProjectChanged();
+        if (error is not null)
+        {
+            await Dialogs.AskAsync("Couldn't save the project", error, "OK");
+            return false;
+        }
+
         ShowToast($"Saved {Path.GetFileName(path)}.");
         return true;
+    }
+
+    private string? TrySave(ProjectSession session, string path)
+    {
+        try
+        {
+            session.Save(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            session.Refresh(force: true);
+            return $"Your changes are still open. Check the folder or use Save As to choose another location.\n\n{ex.Message}";
+        }
+
+        Settings.AddRecentProject(path);
+        Home.RefreshRecent();
+        return null;
     }
 
     [RelayCommand]

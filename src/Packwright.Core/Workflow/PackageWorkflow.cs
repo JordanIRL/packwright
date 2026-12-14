@@ -21,7 +21,7 @@ public enum GuideState
 }
 
 /// <summary>One step of the packaging guide for an app.</summary>
-public sealed record GuideStep(string Key, string Title, string Summary, GuideState State, string Action);
+public sealed record GuideStep(string Key, string Title, string Summary, GuideState State, string Action, ValidationIssue? Issue = null);
 
 /// <summary>Where a package stands: its stage, and each step of the guide with what to do next.</summary>
 public sealed class WorkflowState
@@ -32,8 +32,10 @@ public sealed class WorkflowState
     public int WarningCount { get; init; }
     public IReadOnlyList<GuideStep> Steps { get; init; } = [];
 
-    /// <summary>The first step that isn't done yet.</summary>
-    public GuideStep? Next => Steps.FirstOrDefault(s => s.State == GuideState.Attention) ?? Steps.FirstOrDefault(s => s.State != GuideState.Done);
+    /// <summary>Resolve build errors before recommendations and unfinished steps.</summary>
+    public GuideStep? Next => Steps.FirstOrDefault(s => s.Issue is not null)
+        ?? Steps.FirstOrDefault(s => s.State == GuideState.Attention)
+        ?? Steps.FirstOrDefault(s => s.State != GuideState.Done);
 
     public string StageTitle => PackageWorkflow.StageTitle(Stage);
 }
@@ -53,8 +55,8 @@ public static class PackageWorkflow
 
     public static string StageDescription(WorkflowStage stage) => stage switch
     {
-        WorkflowStage.SettingUp => "Has problems to fix before it can be built.",
-        WorkflowStage.ReadyToBuild => "Set up, not built since the last change.",
+        WorkflowStage.SettingUp => "Resolve the remaining problems before building.",
+        WorkflowStage.ReadyToBuild => "The package passed its build checks.",
         WorkflowStage.Built => "Built, waiting for a test in Windows Sandbox.",
         WorkflowStage.Tested => "Passed its tests, ready to publish.",
         _ => "Uploaded to Intune.",
@@ -73,13 +75,15 @@ public static class PackageWorkflow
         List<GuideStep> steps =
         [
             InstallerStep(project),
-            AreaStep("application", "Name and version", project, errors, [IssueArea.Application, IssueArea.Files],
+            AreaStep("files", "Package files", errors, [IssueArea.Files],
+                project.Files.Count == 0 ? "No files added." : $"{Plural(project.Files.Count, "item")} ready to copy into the package.", null),
+            AreaStep("application", "Name and version", errors, [IssueArea.Application],
                 string.IsNullOrWhiteSpace(project.App.Name) ? null : project.App.DisplayTitle,
                 "Give the app a name and version."),
             StepsStep(project, errors),
-            AreaStep("experience", "What people see", project, errors, [IssueArea.Experience], ExperienceSummary(project), null),
+            AreaStep("experience", "What people see", errors, [IssueArea.Experience], ExperienceSummary(project), null),
             DetectionStep(project, errors),
-            AreaStep("intune", "Intune settings", project, errors, [IssueArea.Intune, IssueArea.Toolkit], IntuneSummary(project), null),
+            AreaStep("intune", "Intune settings", errors, [IssueArea.Intune, IssueArea.Toolkit], IntuneSummary(project), null),
             BuildStep(project, errors.Count, built, changedSinceBuild),
             TestStep(built, test),
             PublishStep(project, built, published),
@@ -136,13 +140,14 @@ public static class PackageWorkflow
             : new("installer", "Installer", $"{installer.FileName}. {a.FrameworkDisplayName}, silent with {switches}{from}.", GuideState.Done, "Review");
     }
 
-    private static GuideStep AreaStep(string key, string title, PackageProject project, List<ValidationIssue> errors, IssueArea[] areas, string? summary, string? todo)
+    private static GuideStep AreaStep(string key, string title, List<ValidationIssue> errors, IssueArea[] areas, string? summary, string? todo)
     {
         var problem = errors.FirstOrDefault(e => areas.Contains(e.Area));
         if (problem is not null)
         {
             var count = errors.Count(e => areas.Contains(e.Area));
-            return new(key, title, count == 1 ? problem.Message : $"{problem.Message} And {count - 1} more.", GuideState.Attention, "Fix");
+            return new(key, title, count == 1 ? problem.Message : $"{problem.Message} And {count - 1} more.",
+                GuideState.Attention, key == "files" ? "Open Files" : "Fix", problem);
         }
 
         return summary is null
@@ -156,7 +161,14 @@ public static class PackageWorkflow
         var problem = errors.FirstOrDefault(e => areas.Contains(e.Area));
         if (problem is not null)
         {
-            return new("install", "Install and uninstall steps", problem.Message, GuideState.Attention, "Fix");
+            var (key, title) = problem.Area switch
+            {
+                IssueArea.Uninstall => ("uninstall", "Uninstall steps"),
+                IssueArea.Repair => ("repair", "Repair steps"),
+                IssueArea.Script => ("script", "Deployment script"),
+                _ => ("install", "Install steps"),
+            };
+            return new(key, title, problem.Message, GuideState.Attention, "Fix", problem);
         }
 
         var install = Count(project.Install);
@@ -179,7 +191,7 @@ public static class PackageWorkflow
         var problem = errors.FirstOrDefault(e => e.Area == IssueArea.Detection);
         if (problem is not null)
         {
-            return new("detection", "How Intune finds the app", problem.Message, GuideState.Attention, "Fix");
+            return new("detection", "How Intune finds the app", problem.Message, GuideState.Attention, "Fix", problem);
         }
 
         return project.Detection.Rules.Count == 0
@@ -201,7 +213,7 @@ public static class PackageWorkflow
 
         return changed
             ? new("build", "Build", $"Changed since the last build {When(project.Status.LastBuilt)}. Build again to include the changes.", GuideState.Todo, "Build")
-            : new("build", "Build", "Build the package and the .intunewin file.", GuideState.Todo, "Build");
+            : new("build", "Build the package", "Choose an output folder and create the .intunewin file for Intune.", GuideState.Todo, "Open Build & test");
     }
 
     private static GuideStep TestStep(bool built, TestSummary? test)

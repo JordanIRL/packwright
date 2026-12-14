@@ -15,6 +15,7 @@
         <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
         <KeyBinding Gesture="Meta+S" Command="{Binding SaveCommand}" />
         <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveAsCommand}" />
+        <KeyBinding Gesture="Meta+Shift+S" Command="{Binding SaveAsCommand}" />
         <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenProjectCommand}" />
         <KeyBinding Gesture="Meta+O" Command="{Binding OpenProjectCommand}" />
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewFromInstallerCommand}" />
@@ -85,10 +86,10 @@
                             <TextBlock Text="{Binding Session.DisplayName, FallbackValue=''}" Foreground="#FFFFFF" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding ProjectState}" FontSize="12" Foreground="{DynamicResource RailMutedBrush}" />
                         </StackPanel>
-                        <Button Grid.Column="1" Classes="railaction" Command="{Binding SaveCommand}" ToolTip.Tip="Save">
+                        <Button Grid.Column="1" Classes="railaction" Command="{Binding SaveCommand}" ToolTip.Tip="Save" AutomationProperties.Name="Save project">
                             <c:LucideIcon NameKey="save" />
                         </Button>
-                        <Button Grid.Column="2" Classes="railaction" Command="{Binding CloseProjectCommand}" ToolTip.Tip="Close the package">
+                        <Button Grid.Column="2" Classes="railaction" Command="{Binding CloseProjectCommand}" ToolTip.Tip="Close the package" AutomationProperties.Name="Close project">
                             <c:LucideIcon NameKey="x" />
                         </Button>
                     </Grid>

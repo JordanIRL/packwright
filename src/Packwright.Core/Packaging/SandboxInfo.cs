@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace Packwright.Core.Packaging;
@@ -17,12 +16,6 @@ public sealed class SandboxInfo
 
     /// <summary>The PC's Windows recorded with the run, or else the Windows this PC runs now.</summary>
     private WindowsBuild? PcBuild(WindowsBuild? thisPc) => WindowsBuild.Parse(Host) ?? thisPc;
-
-    /// <summary>Which Windows the sandbox ran, next to the Windows of the PC, in a sentence or three.</summary>
-    public string WindowsText(WindowsBuild? thisPc) =>
-        WindowsBuild.Parse(Windows) is { } sandbox ? WindowsBuild.Describe(sandbox, PcBuild(thisPc))
-        : Windows.Length > 0 ? $"Windows {Windows}."
-        : string.Empty;
 
     /// <summary>Which Windows the sandbox ran, for one line.</summary>
     public string WindowsShortText(WindowsBuild? thisPc) =>
@@ -44,33 +37,6 @@ public sealed class SandboxInfo
     public string WebView2 { get; set; } = string.Empty;
 
     public SandboxSelfTest? SelfTest { get; set; }
-
-    [JsonIgnore] public bool InternetReachable => Internet == "Reachable";
-
-    [JsonIgnore] public bool SlowCheckStillOn => SmartAppControl.StartsWith("Failed", StringComparison.Ordinal);
-
-    /// <summary>Things about the sandbox that can make installers fail or wait, in plain language.</summary>
-    [JsonIgnore]
-    public IEnumerable<string> Warnings
-    {
-        get
-        {
-            if (SlowCheckStillOn)
-            {
-                yield return "Packwright couldn't turn off the Smart App Control check, so each Windows Installer package may wait several minutes.";
-            }
-
-            if (!string.IsNullOrEmpty(Internet) && !InternetReachable)
-            {
-                yield return "The sandbox couldn't reach the internet. Installers that download prerequisites, such as WebView2 or .NET, will fail or wait.";
-            }
-
-            if (IsSandbox && !IsAdmin)
-            {
-                yield return "The script wasn't running as an administrator, so installs for all users may fail.";
-            }
-        }
-    }
 }
 
 /// <summary>The small package installed and removed to check that the sandbox can install apps.</summary>
@@ -85,34 +51,4 @@ public sealed class SandboxSelfTest
     public string Detail { get; set; } = string.Empty;
 
     [JsonIgnore] public bool Works => Outcome is "Passed" or "Slow";
-
-    [JsonIgnore]
-    public string Text => Outcome switch
-    {
-        "Passed" => $"A test package installed in {Duration(InstallSeconds ?? 0)} and was removed in {Duration(UninstallSeconds ?? 0)}.",
-        "Slow" => $"A test package took {Duration(InstallSeconds ?? 0)} to install, so every package will be slow in this sandbox.",
-        "Failed" when !string.IsNullOrWhiteSpace(Detail) => $"A test package couldn't be installed: {Detail}",
-        "Failed" => $"A test package failed to install with exit code {ExitCodeText(ExitCode)}.",
-        "TimedOut" => "A test package didn't finish installing in 10 minutes.",
-        "NotRegistered" => "A test package installed but didn't appear in Installed apps.",
-        _ => string.Empty,
-    };
-
-    /// <summary>A length of time as people say it: seconds under two minutes, then minutes.</summary>
-    internal static string Duration(double seconds) => seconds < 120
-        ? $"{Math.Max(0, Math.Round(seconds)):0} s"
-        : $"{Math.Round(seconds / 60):0} min";
-
-    /// <summary>An exit code with what it means, for the codes installers commonly end with.</summary>
-    internal static string ExitCodeText(int? code) => code switch
-    {
-        null => "unknown",
-        1602 or 1223 => $"{code}, cancelled",
-        1603 => "1603, a fatal error during installation",
-        1618 => "1618, another installation was in progress",
-        unchecked((int)0xE0434352) => "0xE0434352, a .NET error",
-        unchecked((int)0xC0000005) => "0xC0000005, an access violation",
-        < 0 => $"0x{unchecked((uint)code.Value):X8}",
-        _ => code.Value.ToString(CultureInfo.InvariantCulture),
-    };
 }

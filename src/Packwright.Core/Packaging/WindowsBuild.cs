@@ -61,37 +61,11 @@ public sealed partial record WindowsBuild(string Release, int Build, int Revisio
     }
 
     /// <summary>
-    /// Describes the Windows a sandbox run reported next to the Windows of the PC it ran on. Windows Sandbox always
-    /// runs the PC's own Windows files and monthly update, but feature releases such as 25H2 and 26H2 come as an
-    /// enablement package that the sandbox doesn't get, so the sandbox reports the release they are built on (24H2).
+    /// The Windows a sandbox run reported, for one line, such as "Windows 11 26H2 (the sandbox reports 24H2, build
+    /// 26100.10253)". Windows Sandbox always runs the PC's own Windows files and monthly update, but feature releases
+    /// such as 25H2 and 26H2 come as an enablement package that the sandbox doesn't get, so the sandbox reports the
+    /// release they are built on (24H2). The PC's release is named instead when that is what happened.
     /// </summary>
-    public static string Describe(WindowsBuild sandbox, WindowsBuild? pc)
-    {
-        if (pc is null)
-        {
-            return $"Windows Sandbox reports {sandbox.Title}, build {sandbox.BuildText}.";
-        }
-
-        if (pc.Build == sandbox.Build)
-        {
-            return pc.Revision == sandbox.Revision
-                ? $"{sandbox.Title}, build {sandbox.BuildText}, the same as this PC."
-                : $"Windows Sandbox reports {sandbox.Title}, build {sandbox.BuildText}. This PC now runs build {pc.BuildText}.";
-        }
-
-        if (IsEnablementOf(sandbox, pc))
-        {
-            var from = sandbox.Release.Length > 0 ? sandbox.Release : $"build {sandbox.Build}";
-            var to = pc.Release.Length > 0 ? pc.Release : $"build {pc.Build}";
-            return $"This PC runs {pc.Title} (build {pc.BuildText}). Windows Sandbox runs the same Windows files and monthly update, "
-                + $"but not the enablement package that turns {from} into {to}, so it reports {from} (build {sandbox.BuildText}). "
-                + $"Installers behave the same unless they check the Windows version number.";
-        }
-
-        return $"Windows Sandbox reports {sandbox.Title}, build {sandbox.BuildText}. This PC runs {pc.Title}, build {pc.BuildText}.";
-    }
-
-    /// <summary>Short form for one line, such as "Windows 11 26H2 (the sandbox reports 24H2, build 26100.10253)".</summary>
     public static string DescribeShort(WindowsBuild sandbox, WindowsBuild? pc) =>
         pc is not null && IsEnablementOf(sandbox, pc)
             ? $"{pc.Title} (the sandbox reports {(sandbox.Release.Length > 0 ? sandbox.Release : sandbox.Name)}, build {sandbox.BuildText})"

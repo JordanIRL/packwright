@@ -260,47 +260,14 @@ public class PackageTestTests
         Assert.Equal("Packwright Sandbox Check", msi.Get("ProductName"));
     }
 
-    [Fact]
-    public void ATestSaysHowTheSandboxItselfDid()
-    {
-        var sandbox = TestPaths.NewTempDirectory();
-        var folder = Path.Combine(sandbox, "Results", "20261213-181342-Lifecycle");
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "results.json"),
-            """
-            { "scenario": "Lifecycle", "started": "2026-12-13T18:13:42+00:00",
-              "sandbox": { "windows": "24H2, build 26100.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
-                           "msiLogging": true, "internet": "NotReachable: The remote name could not be resolved", "webView2": "",
-                           "selfTest": { "outcome": "Passed", "installSeconds": 6.2, "uninstallSeconds": 3.9, "exitCode": 0, "detail": "" } },
-              "runs": [], "checks": [] }
-            """);
-
-        var info = TestReport.ReadAll(sandbox).Single().Sandbox!;
-
-        Assert.True(info.SelfTest!.Works);
-        Assert.Equal("A test package installed in 6 s and was removed in 4 s.", info.SelfTest.Text);
-        Assert.False(info.InternetReachable);
-        Assert.Contains(info.Warnings, w => w.Contains("internet", StringComparison.Ordinal));
-    }
-
     [Theory]
-    [InlineData("Missing", true)]
+    [InlineData("Passed", true)]
+    [InlineData("Slow", true)]
+    [InlineData("Missing", false)]
     [InlineData("Failed", false)]
     [InlineData("TimedOut", false)]
-    public void ASandboxThatCannotInstallIsToldApart(string outcome, bool missing)
-    {
-        var test = new SandboxSelfTest { Outcome = outcome, InstallSeconds = 600, ExitCode = 1603 };
-
-        Assert.False(test.Works);
-        Assert.Equal(missing, test.Text.Length == 0);
-    }
-
-    [Theory]
-    [InlineData(0, "0")]
-    [InlineData(1618, "1618, another installation was in progress")]
-    [InlineData(-1073741819, "0xC0000005, an access violation")]
-    [InlineData(-2147024894, "0x80070002")]
-    public void ExitCodesAreExplained(int code, string expected) => Assert.Equal(expected, SandboxSelfTest.ExitCodeText(code));
+    public void ASandboxThatCannotInstallIsToldApart(string outcome, bool works) =>
+        Assert.Equal(works, new SandboxSelfTest { Outcome = outcome, InstallSeconds = 600, ExitCode = 1603 }.Works);
 
     [Theory]
     [InlineData(2L, 4096)]

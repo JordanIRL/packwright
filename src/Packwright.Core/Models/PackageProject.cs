@@ -165,6 +165,8 @@ public partial class PackageFile : ObservableObject
     [JsonIgnore]
     public string FileName => Path.GetFileName(SourcePath.TrimEnd('/', '\\'));
 
+    public bool ExistsAt(string path) => IsDirectory ? Directory.Exists(path) : File.Exists(path);
+
     /// <summary>The path of the item relative to its toolkit folder, as PSADT functions expect it.</summary>
     [JsonIgnore]
     public string RelativeTarget => string.IsNullOrWhiteSpace(SubFolder) ? FileName : Path.Combine(SubFolder, FileName).Replace('/', '\\');

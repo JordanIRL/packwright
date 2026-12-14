@@ -40,6 +40,14 @@ public static class ProjectSerializer
         return project;
     }
 
+    /// <summary>Take an independent copy while retaining the base for relative paths.</summary>
+    public static PackageProject Snapshot(PackageProject project)
+    {
+        var copy = Deserialize(Serialize(project));
+        copy.FilePath = project.FilePath;
+        return copy;
+    }
+
     /// <summary>Saves the project. Files inside the project folder are stored with relative paths.</summary>
     public static void Save(PackageProject project, string path)
     {
@@ -47,18 +55,47 @@ public static class ProjectSerializer
         var dir = Path.GetDirectoryName(full)!;
         Directory.CreateDirectory(dir);
 
-        // Paths are resolved against the folder the project was in before, so saving to another folder keeps them
-        // pointing at the same files.
-        var sources = project.Files.Select(f => project.ResolvePath(f.SourcePath)).ToList();
+        // Resolve against the old project directory. Keep the live objects (including the
+        // paths bound to the UI) untouched until the new file is safely in place.
+        string Rebase(string source) => MakeRelative(dir, project.ResolvePath(source));
+        var saved = Snapshot(project);
+        foreach (var file in saved.Files)
+        {
+            file.SourcePath = Rebase(file.SourcePath);
+        }
+
+        saved.Intune.IconPath = Rebase(saved.Intune.IconPath);
+        saved.Toolkit.LogoPath = Rebase(saved.Toolkit.LogoPath);
+        saved.Toolkit.LogoDarkPath = Rebase(saved.Toolkit.LogoDarkPath);
+        saved.Toolkit.BannerPath = Rebase(saved.Toolkit.BannerPath);
+
+        var tmp = Path.Combine(dir, Path.GetRandomFileName());
+        var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write);
+        try
+        {
+            using (stream)
+            {
+                JsonSerializer.Serialize(stream, saved, Options);
+            }
+
+            File.Move(tmp, full, overwrite: true);
+        }
+        catch
+        {
+            File.Delete(tmp);
+            throw;
+        }
+
         project.FilePath = full;
         for (var i = 0; i < project.Files.Count; i++)
         {
-            project.Files[i].SourcePath = MakeRelative(dir, sources[i]);
+            project.Files[i].SourcePath = saved.Files[i].SourcePath;
         }
 
-        var tmp = full + ".tmp";
-        File.WriteAllText(tmp, Serialize(project));
-        File.Move(tmp, full, overwrite: true);
+        project.Intune.IconPath = saved.Intune.IconPath;
+        project.Toolkit.LogoPath = saved.Toolkit.LogoPath;
+        project.Toolkit.LogoDarkPath = saved.Toolkit.LogoDarkPath;
+        project.Toolkit.BannerPath = saved.Toolkit.BannerPath;
     }
 
     public static string MakeRelative(string baseDir, string path)
@@ -69,6 +106,7 @@ public static class ProjectSerializer
         }
 
         var relative = Path.GetRelativePath(baseDir, path);
-        return relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? path : relative;
+        return relative is "." or ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            || Path.IsPathRooted(relative) ? path : relative;
     }
 }

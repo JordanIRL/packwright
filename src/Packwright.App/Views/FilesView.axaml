@@ -21,6 +21,9 @@
                         <TextBlock Text="Add a folder" />
                     </StackPanel>
                 </Button>
+                <Button Classes="ghost" Command="{Binding RecheckCommand}" IsVisible="{Binding !IsEmpty}" ToolTip.Tip="Check the original locations again" AutomationProperties.Name="Recheck package files">
+                    <c:LucideIcon NameKey="refresh-cw" />
+                </Button>
             </StackPanel>
 
             <Border Grid.Row="1" x:Name="DropArea" Classes="card" Padding="6" Classes.dropping="{Binding IsDropTarget}">
@@ -39,23 +42,20 @@
                     <ListBox ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}" IsVisible="{Binding !IsEmpty}">
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:PackageFileViewModel">
-                                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
                                     <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource SunkenBrush}" Margin="0,0,12,0">
                                         <c:LucideIcon NameKey="{Binding Icon}" Width="17" Height="17" Foreground="{DynamicResource SlateBrush}" />
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                        <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Classes="caption" Text="{Binding Kind}" />
+                                        <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                                        <TextBlock Classes="caption" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="12,0">
+                                    <Panel Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0">
                                         <Border Classes="chip error" IsVisible="{Binding !Exists}">
                                             <TextBlock Text="Missing" />
                                         </Border>
-                                        <Border Classes="chip">
-                                            <TextBlock Text="{Binding Folder}" />
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="3" Classes="caption" Text="{Binding Size}" VerticalAlignment="Center" MinWidth="60" TextAlignment="Right" />
+                                        <TextBlock Classes="caption" Text="{Binding Size}" IsVisible="{Binding Exists}" VerticalAlignment="Center" />
+                                    </Panel>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -73,14 +73,22 @@
                             <TextBlock Classes="h3" Text="{Binding Name}" TextWrapping="Wrap" />
                             <TextBlock Classes="caption" Text="{Binding SourcePath}" TextWrapping="Wrap" />
                         </StackPanel>
-                        <Button Grid.Column="1" Classes="icon danger" VerticalAlignment="Top" ToolTip.Tip="Remove from the package"
+                        <Button Grid.Column="1" Classes="icon danger" VerticalAlignment="Top" ToolTip.Tip="Remove from the package" AutomationProperties.Name="Remove from the package"
                                 Command="{Binding $parent[UserControl].((vm:FilesPageViewModel)DataContext).RemoveCommand}" CommandParameter="{Binding}">
                             <c:LucideIcon NameKey="trash" />
                         </Button>
                     </Grid>
 
                     <Border Classes="notice error" IsVisible="{Binding !Exists}">
-                        <TextBlock Classes="body" Text="This file isn't at its original location. Add it again, or move it back, before you build." />
+                        <StackPanel Spacing="10">
+                            <TextBlock Classes="body" Text="This item is missing. Locate it by its original name to keep the same package path and steps." />
+                            <Button Command="{Binding $parent[UserControl].((vm:FilesPageViewModel)DataContext).LocateCommand}" CommandParameter="{Binding}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="folder-open" />
+                                    <TextBlock Text="{Binding LocateLabel}" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </Border>
 
                     <StackPanel>
@@ -118,7 +126,7 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <Button Command="{Binding $parent[UserControl].((vm:FilesPageViewModel)DataContext).UseAsMainInstallerCommand}" CommandParameter="{Binding}">
+                        <Button IsEnabled="{Binding Exists}" Command="{Binding $parent[UserControl].((vm:FilesPageViewModel)DataContext).UseAsMainInstallerCommand}" CommandParameter="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:LucideIcon NameKey="play" />
                                 <TextBlock Text="Add install, uninstall and repair steps" />

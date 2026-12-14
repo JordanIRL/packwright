@@ -18,7 +18,7 @@ public sealed partial class HomeViewModel : PageViewModel
 
     public override string Title => "Start";
 
-    public override string Subtitle => "Turn an installer into a tested, Intune-ready PSAppDeployToolkit package.";
+    public override string Subtitle => "Create a deployment package for Intune or continue working on a project.";
 
     public override string Icon => "house";
 
@@ -33,6 +33,9 @@ public sealed partial class HomeViewModel : PageViewModel
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
     [ObservableProperty] public partial ImportSummaryViewModel? LastImport { get; set; }
+
+    [RelayCommand]
+    private void AddToolkit() => _main.Navigate<SettingsPageViewModel>();
 
     public void RefreshRecent()
     {

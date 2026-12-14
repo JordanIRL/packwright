@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
+using Packwright.Core.Validation;
 
 namespace Packwright.App.ViewModels;
 
@@ -48,12 +49,59 @@ public sealed partial class FilesPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsEmpty));
     }
 
-    public override void OnShown()
+    public override void OnShown() => RefreshFiles();
+
+    private void RefreshFiles()
     {
-        foreach (var f in Files)
+        foreach (var file in Files)
         {
-            f.RefreshExists();
+            file.RefreshExists();
         }
+    }
+
+    [RelayCommand]
+    private void Recheck()
+    {
+        RefreshFiles();
+        _main.RefreshSession(force: true);
+    }
+
+    [RelayCommand]
+    private async Task Locate(PackageFileViewModel item)
+    {
+        var title = $"Locate {item.Name}";
+        var path = item.File.IsDirectory
+            ? await _main.Dialogs.PickFolderAsync(title)
+            : await _main.Dialogs.OpenFileAsync(title, Services.Dialogs.AllFiles);
+        if (path is null)
+        {
+            return;
+        }
+
+        string? problem;
+        try
+        {
+            problem = await Task.Run(() => ProjectValidator.CheckRelocation(item.File, path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            problem = ex.Message;
+        }
+
+        if (_main.Session != Session || !Files.Contains(item))
+        {
+            return;
+        }
+
+        if (problem is not null)
+        {
+            await _main.Dialogs.AskAsync("Couldn't reconnect the source", problem, "OK");
+            return;
+        }
+
+        item.SetSource(path);
+        Recheck();
+        _main.ShowToast($"Located {item.Name}.");
     }
 
     [RelayCommand]
@@ -194,6 +242,7 @@ public sealed partial class PackageFileViewModel : ObservableObject
             File.Folder = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Destination));
+            OnPropertyChanged(nameof(Description));
         }
     }
 
@@ -210,13 +259,18 @@ public sealed partial class PackageFileViewModel : ObservableObject
 
     public string Destination => $"{File.Folder}\\{File.RelativeTarget}";
 
-    public string Size => File.IsDirectory ? "Folder" : FormatSize(File.Analysis?.FileSize ?? (System.IO.File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0));
+    public string Size => !Exists || File.IsDirectory ? string.Empty
+        : FormatSize(File.Analysis?.FileSize ?? (System.IO.File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0));
+
+    public string LocateLabel => File.IsDirectory ? "Locate folder" : "Locate file";
 
     public InstallerAnalysis? Analysis => File.Analysis;
 
     public bool IsInstaller => File.Analysis is not null;
 
     public string Kind => File.Analysis is { } a ? $"{a.FrameworkDisplayName}" : File.IsDirectory ? "Folder" : "File";
+
+    public string Description => $"{Folder}  ·  {Kind}";
 
     public IReadOnlyList<DetailItem> Details
     {
@@ -256,7 +310,19 @@ public sealed partial class PackageFileViewModel : ObservableObject
 
     [ObservableProperty] public partial bool Exists { get; set; }
 
-    public void RefreshExists() => Exists = File.IsDirectory ? Directory.Exists(SourcePath) : System.IO.File.Exists(SourcePath);
+    public void RefreshExists()
+    {
+        Exists = File.ExistsAt(SourcePath);
+        OnPropertyChanged(nameof(Size));
+    }
+
+    public void SetSource(string path)
+    {
+        File.SourcePath = path;
+        OnPropertyChanged(nameof(SourcePath));
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(Destination));
+    }
 
     private static string FormatSize(long bytes) => bytes switch
     {

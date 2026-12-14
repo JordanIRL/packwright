@@ -107,7 +107,7 @@ public static partial class InstallerContents
                             }
                         }
                     },
-                    progress is null ? null : new Progress<CabinetProgress>(p => progress.Report(new OptionScanProgress("Unpacking", p.Done, p.Total))),
+                    progress is null ? null : new RelayProgress<CabinetProgress>(p => progress.Report(new OptionScanProgress("Unpacking", p.Done, p.Total))),
                     cancellationToken);
             }
         }
@@ -255,6 +255,18 @@ public static partial class InstallerContents
                 {
                     var msi = MsiReader.Open(stream);
                     msiOptions.AddRange(InstallerOptions.FromMsi(name, msi.Properties));
+                    if (msi.Get("ProductCode") is { Length: > 0 } productCode)
+                    {
+                        finding.Msis.Add(new PackedMsi
+                        {
+                            File = name,
+                            ProductName = msi.Get("ProductName"),
+                            ProductVersion = msi.Get("ProductVersion"),
+                            Manufacturer = msi.Get("Manufacturer"),
+                            ProductCode = productCode,
+                            UpgradeCode = msi.Get("UpgradeCode"),
+                        });
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or ArgumentException or OpenMcdf.FileFormatException)
                 {
@@ -378,4 +390,13 @@ public static partial class InstallerContents
         {
         }
     }
+}
+
+/// <summary>
+/// Passes progress straight on, on the thread that reports it. Progress&lt;T&gt; would queue each report on the thread
+/// pool, so reports could arrive out of order or after the work has finished.
+/// </summary>
+internal sealed class RelayProgress<T>(Action<T> report) : IProgress<T>
+{
+    public void Report(T value) => report(value);
 }

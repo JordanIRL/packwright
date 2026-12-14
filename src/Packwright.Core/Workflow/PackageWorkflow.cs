@@ -64,13 +64,13 @@ public static class PackageWorkflow
 
     public static WorkflowState Evaluate(PackageProject project, IReadOnlyList<ValidationIssue> issues)
     {
-        var fingerprint = ProjectFingerprint.Compute(project);
+        var matches = ProjectFingerprint.Matcher(project);
         var status = project.Status;
         var errors = issues.Where(i => i.Severity == IssueSeverity.Error).ToList();
-        var built = status.LastBuilt is not null && status.LastBuildFingerprint == fingerprint;
+        var built = status.LastBuilt is not null && matches(status.LastBuildFingerprint);
         var changedSinceBuild = status.LastBuilt is not null && !built;
-        var test = built && status.LastTest is { } t && t.Fingerprint == fingerprint ? status.LastTest : null;
-        var published = status.Published is not null && status.PublishedFingerprint == fingerprint;
+        var test = built && status.LastTest is { } t && t.Fingerprint == status.LastBuildFingerprint ? status.LastTest : null;
+        var published = status.Published is not null && matches(status.PublishedFingerprint);
 
         List<GuideStep> steps =
         [

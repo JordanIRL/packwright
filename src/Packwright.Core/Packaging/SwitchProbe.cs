@@ -201,8 +201,27 @@ public sealed class InstallerLogLine
 /// <summary>What the switch finder found out about Windows Sandbox before trying the installer.</summary>
 public sealed class SandboxInfo
 {
-    /// <summary>Windows version and build, such as "24H2, build 26100.4652".</summary>
+    /// <summary>Windows version and build the sandbox reports, such as "24H2, build 26100.4652".</summary>
     public string Windows { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Windows version and build of the PC that ran the sandbox when Packwright wrote the run, such as
+    /// "26H2, build 26300.4652". Empty in runs from earlier versions of Packwright.
+    /// </summary>
+    public string Host { get; set; } = string.Empty;
+
+    /// <summary>The PC's Windows recorded with the run, or else the Windows this PC runs now.</summary>
+    private WindowsBuild? PcBuild(WindowsBuild? thisPc) => WindowsBuild.Parse(Host) ?? thisPc;
+
+    /// <summary>Which Windows the sandbox ran, next to the Windows of the PC, in a sentence or three.</summary>
+    public string WindowsText(WindowsBuild? thisPc) =>
+        WindowsBuild.Parse(Windows) is { } sandbox ? WindowsBuild.Describe(sandbox, PcBuild(thisPc))
+        : Windows.Length > 0 ? $"Windows {Windows}."
+        : string.Empty;
+
+    /// <summary>Which Windows the sandbox ran, for one line.</summary>
+    public string WindowsShortText(WindowsBuild? thisPc) =>
+        WindowsBuild.Parse(Windows) is { } sandbox ? WindowsBuild.DescribeShort(sandbox, PcBuild(thisPc)) : Windows;
 
     public string User { get; set; } = string.Empty;
     public bool IsSandbox { get; set; }
@@ -345,6 +364,7 @@ public static partial class SwitchProbe
         {
             installer = Path.GetFileName(installerPath),
             productName,
+            hostWindows = WindowsBuild.ThisPc()?.ToString() ?? string.Empty,
             timeoutSeconds = maxMinutes * 60,
             idleWindowSeconds,
             quietSeconds,
@@ -558,6 +578,20 @@ public static partial class SwitchProbe
             return;
         }
 
+        if (installer.Analysis is { } seen)
+        {
+            seen.InstalledApp = new InstalledAppRecord
+            {
+                Key = entry.Key,
+                DisplayName = entry.DisplayName,
+                DisplayVersion = entry.DisplayVersion,
+                Publisher = entry.Publisher,
+                InstallLocation = entry.InstallLocation,
+                WindowsInstaller = entry.WindowsInstaller,
+                ProductCode = entry.ProductCode,
+            };
+        }
+
         var name = DetectionName(entry);
         var isMsi = entry.WindowsInstaller;
         var uninstall = project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");
@@ -569,7 +603,7 @@ public static partial class SwitchProbe
 
         uninstall.Set("Name", name.TrimEnd('*').Trim());
         uninstall.Set("ApplicationType", isMsi ? "MSI" : "EXE");
-        uninstall.Set("ArgumentList", isMsi ? string.Empty : UninstallArguments(attempt, entry));
+        uninstall.Set("ArgumentList", isMsi ? string.Empty : UninstallArguments(attempt));
 
         var rule = project.Detection.Rules.FirstOrDefault(r => r.Kind == DetectionKind.UninstallEntry);
         if (isMsi && entry.ProductCode.Length > 0 && project.Detection.Rules.Count == 0)
@@ -631,7 +665,7 @@ public static partial class SwitchProbe
         return name;
     }
 
-    private static string UninstallArguments(SwitchAttempt attempt, InstalledAppEntry entry)
+    private static string UninstallArguments(SwitchAttempt attempt)
     {
         if (attempt.Removed && !string.IsNullOrWhiteSpace(attempt.UninstallCommand))
         {
@@ -1210,8 +1244,9 @@ public static partial class SwitchProbe
         Write-Host 'Getting Windows Sandbox ready to install apps'
         $report.current = [ordered]@{ label = 'Windows Sandbox'; install = ''; phase = 'Getting Windows Sandbox ready'; seconds = 0; busy = $true }
         Save-Report
-        $report.sandbox = Initialize-Sandbox
-        Write-Host "    Windows $($report.sandbox.windows). Smart App Control check: $($report.sandbox.smartAppControl). Internet: $($report.sandbox.internet)." -ForegroundColor DarkGray
+        $report.sandbox = Initialize-Sandbox -HostWindows ([System.String]$config.hostWindows)
+        $pcWindows = if ($report.sandbox.host) { " on a PC running $($report.sandbox.host)" } else { '' }
+        Write-Host "    Windows Sandbox reports Windows $($report.sandbox.windows)$pcWindows. Smart App Control check: $($report.sandbox.smartAppControl). Internet: $($report.sandbox.internet)." -ForegroundColor DarkGray
 
         # If the slow check is still on, each package can wait minutes with nothing happening.
         if ([string]$report.sandbox.smartAppControl -like 'Failed*') { $quietSeconds = [System.Math]::Max($quietSeconds, 900) }

@@ -43,8 +43,6 @@ public sealed class StepDefinition
     /// <summary>Extra words that help the "Add step" search find this step.</summary>
     public string Keywords { get; init; } = string.Empty;
 
-    public string? DocsUrl => Command is null ? null : $"https://psappdeploytoolkit.com/docs/reference/functions/{Command}";
-
     public FieldDefinition? Field(string name) => Fields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
 
     public string GetSummary(Step step)

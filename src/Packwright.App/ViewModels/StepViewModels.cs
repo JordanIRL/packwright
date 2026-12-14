@@ -59,8 +59,6 @@ public sealed partial class FieldViewModel : ObservableObject
         _ => Definition.Placeholder,
     };
 
-    public bool IsRequired => Definition.Required;
-
     public string RequiredMark => Definition.Required ? " *" : string.Empty;
 
     public bool IsAdvanced => Definition.Advanced;

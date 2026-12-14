@@ -182,7 +182,7 @@ public static partial class Psd1Patcher
         var p = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(ux.WelcomeCustomMessage))
         {
-            p["CloseAppsPrompt.CustomMessage"] = Ps.QuoteMessage(ux.WelcomeCustomMessage.Replace("\r\n", "\n"));
+            p["CloseAppsPrompt.CustomMessage"] = Ps.DataString(ux.WelcomeCustomMessage.Trim());
         }
 
         return p;

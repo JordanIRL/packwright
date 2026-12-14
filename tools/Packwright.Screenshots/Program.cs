@@ -258,6 +258,15 @@ if (vm.NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault()
     Shoot("install-advanced");
 }
 
+ShowPage<DetectionPageViewModel>();
+if (vm.CurrentPage is DetectionPageViewModel advancedDetection)
+{
+    advancedDetection.AddAnotherRuleCommand.Execute(null);
+    vm.Toast = null;
+    Shoot("detection-advanced");
+    advancedDetection.RemoveRuleCommand.Execute(null);
+}
+
 vm.Ui.ShowAdvanced = false;
 Pump();
 
@@ -311,6 +320,23 @@ ShowPage<InstallerPageViewModel>();
 ShowPage<OverviewPageViewModel>();
 Shoot("overview-new");
 
+// Detection for an EXE, then the same rule switched to MSI: Packwright looks inside for an MSI and says why there's none.
+ShowPage<DetectionPageViewModel>();
+Shoot("detection-exe");
+if (vm.CurrentPage is DetectionPageViewModel exeDetection)
+{
+    exeDetection.SelectedMethod = exeDetection.Methods.First(m => m.Kind == DetectionKind.Msi);
+    var lookUntil = DateTime.UtcNow.AddSeconds(30);
+    do
+    {
+        Thread.Sleep(20);
+        Pump();
+    }
+    while (exeDetection.IsLookingInside && DateTime.UtcNow < lookUntil);
+    vm.Toast = null;
+    Shoot("detection-exe-msi-none");
+}
+
 // An installer Packwright doesn't recognise, with its own help read.
 var unknownDir = Path.Combine(work, "Packages", "Contoso Sync");
 Directory.CreateDirectory(unknownDir);
@@ -348,6 +374,11 @@ var bundle = bundleProject.Files[0].Analysis!;
 bundle.ProductName = "Contoso Workspace";
 bundle.CompanyName = bundle.Manufacturer = "Contoso Ltd";
 bundle.ProductVersion = "4.2.0";
+bundleProject.App.Vendor = "Contoso";
+bundleProject.App.Name = "Workspace";
+bundleProject.App.Version = "4.2.0";
+bundleProject.Detection.Rules.Clear();
+ProjectFactory.AddDefaultDetection(bundleProject, bundle);
 WingetCatalog.Apply(bundle, new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = "The catalogue has no entry that matches Contoso Workspace from Contoso Ltd." });
 InstallerContents.Apply(bundle, InstallerContents.FindOptions(bundleExe, bundle));
 InstallerSwitches.EnsureInstallStep(bundleProject, bundleProject.Files[0]);
@@ -366,6 +397,17 @@ if (vm.CurrentPage is InstallerPageViewModel optionsPage)
 
 Tall(2500, () => Shoot("installer-options-msi"));
 
+// Detection switched to MSI for an installer that carries an MSI: the product code is read from the packed MSI.
+ShowPage<DetectionPageViewModel>();
+if (vm.CurrentPage is DetectionPageViewModel bundleDetection)
+{
+    bundleDetection.SelectedMethod = bundleDetection.Methods.First(m => m.Kind == DetectionKind.Msi);
+    vm.Toast = null;
+    Shoot("detection-exe-msi-packed");
+    bundleDetection.SelectedMethod = bundleDetection.Methods.First(m => m.Kind == DetectionKind.File);
+    Shoot("detection-exe-file");
+}
+
 // A board of packages at different stages.
 var packages = Path.Combine(work, "Packages");
 SampleResults.WriteBoard(packages, msi);
@@ -374,6 +416,17 @@ ShowPage<AppsPageViewModel>();
 Wait(vm.AppsPage.RefreshAsync());
 vm.Toast = null;
 Shoot("apps");
+
+// A first build with no toolkit yet: one button downloads it.
+foreach (var toolkitFolder in Directory.GetDirectories(Path.Combine(work, "toolkits")))
+{
+    Directory.Delete(toolkitFolder, recursive: true);
+}
+
+vm.OpenSession(ProjectSerializer.Load(bundlePath), bundlePath);
+ShowPage<BuildPageViewModel>();
+vm.Toast = null;
+Shoot("build-no-toolkit");
 
 window.Close();
 Pump();
@@ -479,7 +532,7 @@ internal static class SampleResults
           "finished": true,
           "stopReason": "",
           "current": null,
-          "sandbox": { "windows": "24H2, build 26100.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
+          "sandbox": { "windows": "24H2, build 26100.4652", "host": "26H2, build 26300.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
                        "msiLogging": true, "internet": "Reachable", "webView2": "",
                        "selfTest": { "outcome": "Passed", "installSeconds": 7.4, "uninstallSeconds": 4.1, "exitCode": 0, "detail": "" } },
           "attempts": [

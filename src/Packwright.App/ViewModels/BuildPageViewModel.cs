@@ -66,7 +66,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string SelectedReportHeadline => SelectedReport is null ? string.Empty : $"{SelectedReport.Title}: {SelectedReport.Summary}";
 
-    public string SelectedReportWhen => SelectedReport?.Finished is { } f ? $"Finished {PackageWorkflow.When(f)} on {SelectedReport.Windows}" : SelectedReport is null ? string.Empty : "Still running in Windows Sandbox";
+    public string SelectedReportWhen => SelectedReport switch
+    {
+        null => string.Empty,
+        { Finished: { } f } => $"Finished {PackageWorkflow.When(f)} in Windows Sandbox on {SelectedReport.WindowsText}",
+        { StoppedEarly: true } => $"Stopped {PackageWorkflow.When(new DateTimeOffset(SelectedReport.LastSignUtc, TimeSpan.Zero))} without finishing. Windows Sandbox was closed, or Windows stopped it. Run the test again to get full results.",
+        _ => "Still running in Windows Sandbox",
+    };
 
     public bool SelectedReportFailed => SelectedReport is { IsFinished: true, FailedCount: > 0 };
 
@@ -74,7 +80,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool SelectedReportWarned => SelectedReport is { Succeeded: true, WarningCount: > 0 };
 
-    public bool SelectedReportRunning => SelectedReport is { IsFinished: false };
+    public bool SelectedReportRunning => SelectedReport is { IsRunning: true };
 
     /// <summary>The Sandbox folder of the current build, or of the last build recorded in the project.</summary>
     public string? SandboxPath
@@ -124,6 +130,20 @@ public sealed partial class BuildPageViewModel : PageViewModel
             || reports.Zip(Reports).Any(p => p.First.Folder != p.Second.Folder || p.First.Checks.Count != p.Second.Checks.Count || p.First.IsFinished != p.Second.IsFinished);
         if (!changed)
         {
+            // Keep the time each running test last saved, so one that stops saving shows as stopped.
+            foreach (var (fresh, shown) in reports.Zip(Reports))
+            {
+                shown.Heartbeat = fresh.Heartbeat;
+                shown.WrittenUtc = fresh.WrittenUtc;
+            }
+
+            if (SelectedReport is { IsFinished: false })
+            {
+                OnPropertyChanged(nameof(SelectedReportHeadline));
+                OnPropertyChanged(nameof(SelectedReportWhen));
+                OnPropertyChanged(nameof(SelectedReportRunning));
+            }
+
             return;
         }
 
@@ -322,10 +342,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string CheckHeadline => HasErrors
         ? (Errors.Count == 1 ? "1 problem stops the build" : $"{Errors.Count} problems stop the build")
-        : !HasToolkits ? "Add a toolkit to build this package"
-        : HasWarnings
-            ? (Warnings.Count == 1 ? "Ready to build, with 1 warning" : $"Ready to build, with {Warnings.Count} warnings")
-            : "Ready to build";
+        : !HasToolkits
+            ? (HasWarnings ? "The package checks out, with warnings. Download the toolkit to build it." : "The package checks out. Download the toolkit to build it.")
+            : HasWarnings
+                ? (Warnings.Count == 1 ? "Ready to build, with 1 warning" : $"Ready to build, with {Warnings.Count} warnings")
+                : "Ready to build";
 
     /// <summary>The resolved output folder, or null when the project hasn't been saved and the folder is relative.</summary>
     public string? OutputPath
@@ -568,8 +589,40 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(OutputDisplay));
     }
 
+    [ObservableProperty] public partial bool IsGettingToolkit { get; set; }
+
+    [ObservableProperty] public partial string ToolkitMessage { get; set; } = string.Empty;
+
+    public bool HasToolkitMessage => ToolkitMessage.Length > 0;
+
+    partial void OnToolkitMessageChanged(string value) => OnPropertyChanged(nameof(HasToolkitMessage));
+
+    /// <summary>Downloads the newest toolkit from GitHub in one go, so a first build needs no trip to Settings.</summary>
     [RelayCommand]
-    private void GetToolkit() => _main.Navigate<SettingsPageViewModel>();
+    private async Task GetToolkit()
+    {
+        IsGettingToolkit = true;
+        ToolkitMessage = "Downloading PSAppDeployToolkit from GitHub...";
+        try
+        {
+            var progress = new Progress<double>(p => ToolkitMessage = $"Downloading PSAppDeployToolkit from GitHub... {p * 100:N0}%");
+            var info = await _main.SettingsPage.DownloadLatestAsync(progress);
+            ToolkitMessage = string.Empty;
+            RefreshToolkits();
+            _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
+        }
+        catch (Exception ex)
+        {
+            ToolkitMessage = $"The download didn't work ({ex.Message}). Add the toolkit from a downloaded zip in Settings instead.";
+        }
+        finally
+        {
+            IsGettingToolkit = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenToolkitSettings() => _main.Navigate<SettingsPageViewModel>();
 
     [RelayCommand]
     private void GoTo(ValidationIssueView issue) => _main.GoTo(issue.Issue);

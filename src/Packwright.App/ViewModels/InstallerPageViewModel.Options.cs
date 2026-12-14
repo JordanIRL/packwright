@@ -38,7 +38,8 @@ public sealed partial class InstallerPageViewModel
 
     partial void OnShowsMsiOptionsChanged(bool value) => OnPropertyChanged(nameof(MsiOptionsToggleText));
 
-    public bool ShowsOptionsCard => NeedsSwitches;
+    /// <summary>The options card. Simple settings leave it out when the installer turned out to take no options.</summary>
+    public bool ShowsOptionsCard => NeedsSwitches && (UiPreferences.Current.ShowAdvanced || !OptionsFoundNothing);
 
     public bool HasOptionFinding => Analysis?.Options is not null && !IsScanningOptions;
 

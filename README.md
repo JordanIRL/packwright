@@ -6,7 +6,7 @@ Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an
 
 ## What it does
 
-**Guides you through each package.** The Apps board shows every package in the folders you keep them in, sorted by whether it's being set up, ready to build, built, tested or published. Each package's overview lists the steps from installer to Intune, marks what's done and what needs attention, and opens the page where the next step is done. Pages show the settings most packages need; turn on **Advanced settings** to see every toolkit option.
+**Guides you through each package.** The Apps board shows every package in the folders you keep them in, sorted by whether it's being set up, ready to build, built, tested or published. Each package's overview lists the steps from installer to Intune, marks what's done and what needs attention, and opens the page where the next step is done. Pages show the settings most packages need; turn on **Advanced settings** to see every toolkit option and the **Files** and **Repair** pages.
 
 ![A package's overview, with its stage and the next step](docs/images/overview.png)
 
@@ -43,7 +43,9 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Apps to close, deferrals and a preview of the welcome dialog](docs/images/user-experience.png)
 
-**Detects the app properly.** Use MSI product code, file, folder or registry rules, look the app up by its name in Installed apps, or write a detection script. Rules from your installer are filled in for you, and each rule is checked before you build. Set the architecture and minimum Windows release the app needs.
+**Detects the app properly.** Pick how Intune finds the app: by its MSI product code, by its name in Installed apps, or by a file or folder. Packwright fills in the details from the installer, an MSI packed inside it, the winget catalogue or what the Sandbox check saw, and shows where they came from. Pick another way and the rule is replaced and filled in again. When you change the app's name, version or publisher, the details filled in from them follow. With advanced settings, combine rules, use registry rules or write a detection script. Each rule is checked before you build. Set the architecture and minimum Windows release the app needs.
+
+![Detection by the app's name in Installed apps, filled in from the installer](docs/images/detection.png)
 
 **Gets Intune settings right.** Set the install experience, restart behaviour, return codes, maximum run time and icon. Each build writes an `.intunewin` file, an app definition and a publish script.
 
@@ -71,14 +73,14 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 | Publish to Intune | The [IntuneWin32App](https://github.com/MSEndpointMgr/IntuneWin32App) PowerShell module and an Entra ID app registration with the `DeviceManagementApps.ReadWrite.All` delegated permission |
 | Build from source | The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
-Packwright builds with PSAppDeployToolkit 4.1. Add a toolkit version from **Settings**: download it from the toolkit's GitHub releases, or add the `PSAppDeployToolkit_Template_v4.zip` release file or an extracted template folder.
+Packwright builds with PSAppDeployToolkit 4.1. The first build downloads the latest release from the toolkit's GitHub releases when you select **Download the toolkit** on **Build & test**. To add other versions, open **Settings**: download one, or add the `PSAppDeployToolkit_Template_v4.zip` release file or an extracted template folder.
 
 ## Getting started
 
-1. On **Start**, choose or drop your installer. On **Overview**, select **Save project** to create a `.pwproj` file.
-2. Follow the checklist on **Overview**. Problems that block a build come first. Open a problem to jump to the affected file, step or detection rule.
-3. Before your first build, open **Settings** and add PSAppDeployToolkit from GitHub, a ZIP file or a folder. You can also do this from the **Open Settings** shortcut on **Start**.
-4. On **Build & test**, select **Build package**, then run the full lifecycle test in Windows Sandbox.
+1. On **Start**, choose or drop your installer. The package opens on its **Overview**. Select **Save project** to create a `.pwproj` file.
+2. Follow the checklist on **Overview**. Problems that block a build come first. Open a problem to jump to the affected file, step or detection rule. Use **Next** at the bottom of each page to move to the following one.
+3. Before your first build, open **Settings** and add PSAppDeployToolkit from GitHub, a ZIP file or a folder. You can also use the **Open Settings** shortcut on **Start**.
+4. On **Build & test**, select **Download the toolkit** the first time, then **Build package**, and run the full lifecycle test in Windows Sandbox.
 5. Publish to Intune with the publish script, then select **Mark as published**.
 
 Packwright stores paths to files, folders and branding images inside the project folder as relative paths. Move the whole folder to share those files with the project. **Save as…** on **Overview** creates a project that still points to the original files. It doesn't copy them.
@@ -126,6 +128,7 @@ Use `win-arm64` or `osx-x64` for those platforms. Each build is the single Packw
 | `src/Packwright.App` | The desktop app, built with Avalonia |
 | `tests/Packwright.Core.Tests` | Tests that run against real toolkit files and test installers |
 | `tools/Packwright.Screenshots` | Renders every screen in the light and dark themes |
+| `tools/SandboxCheck` | Source of the small package that checks Windows Sandbox can install apps |
 
 To render the screens:
 

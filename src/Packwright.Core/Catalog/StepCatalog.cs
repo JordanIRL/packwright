@@ -397,6 +397,53 @@ public static class StepCatalog
         },
         new()
         {
+            Id = "remove-leftovers",
+            Title = "Clean up leftovers",
+            Category = StepCategories.Files,
+            Icon = "trash",
+            Description = "Delete folders, files, registry keys, services and scheduled tasks an app leaves behind after its uninstall, on the PC and in every user's profile. Anything already gone is skipped. Test results can fill this in for you.",
+            Keywords = "leftovers cleanup clean up remove delete residue uninstall folder registry profile",
+            Fields =
+            [
+                List("Folders", "Folders", parameter: null, placeholder: "$envProgramFiles\\Contoso\nC:\\ProgramData\\Contoso", help: "One per line. Each is deleted with everything in it."),
+                List("Files", "Files", parameter: null, placeholder: "$envCommonDesktop\\Contoso.lnk", help: "One per line."),
+                List("RegistryKeys", "Registry keys", parameter: null, placeholder: "HKLM:\\SOFTWARE\\Contoso", help: "One per line. Each is deleted with its sub-keys."),
+                List("ProfilePaths", "In each user's profile", parameter: null, placeholder: "AppData\\Roaming\\Contoso", help: "Files or folders, one per line, relative to the profile folder. Removed from every user on the PC."),
+                List("UserKeys", "In each user's registry (HKCU)", parameter: null, placeholder: "HKCU\\Software\\Contoso", help: "One per line. Removed from every user on the PC."),
+                List("EmptyFolders", "Then delete these folders if they're empty", parameter: null, advanced: true, placeholder: "$envProgramFiles\\Contoso", help: "For a folder other apps may share, such as the vendor's folder in Program Files."),
+                List("EmptyKeys", "Then delete these registry keys if they're empty", parameter: null, advanced: true, placeholder: "HKLM:\\SOFTWARE\\Contoso"),
+                List("Services", "Services", parameter: null, advanced: true, placeholder: "ContosoUpdater", help: "Service names, one per line. Each is stopped and deleted."),
+                List("Tasks", "Scheduled tasks", parameter: null, advanced: true, placeholder: "\\Contoso\\Update", help: "Full task paths, one per line."),
+            ],
+            Summarize = s =>
+            {
+                var parts = new List<string>();
+                void Count(string key, string one, string many)
+                {
+                    var n = Ps.SplitList(s.Get(key)).Count();
+                    if (n > 0)
+                    {
+                        parts.Add(n == 1 ? $"1 {one}" : $"{n} {many}");
+                    }
+                }
+
+                Count("Folders", "folder", "folders");
+                Count("Files", "file", "files");
+                Count("RegistryKeys", "registry key", "registry keys");
+                Count("Services", "service", "services");
+                Count("Tasks", "scheduled task", "scheduled tasks");
+                var perUser = Ps.SplitList(s.Get("ProfilePaths")).Count() + Ps.SplitList(s.Get("UserKeys")).Count();
+                if (perUser > 0)
+                {
+                    parts.Add(perUser == 1 ? "1 item in each user's profile" : $"{perUser} items in each user's profile");
+                }
+
+                return parts.Count == 0 ? "Clean up leftovers (add what to delete)" : $"Clean up leftovers: {JoinWords(parts)}";
+            },
+            Emit = LeftoverCleanupLines,
+        },
+        new()
+        {
             Id = "copy-to-profiles",
             Title = "Copy files to every user profile",
             Category = StepCategories.Files,
@@ -1006,6 +1053,113 @@ public static class StepCatalog
     // ---------------------------------------------------------------- generation helpers
 
     private static string DefaultIfEmpty(this string value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
+
+    /// <summary>"a", "a and b", "a, b and c".</summary>
+    internal static string JoinWords(IReadOnlyList<string> parts) => parts.Count switch
+    {
+        0 => string.Empty,
+        1 => parts[0],
+        _ => string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1],
+    };
+
+    /// <summary>
+    /// The cleanup step's code. Everything is checked before it's deleted, so a leftover that is already gone
+    /// (or never existed on this PC) is skipped without a warning in the toolkit log.
+    /// </summary>
+    private static List<string> LeftoverCleanupLines(Step s)
+    {
+        var lines = new List<string>();
+        var folders = Ps.SplitList(s.Get("Folders")).ToList();
+        var files = Ps.SplitList(s.Get("Files")).ToList();
+        var keys = Ps.SplitList(s.Get("RegistryKeys")).Select(StepEmitter.NormalizeRegistryProviderPath).ToList();
+        var services = Ps.SplitList(s.Get("Services")).ToList();
+        var tasks = Ps.SplitList(s.Get("Tasks")).ToList();
+        var profilePaths = Ps.SplitList(s.Get("ProfilePaths")).Select(p => p.TrimStart('\\')).ToList();
+        var userKeys = Ps.SplitList(s.Get("UserKeys")).ToList();
+        var emptyFolders = Ps.SplitList(s.Get("EmptyFolders")).ToList();
+        var emptyKeys = Ps.SplitList(s.Get("EmptyKeys")).Select(StepEmitter.NormalizeRegistryProviderPath).ToList();
+
+        // Services and tasks first, so nothing still running holds the files.
+        foreach (var service in services)
+        {
+            var name = Ps.Quote(service);
+            lines.Add($"if (Get-Service -Name {name} -ErrorAction Ignore)");
+            lines.Add("{");
+            lines.Add($"    Stop-ADTServiceAndDependencies -Name {name}");
+            lines.Add($"    $null = & \"$envWinDir\\System32\\sc.exe\" delete {name}");
+            lines.Add("}");
+        }
+
+        foreach (var task in tasks)
+        {
+            var full = task.StartsWith('\\') ? task : "\\" + task;
+            var cut = full.LastIndexOf('\\');
+            lines.Add($"Get-ScheduledTask -TaskPath {Ps.Quote(full[..(cut + 1)])} -TaskName {Ps.Quote(full[(cut + 1)..])} -ErrorAction Ignore | Unregister-ScheduledTask -Confirm:$false");
+        }
+
+        lines.AddRange(ForEachLeftover(folders, "if (Test-Path -LiteralPath $leftover -PathType Container) { Remove-ADTFolder -LiteralPath $leftover }"));
+        lines.AddRange(ForEachLeftover(files, "if (Test-Path -LiteralPath $leftover -PathType Leaf) { Remove-ADTFile -LiteralPath $leftover }"));
+        lines.AddRange(ForEachLeftover(keys, "if (Test-Path -LiteralPath $leftover) { Remove-ADTRegistryKey -LiteralPath $leftover -Recurse }"));
+
+        if (profilePaths.Count > 0)
+        {
+            lines.Add("foreach ($userProfile in Get-ADTUserProfiles)");
+            lines.Add("{");
+            lines.AddRange(Ps.Indent(ForEachLeftover(profilePaths,
+                "$leftoverPath = Join-Path -Path $userProfile.ProfilePath -ChildPath $leftover",
+                "if (Test-Path -LiteralPath $leftoverPath) { Remove-ADTFile -LiteralPath $leftoverPath -Recurse }")));
+            lines.Add("}");
+        }
+
+        if (userKeys.Count > 0)
+        {
+            lines.Add("Invoke-ADTAllUsersRegistryAction -ScriptBlock {");
+            lines.AddRange(Ps.Indent(ForEachLeftover(userKeys,
+                "if (Test-Path -LiteralPath (Convert-ADTRegistryPath -Key $leftover -SID $_.SID)) { Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID -Recurse }")));
+            lines.Add("}");
+        }
+
+        lines.AddRange(ForEachLeftover(emptyFolders, "if ((Test-Path -LiteralPath $leftover -PathType Container) -and !(Get-ChildItem -LiteralPath $leftover -Force -ErrorAction Ignore)) { Remove-ADTFolder -LiteralPath $leftover }"));
+        lines.AddRange(ForEachLeftover(emptyKeys, "if (Get-Item -LiteralPath $leftover -ErrorAction Ignore | Where-Object { !$_.SubKeyCount -and !$_.ValueCount }) { Remove-ADTRegistryKey -LiteralPath $leftover }"));
+
+        if (lines.Count == 0)
+        {
+            lines.Add("## Nothing to clean up yet.");
+        }
+
+        return lines;
+    }
+
+    private static IEnumerable<string> ForEachLeftover(IReadOnlyList<string> items, params string[] body)
+    {
+        if (items.Count == 0)
+        {
+            yield break;
+        }
+
+        if (items.Count == 1)
+        {
+            yield return $"foreach ($leftover in @({Ps.Quote(items[0])}))";
+        }
+        else
+        {
+            yield return "foreach ($leftover in @(";
+            foreach (var item in items)
+            {
+                yield return "    " + Ps.Quote(item);
+            }
+
+            yield return "))";
+        }
+
+        yield return "{";
+        foreach (var line in body)
+        {
+            yield return "    " + line;
+        }
+
+        yield return "}";
+    }
 
     /// <summary>
     /// The toolkit looks up bare file names in the Files folder itself, but files in a sub-folder need the

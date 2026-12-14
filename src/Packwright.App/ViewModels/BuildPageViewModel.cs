@@ -64,6 +64,97 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string SelectedLeftoversText => SelectedReport is null ? string.Empty : string.Join(Environment.NewLine, SelectedReport.Leftovers);
 
+    // ------------------------------------------------------------------ leftovers
+
+    private LeftoverAnalysis? _leftovers;
+
+    /// <summary>What the selected test found after the uninstall, sorted by cause.</summary>
+    public bool HasLeftoverReview => _leftovers is { Total: > 0 };
+
+    public string LeftoverSummary => _leftovers?.Summary ?? string.Empty;
+
+    public IReadOnlyList<LeftoverGroupView> LeftoverGroups { get; private set; } = [];
+
+    public IReadOnlyList<LeftoverItem> IgnoredLeftovers => _leftovers?.Ignored.Items ?? [];
+
+    public bool HasIgnoredLeftovers => IgnoredLeftovers.Count > 0;
+
+    public string IgnoredLeftoversHeader => IgnoredLeftovers.Count == 1
+        ? "Ignored: 1 change Windows, the toolkit or the test made"
+        : $"Ignored: {IgnoredLeftovers.Count} changes Windows, the toolkit or the test made";
+
+    public string AllLeftoversHeader => $"Everything the test found ({SelectedReport?.Leftovers.Count ?? 0})";
+
+    public bool CanApplyAllLeftovers => LeftoverGroups.Count(g => g.CanApply) >= 2;
+
+    private void RefreshLeftovers()
+    {
+        try
+        {
+            _leftovers = SelectedReport is { } report && report.Checks.Any(c => c.Id is "uninstall-leftovers" or "uninstall-apps")
+                ? LeftoverAnalysis.Analyze(report, Project.App.Name, Project.App.Vendor)
+                : null;
+        }
+        catch (Exception)
+        {
+            // The full list below still shows everything the test found.
+            _leftovers = null;
+        }
+
+        LeftoverGroups = _leftovers?.Groups.Select(g => new LeftoverGroupView(g, Project)).ToList() ?? [];
+        OnPropertyChanged(nameof(HasLeftoverReview));
+        OnPropertyChanged(nameof(LeftoverSummary));
+        OnPropertyChanged(nameof(LeftoverGroups));
+        OnPropertyChanged(nameof(IgnoredLeftovers));
+        OnPropertyChanged(nameof(HasIgnoredLeftovers));
+        OnPropertyChanged(nameof(IgnoredLeftoversHeader));
+        OnPropertyChanged(nameof(AllLeftoversHeader));
+        OnPropertyChanged(nameof(CanApplyAllLeftovers));
+    }
+
+    [RelayCommand]
+    private void ApplyLeftoverFix(LeftoverGroupView? group)
+    {
+        if (group is not null)
+        {
+            AfterLeftoverFix(LeftoverAnalysis.Apply(group.Group, Project));
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyAllLeftoverFixes()
+    {
+        // Uninstalling the other apps first lets their own uninstall remove their files.
+        var added = 0;
+        foreach (var group in LeftoverGroups.Where(g => g.CanApply).OrderBy(g => g.Group.Kind == LeftoverGroupKind.StillInstalled ? 0 : 1))
+        {
+            added += LeftoverAnalysis.Apply(group.Group, Project);
+        }
+
+        AfterLeftoverFix(added);
+    }
+
+    private void AfterLeftoverFix(int added)
+    {
+        if (added > 0)
+        {
+            _main.ReloadFlowPage(DeploymentType.Uninstall);
+        }
+
+        foreach (var group in LeftoverGroups)
+        {
+            group.Refresh();
+        }
+
+        OnPropertyChanged(nameof(CanApplyAllLeftovers));
+        _main.ShowToast(added switch
+        {
+            0 => "Those steps are already in the uninstall.",
+            1 => "Added 1 step to Post-Uninstall. Build and run the test again to check it.",
+            _ => $"Added {added} steps to Post-Uninstall. Build and run the test again to check them.",
+        });
+    }
+
     public string SelectedReportHeadline => SelectedReport is null ? string.Empty : $"{SelectedReport.Title}: {SelectedReport.Summary}";
 
     public string SelectedReportWhen => SelectedReport switch
@@ -142,6 +233,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(SelectedRuns));
         OnPropertyChanged(nameof(SelectedHasLeftovers));
         OnPropertyChanged(nameof(SelectedLeftoversText));
+        RefreshLeftovers();
         OnPropertyChanged(nameof(SelectedReportHeadline));
         OnPropertyChanged(nameof(SelectedReportWhen));
         OnPropertyChanged(nameof(SelectedReportFailed));
@@ -512,6 +604,12 @@ public sealed partial class BuildPageViewModel : PageViewModel
         RefreshChecks();
         RefreshOutputs();
         RefreshReports();
+        foreach (var group in LeftoverGroups)
+        {
+            group.Refresh();
+        }
+
+        OnPropertyChanged(nameof(CanApplyAllLeftovers));
         _resultsTimer.Start();
     }
 
@@ -781,6 +879,70 @@ public sealed class TestScenarioOption(TestScenario scenario)
     public string Title => SandboxConfig.Title(Scenario);
 
     public string Description => SandboxConfig.Description(Scenario);
+}
+
+/// <summary>Leftovers that share a cause, with the button that adds their fix to the uninstall.</summary>
+public sealed partial class LeftoverGroupView(LeftoverGroup group, PackageProject project) : ObservableObject
+{
+    public LeftoverGroup Group { get; } = group;
+
+    public string Title => Group.Title;
+
+    public string Explanation => Group.Explanation;
+
+    public IReadOnlyList<LeftoverItemView> Items { get; } = group.Items.Select(i => new LeftoverItemView(i)).ToList();
+
+    public bool HasFix => Group.HasFix;
+
+    public string FixLabel => Group.FixLabel;
+
+    public string FixDescription => Group.FixDescription;
+
+    public bool IsApplied => LeftoverAnalysis.IsApplied(Group, project);
+
+    public bool CanApply => HasFix && !IsApplied;
+
+    public bool ShowApplied => HasFix && IsApplied;
+
+    public bool IsWarning => Group.Kind is LeftoverGroupKind.LeftBehind or LeftoverGroupKind.StillInstalled;
+
+    public string Icon => Group.Kind switch
+    {
+        LeftoverGroupKind.LeftBehind => "trash",
+        LeftoverGroupKind.StillInstalled => "package",
+        LeftoverGroupKind.Kept => "shield-check",
+        _ => "info",
+    };
+
+    public void Refresh()
+    {
+        OnPropertyChanged(nameof(IsApplied));
+        OnPropertyChanged(nameof(CanApply));
+        OnPropertyChanged(nameof(ShowApplied));
+    }
+}
+
+/// <summary>One leftover: a folder, file, registry key, service, task or app.</summary>
+public sealed class LeftoverItemView(LeftoverItem item)
+{
+    public string Text => item.Text;
+
+    public string Detail => item.Detail;
+
+    public bool HasDetail => !string.IsNullOrWhiteSpace(item.Detail);
+
+    /// <summary>Paths and keys show in the code font; app names don't.</summary>
+    public bool IsCode => item.Kind != LeftoverItemKind.App;
+
+    public string Icon => item.Kind switch
+    {
+        LeftoverItemKind.Folder => item.PerUser ? "user" : "folder",
+        LeftoverItemKind.File => item.PerUser ? "user" : "file",
+        LeftoverItemKind.RegistryKey => "list-tree",
+        LeftoverItemKind.Service => "cog",
+        LeftoverItemKind.ScheduledTask => "clock",
+        _ => "package",
+    };
 }
 
 /// <summary>A test check with how to show it.</summary>

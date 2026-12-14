@@ -1,0 +1,1194 @@
+using System.Text.RegularExpressions;
+using Packwright.Core.Catalog;
+using Packwright.Core.Models;
+
+namespace Packwright.Core.Packaging;
+
+/// <summary>How a group of leftovers came about, and what to do about it.</summary>
+public enum LeftoverGroupKind
+{
+    /// <summary>The app's own files, settings, services or tasks that its uninstall didn't remove.</summary>
+    LeftBehind,
+
+    /// <summary>Other apps the install added that are still installed after the uninstall.</summary>
+    StillInstalled,
+
+    /// <summary>Shared runtimes the install added, kept on purpose because other apps use them.</summary>
+    Kept,
+
+    /// <summary>Changes Windows, the toolkit or the test made, which have nothing to do with the app.</summary>
+    Ignored,
+}
+
+public enum LeftoverItemKind
+{
+    Folder,
+    File,
+    RegistryKey,
+    Service,
+    ScheduledTask,
+    App,
+}
+
+/// <summary>One leftover, with everything inside it folded in.</summary>
+public sealed class LeftoverItem
+{
+    public LeftoverItemKind Kind { get; init; }
+
+    /// <summary>The path, key, service or app as people read it.</summary>
+    public string Text { get; init; } = string.Empty;
+
+    /// <summary>What it holds or why it's here, for example "6 items inside".</summary>
+    public string Detail { get; set; } = string.Empty;
+
+    /// <summary>True for a file or registry key in the user's profile.</summary>
+    public bool PerUser { get; init; }
+}
+
+/// <summary>Leftovers that share a cause, with the steps that remove them.</summary>
+public sealed class LeftoverGroup
+{
+    public LeftoverGroupKind Kind { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public string Explanation { get; init; } = string.Empty;
+    public List<LeftoverItem> Items { get; } = [];
+
+    /// <summary>Steps for Post-Uninstall that remove these leftovers. Empty when they should stay.</summary>
+    public List<Step> Fix { get; } = [];
+
+    /// <summary>The button that adds <see cref="Fix"/>, for example "Add the cleanup to the uninstall".</summary>
+    public string FixLabel { get; init; } = string.Empty;
+
+    /// <summary>What the fix does, in one sentence.</summary>
+    public string FixDescription { get; init; } = string.Empty;
+
+    public bool HasFix => Fix.Count > 0;
+}
+
+/// <summary>
+/// Sorts what a test found after the uninstall: what the app left behind, other apps it installed that are still
+/// there, shared runtimes kept on purpose, and changes Windows, the toolkit or the test made. Then suggests
+/// toolkit steps that remove the real leftovers.
+/// </summary>
+public sealed partial class LeftoverAnalysis
+{
+    private LeftoverAnalysis()
+    {
+    }
+
+    /// <summary>Every item the test listed, before sorting.</summary>
+    public int Total { get; private set; }
+
+    /// <summary>The groups worth showing, most important first. Ignored changes are in <see cref="Ignored"/>.</summary>
+    public List<LeftoverGroup> Groups { get; } = [];
+
+    public LeftoverGroup Ignored { get; private set; } = new();
+
+    public string AppName { get; private set; } = string.Empty;
+
+    public LeftoverGroup? Group(LeftoverGroupKind kind) => kind == LeftoverGroupKind.Ignored ? Ignored : Groups.FirstOrDefault(g => g.Kind == kind);
+
+    public int LeftBehindCount => Group(LeftoverGroupKind.LeftBehind)?.Items.Count ?? 0;
+
+    public IReadOnlyList<string> StillInstalledApps { get; private set; } = [];
+
+    public IReadOnlyList<string> KeptApps { get; private set; } = [];
+
+    /// <summary>True when something needs fixing: the app left things behind, or apps it added are still installed.</summary>
+    public bool NeedsCleanup => LeftBehindCount > 0 || StillInstalledApps.Count > 0;
+
+    public IEnumerable<LeftoverGroup> Fixable => Groups.Where(g => g.HasFix);
+
+    /// <summary>One or two sentences that say what's left and whether that's a problem.</summary>
+    public string Summary
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (LeftBehindCount > 0)
+            {
+                parts.Add(LeftBehindCount == 1 ? $"{AppName} leaves 1 thing behind" : $"{AppName} leaves {LeftBehindCount} things behind");
+            }
+
+            if (StillInstalledApps.Count > 0)
+            {
+                parts.Add(StillInstalledApps.Count == 1 ? "1 app it installed is still installed" : $"{StillInstalledApps.Count} apps it installed are still installed");
+            }
+
+            var text = parts.Count switch
+            {
+                0 => Total == 0 ? "Nothing is left behind." : "Nothing the app owns is left behind.",
+                _ => Capitalize(StepCatalog.JoinWords(parts)) + ". The fixes below remove them.",
+            };
+
+            if (KeptApps.Count > 0)
+            {
+                text += KeptApps.Count == 1
+                    ? $" {KeptApps[0]} stays on purpose, as a shared runtime other apps use."
+                    : $" {KeptApps.Count} shared runtimes it added stay on purpose, because other apps use them.";
+            }
+
+            if (Ignored.Items.Count > 0)
+            {
+                text += Ignored.Items.Count == 1
+                    ? " 1 change Windows or the test made was ignored."
+                    : $" {Ignored.Items.Count} changes Windows or the test made were ignored.";
+            }
+
+            return text;
+        }
+    }
+
+    // ------------------------------------------------------------------ analysis
+
+    /// <summary>"Contoso Agent" for the app Agent by Contoso Ltd; "Citrix Workspace" stays as it is.</summary>
+    private static string DisplayName(string? appName, string? vendor, string reportName)
+    {
+        if (string.IsNullOrWhiteSpace(appName))
+        {
+            return string.IsNullOrWhiteSpace(reportName) ? "The app" : reportName.Trim();
+        }
+
+        var name = appName.Trim();
+        var company = Tokens(vendor ?? string.Empty).FirstOrDefault();
+        return company is null || name.Contains(company, StringComparison.OrdinalIgnoreCase) ? name : $"{company} {name}";
+    }
+
+    /// <summary>Sorts the leftovers in <paramref name="report"/>.</summary>
+    /// <param name="appName">The app's name, for example "Citrix Workspace". Defaults to the name in the report.</param>
+    /// <param name="vendor">The app's vendor, used to spot folders and keys the vendor's other apps may share.</param>
+    public static LeftoverAnalysis Analyze(TestReport report, string? appName = null, string? vendor = null)
+    {
+        var name = DisplayName(appName, vendor, report.AppName);
+        var analysis = new LeftoverAnalysis { AppName = name, Total = report.Leftovers.Count };
+        var apps = ReadApps(report);
+        var entries = report.Leftovers.Where(l => !string.IsNullOrWhiteSpace(l)).Select(Entry.Parse).ToList();
+        Entry.MarkFolders(entries);
+
+        // 1. Changes that have nothing to do with the app.
+        var ignored = new LeftoverGroup
+        {
+            Kind = LeftoverGroupKind.Ignored,
+            Title = "Ignored",
+            Explanation = "Windows, Microsoft Edge, the toolkit and the test change these on their own, so they say nothing about the app.",
+        };
+        var kept = new List<Entry>();
+        foreach (var entry in entries)
+        {
+            if (NoiseReason(entry) is { } reason)
+            {
+                ignored.Items.Add(new LeftoverItem { Kind = entry.Kind, Text = entry.Display, Detail = reason, PerUser = entry.PerUser });
+            }
+            else
+            {
+                kept.Add(entry);
+            }
+        }
+
+        analysis.Ignored = ignored;
+
+        // 2. Fold everything inside a new folder or key into it.
+        var tops = Entry.Collapse(kept);
+
+        // 3. Decide who owns each one.
+        var mainTokens = Tokens(name).Concat(Tokens(vendor ?? string.Empty)).Concat(apps.Where(a => a.Removed && !a.Runtime).SelectMany(a => Tokens(a.Name))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var vendorTokens = VendorTokens(vendor, name, apps);
+        var stillApps = apps.Where(a => !a.Removed && !a.Hidden && !a.Runtime && !a.Noise).ToList();
+        var keptApps = apps.Where(a => !a.Removed && !a.Hidden && a.Runtime).ToList();
+        var owned = new Dictionary<AppInfoRecord, List<Entry>>();
+        var leftBehind = new List<Entry>();
+        var unmatchedCache = new List<Entry>();
+        foreach (var entry in tops)
+        {
+            // A runtime or another app that is still installed keeps what's its own; a hidden part of a bundle
+            // counts for the runtime it belongs to.
+            var owner = Owner(entry, apps, mainTokens);
+            var holder = owner is null || owner.Removed
+                ? null
+                : owner.Hidden
+                    ? keptApps.FirstOrDefault(a => owner.Family.Length > 0 && a.Family == owner.Family)
+                    : owner.Runtime || stillApps.Contains(owner) ? owner : null;
+            if (holder is not null)
+            {
+                owned.TryAdd(holder, []);
+                owned[holder].Add(entry);
+                continue;
+            }
+
+            if (entry.IsPackageCache && owner is not { Removed: true })
+            {
+                unmatchedCache.Add(entry);
+                continue;
+            }
+
+            leftBehind.Add(entry);
+        }
+
+        if (keptApps.Count == 0 && stillApps.Count == 0)
+        {
+            leftBehind.AddRange(unmatchedCache);
+            unmatchedCache.Clear();
+        }
+
+        analysis.StillInstalledApps = stillApps.Select(a => a.Name).ToList();
+        analysis.KeptApps = keptApps.Select(a => a.Name).ToList();
+
+        // Left behind by the app: the cleanup step.
+        if (leftBehind.Count > 0)
+        {
+            var group = new LeftoverGroup
+            {
+                Kind = LeftoverGroupKind.LeftBehind,
+                Title = $"Left behind by {name}",
+                Explanation = leftBehind.Any(e => e.PerUser)
+                    ? $"{name}'s uninstall finished, but these were still there. Some are in the user's profile, so the cleanup removes them from every profile on the PC."
+                    : $"{name}'s uninstall finished, but these were still there. Nothing else on a clean PC uses them, so the uninstall can delete them.",
+                FixLabel = "Add the cleanup to the uninstall",
+                FixDescription = "Adds one Clean up leftovers step to Post-Uninstall. It skips anything already gone, and a vendor folder or key other apps might share is only deleted once it's empty.",
+            };
+            foreach (var entry in Order(leftBehind))
+            {
+                group.Items.Add(entry.ToItem());
+            }
+
+            group.Fix.Add(CleanupStep(leftBehind, vendorTokens, name, report));
+            analysis.Groups.Add(group);
+        }
+
+        // Other apps the install added that are still installed.
+        if (stillApps.Count > 0)
+        {
+            var group = new LeftoverGroup
+            {
+                Kind = LeftoverGroupKind.StillInstalled,
+                Title = stillApps.Count == 1 ? $"Installed with {name}, still there" : $"Installed with {name}, still there ({stillApps.Count} apps)",
+                Explanation = $"The install added {(stillApps.Count == 1 ? "this app" : "these apps")} too, but {name}'s uninstall doesn't remove {(stillApps.Count == 1 ? "it" : "them")}. Uninstalling {(stillApps.Count == 1 ? "it" : "them")} also removes {(stillApps.Count == 1 ? "its" : "their")} files.",
+                FixLabel = stillApps.Count == 1 ? "Uninstall it too" : "Uninstall them too",
+                FixDescription = stillApps.Count == 1
+                    ? "Adds an Uninstall application step to Post-Uninstall."
+                    : $"Adds {stillApps.Count} Uninstall application steps to Post-Uninstall.",
+            };
+            foreach (var app in stillApps)
+            {
+                var files = owned.TryGetValue(app, out var list) ? list : [];
+                group.Items.Add(new LeftoverItem
+                {
+                    Kind = LeftoverItemKind.App,
+                    Text = app.Name,
+                    Detail = files.Count == 0 ? "Still in Installed apps" : $"Still in Installed apps, with {Describe(files)}",
+                });
+                group.Fix.Add(UninstallStep(app, name));
+            }
+
+            analysis.Groups.Add(group);
+        }
+
+        // Shared runtimes, kept on purpose.
+        if (keptApps.Count > 0 || unmatchedCache.Count > 0)
+        {
+            var group = new LeftoverGroup
+            {
+                Kind = LeftoverGroupKind.Kept,
+                Title = "Shared runtimes, kept on purpose",
+                Explanation = keptApps.Count == 1
+                    ? $"{name} installed this runtime because it needs it. Other apps use it too, so uninstalls leave it in place, and so should yours. Windows keeps its setup files in Package Cache so it can be repaired or removed later."
+                    : $"{name} installed these runtimes because it needs them. Other apps use them too, so uninstalls leave them in place, and so should yours. Windows keeps their setup files in Package Cache so they can be repaired or removed later.",
+            };
+            foreach (var app in keptApps)
+            {
+                var files = owned.TryGetValue(app, out var list) ? list : [];
+                group.Items.Add(new LeftoverItem
+                {
+                    Kind = LeftoverItemKind.App,
+                    Text = app.Name,
+                    Detail = files.Count == 0 ? "Still in Installed apps" : $"Still in Installed apps, with {Describe(files)}",
+                });
+            }
+
+            if (unmatchedCache.Count > 0)
+            {
+                group.Items.Add(new LeftoverItem
+                {
+                    Kind = LeftoverItemKind.Folder,
+                    Text = @"C:\ProgramData\Package Cache",
+                    Detail = unmatchedCache.Count == 1 ? "1 more setup folder for apps that are still installed" : $"{unmatchedCache.Count} more setup folders for apps that are still installed",
+                });
+            }
+
+            analysis.Groups.Add(group);
+        }
+
+        return analysis;
+    }
+
+    /// <summary>The leftover check's line: what's left, in a few words, pointing to the details below it.</summary>
+    public string CheckDetail
+    {
+        get
+        {
+            if (!NeedsCleanup)
+            {
+                return Summary;
+            }
+
+            var parts = new List<string>();
+            if (LeftBehindCount > 0)
+            {
+                parts.Add(LeftBehindCount == 1 ? "1 thing is left behind" : $"{LeftBehindCount} things are left behind");
+            }
+
+            if (StillInstalledApps.Count > 0)
+            {
+                parts.Add(StillInstalledApps.Count == 1 ? "1 app the install added is still there" : $"{StillInstalledApps.Count} apps the install added are still there");
+            }
+
+            var ignored = Ignored.Items.Count + KeptApps.Count > 0 ? " Shared runtimes and changes Windows or the test made don't count." : string.Empty;
+            return $"{Capitalize(StepCatalog.JoinWords(parts))}. The section below shows what they are and how to remove them.{ignored}";
+        }
+    }
+
+    /// <summary>
+    /// Rewrites the leftover checks in plain words: shared runtimes kept on purpose and changes Windows or the test
+    /// made don't count against the package.
+    /// </summary>
+    public static void Annotate(TestReport report)
+    {
+        var leftovers = report.Checks.FirstOrDefault(c => c.Id == "uninstall-leftovers");
+        var apps = report.Checks.FirstOrDefault(c => c.Id == "uninstall-apps");
+        if (leftovers is null && apps is null)
+        {
+            return;
+        }
+
+        var analysis = Analyze(report, "The app");
+        if (leftovers is not null)
+        {
+            leftovers.Detail = analysis.CheckDetail;
+            leftovers.Status = analysis.LeftBehindCount > 0 ? "warning" : "passed";
+            leftovers.Title = analysis.LeftBehindCount > 0 ? "Uninstall leaves things behind" : "Uninstall leaves nothing behind";
+        }
+
+        if (apps is not null && apps.Status != "passed")
+        {
+            var gone = report.Checks.FirstOrDefault(c => c.Id == "Uninstall-detect") is not { IsFailed: true };
+            var kept = analysis.KeptApps.Count > 0 ? $" Kept on purpose, as shared runtimes: {string.Join(", ", analysis.KeptApps)}." : string.Empty;
+            if (analysis.StillInstalledApps.Count == 0)
+            {
+                apps.Status = "passed";
+                apps.Detail = $"Every app the install added is gone, apart from shared runtimes.{kept}";
+            }
+            else
+            {
+                apps.Status = gone ? "warning" : "failed";
+                apps.Detail = $"Still listed: {string.Join(", ", analysis.StillInstalledApps)}. The install added {(analysis.StillInstalledApps.Count == 1 ? "it" : "them")}, but the uninstall doesn't remove {(analysis.StillInstalledApps.Count == 1 ? "it" : "them")}.{kept}";
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ applying fixes
+
+    /// <summary>True when every step of the group's fix is already in the uninstall.</summary>
+    public static bool IsApplied(LeftoverGroup group, PackageProject project)
+        => group.HasFix && group.Fix.All(step => FindExisting(project, step) is not null);
+
+    /// <summary>
+    /// Adds the group's fix to Post-Uninstall: app uninstalls before any cleanup step, so their own files go first.
+    /// Returns how many steps were added; steps already there aren't added twice.
+    /// </summary>
+    public static int Apply(LeftoverGroup group, PackageProject project)
+    {
+        var post = project.Uninstall.Post;
+        var added = 0;
+        foreach (var step in group.Fix)
+        {
+            if (FindExisting(project, step) is not null)
+            {
+                continue;
+            }
+
+            var copy = step.Clone();
+            if (copy.Type == "uninstall-app")
+            {
+                var cleanup = post.ToList().FindIndex(s => s.Type == "remove-leftovers");
+                if (cleanup >= 0)
+                {
+                    post.Insert(cleanup, copy);
+                    added++;
+                    continue;
+                }
+            }
+
+            post.Add(copy);
+            added++;
+        }
+
+        return added;
+    }
+
+    private static Step? FindExisting(PackageProject project, Step step)
+    {
+        foreach (var (type, _, existing) in project.AllSteps())
+        {
+            if (type != DeploymentType.Uninstall || existing.Type != step.Type)
+            {
+                continue;
+            }
+
+            if (step.Type == "uninstall-app")
+            {
+                var names = Lines(existing.Get("Name"));
+                if (Lines(step.Get("Name")).All(n => names.Contains(n, StringComparer.OrdinalIgnoreCase)))
+                {
+                    return existing;
+                }
+
+                continue;
+            }
+
+            if (step.Values.All(kv => SameLines(existing.Get(kv.Key), kv.Value)))
+            {
+                return existing;
+            }
+        }
+
+        return null;
+
+        static List<string> Lines(string value) => Generation.Ps.SplitList(value).ToList();
+
+        static bool SameLines(string have, string want)
+        {
+            var existing = Generation.Ps.SplitList(have).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return Generation.Ps.SplitList(want).All(existing.Contains);
+        }
+    }
+
+    // ------------------------------------------------------------------ steps
+
+    private static Step CleanupStep(List<Entry> leftBehind, HashSet<string> vendorTokens, string appName, TestReport report)
+    {
+        var folders = new List<string>();
+        var files = new List<string>();
+        var keys = new List<string>();
+        var emptyFolders = new List<string>();
+        var emptyKeys = new List<string>();
+        var services = new List<string>();
+        var tasks = new List<string>();
+        var profilePaths = new List<string>();
+        var userKeys = new List<string>();
+
+        foreach (var entry in Order(leftBehind))
+        {
+            switch (entry.Kind)
+            {
+                case LeftoverItemKind.Service:
+                    services.Add(entry.Path);
+                    break;
+                case LeftoverItemKind.ScheduledTask:
+                    tasks.Add(entry.Path);
+                    break;
+                case LeftoverItemKind.RegistryKey when entry.PerUser:
+                    userKeys.Add(entry.ToolkitPath);
+                    break;
+                case LeftoverItemKind.RegistryKey:
+                    if (IsVendorContainer(entry, vendorTokens))
+                    {
+                        keys.AddRange(entry.Children.Select(c => c.ToolkitPath));
+                        emptyKeys.Add(entry.ToolkitPath);
+                    }
+                    else
+                    {
+                        keys.Add(entry.ToolkitPath);
+                    }
+
+                    break;
+                case LeftoverItemKind.Folder or LeftoverItemKind.File when entry.PerUser:
+                    profilePaths.Add(entry.ProfileRelative);
+                    break;
+                case LeftoverItemKind.Folder when IsVendorContainer(entry, vendorTokens):
+                    foreach (var child in entry.Children)
+                    {
+                        (child.Kind == LeftoverItemKind.File ? files : folders).Add(child.ToolkitPath);
+                    }
+
+                    emptyFolders.Add(entry.ToolkitPath);
+                    break;
+                case LeftoverItemKind.Folder:
+                    folders.Add(entry.ToolkitPath);
+                    break;
+                default:
+                    files.Add(entry.ToolkitPath);
+                    break;
+            }
+        }
+
+        var values = new Dictionary<string, string>();
+        void Put(string key, List<string> list)
+        {
+            var distinct = list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (distinct.Count > 0)
+            {
+                values[key] = string.Join("\n", distinct);
+            }
+        }
+
+        Put("Folders", folders);
+        Put("Files", files);
+        Put("RegistryKeys", keys);
+        Put("ProfilePaths", profilePaths);
+        Put("UserKeys", userKeys);
+        Put("EmptyFolders", emptyFolders);
+        Put("EmptyKeys", emptyKeys);
+        Put("Services", services);
+        Put("Tasks", tasks);
+
+        var step = StepCatalog.Create("remove-leftovers", values);
+        step.Note = $"{appName}'s uninstall leaves these behind (found by the {report.Title.ToLowerInvariant()} test).";
+        step.ContinueOnError = true;
+        return step;
+    }
+
+    private static Step UninstallStep(AppInfoRecord app, string appName)
+    {
+        var values = new Dictionary<string, string> { ["Name"] = app.Name, ["NameMatch"] = "Exact" };
+        if (app.Msi is true)
+        {
+            values["ApplicationType"] = "MSI";
+        }
+
+        var step = StepCatalog.Create("uninstall-app", values);
+        step.Note = app.Msi is false
+            ? $"{appName} installs this, but its own uninstall leaves it. If it shows a window, add its silent uninstall switches."
+            : $"{appName} installs this, but its own uninstall leaves it.";
+        step.ContinueOnError = true;
+        return step;
+    }
+
+    /// <summary>
+    /// A folder or key named after the vendor, such as Program Files\Citrix, can hold the vendor's other apps too.
+    /// Its contents are deleted one by one, and the folder itself only once it's empty.
+    /// </summary>
+    private static bool IsVendorContainer(Entry entry, HashSet<string> vendorTokens)
+        => entry.Children.Count > 0 && vendorTokens.Contains(entry.Name);
+
+    // ------------------------------------------------------------------ apps
+
+    private sealed class AppInfoRecord
+    {
+        public string Key { get; init; } = string.Empty;
+        public string Name { get; init; } = string.Empty;
+        public string Version { get; init; } = string.Empty;
+        public string Publisher { get; init; } = string.Empty;
+        public string InstallLocation { get; init; } = string.Empty;
+        public bool? Msi { get; init; }
+        public bool Hidden { get; init; }
+        public bool Removed { get; init; }
+        public bool Runtime { get; init; }
+        public bool Noise { get; init; }
+
+        /// <summary>Runtime family, such as ".NET" or "VC++", for matching files to the runtime.</summary>
+        public string Family { get; init; } = string.Empty;
+
+        /// <summary>Words in the name that point to this app and not to others.</summary>
+        public List<string> Tokens { get; set; } = [];
+    }
+
+    private static List<AppInfoRecord> ReadApps(TestReport report)
+    {
+        if (report.Apps.Count == 0)
+        {
+            report.Apps = AppsFromChecks(report);
+        }
+
+        var records = report.Apps.Where(a => !string.IsNullOrWhiteSpace(a.Name))
+            .Select(a => Record(a.Name.Trim(), a.Version, a.Key, a.Publisher, a.InstallLocation, a.Msi, a.Hidden, a.Removed != false))
+            .ToList();
+
+        // Words that point to one app and not to the app being packaged or to the others.
+        foreach (var app in records)
+        {
+            var mine = Tokens(app.Name);
+            app.Tokens = mine.Where(t => !records.Any(o => o != app && !o.Runtime && o.Removed && Tokens(o.Name).Contains(t, StringComparer.OrdinalIgnoreCase))).ToList();
+        }
+
+        return records;
+    }
+
+    /// <summary>Older tests only name the apps in the checks: "Added: A 1.0, B 2.0." and "Still listed: B 2.0."</summary>
+    private static List<TestApp> AppsFromChecks(TestReport report)
+    {
+        var added = NamesIn(report.Checks.FirstOrDefault(c => c.Id == "install-apps" && c.IsPassed)?.Detail, "Added:");
+        var still = NamesIn(report.Checks.FirstOrDefault(c => c.Id == "uninstall-apps" && !c.IsPassed)?.Detail, "Still listed:").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var uninstalled = report.Checks.Any(c => c.Id == "uninstall-apps");
+        return added.Select(full =>
+        {
+            var (name, version) = SplitVersion(full);
+            return new TestApp { Name = name, Version = version, Msi = null, Removed = uninstalled ? !still.Contains(full) : null };
+        }).ToList();
+    }
+
+    private static AppInfoRecord Record(string name, string version, string key, string publisher, string location, bool? msi, bool hidden, bool removed)
+    {
+        var family = RuntimeFamily(name);
+        return new AppInfoRecord
+        {
+            Key = key ?? string.Empty,
+            Name = name,
+            Version = version ?? string.Empty,
+            Publisher = publisher ?? string.Empty,
+            InstallLocation = (location ?? string.Empty).Trim().TrimEnd('\\'),
+            Msi = msi,
+            Hidden = hidden,
+            Removed = removed,
+            Runtime = family.Length > 0,
+            Family = family,
+            Noise = NoiseApp().IsMatch(name),
+        };
+    }
+
+    private static IEnumerable<string> NamesIn(string? detail, string prefix)
+    {
+        if (string.IsNullOrWhiteSpace(detail) || !detail.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        var list = detail[prefix.Length..].Trim();
+        var end = list.IndexOf(". ", StringComparison.Ordinal);
+        if (end >= 0)
+        {
+            list = list[..end];
+        }
+
+        return list.TrimEnd('.').Split(", ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    /// <summary>"Zoom VDI Plugin Management(64bit) 7.0.27170" is the name and the version Installed apps shows.</summary>
+    private static (string Name, string Version) SplitVersion(string text)
+    {
+        var cut = text.LastIndexOf(' ');
+        if (cut > 0 && VersionText().IsMatch(text[(cut + 1)..]))
+        {
+            return (text[..cut].Trim(), text[(cut + 1)..]);
+        }
+
+        return (text, string.Empty);
+    }
+
+    private static string RuntimeFamily(string name)
+    {
+        if (VcRuntime().IsMatch(name))
+        {
+            return "VC++";
+        }
+
+        if (DotNetRuntime().IsMatch(name))
+        {
+            return ".NET";
+        }
+
+        if (name.Contains("WebView2", StringComparison.OrdinalIgnoreCase))
+        {
+            return "WebView2";
+        }
+
+        if (JavaRuntime().IsMatch(name))
+        {
+            return "Java";
+        }
+
+        return OtherRuntime().IsMatch(name) || SwitchProbe.IsPrerequisite(name) ? "Other" : string.Empty;
+    }
+
+    private static readonly HashSet<string> GenericWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "microsoft", "windows", "plugin", "plug", "management", "manager", "the", "for", "and", "x64", "x86", "arm64", "64bit", "32bit",
+        "bit", "app", "apps", "application", "client", "desktop", "runtime", "runtimes", "redistributable", "service", "services", "update",
+        "updater", "helper", "tool", "tools", "version", "edition", "setup", "installer", "inc", "systems", "system", "corporation", "corp",
+        "software", "component", "components", "core", "pack", "driver", "drivers", "module", "modules", "add", "addin", "extension",
+        "support", "common", "files", "shared", "data", "user", "users", "host", "machine", "wide", "plus", "online", "launcher", "agent",
+        "ltd", "llc", "gmbh", "limited", "technologies", "technology", "solutions", "group", "international",
+    };
+
+    /// <summary>Distinctive words: at least four letters, not a version, not a word every app uses.</summary>
+    private static List<string> Tokens(string text) => WordSplit().Split(text)
+        .Where(w => w.Length >= 4 && !GenericWords.Contains(w) && !w.All(char.IsDigit) && !VersionText().IsMatch(w))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private static HashSet<string> VendorTokens(string? vendor, string appName, List<AppInfoRecord> apps)
+    {
+        var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var word in Tokens(vendor ?? string.Empty))
+        {
+            tokens.Add(word);
+        }
+
+        if (Tokens(appName).FirstOrDefault() is { } first)
+        {
+            tokens.Add(first);
+        }
+
+        foreach (var publisher in apps.Where(a => !a.Runtime).Select(a => a.Publisher).Where(p => p.Length > 0))
+        {
+            foreach (var word in Tokens(publisher))
+            {
+                tokens.Add(word);
+            }
+        }
+
+        return tokens;
+    }
+
+    /// <summary>Which app the install added owns this leftover, or null for the app being packaged.</summary>
+    private static AppInfoRecord? Owner(Entry entry, List<AppInfoRecord> apps, HashSet<string> mainTokens)
+    {
+        if (entry.IsPackageCache)
+        {
+            // Package Cache\{bundle or product code}[v<version>], holding the setup file.
+            var folder = entry.Name;
+            var code = PackageCacheCode().Match(folder);
+            if (code.Success)
+            {
+                var byKey = apps.FirstOrDefault(a => a.Key.Length > 0 && string.Equals(a.Key, code.Groups["code"].Value, StringComparison.OrdinalIgnoreCase));
+                if (byKey is not null)
+                {
+                    return byKey;
+                }
+
+                var version = code.Groups["version"].Value;
+                if (version.Length > 0 && apps.FirstOrDefault(a => !a.Removed && (a.Version == version || a.Name.EndsWith(version, StringComparison.Ordinal))) is { } byVersion)
+                {
+                    return byVersion;
+                }
+            }
+
+            var inside = string.Join(" ", entry.Children.Select(c => c.Name).Append(folder));
+            return RuntimeByFiles(inside, apps);
+        }
+
+        foreach (var app in apps.Where(a => a.InstallLocation.Length > 3))
+        {
+            if (entry.Path.StartsWith(app.InstallLocation + "\\", StringComparison.OrdinalIgnoreCase) || string.Equals(entry.Path, app.InstallLocation, StringComparison.OrdinalIgnoreCase))
+            {
+                return app;
+            }
+        }
+
+        if (RuntimeByFiles(entry.Path, apps) is { } runtime)
+        {
+            return runtime;
+        }
+
+        // A distinctive word of another app in the name, such as "Zoom" in ZoomVDIPluginManagement.
+        var words = entry.MatchText;
+        foreach (var app in apps.Where(a => !a.Runtime && !a.Removed))
+        {
+            if (app.Tokens.Any(t => !mainTokens.Contains(t) && words.Contains(t, StringComparison.OrdinalIgnoreCase)))
+            {
+                return app;
+            }
+        }
+
+        return null;
+    }
+
+    private static AppInfoRecord? RuntimeByFiles(string text, List<AppInfoRecord> apps)
+    {
+        string? family = null;
+        if (DotNetFiles().IsMatch(text))
+        {
+            family = ".NET";
+        }
+        else if (VcFiles().IsMatch(text))
+        {
+            family = "VC++";
+        }
+        else if (text.Contains("WebView", StringComparison.OrdinalIgnoreCase))
+        {
+            family = "WebView2";
+        }
+        else if (JavaFiles().IsMatch(text))
+        {
+            family = "Java";
+        }
+
+        if (family is null)
+        {
+            return null;
+        }
+
+        // VC_redist.x86.exe goes with the x86 runtime, VC_redist.x64.exe with the x64 one.
+        var arch = Architecture().Match(text) is { Success: true } m ? m.Value.ToLowerInvariant() : null;
+        return apps.Where(a => a.Family == family)
+            .OrderBy(a => a.Removed)
+            .ThenBy(a => a.Hidden)
+            .ThenByDescending(a => arch is not null && a.Name.Contains(arch, StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault();
+    }
+
+    // ------------------------------------------------------------------ noise
+
+    /// <summary>Why an item has nothing to do with the app, or null when it might.</summary>
+    private static string? NoiseReason(Entry entry)
+    {
+        switch (entry.Kind)
+        {
+            case LeftoverItemKind.Service:
+                return NoiseService().IsMatch(entry.Path) ? "A Windows service" : null;
+            case LeftoverItemKind.ScheduledTask:
+                return NoiseTask().IsMatch(entry.Path) ? "A Windows or Microsoft Edge task" : null;
+            case LeftoverItemKind.RegistryKey:
+                if (ToolkitKey().IsMatch(entry.Path))
+                {
+                    return "PSAppDeployToolkit's own settings";
+                }
+
+                return WindowsKey().IsMatch(entry.Path) ? "Windows settings" : null;
+            default:
+                if (TestFiles().IsMatch(entry.Path))
+                {
+                    return "The test's own files";
+                }
+
+                if (ToolkitFiles().IsMatch(entry.Path))
+                {
+                    return "PSAppDeployToolkit's logs";
+                }
+
+                if (EdgeFiles().IsMatch(entry.Path))
+                {
+                    return "Microsoft Edge updates itself";
+                }
+
+                if (InstallerTemp().IsMatch(entry.Path))
+                {
+                    return "Temporary installer files";
+                }
+
+                return WindowsFiles().IsMatch(entry.Path) ? "Windows keeps these up to date on its own" : null;
+        }
+    }
+
+    private static IEnumerable<Entry> Order(IEnumerable<Entry> entries) => entries
+        .OrderBy(e => e.PerUser)
+        .ThenBy(e => e.Kind switch
+        {
+            LeftoverItemKind.Folder or LeftoverItemKind.File => 0,
+            LeftoverItemKind.RegistryKey => 1,
+            LeftoverItemKind.Service => 2,
+            _ => 3,
+        })
+        .ThenBy(e => e.Path, StringComparer.OrdinalIgnoreCase);
+
+    private static string Describe(List<Entry> entries)
+    {
+        var cache = entries.Count(e => e.IsPackageCache);
+        var named = entries.Where(e => !e.IsPackageCache).Select(e => e.Display).ToList();
+        var parts = new List<string>();
+        if (named.Count > 0)
+        {
+            parts.Add(named.Count <= 3 ? string.Join(", ", named) : $"{string.Join(", ", named.Take(2))} and {named.Count - 2} more");
+        }
+
+        if (cache > 0)
+        {
+            parts.Add(cache == 1 ? "its setup files in Package Cache" : $"{cache} setup folders in Package Cache");
+        }
+
+        return StepCatalog.JoinWords(parts);
+    }
+
+    private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    // ------------------------------------------------------------------ entries
+
+    /// <summary>One line of the test's leftover list.</summary>
+    private sealed class Entry
+    {
+        public string Path { get; private init; } = string.Empty;
+        public LeftoverItemKind Kind { get; set; }
+        public bool PerUser { get; private init; }
+
+        /// <summary>For a file in a user's profile: the path inside the profile, such as AppData\Local\Contoso.</summary>
+        public string ProfileRelative { get; private init; } = string.Empty;
+
+        public bool KnownFolder { get; private init; }
+        public List<Entry> Children { get; } = [];
+        public int Inside { get; set; }
+
+        public string Name => Kind is LeftoverItemKind.Service ? Path : Path[(Path.LastIndexOf('\\') + 1)..];
+
+        public bool IsPackageCache => Kind is LeftoverItemKind.Folder or LeftoverItemKind.File && PackageCacheFolder().IsMatch(Path);
+
+        /// <summary>The text another app's name is looked for in: the path below the well-known folder.</summary>
+        public string MatchText => Kind switch
+        {
+            LeftoverItemKind.Service or LeftoverItemKind.ScheduledTask => Path,
+            LeftoverItemKind.RegistryKey => RegistryRoot().Replace(Path, string.Empty),
+            _ => WellKnownRoot().Replace(Path, string.Empty),
+        };
+
+        public string Display => Kind switch
+        {
+            LeftoverItemKind.Service => $"Service: {Path}",
+            LeftoverItemKind.ScheduledTask => $"Scheduled task: {Path}",
+            LeftoverItemKind.RegistryKey => ShortHive(Path),
+            _ when PerUser => $"{ProfileRelative} (in the user's profile)",
+            _ => Path,
+        };
+
+        /// <summary>The path as the cleanup step writes it, with toolkit variables for well-known folders.</summary>
+        public string ToolkitPath => Kind switch
+        {
+            LeftoverItemKind.RegistryKey when PerUser => "HKCU" + Path["HKEY_CURRENT_USER".Length..],
+            LeftoverItemKind.RegistryKey => Generation.StepEmitter.NormalizeRegistryProviderPath(Path),
+            _ => ToolkitFolder(Path),
+        };
+
+        public LeftoverItem ToItem()
+        {
+            var detail = Kind switch
+            {
+                LeftoverItemKind.Folder when Inside > 0 => Inside == 1 ? "Folder, 1 item inside" : $"Folder, {Inside} items inside",
+                LeftoverItemKind.Folder => "Folder",
+                LeftoverItemKind.File => "File",
+                LeftoverItemKind.RegistryKey when Inside > 0 => Inside == 1 ? "Registry key, 1 key inside" : $"Registry key, {Inside} keys inside",
+                LeftoverItemKind.RegistryKey => "Registry key",
+                LeftoverItemKind.Service => "Still registered with Windows",
+                _ => "Still scheduled",
+            };
+            if (PerUser)
+            {
+                detail += Kind == LeftoverItemKind.RegistryKey ? ", in the user's registry" : string.Empty;
+            }
+
+            return new LeftoverItem { Kind = Kind, Text = Kind is LeftoverItemKind.Service or LeftoverItemKind.ScheduledTask ? Path : Display, Detail = detail, PerUser = PerUser };
+        }
+
+        public static Entry Parse(string raw)
+        {
+            var text = raw.Trim();
+            if (text.StartsWith("Service: ", StringComparison.OrdinalIgnoreCase))
+            {
+                return new Entry { Path = text["Service: ".Length..].Trim(), Kind = LeftoverItemKind.Service };
+            }
+
+            if (text.StartsWith("Scheduled task: ", StringComparison.OrdinalIgnoreCase))
+            {
+                return new Entry { Path = text["Scheduled task: ".Length..].Trim(), Kind = LeftoverItemKind.ScheduledTask };
+            }
+
+            if (text.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase) || text.StartsWith("HKLM", StringComparison.OrdinalIgnoreCase) || text.StartsWith("HKCU", StringComparison.OrdinalIgnoreCase))
+            {
+                var key = LongHive(text.TrimEnd('\\'));
+                return new Entry { Path = key, Kind = LeftoverItemKind.RegistryKey, PerUser = key.StartsWith("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase) };
+            }
+
+            // Newer tests end folders with a backslash; for older ones, a known file extension tells.
+            var folder = text.EndsWith('\\');
+            var path = text.TrimEnd('\\');
+            var profile = UserProfile().Match(path);
+            return new Entry
+            {
+                Path = path,
+                Kind = folder || !FileExtension().IsMatch(path) ? LeftoverItemKind.Folder : LeftoverItemKind.File,
+                KnownFolder = folder,
+                PerUser = profile.Success,
+                ProfileRelative = profile.Success ? path[profile.Length..] : string.Empty,
+            };
+        }
+
+        /// <summary>Anything another entry sits inside is a folder.</summary>
+        public static void MarkFolders(List<Entry> entries)
+        {
+            var paths = entries.Where(e => e.Kind is LeftoverItemKind.File).ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in entries.Where(e => e.Kind is LeftoverItemKind.Folder or LeftoverItemKind.File))
+            {
+                var cut = entry.Path.LastIndexOf('\\');
+                if (cut > 0 && paths.TryGetValue(entry.Path[..cut], out var parent))
+                {
+                    parent.Kind = LeftoverItemKind.Folder;
+                }
+            }
+        }
+
+        /// <summary>Folds every entry inside another entry into the outermost one. Returns the outermost entries.</summary>
+        public static List<Entry> Collapse(List<Entry> entries)
+        {
+            var byPath = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in entries.Where(e => e.Kind is LeftoverItemKind.Folder or LeftoverItemKind.File or LeftoverItemKind.RegistryKey))
+            {
+                byPath.TryAdd(entry.Path, entry);
+            }
+
+            var tops = new List<Entry>();
+            foreach (var entry in entries)
+            {
+                if (entry.Kind is LeftoverItemKind.Service or LeftoverItemKind.ScheduledTask)
+                {
+                    tops.Add(entry);
+                    continue;
+                }
+
+                Entry? outermost = null;
+                Entry? direct = null;
+                var path = entry.Path;
+                for (var cut = path.LastIndexOf('\\'); cut > 0; cut = path.LastIndexOf('\\', cut - 1))
+                {
+                    if (byPath.TryGetValue(path[..cut], out var ancestor))
+                    {
+                        direct ??= ancestor;
+                        outermost = ancestor;
+                    }
+                }
+
+                if (direct is not null && direct.Path.Length == path.LastIndexOf('\\'))
+                {
+                    direct.Children.Add(entry);
+                }
+
+                if (outermost is null)
+                {
+                    tops.Add(entry);
+                }
+                else
+                {
+                    outermost.Inside++;
+                }
+            }
+
+            return tops;
+        }
+    }
+
+    private static string ShortHive(string key) => key
+        .Replace("HKEY_LOCAL_MACHINE\\", "HKLM\\", StringComparison.OrdinalIgnoreCase)
+        .Replace("HKEY_CURRENT_USER\\", "HKCU\\", StringComparison.OrdinalIgnoreCase);
+
+    private static string LongHive(string key)
+    {
+        var k = key.Replace(":\\", "\\");
+        if (k.StartsWith("HKLM\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return "HKEY_LOCAL_MACHINE" + k[4..];
+        }
+
+        if (k.StartsWith("HKCU\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return "HKEY_CURRENT_USER" + k[4..];
+        }
+
+        return k;
+    }
+
+    private static readonly (string Prefix, string Variable)[] ToolkitFolders =
+    [
+        (@"C:\Program Files (x86)\Common Files", "$envCommonProgramFilesX86"),
+        (@"C:\Program Files\Common Files", "$envCommonProgramFiles"),
+        (@"C:\Program Files (x86)", "$envProgramFilesX86"),
+        (@"C:\Program Files", "$envProgramFiles"),
+        (@"C:\ProgramData\Microsoft\Windows\Start Menu\Programs", "$envCommonStartMenuPrograms"),
+        (@"C:\ProgramData", "$envProgramData"),
+        (@"C:\Users\Public\Desktop", "$envCommonDesktop"),
+        (@"C:\Windows", "$envWinDir"),
+    ];
+
+    /// <summary>C:\Program Files\Contoso becomes $envProgramFiles\Contoso, so the step reads like the toolkit's examples.</summary>
+    public static string ToolkitFolder(string path)
+    {
+        foreach (var (prefix, variable) in ToolkitFolders)
+        {
+            if (path.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return variable;
+            }
+
+            if (path.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                return variable + path[prefix.Length..];
+            }
+        }
+
+        return path;
+    }
+
+    // ------------------------------------------------------------------ patterns
+
+    [GeneratedRegex(@"^\d+(\.\d+)+$")]
+    private static partial Regex VersionText();
+
+    [GeneratedRegex(@"(?<=[^a-z0-9])(x64|x86|arm64)(?=[^a-z0-9]|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex Architecture();
+
+    [GeneratedRegex(@"[^A-Za-z0-9]+")]
+    private static partial Regex WordSplit();
+
+    [GeneratedRegex(@"\.(lnk|url|exe|dll|sys|ocx|json|txt|ico|png|jpg|bmp|msi|msp|mst|cab|log|xml|ini|dat|db|sqlite|rsm|config|ps1|psm1|psd1|bat|cmd|vbs|js|css|html?|chm|pdf|rtf|manifest|cat|inf|zip|tmp|mui|pak|bin|tlb|reg|cer|crt|pem|etl|evtx|lock|jar|md|cfg|xsd|dic|ttf|otf)$", RegexOptions.IgnoreCase)]
+    private static partial Regex FileExtension();
+
+    [GeneratedRegex(@"^[A-Z]:\\Users\\(?!Public\\|Default\\)[^\\]+\\", RegexOptions.IgnoreCase)]
+    private static partial Regex UserProfile();
+
+    [GeneratedRegex(@"\\Package Cache\\[^\\]+$", RegexOptions.IgnoreCase)]
+    private static partial Regex PackageCacheFolder();
+
+    [GeneratedRegex(@"^(?<code>\{[0-9A-F-]{36}\})(v(?<version>\d+(\.\d+)+))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex PackageCacheCode();
+
+    [GeneratedRegex(@"^HKEY_[A-Z_]+\\(SOFTWARE\\)?(WOW6432Node\\)?", RegexOptions.IgnoreCase)]
+    private static partial Regex RegistryRoot();
+
+    [GeneratedRegex(@"^([A-Z]:\\(Program Files( \(x86\))?(\\Common Files)?|ProgramData(\\Microsoft\\Windows\\Start Menu\\Programs)?|Users\\[^\\]+(\\AppData\\(Local|LocalLow|Roaming))?)|Users\\Public\\Desktop)\\?", RegexOptions.IgnoreCase)]
+    private static partial Regex WellKnownRoot();
+
+    [GeneratedRegex(@"Microsoft Visual C\+\+ .*(Redistributable|Runtime)|Visual C\+\+ Redistributable", RegexOptions.IgnoreCase)]
+    private static partial Regex VcRuntime();
+
+    [GeneratedRegex(@"^Microsoft (\.NET|ASP\.NET Core|Windows Desktop Runtime)|\.NET (Runtime|Desktop Runtime|Host|Framework)", RegexOptions.IgnoreCase)]
+    private static partial Regex DotNetRuntime();
+
+    [GeneratedRegex(@"^(Java( \d+)?( Update \d+)?( \(64-bit\))?|Java\(TM\)|Eclipse Temurin|Microsoft Build of OpenJDK|Amazon Corretto|Azul Zulu)", RegexOptions.IgnoreCase)]
+    private static partial Regex JavaRuntime();
+
+    [GeneratedRegex(@"^(Microsoft Windows App Runtime|Windows App Runtime|Microsoft Access database engine|Microsoft ODBC Driver|Microsoft OLE DB Driver|Microsoft System CLR Types|Microsoft Report Viewer|Microsoft Visual Studio Tools for Applications|Microsoft Visual Studio 2010 Tools for Office Runtime)", RegexOptions.IgnoreCase)]
+    private static partial Regex OtherRuntime();
+
+    [GeneratedRegex(@"^(Microsoft Update Health Tools|Microsoft Edge|Microsoft Edge Update|Packwright Sandbox Check)", RegexOptions.IgnoreCase)]
+    private static partial Regex NoiseApp();
+
+    [GeneratedRegex(@"(^|\\)dotnet(\\|$)|dotnet-|windowsdesktop-runtime|aspnetcore-", RegexOptions.IgnoreCase)]
+    private static partial Regex DotNetFiles();
+
+    [GeneratedRegex(@"vc_?redist|vc_runtime|VC_runtimeMinimum|VC_runtimeAdditional", RegexOptions.IgnoreCase)]
+    private static partial Regex VcFiles();
+
+    [GeneratedRegex(@"(^|\\)(Java|JavaSoft|Eclipse Adoptium)(\\|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex JavaFiles();
+
+    [GeneratedRegex(@"_[0-9a-f]{4,8}$|^(edgeupdate|edgeupdatem|MicrosoftEdgeElevationService|uhssvc|MDCoreSvc|MpKsl[0-9a-f]+|WaaSMedicSvc|TrustedInstaller|sppsvc|wuauserv|BITS|DoSvc|UsoSvc|InstallService|AppXSvc|ClipSVC|camsvc|WSearch|msiserver)$", RegexOptions.IgnoreCase)]
+    private static partial Regex NoiseService();
+
+    [GeneratedRegex(@"^\\(Microsoft\\Windows\\|MicrosoftEdgeUpdateTask|OneDrive |Microsoft\\XblGameSave|User_Feed_Synchronization|CreateExplorerShellUnelevatedTask)", RegexOptions.IgnoreCase)]
+    private static partial Regex NoiseTask();
+
+    [GeneratedRegex(@"^HKEY_(LOCAL_MACHINE|CURRENT_USER)\\SOFTWARE\\(WOW6432Node\\)?(PSAppDeployToolkit|Packwright)(\\|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex ToolkitKey();
+
+    [GeneratedRegex(@"^HKEY_(LOCAL_MACHINE|CURRENT_USER)\\SOFTWARE\\(WOW6432Node\\)?(Microsoft|Classes|Policies|RegisteredApplications|AppDataLow)(\\|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex WindowsKey();
+
+    [GeneratedRegex(@"^[A-Z]:\\(Packwright|Package)(\\|$)|Packwright-Sandbox-Check", RegexOptions.IgnoreCase)]
+    private static partial Regex TestFiles();
+
+    [GeneratedRegex(@"^[A-Z]:\\(ProgramData\\Logs|Windows\\Logs\\Software)(\\|$)|\\PSAppDeployToolkit(\\|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex ToolkitFiles();
+
+    [GeneratedRegex(@"^[A-Z]:\\Program Files( \(x86\))?\\Microsoft\\(Edge|EdgeCore|EdgeUpdate|EdgeWebView|Temp)(\\|$)|\\Microsoft Edge\.lnk$", RegexOptions.IgnoreCase)]
+    private static partial Regex EdgeFiles();
+
+    [GeneratedRegex(@"\\Package Cache\\\.unverified(\\|$)|^[A-Z]:\\Config\.Msi(\\|$)|^[A-Z]:\\Windows\\Installer(\\|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex InstallerTemp();
+
+    [GeneratedRegex(@"^[A-Z]:\\Program Files\\(WindowsApps|Microsoft Update Health Tools|Windows Defender[^\\]*)(\\|$)|^[A-Z]:\\ProgramData\\(Microsoft(?!\\Windows\\Start Menu\\)|Microsoft OneDrive|WindowsHolographicDevices|Comms|DeviceSync|Packages|USOShared|USOPrivate|SoftwareDistribution|ssh|regid\.1991-06\.com\.microsoft)(\\|$)|^[A-Z]:\\Users\\[^\\]+\\AppData\\(Local|LocalLow|Roaming)\\(Microsoft(?!\\Windows\\Start Menu\\)|Packages|Temp|D3DSCache|ConnectedDevicesPlatform|PlaceholderTileLogoFolder|Publishers|Comms|CrashDumps|PeerDistRepub|\.IdentityService|IconCache\.db|History|Temporary Internet Files|Application Data|VirtualStore|SquirrelTemp|Diagnostics|ElevatedDiagnostics)(\\|$)|^[A-Z]:\\Users\\[^\\]+\\Desktop\\desktop\.ini$", RegexOptions.IgnoreCase)]
+    private static partial Regex WindowsFiles();
+}

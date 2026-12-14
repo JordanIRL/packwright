@@ -161,13 +161,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RebuildNavigation()
     {
+        NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()?.StopChecks();
         NavItems.Clear();
         NavItems.Add(new NavItem(Home, NavGroup.Start));
         if (Session is { } s)
         {
-            var build = new BuildPageViewModel(this, s);
-            NavItems.Add(new NavItem(new OverviewPageViewModel(this, s, build), NavGroup.Package));
-            NavItems.Add(new NavItem(new InstallerPageViewModel(this, s), NavGroup.Package));
+            var installer = new InstallerPageViewModel(this, s);
+            var intune = new IntunePageViewModel(this, s);
+            var build = new BuildPageViewModel(this, s, installer);
+            build.PropertyChanged += (_, e) =>
+            {
+                if (Session == s && e.PropertyName == nameof(build.CanUseBuild))
+                {
+                    RefreshStatus(s, build);
+                }
+            };
+            NavItems.Add(new NavItem(new OverviewPageViewModel(this, s, build, intune), NavGroup.Package));
+            NavItems.Add(new NavItem(installer, NavGroup.Package));
             NavItems.Add(new NavItem(new ApplicationPageViewModel(s), NavGroup.Package, IssueArea.Application) { AdvancedOnly = true });
             NavItems.Add(new NavItem(new FilesPageViewModel(this, s), NavGroup.Package, IssueArea.Files) { AdvancedOnly = true });
             NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Install), NavGroup.Package, IssueArea.Install) { AdvancedOnly = true });
@@ -175,7 +185,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Repair), NavGroup.Package, IssueArea.Repair) { AdvancedOnly = true });
             NavItems.Add(new NavItem(new ExperiencePageViewModel(this, s), NavGroup.Package, IssueArea.Experience));
             NavItems.Add(new NavItem(new DetectionPageViewModel(this, s), NavGroup.Package, IssueArea.Detection));
-            NavItems.Add(new NavItem(new IntunePageViewModel(this, s), NavGroup.Package, IssueArea.Intune) { AdvancedOnly = true });
+            NavItems.Add(new NavItem(intune, NavGroup.Package, IssueArea.Intune) { AdvancedOnly = true });
             NavItems.Add(new NavItem(build, NavGroup.Output));
             NavItems.Add(new NavItem(new ScriptPageViewModel(this, s), NavGroup.Output, IssueArea.Script) { AdvancedOnly = true });
         }
@@ -418,12 +428,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         RefreshVisibility();
-        var status = s.ErrorCount > 0 ? $"{Plural(s.ErrorCount, "problem")} to fix"
-            : s.Workflow?.Stage == WorkflowStage.ReadyToBuild && !SettingsPage.HasToolkits ? "Toolkit needed"
-            : s.Workflow?.StageTitle ?? string.Empty;
-        StatusText = s.WarningCount == 0 ? status : $"{status}, {Plural(s.WarningCount, "warning")}";
+        RefreshStatus(s, NavItems.Select(n => n.Page).OfType<BuildPageViewModel>().FirstOrDefault());
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(ProjectState));
+    }
+
+    private void RefreshStatus(ProjectSession s, BuildPageViewModel? build)
+    {
+        var status = build?.IsBuilding == true ? "Building package…"
+            : s.ErrorCount > 0 ? $"{Plural(s.ErrorCount, "problem")} to fix"
+            : build?.Installer.IsCheckingInstaller == true ? "Checking installer…"
+            : s.Workflow?.Stage == WorkflowStage.ReadyToBuild && !SettingsPage.HasToolkits ? "Toolkit needed"
+            : build is { IsBuiltForCurrentVersion: true } && (!build.HasPublishFiles || !build.HasSandboxFiles) ? "Rebuild needed"
+            : s.Workflow?.StageTitle ?? string.Empty;
+        StatusText = s.WarningCount == 0 ? status : $"{status}, {Plural(s.WarningCount, "warning")}";
     }
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
@@ -528,8 +546,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         try
         {
-            var project = ProjectSerializer.Load(path);
-            await OpenSessionAsync(project, path);
+            // Opening the current project from Recent may save it in this dialog.
+            if (await ConfirmDiscardAsync())
+            {
+                OpenSession(ProjectSerializer.Load(path), path);
+                Navigate<OverviewPageViewModel>();
+            }
         }
         catch (Exception ex)
         {

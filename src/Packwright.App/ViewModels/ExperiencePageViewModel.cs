@@ -22,13 +22,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Preview = new WelcomePreviewViewModel();
         Processes.CollectionChanged += (_, _) => RefreshPreview();
         Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
-        UiPreferences.Current.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(UiPreferences.ShowAdvanced) && !UiPreferences.Current.ShowAdvanced)
-            {
-                SelectedType = DeploymentType.Install;
-            }
-        };
         RefreshPreview();
     }
 
@@ -171,7 +164,19 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         RefreshPreview();
     }
 
-    public override void OnShown() => RefreshPreview();
+    public override void OnShown()
+    {
+        OnAdvancedChanged();
+        RefreshPreview();
+    }
+
+    public override void OnAdvancedChanged()
+    {
+        if (!_main.Ui.ShowAdvanced)
+        {
+            SelectedType = DeploymentType.Install;
+        }
+    }
 
     public override void OnProjectChanged() => RefreshPreview();
 

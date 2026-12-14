@@ -42,7 +42,7 @@ public sealed partial class BuildView : UserControl
     {
         Control? target = section switch
         {
-            "test" => ResultsCard.IsVisible ? ResultsCard : TestCard,
+            "test" => ResultsCard.IsVisible && _viewModel?.IsHistoricalReport == false ? ResultsCard : TestCard,
             _ => BuildCard,
         };
         if (target is { IsVisible: true })

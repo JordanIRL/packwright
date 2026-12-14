@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Styling;
 using AvaloniaEdit.TextMate;
@@ -9,36 +10,51 @@ namespace Packwright.App.Views;
 public sealed partial class ScriptView : UserControl
 {
     private readonly RegistryOptions _registry;
-    private readonly TextMate.Installation _textMate;
+    private TextMate.Installation? _textMate;
     private ScriptPageViewModel? _vm;
 
     public ScriptView()
     {
         InitializeComponent();
         _registry = new RegistryOptions(ThemeName.LightPlus);
-        _textMate = Editor.InstallTextMate(_registry);
-        _textMate.SetGrammar(_registry.GetScopeByLanguageId(_registry.GetLanguageByExtension(".ps1").Id));
-        ApplyTheme();
-        ActualThemeVariantChanged += (_, _) => ApplyTheme();
-        DataContextChanged += (_, _) =>
+        // Start highlighting after the document binding replaces the editor's empty document.
+        Loaded += (_, _) =>
         {
-            if (_vm is not null)
-            {
-                _vm.LineRequested -= OnLineRequested;
-            }
-
-            _vm = DataContext as ScriptPageViewModel;
-            if (_vm is not null)
-            {
-                _vm.LineRequested += OnLineRequested;
-            }
+            _textMate = Editor.InstallTextMate(_registry);
+            _textMate.SetGrammar(_registry.GetScopeByLanguageId(_registry.GetLanguageByExtension(".ps1").Id));
+            ApplyTheme();
+            BindViewModel();
         };
+        ActualThemeVariantChanged += (_, _) => ApplyTheme();
+        DataContextChanged += (_, _) => BindViewModel();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _textMate?.Dispose();
+        _textMate = null;
+        BindViewModel();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void BindViewModel()
+    {
+        if (_vm is not null)
+        {
+            _vm.LineRequested -= OnLineRequested;
+        }
+
+        _vm = _textMate is null ? null : DataContext as ScriptPageViewModel;
+        if (_vm is not null)
+        {
+            _vm.LineRequested += OnLineRequested;
+        }
     }
 
     private void ApplyTheme()
     {
         var dark = ActualThemeVariant == ThemeVariant.Dark;
-        _textMate.SetTheme(_registry.LoadTheme(dark ? ThemeName.DarkPlus : ThemeName.LightPlus));
+        _textMate?.SetTheme(_registry.LoadTheme(dark ? ThemeName.DarkPlus : ThemeName.LightPlus));
         Editor.Background = Avalonia.Media.Brushes.Transparent;
     }
 

@@ -136,22 +136,12 @@
             <!-- Switches in use and suggestions -->
             <Border Classes="card" IsVisible="{Binding NeedsSwitches}">
                 <StackPanel Spacing="16">
-                    <StackPanel Spacing="3">
-                        <TextBlock Classes="h3" Text="Silent switches" />
-                        <TextBlock Classes="help" Margin="0" Text="Options added after the installer's name so it installs without showing windows or asking questions. Each installer type has its own." />
-                    </StackPanel>
-
-                    <Border Classes="notice warning" IsVisible="{Binding IsGuess}">
-                        <Grid ColumnDefinitions="Auto,*">
-                            <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
-                            <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" Text="{Binding GuessWarning}" TextWrapping="Wrap" />
-                        </Grid>
-                    </Border>
+                    <TextBlock Classes="h3" Text="Silent switches" />
 
                     <StackPanel IsVisible="{Binding HasInstallStep}">
                         <TextBlock Classes="label" Text="Install switches" />
-                        <TextBox Classes="code" Text="{Binding InstallArguments}" PlaceholderText="For example /S" />
-                        <TextBlock Classes="help" Text="Used by the install and repair steps that run this installer." />
+                        <TextBox Classes="code" Text="{Binding InstallArguments}" AutomationProperties.Name="Install switches" PlaceholderText="For example /S" />
+                        <TextBlock Classes="help" Text="Used for installation and repair to run the installer without prompts." />
                     </StackPanel>
 
                     <Border Classes="notice" IsVisible="{Binding LacksInstallStep}">
@@ -164,20 +154,18 @@
 
                     <StackPanel IsVisible="{Binding UninstallTakesSwitches}">
                         <TextBlock Classes="label" Text="Uninstall switches" />
-                        <TextBox Classes="code" Text="{Binding UninstallArguments}" PlaceholderText="For example /S" />
+                        <TextBox Classes="code" Text="{Binding UninstallArguments}" AutomationProperties.Name="Uninstall switches" PlaceholderText="For example /S" />
                         <TextBlock Classes="help" Text="{Binding UninstallHelp}" />
                     </StackPanel>
                     <TextBlock Classes="help" Margin="0" Text="{Binding UninstallHelp}" IsVisible="{Binding UninstallUsesMsi}" />
 
-                    <Border Classes="notice success" IsVisible="{Binding CanFoldHowFound}">
+                    <Border Classes="notice" Classes.warning="{Binding SwitchesUnverified}" IsVisible="{Binding CanFoldHowFound}">
                         <Grid ColumnDefinitions="Auto,*,Auto">
-                            <c:LucideIcon NameKey="circle-check" Classes="success" Margin="0,1,10,0" VerticalAlignment="Top" />
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock Text="Packwright is sure of these switches" FontWeight="Medium" TextWrapping="Wrap" />
-                                <TextBlock Classes="caption" Text="{Binding HowFoundSummary}" TextWrapping="Wrap" />
-                            </StackPanel>
-                            <Button Grid.Column="2" Classes="ghost" VerticalAlignment="Top" Margin="12,0,0,0" Command="{Binding ToggleHowFoundCommand}"
-                                    ToolTip.Tip="Where Packwright looked, and the other switches it found">
+                            <c:LucideIcon NameKey="info" Classes="accent" IsVisible="{Binding !SwitchesUnverified}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                            <c:LucideIcon NameKey="triangle-alert" Classes="warning" IsVisible="{Binding SwitchesUnverified}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Classes="body" FontSize="13" Text="{Binding HowFoundSummary}" VerticalAlignment="Center" />
+                            <Button Grid.Column="2" Classes="ghost" VerticalAlignment="Center" Margin="12,0,0,0" Command="{Binding ToggleHowFoundCommand}"
+                                    ToolTip.Tip="Review sources, check winget or read the installer's help">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <c:LucideIcon NameKey="chevron-down" IsVisible="{Binding !IsHowFoundOpen}" />
                                     <c:LucideIcon NameKey="chevron-up" IsVisible="{Binding IsHowFoundOpen}" />
@@ -222,13 +210,7 @@
                         </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel Spacing="0">
-                        <StackPanel.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="HasCandidates" />
-                                <Binding Path="ShowsHowFound" />
-                            </MultiBinding>
-                        </StackPanel.IsVisible>
+                    <StackPanel Spacing="0" IsVisible="{Binding ShowSuggestions}">
                         <TextBlock Classes="label" Margin="0,4,0,10" Text="Suggestions, most likely first" />
                         <ItemsControl ItemsSource="{Binding Candidates}">
                             <ItemsControl.ItemTemplate>

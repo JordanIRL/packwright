@@ -246,6 +246,11 @@ foreach (var item in vm.NavItems.ToList())
         case HomeViewModel:
             Shoot("start");
             break;
+        case ScriptPageViewModel:
+            // TextMate tokenises the bound document on a background thread after the editor loads.
+            Wait(Task.Delay(300));
+            Shoot("script");
+            break;
         default:
             Shoot(item.Page.Title.ToLowerInvariant().Replace(' ', '-').Replace("&", "and"));
             break;
@@ -356,12 +361,13 @@ var unknownDir = Path.Combine(work, "Packages", "Contoso Sync");
 Directory.CreateDirectory(unknownDir);
 var unknownExe = Path.Combine(unknownDir, "ContosoSyncSetup.exe");
 File.WriteAllBytes(unknownExe, new byte[48 * 1024]);
-var unknownProject = ProjectFactory.CreateFromInstaller(unknownExe, settings.Author, settings.Company);
-var unknown = unknownProject.Files[0].Analysis!;
+var unknownProject = ProjectFactory.CreateEmpty(settings.Author, settings.Company);
+var unknown = InstallerAnalyzer.Analyze(unknownExe);
 unknown.ProductName = "Contoso Sync";
 unknown.CompanyName = unknown.Manufacturer = "Contoso Ltd";
 unknown.ProductVersion = "3.1.0";
 unknown.FileSize = 48_211_456;
+ProjectFactory.AddInstaller(unknownProject, unknownExe, unknown, populateMetadata: true);
 WingetCatalog.Apply(unknown, new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = "The catalogue has no entry that matches Contoso Sync from Contoso Ltd." });
 var help = InstallerHelp.FromText("/?", "Contoso Sync Setup\n\nUsage: ContosoSyncSetup.exe [options]\n  /quiet        Install without showing anything\n  /norestart    Don't restart the computer\n  /uninstall    Remove Contoso Sync\n  /log <file>   Write a setup log\nOK");
 InstallerHelp.Apply(unknown, help);
@@ -372,6 +378,9 @@ vm.OpenSession(ProjectSerializer.Load(unknownPath), unknownPath);
 ShowPage<InstallerPageViewModel>();
 if (vm.CurrentPage is InstallerPageViewModel installerPage)
 {
+    Check(!installerPage.ShowsHowFound && installerPage.CanFoldHowFound, "Simple mode should start with the source list collapsed.");
+    installerPage.ToggleHowFoundCommand.Execute(null);
+    Check(installerPage.ShowsHowFound, "Show checks should reveal the sources and help.");
     installerPage.ShowsHelpText = true;
 }
 
@@ -383,16 +392,12 @@ var bundleDir = Path.Combine(work, "Packages", "Contoso Workspace");
 Directory.CreateDirectory(bundleDir);
 var bundleExe = Path.Combine(bundleDir, "ContosoWorkspace-4.2.0-setup.exe");
 File.Copy(Path.Combine(fixtures, "Installers", "ContosoWorkspace-4.2.0-setup.exe"), bundleExe);
-var bundleProject = ProjectFactory.CreateFromInstaller(bundleExe, settings.Author, settings.Company);
-var bundle = bundleProject.Files[0].Analysis!;
+var bundleProject = ProjectFactory.CreateEmpty(settings.Author, settings.Company);
+var bundle = InstallerAnalyzer.Analyze(bundleExe);
 bundle.ProductName = "Contoso Workspace";
 bundle.CompanyName = bundle.Manufacturer = "Contoso Ltd";
 bundle.ProductVersion = "4.2.0";
-bundleProject.App.Vendor = "Contoso";
-bundleProject.App.Name = "Workspace";
-bundleProject.App.Version = "4.2.0";
-bundleProject.Detection.Rules.Clear();
-ProjectFactory.AddDefaultDetection(bundleProject, bundle);
+ProjectFactory.AddInstaller(bundleProject, bundleExe, bundle, populateMetadata: true);
 WingetCatalog.Apply(bundle, new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = "The catalogue has no entry that matches Contoso Workspace from Contoso Ltd." });
 InstallerContents.Apply(bundle, InstallerContents.FindOptions(bundleExe, bundle));
 InstallerSwitches.EnsureInstallStep(bundleProject, bundleProject.Files[0]);
@@ -403,13 +408,13 @@ ProjectSerializer.Save(bundleProject, bundlePath);
 vm.OpenSession(ProjectSerializer.Load(bundlePath), bundlePath);
 ShowPage<InstallerPageViewModel>();
 vm.Toast = null;
-Tall(2300, () => Shoot("installer-options"));
+Tall(1730, () => Shoot("installer-options"));
 if (vm.CurrentPage is InstallerPageViewModel optionsPage)
 {
     optionsPage.ShowsMsiOptions = true;
 }
 
-Tall(2500, () => Shoot("installer-options-msi"));
+Tall(1930, () => Shoot("installer-options-msi"));
 
 // Detection switched to MSI for an installer that carries an MSI: the product code is read from the packed MSI.
 ShowPage<DetectionPageViewModel>();
@@ -441,10 +446,14 @@ Check(overview.Build.OutputPath is null, "A new project must wait for a save loc
 vm.Ui.ShowAdvanced = true;
 Check(vm.PackageItems.Count() == 10 && vm.OutputItems.Count() == 2, "All editors should be accessible in advanced mode.");
 vm.Ui.ShowAdvanced = false;
+Pump();
+var account = window.GetVisualDescendants().OfType<OverviewView>().Single().GetVisualDescendants().OfType<ComboBox>().Single();
+account.SelectedIndex = 1;
+Pump();
+Check(overview.Session.Project.Intune.InstallExperience == "user" && !overview.App.RequireAdmin, "The Overview account must update the project.");
 overview.OpenCommand.Execute("intune");
 var intune = (IntunePageViewModel)vm.CurrentPage!;
-intune.SelectedInstallExperience = intune.InstallExperiences.Single(x => x.Value == "user");
-Check(!overview.App.RequireAdmin, "The user install context must not require elevation.");
+Check(intune.SelectedInstallExperience.Value == "user", "Overview and Intune should show the same account.");
 intune.SelectedInstallExperience = intune.InstallExperiences.Single(x => x.Value == "system");
 Check(overview.App.RequireAdmin, "Switching back to System must restore the admin requirement.");
 ShowPage<OverviewPageViewModel>();
@@ -457,7 +466,7 @@ experience.Welcome.DeferralsEnabled = true;
 Check(experience.SelectedPreset?.Preset == ExperiencePresets.Recommended, "Turning deferrals back on should restore the conditional preset.");
 ShowPage<OverviewPageViewModel>();
 Wait(overview.ContinueCommand.ExecuteAsync(null));
-Check(overview.Session.FilePath is null && overview.Build.Result is null, "Cancelling Save must cancel the build.");
+Check(vm.CurrentPage == overview && overview.Session.FilePath is null && overview.Build.Result is null, "Cancelling Save must leave Overview open without building.");
 ShowPage<OverviewPageViewModel>();
 var fullWidth = window.Width;
 window.Width = window.MinWidth;
@@ -473,9 +482,49 @@ Check(overview.Build.Result is { } built && File.Exists(built.IntuneWinFile), ov
 Check(overview.Session.IsSavedAndClean && ProjectSerializer.Load(dialogs.SavePath).Status.LastBuildId == overview.Build.Result!.BuildId,
     "Build status must be saved with the new project.");
 Check(overview.Build.OutputPath == Path.Combine(work, "Projects", "Output", "Agent"), "Expected the project-specific output folder.");
+Check(vm.CurrentPage == overview && overview.ShowArchive && overview.Build.CanPublish, "The finished archive should be available on Overview.");
 vm.Toast = null;
 Shoot("first-build-done");
+Wait(overview.ContinueCommand.ExecuteAsync(null));
+Check(vm.CurrentPage == overview.Build && overview.Build.HasSandboxFiles, "Expected build and test details.");
+ShowPage<OverviewPageViewModel>();
 var originalOutput = overview.Build.OutputPath;
+var archive = overview.Build.Result!.IntuneWinFile;
+var originalPath = dialogs.SavePath;
+overview.Session.Project.Notes = "Keep this change when opening the same project.";
+Wait(vm.OpenProjectAsync(originalPath));
+overview = (OverviewPageViewModel)vm.CurrentPage!;
+Check(overview.Session.Project.Notes == "Keep this change when opening the same project." && overview.Session.IsSavedAndClean,
+    "Opening the current file should load the version just saved.");
+Wait(vm.VerifySourcesAsync(overview.Session));
+Check(overview.ShowArchive && overview.Build.IntuneWinName == Path.GetFileName(archive), "Reopening should restore the saved archive.");
+var previousBuild = overview.Session.Project.Status.LastBuildId;
+overview.App.Description = "Updated description";
+vm.RefreshSession(force: true);
+Check(overview.Next.Label == "Save and build" && !overview.ShowArchive, "Edits must hide the previous build and explain that they will be saved.");
+var rebuilding = overview.ContinueCommand.ExecuteAsync(null);
+Check(overview.Build.IsBuilding && overview.Next.Key == "progress", "Progress should be visible while rebuilding.");
+overview.Build.CancelBuildCommand.Execute(null);
+Wait(rebuilding);
+Check(overview.Session.Project.Status.LastBuildId == previousBuild && File.Exists(archive), "Stopping must keep the previous archive.");
+Wait(overview.ContinueCommand.ExecuteAsync(null));
+Check(overview.ShowArchive && overview.Session.Project.Status.LastBuildId != previousBuild
+    && ProjectSerializer.Load(originalPath).App.Description == "Updated description", "Rebuilding should save edits and replace the old build.");
+File.Move(archive, archive + ".old");
+ShowPage<BuildPageViewModel>();
+Check(!overview.Build.CanPublish && overview.Build.ShowPublishCard && overview.Build.MissingPublishFiles, "Missing publish files should be visible after reopening.");
+ShowPage<OverviewPageViewModel>();
+Wait(vm.VerifySourcesAsync(overview.Session));
+Check(!overview.ShowArchive && overview.Next is { Key: "build", Attention: true }, "An absent archive must lead back to rebuilding.");
+File.Move(archive + ".old", archive);
+var launcher = Path.Combine(originalOutput!, "Sandbox", SandboxConfig.FileName(TestScenario.Lifecycle));
+File.Move(launcher, launcher + ".old");
+ShowPage<BuildPageViewModel>();
+Wait(vm.VerifySourcesAsync(overview.Session));
+Check(!overview.Build.CanUseSandbox && overview.Build.ShowTestCard && overview.Build.MissingSandboxFiles, "Missing test files should be visible after reopening.");
+File.Move(launcher + ".old", launcher);
+ShowPage<OverviewPageViewModel>();
+Wait(vm.VerifySourcesAsync(overview.Session));
 dialogs.SavePath = Path.Combine(work, "Projects", "Agent copy.pwproj");
 Wait(vm.SaveAsAsync());
 Check(overview.Build.OutputPath != originalOutput, "Save as must give the copy a separate default output.");
@@ -488,16 +537,40 @@ Check(File.Exists(keep) && overview.Session.Project.Status.LastBuildId == origin
 ShowPage<OverviewPageViewModel>();
 overview.App.Name = "";
 vm.RefreshSession(force: true);
-Check(overview.Next.Key == "application" && overview.Next.Attention, "Blocking errors must come first.");
-Wait(overview.ContinueCommand.ExecuteAsync(null));
-Check(vm.CurrentPage is ApplicationPageViewModel, "Expected the application editor.");
+Check(overview.NeedsName && overview.Next.Attention, "The missing app name should be editable in place.");
+Pump();
+var nameAction = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && Equals(b.Content, "Enter name"));
+nameAction.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+Check(window.GetVisualDescendants().OfType<OverviewView>().Single().FindControl<TextBox>("AppName")!.IsFocused, "Expected focus in App name.");
 dialogs.SavePath = null;
 vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
 vm.Session!.Project.App.Vendor = "";
 ShowPage<OverviewPageViewModel>();
-Check(vm.CurrentPage is OverviewPageViewModel { Next.Key: "warnings" }, "Warnings should be visible before a quick build.");
+Check(vm.CurrentPage is OverviewPageViewModel { Next.Key: "build", NeedsPublisher: true }, "Publisher guidance belongs beside the field.");
+vm.Session.Project.Install.Main[0].Set("FilePath", "missing.msi");
+vm.RefreshSession(force: true);
+Check(vm.CurrentPage is OverviewPageViewModel { Next.Key: "warnings" }, "Technical warnings must still be reviewed.");
 Wait(((OverviewPageViewModel)vm.CurrentPage!).ContinueCommand.ExecuteAsync(null));
 Check(vm.CurrentPage is BuildPageViewModel { Result: null, HasWarnings: true }, "The warning action must open the checks before starting a build.");
+
+// Skip a real offline scan before the dispatcher receives its result.
+vm.OpenSession(ProjectFactory.CreateFromInstaller(exe), null);
+ShowPage<OverviewPageViewModel>();
+overview = (OverviewPageViewModel)vm.CurrentPage!;
+var installer = overview.Build.Installer;
+var scan = installer.ScanOptionsCommand.ExecuteAsync(null);
+Check(overview.Next.Key == "checking" && !overview.Build.BuildCommand.CanExecute(null), "A running scan must be visible before the build.");
+Wait(overview.ContinueCommand.ExecuteAsync(null));
+Wait(scan);
+Check(!installer.IsCheckingInstaller && installer.Analysis!.Options is null && overview.Build.BuildCommand.CanExecute(null),
+    "Skip checks should ignore late results and allow a local build.");
+
+vm.OpenSession(ProjectFactory.CreateFromInstaller(unknownExe), null);
+ShowPage<OverviewPageViewModel>();
+overview = (OverviewPageViewModel)vm.CurrentPage!;
+Check(overview.ReviewSwitches && overview.Next.Attention, "An unverified EXE must offer switch review alongside the build.");
+vm.Toast = null;
+Shoot("overview-unverified");
 
 // A first build with no toolkit yet: one button downloads it.
 foreach (var toolkitFolder in Directory.GetDirectories(Path.Combine(work, "toolkits")))

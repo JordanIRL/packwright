@@ -70,7 +70,7 @@ public static class IntuneArtifacts
 
     /// <summary>A portable description of the Win32 app that other tooling can consume.</summary>
     public static string AppDefinitionJson(PackageProject project, string intunewinFileName, string? detectionScriptFileName,
-        Guid? buildId = null, string? packageMac = null)
+        Guid? buildId = null, string? packageMac = null, string? iconFileName = null)
     {
         var i = project.Intune;
         var root = new JsonObject
@@ -103,6 +103,11 @@ public static class IntuneArtifacts
             ["requirements"] = RequirementsJson(project.Detection.Requirements),
             ["detectionRules"] = new JsonArray(project.Detection.Rules.Select(r => (JsonNode)RuleJson(r, detectionScriptFileName)).ToArray()),
         };
+        if (iconFileName is not null)
+        {
+            root["iconFile"] = iconFileName;
+        }
+
         if (buildId is not null)
         {
             root["buildId"] = buildId.Value;

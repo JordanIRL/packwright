@@ -101,7 +101,12 @@ public static partial class DetectionSuggestions
 
     /// <summary>True when the project has one detection rule and it's still the one Packwright filled in.</summary>
     public static bool HasDefaultRule(PackageProject project) =>
-        project.Detection.Rules is [var only] && Default(project, InstallerSwitches.MainInstaller(project)) is { } fill && SameTarget(fill.Rule, only);
+        project.Detection.Rules is [var only] && Default(project, InstallerSwitches.MainInstaller(project)) is { Rule: var original }
+        && SameTarget(original, only)
+        && only.PublisherFilter == original.PublisherFilter && only.MinimumVersion == original.MinimumVersion
+        && only.CheckProductVersion == original.CheckProductVersion && only.ProductVersion == original.ProductVersion
+        && only.Operator == original.Operator && only.RunAs32Bit == original.RunAs32Bit
+        && only.EnforceSignatureCheck == original.EnforceSignatureCheck;
 
     /// <summary>
     /// After Packwright learns more about the app, such as from the winget catalogue, replaces a detection rule nobody

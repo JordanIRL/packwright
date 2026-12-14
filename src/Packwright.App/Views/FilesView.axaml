@@ -98,8 +98,9 @@
                     </StackPanel>
                     <StackPanel>
                         <TextBlock Classes="label" Text="Subfolder" />
-                        <TextBox Classes="code" Text="{Binding SubFolder}" PlaceholderText="Optional, for example x64" />
-                        <TextBlock Classes="help">
+                        <TextBox Classes="code" Text="{Binding SubFolder}" PlaceholderText="Optional, for example x64" AutomationProperties.Name="Package subfolder" />
+                        <TextBlock Classes="help error" IsVisible="{Binding !HasValidTarget}" Text="Choose a subfolder inside the package folder. Leave it blank to copy directly into that folder." />
+                        <TextBlock Classes="help" IsVisible="{Binding HasValidTarget}">
                             <Run Text="Copied to " /><Run Text="{Binding Destination}" FontFamily="{StaticResource CodeFont}" />
                         </TextBlock>
                     </StackPanel>

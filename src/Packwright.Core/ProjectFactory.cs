@@ -18,17 +18,13 @@ public static partial class ProjectFactory
     }
 
     /// <summary>Creates a ready-to-build project from an installer file.</summary>
-    public static PackageProject CreateFromInstaller(string installerPath, string author = "", string company = "", bool showProgress = false)
+    public static PackageProject CreateFromInstaller(string installerPath, string author = "", string company = "")
     {
         var project = CreateEmpty(author, company);
         var analysis = InstallerAnalyzer.Analyze(installerPath);
         // Only apply deployment preferences to a new package. Adding a file to an
         // existing or imported project must not change its prompts or run context.
-        foreach (var type in Enum.GetValues<DeploymentType>())
-        {
-            project.Experience.GetProgress(type).Enabled = showProgress;
-        }
-
+        // New packages show the progress window for install, uninstall and repair.
         project.Toolkit.BalloonNotifications = false;
         if (analysis.Framework == InstallerFramework.Squirrel)
         {

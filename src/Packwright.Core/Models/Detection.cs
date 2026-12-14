@@ -144,8 +144,8 @@ public partial class RequirementSettings : ObservableObject
     /// <summary>x64, x86, arm64, x64x86 or AllWithARM64.</summary>
     [ObservableProperty] public partial string Architecture { get; set; } = "x64";
 
-    /// <summary>Minimum Windows release using the IntuneWin32App naming (e.g. W10_22H2).</summary>
-    [ObservableProperty] public partial string MinimumWindowsRelease { get; set; } = "W10_22H2";
+    /// <summary>Minimum Windows release using the IntuneWin32App naming (e.g. W11_25H2).</summary>
+    [ObservableProperty] public partial string MinimumWindowsRelease { get; set; } = DefaultWindowsRelease;
 
     [ObservableProperty] public partial int? MinimumFreeDiskSpaceMB { get; set; }
     [ObservableProperty] public partial int? MinimumMemoryMB { get; set; }
@@ -154,11 +154,28 @@ public partial class RequirementSettings : ObservableObject
 
     public static readonly string[] Architectures = ["x64", "x86", "arm64", "x64x86", "AllWithARM64"];
 
-    public static readonly string[] WindowsReleases =
+    public const string DefaultWindowsRelease = "W11_25H2";
+
+    /// <summary>The releases offered for new packages, oldest first. Packages saved with an older one keep it.</summary>
+    public static readonly string[] WindowsReleases = ["W11_24H2", "W11_25H2", "W11_26H2"];
+
+    /// <summary>The releases the IntuneWin32App module's -MinimumSupportedWindowsRelease accepts (up to version 1.5.0).</summary>
+    public static readonly string[] ModuleWindowsReleases =
     [
         "W10_1607", "W10_1703", "W10_1709", "W10_1803", "W10_1809", "W10_1903", "W10_1909", "W10_2004",
         "W10_20H2", "W10_21H1", "W10_21H2", "W10_22H2", "W11_21H2", "W11_22H2",
     ];
+
+    /// <summary>Such as "Windows 11 25H2" for W11_25H2.</summary>
+    public static string WindowsReleaseTitle(string release) => release.Replace("W10_", "Windows 10 ").Replace("W11_", "Windows 11 ");
+
+    /// <summary>True when the IntuneWin32App module accepts the release as it is.</summary>
+    public static bool ModuleAccepts(string release) => ModuleWindowsReleases.Contains(release, StringComparer.Ordinal);
+
+    /// <summary>The value Intune stores for a release Packwright offers, such as Windows11_25H2 for W11_25H2.</summary>
+    public static string GraphWindowsRelease(string release) => release.StartsWith("W11_", StringComparison.Ordinal)
+        ? "Windows11_" + release[4..]
+        : release.StartsWith("W10_", StringComparison.Ordinal) ? "Windows10_" + release[4..] : release;
 }
 
 /// <summary>What Intune accepts in a detection rule.</summary>

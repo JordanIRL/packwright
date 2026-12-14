@@ -6,7 +6,8 @@ using Packwright.Core.Packaging;
 namespace Packwright.Core.Analysis;
 
 /// <summary>An MSI product code Packwright found for the app, and where it came from.</summary>
-public sealed record MsiProductCandidate(string ProductCode, string ProductName, string ProductVersion, string Source, bool IsPacked)
+/// <param name="FromCatalogue">The version is the winget catalogue's, which may differ from the one Windows Installer records.</param>
+public sealed record MsiProductCandidate(string ProductCode, string ProductName, string ProductVersion, string Source, bool IsPacked, bool FromCatalogue = false)
 {
     public string Title => string.IsNullOrWhiteSpace(ProductVersion) || ProductName.Contains(ProductVersion, StringComparison.OrdinalIgnoreCase)
         ? ProductName
@@ -162,7 +163,7 @@ public static partial class DetectionSuggestions
         if (main.Winget is { Found: true, HasMsiProductCode: true } w)
         {
             var name = string.IsNullOrWhiteSpace(w.DisplayName) ? project.App.DisplayTitle : w.DisplayName;
-            Add(new(w.ProductCode, name, w.Version, $"From the winget catalogue's entry for {w.Id} {w.Version}.", false));
+            Add(new(w.ProductCode, name, w.Version, $"From the winget catalogue's entry for {w.Id} {w.Version}.", false, FromCatalogue: true));
         }
 
         if (main.Options?.Msis is { Count: > 0 } packed)
@@ -188,23 +189,25 @@ public static partial class DetectionSuggestions
         var candidates = MsiCandidates(project, installer);
         if (candidates.FirstOrDefault() is { } best)
         {
+            // Detect this version or later, so a device that already has a newer build isn't sent this one again,
+            // and an older build with the same product code is still upgraded.
+            var checksVersion = Version.TryParse(best.ProductVersion.Trim(), out _);
             return new DetectionFill
             {
                 Rule = new DetectionRule
                 {
                     Kind = DetectionKind.Msi,
                     ProductCode = best.ProductCode,
-                    // A direct MSI can reuse its product code across updates. Avoid
-                    // inferring a component's version from a bundle or catalogue.
-                    CheckProductVersion = installer?.Analysis is { Kind: InstallerKind.Msi } msi
-                        && SameCode(msi.ProductCode, best.ProductCode) && Version.TryParse(msi.ProductVersion, out _),
-                    ProductVersion = best.ProductVersion,
+                    CheckProductVersion = checksVersion,
+                    ProductVersion = best.ProductVersion.Trim(),
                     Operator = ComparisonOperator.GreaterThanOrEqual,
                 },
                 Source = best.Source,
                 Caution = best.IsPacked
                     ? $"{installer?.FileName} carries this MSI, but it may be one part of the app rather than the app itself. Check that {best.Title} is the name the app has in Installed apps."
-                    : string.Empty,
+                    : best.FromCatalogue && checksVersion
+                        ? $"The version is the winget catalogue's. If Installed apps shows a different version for {best.Title}, use that one."
+                        : string.Empty,
             };
         }
 
@@ -355,20 +358,29 @@ public static partial class DetectionSuggestions
             };
         }
 
-        var name = UninstallEntry(project, installer).Rule.DisplayName;
-        if (string.IsNullOrWhiteSpace(name))
+        var entry = UninstallEntry(project, installer).Rule;
+        var name = string.IsNullOrWhiteSpace(entry.DisplayName) ? "App name*" : entry.DisplayName;
+
+        // Like the other methods, the starting point finds this version or later.
+        var version = Version.TryParse(entry.MinimumVersion.Trim(), out _) ? entry.MinimumVersion.Trim() : string.Empty;
+        var match = $"$_.DisplayName -like {Ps.SingleQuote(name)}"
+            + (version.Length > 0 ? " -and ($_.DisplayVersion -as [System.Version]) -ge $requiredVersion" : string.Empty);
+        var lines = new List<string> { "# Write something and exit with 0 when the app is installed. Write nothing when it isn't." };
+        if (version.Length > 0)
         {
-            name = "App name*";
+            lines.Add($"$requiredVersion = [System.Version]{Ps.SingleQuote(version)}");
         }
 
-        var script = string.Join("\r\n",
-            "# Write something and exit with 0 when the app is installed. Write nothing when it isn't.",
+        lines.AddRange(
+        [
             "$keys = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'",
-            $"$app = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -like {Ps.SingleQuote(name)} }} | Select-Object -First 1",
+            $"$app = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object {{ {match} }} | Select-Object -First 1",
             "if ($app) {",
             "    Write-Output \"Found $($app.DisplayName) $($app.DisplayVersion)\"",
             "}",
-            string.Empty);
+            string.Empty,
+        ]);
+        var script = string.Join("\r\n", lines);
         return new DetectionFill
         {
             Rule = new DetectionRule { Kind = DetectionKind.Script, Script = script },

@@ -519,7 +519,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         try
         {
-            var project = await Task.Run(() => ProjectFactory.CreateFromInstaller(path, Settings.Author, Settings.Company, Settings.ShowDeploymentProgress));
+            var project = await Task.Run(() => ProjectFactory.CreateFromInstaller(path, Settings.Author, Settings.Company));
             project.Toolkit.Version = SettingsPage.DefaultToolkit?.Version ?? string.Empty;
             if (await OpenSessionAsync(project, null))
             {

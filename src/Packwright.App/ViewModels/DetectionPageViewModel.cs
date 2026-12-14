@@ -125,16 +125,21 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
     }
 
-    public IReadOnlyList<ChoiceItem> WindowsReleases { get; } = RequirementSettings.WindowsReleases
-        .Select(r => new ChoiceItem(r, r.Replace("W10_", "Windows 10 ").Replace("W11_", "Windows 11 ")))
+    /// <summary>The releases on offer, with an older one the package was saved with listed first so it isn't lost.</summary>
+    public IReadOnlyList<ChoiceItem> WindowsReleases => RequirementSettings.WindowsReleases
+        .Prepend(Requirements.MinimumWindowsRelease)
+        .Where(r => !string.IsNullOrWhiteSpace(r))
+        .Distinct(StringComparer.Ordinal)
+        .OrderBy(r => Array.IndexOf(RequirementSettings.WindowsReleases, r))
+        .Select(r => new ChoiceItem(r, RequirementSettings.WindowsReleaseTitle(r)))
         .ToList();
 
     public ChoiceItem? SelectedWindowsRelease
     {
-        get => WindowsReleases.FirstOrDefault(a => a.Value == Requirements.MinimumWindowsRelease) ?? WindowsReleases[^1];
+        get => WindowsReleases.FirstOrDefault(a => a.Value == Requirements.MinimumWindowsRelease);
         set
         {
-            if (value is not null)
+            if (value is not null && value.Value != Requirements.MinimumWindowsRelease)
             {
                 Requirements.MinimumWindowsRelease = value.Value;
                 OnPropertyChanged();
@@ -197,6 +202,8 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(InstallerName));
         OnPropertyChanged(nameof(RecommendedTitle));
         OnPropertyChanged(nameof(UseRecommendedText));
+        OnPropertyChanged(nameof(WindowsReleases));
+        OnPropertyChanged(nameof(SelectedWindowsRelease));
         RefreshMethods();
         RefreshMsiCandidates();
         Refresh();
@@ -208,7 +215,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowsScriptPreview));
     }
 
-    /// <summary>Picks up rules changed on other pages, such as by a Windows Sandbox check or the winget catalogue.</summary>
+    /// <summary>Picks up rules changed on other pages, such as by the winget catalogue.</summary>
     private void SyncRules()
     {
         if (Rules.Select(r => r.Rule).SequenceEqual(Detection.Rules))
@@ -308,12 +315,12 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
     }
 
-    private DetectionRuleViewModel Fill(DetectionKind kind) => new(DetectionSuggestions.Create(_session.Project, kind));
+    private DetectionRuleViewModel Fill(DetectionKind kind) => new(DetectionSuggestions.Create(_session.Project, kind)) { AppVersion = () => _session.Project.App.Version };
 
     /// <summary>A rule from the project, saying where its details came from when they're what Packwright would fill in.</summary>
     private DetectionRuleViewModel Wrap(DetectionRule rule)
     {
-        var vm = new DetectionRuleViewModel(rule);
+        var vm = new DetectionRuleViewModel(rule) { AppVersion = () => _session.Project.App.Version };
         var fill = DetectionSuggestions.Create(_session.Project, rule.Kind);
         if (fill.IsFilled && DetectionSuggestions.SameTarget(fill.Rule, rule))
         {
@@ -614,6 +621,20 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
 
     public DetectionRule Rule { get; }
 
+    /// <summary>The app's version, filled in when the rule starts comparing versions.</summary>
+    public Func<string>? AppVersion { get; init; }
+
+    /// <summary>A rule that starts comparing versions finds the app's version or later, until someone types another.</summary>
+    private void StartVersionComparison()
+    {
+        if (Rule.Value.Trim().Length == 0 && AppVersion?.Invoke().Trim() is { Length: > 0 } version && Version.TryParse(version, out _))
+        {
+            Rule.Value = version;
+            Rule.Operator = ComparisonOperator.GreaterThanOrEqual;
+            OnPropertyChanged(nameof(SelectedOperator));
+        }
+    }
+
     /// <summary>Where the rule's details came from, in plain words.</summary>
     [ObservableProperty] public partial string Source { get; set; } = string.Empty;
 
@@ -782,6 +803,11 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
             if (value is not null)
             {
                 Rule.FileType = value.Value;
+                if (value.Value == FileDetectionType.Version)
+                {
+                    StartVersionComparison();
+                }
+
                 OnPropertyChanged();
             }
         }
@@ -804,6 +830,11 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
             if (value is not null)
             {
                 Rule.RegistryType = value.Value;
+                if (value.Value == RegistryDetectionType.Version)
+                {
+                    StartVersionComparison();
+                }
+
                 DetectionRules.FitOperator(Rule);
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(Operators));

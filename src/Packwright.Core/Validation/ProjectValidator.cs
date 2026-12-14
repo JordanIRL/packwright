@@ -1,3 +1,4 @@
+using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
@@ -98,7 +99,7 @@ public static class ProjectValidator
         foreach (var file in project.Files)
         {
             var path = project.ResolvePath(file.SourcePath);
-            if (!File.Exists(path) && !Directory.Exists(path))
+            if (!file.ExistsAt(path))
             {
                 issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{file.FileName} can't be found at {path}.", Target: file));
             }
@@ -109,6 +110,37 @@ public static class ProjectValidator
         {
             issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{dup.Key.Item2} is added more than once to {dup.Key.Folder}."));
         }
+    }
+
+    /// <summary>Check that reconnecting a moved source keeps its package target and installer details.</summary>
+    public static string? CheckRelocation(PackageFile file, string path)
+    {
+        if (!file.ExistsAt(path))
+        {
+            return $"Packwright can't find {file.FileName} at the selected location.";
+        }
+
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        if (!string.Equals(file.FileName, name, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Choose {file.FileName}. A different name would change the path used by the deployment steps.";
+        }
+
+        if (file.Analysis is { } original && !file.IsDirectory)
+        {
+            var candidate = InstallerAnalyzer.Analyze(path);
+            static bool Changed(string expected, string actual) => !string.IsNullOrEmpty(expected)
+                && !string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+            if ((original.FileSize > 0 && candidate.FileSize != original.FileSize)
+                || Changed(original.ProductCode, candidate.ProductCode)
+                || Changed(original.BestVersion, candidate.BestVersion)
+                || Changed(original.BestName, candidate.BestName))
+            {
+                return $"This copy of {name} has different installer details. Choose the original installer or add the new one separately.";
+            }
+        }
+
+        return null;
     }
 
     private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues)

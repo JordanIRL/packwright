@@ -572,6 +572,54 @@ public class WorkflowTests
     }
 
     [Fact]
+    public void MissingFileTakesPriorityOverSwitchAdviceAndKeepsTheFileTarget()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "Sample app";
+        var installer = new PackageFile
+        {
+            SourcePath = Path.Combine(TestPaths.NewTempDirectory(), "setup.exe"),
+            Analysis = new InstallerAnalysis { Kind = InstallerKind.Exe, Confidence = Confidence.Low },
+        };
+        project.Files.Add(installer);
+
+        var state = Evaluate(project);
+
+        Assert.Equal("files", state.Next!.Key);
+        Assert.Same(installer, state.Next.Issue!.Target);
+        Assert.Equal(GuideState.Done, state.Steps.Single(s => s.Key == "application").State);
+    }
+
+    [Theory]
+    [InlineData(DeploymentType.Install, "install")]
+    [InlineData(DeploymentType.Uninstall, "uninstall")]
+    [InlineData(DeploymentType.Repair, "repair")]
+    public void GuidePointsToTheExactStepWithAnError(DeploymentType type, string key)
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var invalid = new Step { Type = "unknown-step" };
+        project.GetFlow(type).Post.Add(invalid);
+
+        var next = Evaluate(project).Next;
+
+        Assert.Equal(key, next!.Key);
+        Assert.Same(invalid, next.Issue!.Step);
+    }
+
+    [Fact]
+    public void GuideKeepsTheFailingDetectionRule()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var invalid = new DetectionRule { Kind = DetectionKind.File };
+        project.Detection.Rules.Add(invalid);
+
+        var next = Evaluate(project).Next;
+
+        Assert.Equal("detection", next!.Key);
+        Assert.Same(invalid, next.Issue!.Target);
+    }
+
+    [Fact]
     public void FailedTestsNeedAttention()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);

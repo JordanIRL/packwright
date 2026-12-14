@@ -16,7 +16,7 @@
             <Color x:Key="RailColor">#1C2631</Color>
             <Color x:Key="RailHoverColor">#26323F</Color>
             <Color x:Key="RailTextColor">#C9D2DC</Color>
-            <Color x:Key="RailMutedColor">#7F8C9A</Color>
+            <Color x:Key="RailMutedColor">#A2AFBD</Color>
             <Color x:Key="PhaseBeforeColor">#A86200</Color>
             <Color x:Key="PhaseDuringColor">#1E6B5A</Color>
             <Color x:Key="PhaseAfterColor">#4A4FB5</Color>
@@ -46,7 +46,7 @@
             <Color x:Key="RailColor">#0C1015</Color>
             <Color x:Key="RailHoverColor">#18202A</Color>
             <Color x:Key="RailTextColor">#C9D2DC</Color>
-            <Color x:Key="RailMutedColor">#6E7A88</Color>
+            <Color x:Key="RailMutedColor">#99A7B6</Color>
             <Color x:Key="PhaseBeforeColor">#E0A040</Color>
             <Color x:Key="PhaseDuringColor">#46AE95</Color>
             <Color x:Key="PhaseAfterColor">#8D91F0</Color>

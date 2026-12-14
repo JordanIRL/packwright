@@ -159,6 +159,15 @@ public sealed class TestReport
 
             report.Folder = Path.GetDirectoryName(file) ?? string.Empty;
             report.WrittenUtc = File.GetLastWriteTimeUtc(file);
+            try
+            {
+                LeftoverAnalysis.Annotate(report);
+            }
+            catch (Exception)
+            {
+                // Keep the original Sandbox checks if this report can't be classified.
+            }
+
             return report;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)

@@ -216,7 +216,20 @@ foreach (var item in vm.NavItems.ToList())
                 SampleResults.Write(result.SandboxPath);
                 build.OnShown();
                 vm.Toast = null;
-                Tall(2300, () => Shoot("build-test-results"));
+                Tall(3300, () => Shoot("build-test-results"));
+                build.ApplyAllLeftoverFixesCommand.Execute(null);
+                vm.Toast = null;
+                Tall(3300, () => Shoot("build-test-results-fixed"));
+
+                // The cleanup step the fix added, open in the Uninstall page.
+                var uninstallPage = vm.NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().First(f => f.Type == DeploymentType.Uninstall);
+                vm.SelectedNav = vm.NavItems.First(n => n.Page == uninstallPage);
+                Pump();
+                uninstallPage.SelectedStep = uninstallPage.Phases.SelectMany(p => p.Steps).FirstOrDefault(st => st.Step.Type == "remove-leftovers");
+                Pump();
+                Tall(1500, () => Shoot("uninstall-cleanup"));
+                vm.SelectedNav = vm.NavItems.First(n => n.Page is BuildPageViewModel);
+                Pump();
             }
 
             break;
@@ -506,12 +519,34 @@ internal static class SampleResults
             { "id": "Repair-exit", "title": "Repair finished", "status": "passed", "detail": "Exit code 0 (success) after 37 s.", "run": "Repair" },
             { "id": "Uninstall-exit", "title": "Uninstall finished", "status": "passed", "detail": "Exit code 0 (success) after 28 s.", "run": "Uninstall" },
             { "id": "Uninstall-detect", "title": "Intune no longer detects the app", "status": "passed", "detail": "The MSI product code is gone.", "run": "Uninstall" },
-            { "id": "uninstall-apps", "title": "Removed from Installed apps", "status": "passed", "detail": "Contoso Agent is gone.", "run": "Uninstall" },
-            { "id": "leftovers", "title": "Uninstall leaves nothing behind", "status": "warning", "detail": "2 items are still there after the uninstall. See the list below.", "run": "Uninstall" }
+            { "id": "uninstall-apps", "title": "Removed from Installed apps", "status": "failed", "detail": "Still listed: Fabrikam Meeting Plugin 3.1.0, Microsoft Windows Desktop Runtime 10.0.9 (x64) 10.0.9.50000.", "run": "Uninstall" },
+            { "id": "uninstall-leftovers", "title": "Uninstall leaves nothing behind", "status": "warning", "detail": "19 items remain, for example C:\\Program Files\\Contoso\\.", "run": "Uninstall" }
           ],
           "leftovers": [
-            "File: C:\\ProgramData\\Contoso\\Agent\\cache\\state.db",
-            "Registry: HKLM\\SOFTWARE\\Contoso\\Agent"
+            "C:\\Program Files\\Contoso\\",
+            "C:\\Program Files\\Contoso\\Agent\\",
+            "C:\\Program Files\\Contoso\\settings.json",
+            "C:\\Program Files\\dotnet\\",
+            "C:\\Program Files\\dotnet\\dotnet.exe",
+            "C:\\Program Files\\Fabrikam Meeting Plugin\\",
+            "C:\\Program Files (x86)\\Microsoft\\EdgeCore\\",
+            "C:\\ProgramData\\Package Cache\\{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}\\",
+            "C:\\ProgramData\\Package Cache\\{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}\\windowsdesktop-runtime-10.0.9-win-x64.exe",
+            "C:\\ProgramData\\Contoso\\",
+            "C:\\ProgramData\\Contoso\\Agent\\",
+            "C:\\ProgramData\\Logs\\",
+            "C:\\Users\\WDAGUtilityAccount\\AppData\\Roaming\\Contoso\\",
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\Contoso",
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\Contoso\\Agent",
+            "HKEY_LOCAL_MACHINE\\SOFTWARE\\dotnet",
+            "HKEY_CURRENT_USER\\Software\\Contoso",
+            "Service: FabrikamMeetingHelper",
+            "Service: CDPUserSvc_5c1e2"
+          ],
+          "apps": [
+            { "key": "{3A1F8A5E-7C34-4C3B-9E0A-2D6F1B7C8A90}", "name": "Contoso Agent", "version": "2.4.1", "publisher": "Contoso Ltd", "installLocation": "", "msi": true, "hidden": false, "removed": true },
+            { "key": "{6C0E9B12-4D7A-4F0E-8B3C-91A2D5E7F304}", "name": "Fabrikam Meeting Plugin", "version": "3.1.0", "publisher": "Fabrikam", "installLocation": "C:\\Program Files\\Fabrikam Meeting Plugin\\", "msi": true, "hidden": false, "removed": false },
+            { "key": "{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}", "name": "Microsoft Windows Desktop Runtime 10.0.9 (x64)", "version": "10.0.9.50000", "publisher": "Microsoft Corporation", "installLocation": "", "msi": false, "hidden": false, "removed": false }
           ],
           "logs": []
         }

@@ -1,0 +1,243 @@
+using Packwright.Core.Catalog;
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
+using Packwright.Core.Packaging;
+using Packwright.Core.Validation;
+
+namespace Packwright.Core.Tests;
+
+public class LeftoverTests
+{
+    private static TestReport CitrixReport()
+    {
+        var report = TestReport.Read(Path.Combine(TestPaths.Fixtures, "Results", "citrix-workspace-lifecycle.json"));
+        Assert.NotNull(report);
+        return report!;
+    }
+
+    private static TestReport Report(params string[] leftovers) => new()
+    {
+        Scenario = "Lifecycle",
+        AppName = "Contoso Agent",
+        Leftovers = [.. leftovers],
+        Checks = [new TestCheck { Id = "uninstall-leftovers", Status = "warning", Detail = $"{leftovers.Length} items remain" }],
+    };
+
+    private static List<string> Lines(Step step, string key) => Ps.SplitList(step.Get(key)).ToList();
+
+    [Fact]
+    public void CitrixLeftoversAreSortedByCause()
+    {
+        var analysis = LeftoverAnalysis.Analyze(CitrixReport(), "Citrix Workspace", "Citrix Systems");
+
+        Assert.Equal(92, analysis.Total);
+        Assert.Empty(analysis.Ignored.Items);
+        Assert.Equal(
+            [@"C:\Program Files\Citrix", @"C:\ProgramData\Citrix", @"C:\ProgramData\deviceTRUST", @"HKLM\SOFTWARE\Citrix", @"HKLM\SOFTWARE\WOW6432Node\Citrix"],
+            analysis.Group(LeftoverGroupKind.LeftBehind)!.Items.Select(i => i.Text));
+        Assert.Equal(["Zoom VDI Plugin Management(64bit)", "Microsoft Teams VDI Citrix plugin"], analysis.StillInstalledApps);
+        Assert.Equal(3, analysis.KeptApps.Count);
+        Assert.Contains("Microsoft Windows Desktop Runtime 10.0.9 (x64)", analysis.KeptApps);
+
+        // Zoom's files, service and task go with Zoom, and every Package Cache folder with a runtime.
+        var zoom = analysis.Group(LeftoverGroupKind.StillInstalled)!.Items[0];
+        Assert.Contains("ZoomVDIPluginManagement", zoom.Detail);
+        Assert.Contains("and 3 more", zoom.Detail);
+        var kept = analysis.Group(LeftoverGroupKind.Kept)!;
+        Assert.Equal(3, kept.Items.Count);
+        Assert.Contains(kept.Items, i => i.Detail.Contains(@"C:\Program Files\dotnet") && i.Detail.Contains("Package Cache"));
+        Assert.False(kept.HasFix);
+
+        Assert.StartsWith("Citrix Workspace leaves 5 things behind and 2 apps it installed are still installed.", analysis.Summary);
+    }
+
+    [Fact]
+    public void CitrixCleanupLeavesTheVendorFoldersUntilTheyAreEmpty()
+    {
+        var analysis = LeftoverAnalysis.Analyze(CitrixReport(), "Citrix Workspace", "Citrix Systems");
+        var step = Assert.Single(analysis.Group(LeftoverGroupKind.LeftBehind)!.Fix);
+
+        Assert.Equal("remove-leftovers", step.Type);
+        Assert.True(step.ContinueOnError);
+        Assert.Equal(
+            [@"$envProgramFiles\Citrix\Citrix Workspace 26.10.0.31", @"$envProgramFiles\Citrix\ICA Client", @"$envProgramFiles\Citrix\Logs", @"$envProgramFiles\Citrix\Secure Access Endpoint Analysis", @"$envProgramData\Citrix", @"$envProgramData\deviceTRUST"],
+            Lines(step, "Folders"));
+        Assert.Equal([@"$envProgramFiles\Citrix\CitrixPluginInstallInfo.json", @"$envProgramFiles\Citrix\ClientInfo.json"], Lines(step, "Files"));
+        Assert.Equal([@"$envProgramFiles\Citrix"], Lines(step, "EmptyFolders"));
+        Assert.Contains(@"HKLM:\SOFTWARE\Citrix\ICA Client", Lines(step, "RegistryKeys"));
+        Assert.Contains(@"HKLM:\SOFTWARE\WOW6432Node\Citrix\Install", Lines(step, "RegistryKeys"));
+        Assert.Equal([@"HKLM:\SOFTWARE\Citrix", @"HKLM:\SOFTWARE\WOW6432Node\Citrix"], Lines(step, "EmptyKeys"));
+
+        var uninstalls = analysis.Group(LeftoverGroupKind.StillInstalled)!.Fix;
+        Assert.Equal(2, uninstalls.Count);
+        Assert.All(uninstalls, s => Assert.Equal("Exact", s.Get("NameMatch")));
+        Assert.Equal("Zoom VDI Plugin Management(64bit)", uninstalls[0].Get("Name"));
+    }
+
+    [Fact]
+    public void CitrixChecksAreRewrittenInPlainWords()
+    {
+        var report = CitrixReport();
+
+        var leftovers = report.Checks.Single(c => c.Id == "uninstall-leftovers");
+        Assert.Equal("warning", leftovers.Status);
+        Assert.StartsWith("5 things are left behind and 2 apps the install added are still there.", leftovers.Detail);
+
+        // Zoom and the Teams plug-in are real leftovers; the runtimes aren't.
+        var apps = report.Checks.Single(c => c.Id == "uninstall-apps");
+        Assert.Equal("warning", apps.Status);
+        Assert.StartsWith("Still listed: Zoom VDI Plugin Management(64bit), Microsoft Teams VDI Citrix plugin.", apps.Detail);
+        Assert.Contains("shared runtimes", apps.Detail);
+
+        // Reading the rewritten checks again gives the same answer.
+        var again = LeftoverAnalysis.Analyze(report, "Citrix Workspace", "Citrix Systems");
+        Assert.Equal(2, again.StillInstalledApps.Count);
+        Assert.Equal(5, again.LeftBehindCount);
+    }
+
+    [Fact]
+    public void WindowsToolkitAndTestChangesAreIgnored()
+    {
+        var report = Report(
+            @"C:\ProgramData\Logs\",
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\PSAppDeployToolkit",
+            "Service: CDPUserSvc_1a2b3",
+            @"Scheduled task: \Microsoft\Windows\UpdateOrchestrator\Schedule Scan",
+            @"C:\Program Files (x86)\Microsoft\EdgeCore\",
+            @"C:\Users\WDAGUtilityAccount\AppData\Local\D3DSCache\",
+            @"C:\Program Files\WindowsApps\Microsoft.WindowsAppRuntime.1.6_6000.0.0_x64__8wekyb3d8bbwe\",
+            @"C:\ProgramData\Package Cache\.unverified\",
+            @"C:\Users\WDAGUtilityAccount\AppData\Local\Contoso\",
+            @"C:\Users\WDAGUtilityAccount\AppData\Local\Contoso\cache.db",
+            @"HKEY_CURRENT_USER\Software\Contoso",
+            @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Contoso Agent.lnk",
+            @"C:\Users\WDAGUtilityAccount\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Contoso Tray.lnk",
+            @"C:\ProgramData\Microsoft\Windows Defender\Scans\");
+
+        var analysis = LeftoverAnalysis.Analyze(report, "Contoso Agent", "Contoso Ltd");
+
+        Assert.Equal(9, analysis.Ignored.Items.Count);
+        Assert.Contains(analysis.Ignored.Items, i => i.Detail == "PSAppDeployToolkit's own settings");
+        var group = analysis.Group(LeftoverGroupKind.LeftBehind)!;
+        Assert.Equal(4, group.Items.Count);
+        Assert.Contains("every profile", group.Explanation);
+        var step = Assert.Single(group.Fix);
+        Assert.Equal([@"AppData\Local\Contoso", @"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Contoso Tray.lnk"], Lines(step, "ProfilePaths"));
+        Assert.Equal([@"HKCU\Software\Contoso"], Lines(step, "UserKeys"));
+        Assert.Equal([@"$envCommonStartMenuPrograms\Contoso Agent.lnk"], Lines(step, "Files"));
+        Assert.Empty(Lines(step, "Folders"));
+    }
+
+    [Fact]
+    public void NothingLeftBehindPasses()
+    {
+        var report = Report(@"C:\ProgramData\Logs\", "Service: OneSyncSvc_4f2a1");
+
+        LeftoverAnalysis.Annotate(report);
+
+        var check = report.Checks.Single();
+        Assert.Equal("passed", check.Status);
+        Assert.Equal("Uninstall leaves nothing behind", check.Title);
+        Assert.Contains("2 changes Windows or the test made were ignored", check.Detail);
+    }
+
+    [Fact]
+    public void RecordedAppsMatchPackageCacheAndInstallFolders()
+    {
+        var report = Report(
+            @"C:\Program Files\Fabrikam Sync\",
+            @"C:\Program Files\Fabrikam Sync\sync.exe",
+            @"C:\ProgramData\Package Cache\{11111111-2222-3333-4444-555555555555}v4.2.0\",
+            @"C:\ProgramData\Package Cache\{11111111-2222-3333-4444-555555555555}v4.2.0\FabrikamSync.msi",
+            @"C:\Program Files\Contoso\",
+            "Service: ContosoUpdater",
+            @"Scheduled task: \Contoso\Update");
+        report.Apps =
+        [
+            new TestApp { Key = "Contoso Agent", Name = "Contoso Agent", Version = "2.4.1", Publisher = "Contoso Ltd", Removed = true },
+            new TestApp { Key = "{11111111-2222-3333-4444-555555555555}", Name = "Fabrikam Sync Client", Version = "4.2.0", Msi = true, InstallLocation = @"C:\Program Files\Fabrikam Sync\", Removed = false },
+        ];
+
+        var analysis = LeftoverAnalysis.Analyze(report, "Contoso Agent");
+
+        Assert.Equal(["Fabrikam Sync Client"], analysis.StillInstalledApps);
+        var still = analysis.Group(LeftoverGroupKind.StillInstalled)!;
+        Assert.Contains("Package Cache", still.Items[0].Detail);
+        Assert.Equal("MSI", still.Fix[0].Get("ApplicationType"));
+
+        var step = Assert.Single(analysis.Group(LeftoverGroupKind.LeftBehind)!.Fix);
+        Assert.Equal([@"$envProgramFiles\Contoso"], Lines(step, "Folders"));
+        Assert.Equal(["ContosoUpdater"], Lines(step, "Services"));
+        Assert.Equal([@"\Contoso\Update"], Lines(step, "Tasks"));
+    }
+
+    [Fact]
+    public void CleanupStepWritesValidToolkitCode()
+    {
+        var step = StepCatalog.Create("remove-leftovers", new Dictionary<string, string>
+        {
+            ["Folders"] = "$envProgramFiles\\Contoso\\Agent\nC:\\ProgramData\\Contoso",
+            ["Files"] = "$envCommonDesktop\\Contoso.lnk",
+            ["RegistryKeys"] = "HKLM\\SOFTWARE\\Contoso\\Agent\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Contoso",
+            ["ProfilePaths"] = "AppData\\Roaming\\Contoso\nDesktop\\Contoso.lnk",
+            ["UserKeys"] = "HKCU\\Software\\Contoso",
+            ["EmptyFolders"] = "$envProgramFiles\\Contoso",
+            ["EmptyKeys"] = "HKLM:\\SOFTWARE\\Contoso",
+            ["Services"] = "ContosoUpdater",
+            ["Tasks"] = "\\Contoso\\Update\nContosoLogon",
+        });
+        step.ContinueOnError = true;
+
+        var script = string.Join("\n", StepEmitter.Emit(step));
+
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+        Assert.Empty(ScriptAnalyzer.Analyze(script));
+        Assert.Contains("Clean up leftovers: 2 folders, 1 file, 2 registry keys, 1 service, 2 scheduled tasks and 3 items in each user's profile", script);
+        Assert.Contains("'HKLM:\\SOFTWARE\\WOW6432Node\\Contoso'", script);
+        Assert.Contains("Get-ScheduledTask -TaskPath '\\Contoso\\' -TaskName 'Update'", script);
+        Assert.Contains("Get-ScheduledTask -TaskPath '\\' -TaskName 'ContosoLogon'", script);
+        Assert.Contains("foreach ($userProfile in Get-ADTUserProfiles)", script);
+        Assert.Contains("Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID -Recurse", script);
+        Assert.Contains("\"$envProgramFiles\\Contoso\\Agent\"", script);
+
+        // The whole package script still checks out with the step in Post-Uninstall.
+        var project = new PackageProject();
+        project.App.Name = "Contoso Agent";
+        project.Uninstall.Post.Add(step);
+        var full = ScriptGenerator.Generate(project);
+        Assert.Empty(ScriptAnalyzer.Analyze(full));
+    }
+
+    [Fact]
+    public void FixesAreAddedOnceWithUninstallsFirst()
+    {
+        var analysis = LeftoverAnalysis.Analyze(CitrixReport(), "Citrix Workspace", "Citrix Systems");
+        var project = new PackageProject();
+        var cleanup = analysis.Group(LeftoverGroupKind.LeftBehind)!;
+        var others = analysis.Group(LeftoverGroupKind.StillInstalled)!;
+
+        Assert.Equal(1, LeftoverAnalysis.Apply(cleanup, project));
+        Assert.True(LeftoverAnalysis.IsApplied(cleanup, project));
+        Assert.False(LeftoverAnalysis.IsApplied(others, project));
+        Assert.Equal(2, LeftoverAnalysis.Apply(others, project));
+        Assert.Equal(0, LeftoverAnalysis.Apply(others, project));
+        Assert.Equal(0, LeftoverAnalysis.Apply(cleanup, project));
+
+        Assert.Equal(["uninstall-app", "uninstall-app", "remove-leftovers"], project.Uninstall.Post.Select(s => s.Type));
+        Assert.Empty(ScriptAnalyzer.Analyze(ScriptGenerator.Generate(project)));
+    }
+
+    [Fact]
+    public void SandboxTestRecordsAppsAndMarksFolders()
+    {
+        var runner = SandboxConfig.RunnerScript;
+
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(runner));
+        Assert.Contains("function Get-UninstallEntries", runner);
+        Assert.Contains("$report.apps.Add(", runner);
+        Assert.Contains("$report.apps[$i].removed = ", runner);
+        Assert.Contains("$List.Add($Item.FullName + '\\')", runner);
+        Assert.Contains("'HKCU:\\Software'", runner);
+        Assert.Contains("Select-Object -First 1000", runner);
+    }
+}

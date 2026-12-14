@@ -55,6 +55,10 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Results of a full lifecycle test in Windows Sandbox](docs/images/test-results.png)
 
+**Sorts what the uninstall leaves behind.** The test lists what is still there after the uninstall, on the PC and in the user's profile, and Packwright sorts it by cause: what the app itself left behind, other apps its installer added that its uninstall doesn't remove, shared runtimes such as .NET or Visual C++ that stay on purpose, and changes Windows, Microsoft Edge, the toolkit or the test made, which are set aside. One click adds the fix to Post-Uninstall: a **Clean up leftovers** step that deletes the app's folders, files, registry keys, services and scheduled tasks, on the PC and in every user's profile, and an uninstall step for each app left installed. A vendor folder or key other apps may share, such as `Program Files\Citrix`, is only deleted once it's empty, and anything already gone is skipped.
+
+![What a full lifecycle test found after the uninstall, sorted by cause, with the fixes](docs/images/leftovers.png)
+
 **Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. While a run goes, Packwright shows what's running and the last line written to the installer's log; afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
 
 ![The Sandbox check while it runs: the test package installed, what's running now and the last line of the installer's log](docs/images/sandbox-check.png)

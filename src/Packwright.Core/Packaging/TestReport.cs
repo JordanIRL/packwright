@@ -35,6 +35,27 @@ public sealed class TestRun
     public double Seconds { get; set; }
 }
 
+/// <summary>An entry the install added to Installed apps (the Uninstall registry keys).</summary>
+public sealed class TestApp
+{
+    /// <summary>The Uninstall key's name: a product code, a bundle ID or a name.</summary>
+    public string Key { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+    public string Version { get; set; } = string.Empty;
+    public string Publisher { get; set; } = string.Empty;
+    public string InstallLocation { get; set; } = string.Empty;
+
+    /// <summary>True for a Windows Installer (MSI) entry; null when the test didn't say.</summary>
+    public bool? Msi { get; set; }
+
+    /// <summary>True for an entry Installed apps doesn't show, such as a part of a bundle or an update.</summary>
+    public bool Hidden { get; set; }
+
+    /// <summary>Whether the uninstall removed it; null when the test didn't uninstall.</summary>
+    public bool? Removed { get; set; }
+}
+
 /// <summary>Results written by Run-Test.ps1 in Windows Sandbox.</summary>
 public sealed class TestReport
 {
@@ -53,6 +74,10 @@ public sealed class TestReport
     public List<TestRun> Runs { get; set; } = [];
     public List<TestCheck> Checks { get; set; } = [];
     public List<string> Leftovers { get; set; } = [];
+
+    /// <summary>Everything the install added to Installed apps. Older tests only have the names in the checks.</summary>
+    public List<TestApp> Apps { get; set; } = [];
+
     public List<string> Logs { get; set; } = [];
 
     /// <summary>What the test found out about Windows Sandbox before running the package.</summary>
@@ -118,6 +143,14 @@ public sealed class TestReport
             {
                 report.Folder = Path.GetDirectoryName(file) ?? string.Empty;
                 report.WrittenUtc = File.GetLastWriteTimeUtc(file);
+                try
+                {
+                    LeftoverAnalysis.Annotate(report);
+                }
+                catch (Exception)
+                {
+                    // The checks keep the test's own wording if they can't be sorted.
+                }
             }
 
             return report;

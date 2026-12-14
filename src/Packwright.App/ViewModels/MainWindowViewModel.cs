@@ -347,6 +347,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>Recreates the pages after a change made outside them, keeping the current page.</summary>
+    /// <summary>
+    /// Rebuilds one deployment page after steps were added from elsewhere, such as from test results, without
+    /// leaving the page the user is on.
+    /// </summary>
+    public void ReloadFlowPage(DeploymentType type)
+    {
+        if (Session is not { } s)
+        {
+            return;
+        }
+
+        var index = NavItems.ToList().FindIndex(n => n.Page is FlowPageViewModel f && f.Type == type);
+        if (index >= 0)
+        {
+            var old = NavItems[index];
+            NavItems[index] = new NavItem(new FlowPageViewModel(this, s, type), old.Group, old.Area) { AdvancedOnly = old.AdvancedOnly };
+            RaiseNavigationChanged();
+        }
+
+        s.Refresh(force: true);
+        UpdateBadges();
+    }
+
     public void RefreshPagesAfterBulkChange()
     {
         var current = SelectedNav?.Page.GetType();

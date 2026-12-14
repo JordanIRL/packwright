@@ -73,17 +73,6 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
     }
 
-    public bool ShowDeploymentProgress
-    {
-        get => _main.Settings.ShowDeploymentProgress;
-        set
-        {
-            _main.Settings.ShowDeploymentProgress = value;
-            _main.Settings.Save();
-            OnPropertyChanged();
-        }
-    }
-
     public ObservableCollection<ToolkitRowViewModel> Toolkits { get; } = [];
 
     public bool HasToolkits => Toolkits.Count > 0;

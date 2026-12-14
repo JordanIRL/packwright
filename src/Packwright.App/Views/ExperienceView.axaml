@@ -64,8 +64,8 @@
                                     <StackPanel Spacing="2">
                                         <WrapPanel>
                                             <TextBlock Text="{Binding Title}" FontWeight="Medium" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                            <Border Classes="chip accent" IsVisible="{Binding IsRecommended}" VerticalAlignment="Center">
-                                                <TextBlock Text="Recommended" />
+                                            <Border Classes="chip accent" IsVisible="{Binding IsDefault}" VerticalAlignment="Center">
+                                                <TextBlock Text="Default" />
                                             </Border>
                                         </WrapPanel>
                                         <TextBlock Classes="caption" Text="{Binding Description}" TextWrapping="Wrap" />
@@ -105,20 +105,18 @@
                         <StackPanel Spacing="6">
                             <RadioButton GroupName="WelcomeMode" IsChecked="{Binding IsAlways}" Content="Always show it" />
                             <RadioButton GroupName="WelcomeMode" IsChecked="{Binding IsWhenAppsToClose}" Content="Only when one of the apps to close is running" />
-                            <RadioButton GroupName="WelcomeMode" IsChecked="{Binding IsNever}" Content="Never show it" />
+                            <RadioButton GroupName="WelcomeMode" IsChecked="{Binding IsNever}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Never show it" />
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Running apps on the list are closed straight away, without asking." />
+                                </StackPanel>
+                            </RadioButton>
                         </StackPanel>
 
-                        <StackPanel Spacing="16" IsVisible="{Binding IsShown}">
+                        <StackPanel Spacing="16" IsVisible="{Binding ChecksDiskSpace}">
                             <Border Classes="divider" />
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel>
-                                    <TextBlock Classes="label" Margin="0" Text="Close apps without asking" />
-                                    <TextBlock Classes="help" Margin="0,3,0,0" Text="No dialog appears. Running apps are closed straight away." />
-                                </StackPanel>
-                                <ToggleSwitch Grid.Column="1" IsChecked="{Binding Options.Silent}" VerticalAlignment="Center" />
-                            </Grid>
 
-                            <StackPanel Spacing="16" IsVisible="{Binding IsInteractive}">
+                            <StackPanel Spacing="16" IsVisible="{Binding IsShown}">
                                 <Grid ColumnDefinitions="*,Auto">
                                     <StackPanel>
                                         <TextBlock Classes="label" Margin="0" Text="Let people defer" />

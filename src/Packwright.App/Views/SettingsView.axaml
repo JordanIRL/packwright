@@ -21,7 +21,6 @@
                             <TextBox Text="{Binding Company}" PlaceholderText="Shown in deployment dialogs" />
                         </StackPanel>
                     </Grid>
-                    <CheckBox IsChecked="{Binding ShowDeploymentProgress}" Content="Show a progress window during install, uninstall and repair" />
                 </StackPanel>
             </Border>
 

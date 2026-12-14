@@ -314,18 +314,19 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
         Options = options;
         options.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(WelcomeOptions.Mode))
+            if (e.PropertyName is nameof(WelcomeOptions.Mode) or nameof(WelcomeOptions.Silent))
             {
                 OnPropertyChanged(nameof(IsAlways));
                 OnPropertyChanged(nameof(IsWhenAppsToClose));
                 OnPropertyChanged(nameof(IsNever));
                 OnPropertyChanged(nameof(IsShown));
+                OnPropertyChanged(nameof(ChecksDiskSpace));
+                OnPropertyChanged(nameof(CanDefer));
             }
-            else if (e.PropertyName is nameof(WelcomeOptions.AllowDefer) or nameof(WelcomeOptions.AllowDeferOnlyWhenAppsOpen) or nameof(WelcomeOptions.Silent))
+            else if (e.PropertyName is nameof(WelcomeOptions.AllowDefer) or nameof(WelcomeOptions.AllowDeferOnlyWhenAppsOpen))
             {
                 OnPropertyChanged(nameof(CanDefer));
                 OnPropertyChanged(nameof(DeferralsEnabled));
-                OnPropertyChanged(nameof(IsInteractive));
             }
             else if (e.PropertyName == nameof(WelcomeOptions.DeferDeadline))
             {
@@ -340,11 +341,12 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
 
     public bool IsAlways
     {
-        get => Options.Mode == WelcomeMode.Always;
+        get => Options.Mode == WelcomeMode.Always && !Options.Silent;
         set
         {
             if (value)
             {
+                Options.Silent = false;
                 Options.Mode = WelcomeMode.Always;
             }
         }
@@ -352,33 +354,40 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
 
     public bool IsWhenAppsToClose
     {
-        get => Options.Mode == WelcomeMode.WhenAppsToClose;
+        get => Options.Mode == WelcomeMode.WhenAppsToClose && !Options.Silent;
         set
         {
             if (value)
             {
+                Options.Silent = false;
                 Options.Mode = WelcomeMode.WhenAppsToClose;
             }
         }
     }
 
+    /// <summary>
+    /// No dialog appears. Listed apps are still closed, without asking, unless the package came without a welcome
+    /// call at all (<see cref="WelcomeMode.Never"/>, as imports without one have).
+    /// </summary>
     public bool IsNever
     {
-        get => Options.Mode == WelcomeMode.Never;
+        get => Options.Mode == WelcomeMode.Never || Options.Silent;
         set
         {
-            if (value)
+            if (value && !IsNever)
             {
-                Options.Mode = WelcomeMode.Never;
+                Options.Mode = WelcomeMode.WhenAppsToClose;
+                Options.Silent = true;
             }
         }
     }
 
-    public bool IsShown => Options.Mode != WelcomeMode.Never;
+    public bool IsShown => !IsNever;
 
-    public bool IsInteractive => !Options.Silent;
+    /// <summary>The disk space check runs with the welcome call, which a silent close still makes.</summary>
+    public bool ChecksDiskSpace => Options.Mode != WelcomeMode.Never;
 
-    public bool CanDefer => !Options.Silent && DeferralsEnabled;
+    public bool CanDefer => IsShown && DeferralsEnabled;
 
     public bool DeferralsEnabled
     {
@@ -546,5 +555,5 @@ public sealed class PresetOptionViewModel(ExperiencePreset preset)
 
     public string Description => ExperiencePresets.Description(Preset);
 
-    public bool IsRecommended => Preset == ExperiencePresets.Recommended;
+    public bool IsDefault => Preset == ExperiencePresets.Default;
 }

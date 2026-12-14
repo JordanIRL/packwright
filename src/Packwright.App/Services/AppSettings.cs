@@ -12,8 +12,6 @@ public sealed class AppSettings
 
     public string Company { get; set; } = string.Empty;
 
-    public bool ShowDeploymentProgress { get; set; }
-
     /// <summary>System, Light or Dark.</summary>
     public string Theme { get; set; } = "System";
 

@@ -23,7 +23,7 @@ public class BuildFreshnessTests
     }
 
     [Fact]
-    public async Task ReplacedInstallerInvalidatesTestAndPublicationEvenWithSameLengthAndTimestamp()
+    public async Task ReplacedInstallerInvalidatesBuildAndTestEvenWithSameLengthAndTimestamp()
     {
         var folder = TestPaths.NewTempDirectory();
         var project = CreateProject(folder);
@@ -33,10 +33,8 @@ public class BuildFreshnessTests
         var first = await PackageBuilder.BuildAsync(project, options);
         RecordBuild(project, first);
         project.Status.LastTest = new TestSummary { Fingerprint = first.Fingerprint, BuildId = first.BuildId, Passed = 1 };
-        project.Status.Published = DateTimeOffset.Now;
-        project.Status.PublishedFingerprint = first.Fingerprint;
         ProjectSerializer.Save(project, file);
-        Assert.Equal(WorkflowStage.Published, Workspace.Load(file).Stage);
+        Assert.Equal(WorkflowStage.Tested, PackageWorkflow.Evaluate(ProjectSerializer.Load(file), []).Stage);
 
         var bytes = File.ReadAllBytes(installer);
         var time = File.GetLastWriteTimeUtc(installer);
@@ -44,7 +42,7 @@ public class BuildFreshnessTests
         File.WriteAllBytes(installer, bytes);
         File.SetLastWriteTimeUtc(installer, time);
 
-        var state = Workspace.Load(file).State!;
+        var state = PackageWorkflow.Evaluate(ProjectSerializer.Load(file), []);
         Assert.True(state.ChangedSinceBuild);
         Assert.Contains("Source files", state.RebuildReason);
         Assert.Equal(WorkflowStage.ReadyToBuild, state.Stage);
@@ -135,11 +133,11 @@ public class BuildFreshnessTests
         var state = PackageWorkflow.Evaluate(project, []);
         Assert.True(state.ChangedSinceBuild);
         Assert.Contains("couldn't read", state.RebuildReason);
-        Assert.False(ProjectFingerprint.Matcher(project)(ProjectFingerprint.Compute(project)));
+        Assert.False(ProjectFingerprint.Matches(project, ProjectFingerprint.Compute(project)));
     }
 
     [Fact]
-    public void BoardChecksOpenEditsWithoutWritingToDiskAndCanCancelSourceReads()
+    public void WorkflowChecksOpenEditsWithoutWritingToDiskAndCanCancelSourceReads()
     {
         var root = TestPaths.NewTempDirectory();
         var project = CreateProject(root);
@@ -148,14 +146,12 @@ public class BuildFreshnessTests
         project.Status.LastBuildFingerprint = ProjectFingerprint.Compute(project);
         ProjectSerializer.Save(project, path);
         project.App.Version = "9.0";
-        var app = Workspace.Load(path, CancellationToken.None, ProjectSerializer.Snapshot(project));
-        Assert.Equal("9.0", app.Version);
-        Assert.True(app.State!.ChangedSinceBuild);
-        Assert.Equal(WorkflowStage.Built, Workspace.Load(path).Stage);
+        var snapshot = ProjectSerializer.Snapshot(project);
+        Assert.True(PackageWorkflow.Evaluate(snapshot, []).ChangedSinceBuild);
+        Assert.Equal(WorkflowStage.Built, PackageWorkflow.Evaluate(ProjectSerializer.Load(path), []).Stage);
 
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
-        Assert.Throws<OperationCanceledException>(() => Workspace.Load(path, cancel.Token));
         Assert.Throws<OperationCanceledException>(() => PackageWorkflow.Evaluate(project, [], ct: cancel.Token));
     }
 
@@ -227,27 +223,21 @@ public class BuildFreshnessTests
         var first = await PackageBuilder.BuildAsync(project, options);
         Assert.True(PackageBuilder.HasPublishFiles(first.IntunePath, first.BuildId));
         Assert.False(PackageBuilder.HasPublishFiles(first.IntunePath, null));
-        var original = File.ReadAllBytes(first.IntuneWinFile!);
+        var original = File.ReadAllBytes(first.IntuneWinFile);
 
-        var second = await PackageBuilder.BuildAsync(project, new BuildOptions
-        {
-            ToolkitPath = options.ToolkitPath, OutputPath = options.OutputPath,
-            CreateIntuneWin = false, CreateSandboxFiles = false,
-        });
-        Assert.Equal(original, File.ReadAllBytes(first.IntuneWinFile!));
-        Assert.Contains(second.Warnings, w => w.Contains("earlier build"));
+        var second = await PackageBuilder.BuildAsync(project, options);
         Assert.False(PackageBuilder.HasPublishFiles(second.IntunePath, first.BuildId));
-        Assert.False(PackageBuilder.HasPublishFiles(second.IntunePath, second.BuildId));
-        Assert.False(SandboxConfig.MatchesBuild(second.SandboxPath, second.BuildId));
+        Assert.True(PackageBuilder.HasPublishFiles(second.IntunePath, second.BuildId));
+        Assert.False(SandboxConfig.MatchesBuild(second.SandboxPath, first.BuildId));
+        Assert.True(SandboxConfig.MatchesBuild(second.SandboxPath, second.BuildId));
 
-        var third = await PackageBuilder.BuildAsync(project, options);
-        Assert.True(PackageBuilder.HasPublishFiles(third.IntunePath, third.BuildId));
-        File.WriteAllBytes(third.IntuneWinFile!, original);
-        Assert.False(PackageBuilder.HasPublishFiles(third.IntunePath, third.BuildId));
-        File.WriteAllText(third.IntuneWinFile!, "corrupt");
-        Assert.False(PackageBuilder.HasPublishFiles(third.IntunePath, third.BuildId));
-        File.Delete(third.IntuneWinFile!);
-        Assert.False(PackageBuilder.HasPublishFiles(third.IntunePath, third.BuildId));
+        // Replacing the current archive with an older one must still block publishing.
+        File.WriteAllBytes(second.IntuneWinFile, original);
+        Assert.False(PackageBuilder.HasPublishFiles(second.IntunePath, second.BuildId));
+        File.WriteAllText(second.IntuneWinFile, "corrupt");
+        Assert.False(PackageBuilder.HasPublishFiles(second.IntunePath, second.BuildId));
+        File.Delete(second.IntuneWinFile);
+        Assert.False(PackageBuilder.HasPublishFiles(second.IntunePath, second.BuildId));
     }
 
     [Fact]

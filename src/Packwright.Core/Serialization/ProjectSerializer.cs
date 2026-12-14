@@ -30,6 +30,12 @@ public static class ProjectSerializer
             throw new NotSupportedException($"This project was saved by a newer version of Packwright (schema {project.SchemaVersion}).");
         }
 
+        // Older projects cached uncertain option guesses. Keep the actual step arguments intact.
+        foreach (var file in project.Files)
+        {
+            file.Analysis?.Options?.Options.RemoveAll(o => o.IsUnconfirmedCodeOption);
+        }
+
         // Early Sandbox suggestions prefixed a complete uninstall path a second time.
         // Only repair that specific shape, retaining the user's value and comparison.
         const string prefix = @"HKEY_LOCAL_MACHINE\" + RegistryTarget.Uninstall;

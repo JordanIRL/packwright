@@ -62,12 +62,12 @@ public static class ProjectValidator
         var app = project.App;
         if (string.IsNullOrWhiteSpace(app.Name))
         {
-            issues.Add(new(IssueSeverity.Error, IssueArea.Application, "Give the application a name. Without one the toolkit falls back to Zero-Config MSI mode."));
+            issues.Add(new(IssueSeverity.Error, IssueArea.Application, "Enter the app name."));
         }
 
         if (string.IsNullOrWhiteSpace(app.Vendor))
         {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "Add the vendor. It's used in the log file name and dialog titles."));
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "Enter the publisher for Intune and the toolkit dialogs."));
         }
 
         if (string.IsNullOrWhiteSpace(app.Version))
@@ -75,16 +75,11 @@ public static class ProjectValidator
             issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "Add the application version."));
         }
 
-        if (!string.IsNullOrWhiteSpace(app.ScriptVersion) && !Version.TryParse(app.ScriptVersion, out _))
-        {
-            issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Script version '{app.ScriptVersion}' must look like 1.0.0."));
-        }
-
         foreach (var (label, value) in new[] { ("Success exit codes", app.SuccessExitCodes), ("Reboot exit codes", app.RebootExitCodes) })
         {
             if (Ps.SplitCsv(value).Any(v => !int.TryParse(v, out _)))
             {
-                issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"{label} must be whole numbers separated by commas."));
+                issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Under Advanced settings, enter {label.ToLowerInvariant()} as whole numbers separated by commas."));
             }
         }
     }
@@ -391,11 +386,6 @@ public static class ProjectValidator
     private static void ValidateIntune(PackageProject project, List<ValidationIssue> issues)
     {
         var i = project.Intune;
-        if (string.IsNullOrWhiteSpace(IntuneArtifacts.Publisher(project)))
-        {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Intune needs a publisher. Set the vendor or the Intune publisher."));
-        }
-
         foreach (var (label, url) in new[] { ("Information URL", i.InformationUrl), ("Privacy URL", i.PrivacyUrl) })
         {
             if (!string.IsNullOrWhiteSpace(url) && !Uri.TryCreate(url.Trim(), UriKind.Absolute, out _))
@@ -412,7 +402,7 @@ public static class ProjectValidator
         var dupes = i.ReturnCodes.GroupBy(r => r.Code).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
         if (dupes.Count > 0)
         {
-            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Return code {string.Join(", ", dupes)} is listed more than once."));
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Return code {string.Join(", ", dupes)} is listed more than once. Remove duplicates under Advanced settings."));
         }
 
         foreach (var code in i.ReturnCodes.DistinctBy(r => r.Code))
@@ -425,7 +415,7 @@ public static class ProjectValidator
 
         if (i.InstallExperience == "user" && project.App.RequireAdmin)
         {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "The app installs as the user but the script requires admin rights. Turn off 'Require administrator' on the Application page."));
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "The script requires admin rights for a user install. Turn off 'Needs administrator rights' in Application under Advanced settings."));
         }
     }
 }

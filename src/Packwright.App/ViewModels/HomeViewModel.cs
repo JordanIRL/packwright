@@ -35,7 +35,7 @@ public sealed partial class HomeViewModel : PageViewModel
     [ObservableProperty] public partial ImportSummaryViewModel? LastImport { get; set; }
 
     [RelayCommand]
-    private void AddToolkit() => _main.Navigate<SettingsPageViewModel>();
+    private void Settings() => _main.Navigate<SettingsPageViewModel>();
 
     public void RefreshRecent()
     {
@@ -51,6 +51,11 @@ public sealed partial class HomeViewModel : PageViewModel
     /// <summary>Handles a file or folder dropped on the start page.</summary>
     public async Task OpenDroppedAsync(string path)
     {
+        if (IsBusy)
+        {
+            return;
+        }
+
         IsBusy = true;
         try
         {
@@ -72,8 +77,7 @@ public sealed partial class HomeViewModel : PageViewModel
             }
             else if (ext == ".log")
             {
-                _main.Navigate<LogsPageViewModel>();
-                await _main.LogsPage.OpenAsync(path);
+                _main.ShowToast("Open log files in your preferred log viewer.");
             }
             else
             {

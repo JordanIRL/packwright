@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Packwright.App;
 using Packwright.App.Services;
 using Packwright.App.ViewModels;
@@ -14,7 +15,6 @@ using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
-using Packwright.Core.Workflow;
 
 // Renders every page of Packwright without a display and saves PNG screenshots.
 // Usage: Packwright.Screenshots <fixtures folder> <output folder> [Light|Dark] [page filter]
@@ -47,7 +47,7 @@ File.WriteAllBytes(Path.Combine(toolkitSource, "Invoke-AppDeployToolkit.exe"), [
 var library = new ToolkitLibrary(Path.Combine(work, "toolkits"));
 library.Import(toolkitSource);
 
-var settings = new AppSettings { Author = "Packaging team", Company = "Contoso IT", Theme = theme };
+var settings = new AppSettings { PersistChanges = false, Author = "Packaging team", Company = "Contoso IT", Theme = theme };
 var projectDir = Path.Combine(work, "Contoso Agent");
 Directory.CreateDirectory(projectDir);
 var msi = Path.Combine(projectDir, "ContosoAgent-2.4.1-x64.msi");
@@ -57,7 +57,8 @@ var projectPath = Path.Combine(projectDir, "Contoso Agent.pwproj");
 settings.RecentProjects.Add(projectPath);
 
 var window = new MainWindow { Width = 1440, Height = 900 };
-var vm = new MainWindowViewModel(new NoDialogs(), settings, library);
+var dialogs = new NoDialogs();
+var vm = new MainWindowViewModel(dialogs, settings, library);
 window.DataContext = vm;
 window.Show();
 
@@ -101,7 +102,7 @@ void Shoot(string name)
 Shoot("start-empty");
 
 // A realistic package.
-var project = ProjectFactory.CreateFromInstaller(msi, settings.Author, settings.Company);
+var project = ProjectFactory.CreateFromInstaller(msi, settings.Author, settings.Company, showProgress: true);
 project.Toolkit.CompanyName = "Contoso IT";
 project.App.Description = "Endpoint agent that reports device health to the Contoso service desk.";
 project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "contosoagent", Description = "Contoso Agent" });
@@ -187,9 +188,6 @@ foreach (var item in vm.NavItems.ToList())
             flow.OpenPalette(flow.Phases[2]);
             Shoot("install-add-step");
             flow.Palette.IsOpen = false;
-            flow.ShowFlowchart = true;
-            Tall(1500, () => Shoot("install-flowchart"));
-            flow.ShowFlowchart = false;
             break;
         case FlowPageViewModel flow:
             Shoot(flow.Type.ToString().ToLowerInvariant());
@@ -201,7 +199,7 @@ foreach (var item in vm.NavItems.ToList())
             {
                 try
                 {
-                    Wait(PackageBuilder.BuildAsync(project, new BuildOptions { ToolkitPath = build.SelectedToolkit!.Path, OutputPath = Path.Combine(work, "debug-out") }));
+                    Wait(PackageBuilder.BuildAsync(project, new BuildOptions { ToolkitPath = build.DefaultToolkit!.Path, OutputPath = Path.Combine(work, "debug-out") }));
                 }
                 catch (Exception ex)
                 {
@@ -216,8 +214,20 @@ foreach (var item in vm.NavItems.ToList())
                 SampleResults.Write(result.SandboxPath, result.BuildId);
                 build.OnShown();
                 vm.Toast = null;
-                Tall(3300, () => Shoot("build-test-results"));
-                build.ApplyAllLeftoverFixesCommand.Execute(null);
+                Tall(3300, () =>
+                {
+                    Shoot("build-test-results");
+                    if (filter is null || "build-results-card".Contains(filter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var view = window.GetVisualDescendants().OfType<BuildView>().Single();
+                        var card = view.FindControl<Border>("ResultsCard")!;
+                        using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(card.Bounds.Size, 1));
+                        bitmap.Render(card);
+                        bitmap.Save(Path.Combine(output, $"build-results-card-{theme.ToLowerInvariant()}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                    }
+                });
+                var cleanup = build.LeftoverGroups.First(g => g.CanApply && g.Group.Kind == LeftoverGroupKind.LeftBehind);
+                build.ApplyLeftoverFixCommand.Execute(cleanup);
                 vm.Toast = null;
                 Tall(3300, () => Shoot("build-test-results-fixed"));
 
@@ -233,17 +243,8 @@ foreach (var item in vm.NavItems.ToList())
             }
 
             break;
-        case LogsPageViewModel logs:
-            Shoot("logs-empty");
-            var log = Path.Combine(work, "Contoso_Agent_2.4.1_PSAppDeployToolkit_Install.log");
-            File.WriteAllText(log, SampleLog.Text);
-            Wait(logs.OpenAsync(log));
-            Shoot("logs");
-            break;
         case HomeViewModel:
             Shoot("start");
-            break;
-        case AppsPageViewModel:
             break;
         default:
             Shoot(item.Page.Title.ToLowerInvariant().Replace(' ', '-').Replace("&", "and"));
@@ -375,7 +376,7 @@ if (vm.CurrentPage is InstallerPageViewModel installerPage)
 }
 
 vm.Toast = null;
-Tall(1700, () => Shoot("installer-exe-unknown"));
+Tall(1380, () => Shoot("installer-exe-unknown"));
 
 // An installer that carries other installers, with the options read from the files packed inside it.
 var bundleDir = Path.Combine(work, "Packages", "Contoso Workspace");
@@ -421,14 +422,82 @@ if (vm.CurrentPage is DetectionPageViewModel bundleDetection)
     Shoot("detection-exe-file");
 }
 
-// A board of packages at different stages.
-var packages = Path.Combine(work, "Packages");
-SampleResults.WriteBoard(packages, msi);
-settings.PackageFolders.Add(packages);
-ShowPage<AppsPageViewModel>();
-Wait(vm.AppsPage.RefreshAsync());
+// Exercise the actual first-build commands using only local fixtures and a scripted save picker.
+void Check(bool ok, string detail)
+{
+    if (!ok)
+    {
+        throw new InvalidOperationException(detail);
+    }
+}
+
+vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+ShowPage<OverviewPageViewModel>();
+var overview = (OverviewPageViewModel)vm.CurrentPage!;
 vm.Toast = null;
-Shoot("apps");
+Shoot("overview-first-build");
+Check(vm.PackageItems.Count() == 4 && overview.Next.Key == "build", "Expected a clean first build in simple mode.");
+Check(overview.Build.OutputPath is null, "A new project must wait for a save location.");
+vm.Ui.ShowAdvanced = true;
+Check(vm.PackageItems.Count() == 10 && vm.OutputItems.Count() == 2, "All editors should be accessible in advanced mode.");
+vm.Ui.ShowAdvanced = false;
+overview.OpenCommand.Execute("intune");
+var intune = (IntunePageViewModel)vm.CurrentPage!;
+intune.SelectedInstallExperience = intune.InstallExperiences.Single(x => x.Value == "user");
+Check(!overview.App.RequireAdmin, "The user install context must not require elevation.");
+intune.SelectedInstallExperience = intune.InstallExperiences.Single(x => x.Value == "system");
+Check(overview.App.RequireAdmin, "Switching back to System must restore the admin requirement.");
+ShowPage<OverviewPageViewModel>();
+overview.OpenCommand.Execute("experience");
+var experience = (ExperiencePageViewModel)vm.CurrentPage!;
+Check(experience.SelectedPreset?.Preset == ExperiencePresets.Recommended, "Expected the recommended preset.");
+experience.Welcome.DeferralsEnabled = false;
+Check(!experience.Welcome.CanDefer, "Both deferral flags must clear together.");
+experience.Welcome.DeferralsEnabled = true;
+Check(experience.SelectedPreset?.Preset == ExperiencePresets.Recommended, "Turning deferrals back on should restore the conditional preset.");
+ShowPage<OverviewPageViewModel>();
+Wait(overview.ContinueCommand.ExecuteAsync(null));
+Check(overview.Session.FilePath is null && overview.Build.Result is null, "Cancelling Save must cancel the build.");
+ShowPage<OverviewPageViewModel>();
+var fullWidth = window.Width;
+window.Width = window.MinWidth;
+Tall((int)window.MinHeight, () => Shoot("overview-compact"));
+window.Width = fullWidth;
+Pump();
+overview.App.Version = "";
+overview.App.Version = "2.4.1";
+Check(overview.Session.Project.Detection.Rules[0].ProductVersion == "2.4.1", "Retyping a version broke MSI detection.");
+dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+Wait(overview.ContinueCommand.ExecuteAsync(null));
+Check(overview.Build.Result is { } built && File.Exists(built.IntuneWinFile), overview.Build.BuildError ?? "No .intunewin generated.");
+Check(overview.Session.IsSavedAndClean && ProjectSerializer.Load(dialogs.SavePath).Status.LastBuildId == overview.Build.Result!.BuildId,
+    "Build status must be saved with the new project.");
+Check(overview.Build.OutputPath == Path.Combine(work, "Projects", "Output", "Agent"), "Expected the project-specific output folder.");
+vm.Toast = null;
+Shoot("first-build-done");
+var originalOutput = overview.Build.OutputPath;
+dialogs.SavePath = Path.Combine(work, "Projects", "Agent copy.pwproj");
+Wait(vm.SaveAsAsync());
+Check(overview.Build.OutputPath != originalOutput, "Save as must give the copy a separate default output.");
+var occupied = Directory.CreateDirectory(Path.Combine(overview.Build.OutputPath!, "Package")).FullName;
+var keep = Path.Combine(occupied, "keep.txt");
+File.WriteAllText(keep, "Keep");
+var originalId = overview.Session.Project.Status.LastBuildId;
+Wait(overview.Build.BuildCommand.ExecuteAsync(null));
+Check(File.Exists(keep) && overview.Session.Project.Status.LastBuildId == originalId, "A foreign output folder was overwritten.");
+ShowPage<OverviewPageViewModel>();
+overview.App.Name = "";
+vm.RefreshSession(force: true);
+Check(overview.Next.Key == "application" && overview.Next.Attention, "Blocking errors must come first.");
+Wait(overview.ContinueCommand.ExecuteAsync(null));
+Check(vm.CurrentPage is ApplicationPageViewModel, "Expected the application editor.");
+dialogs.SavePath = null;
+vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+vm.Session!.Project.App.Vendor = "";
+ShowPage<OverviewPageViewModel>();
+Check(vm.CurrentPage is OverviewPageViewModel { Next.Key: "warnings" }, "Warnings should be visible before a quick build.");
+Wait(((OverviewPageViewModel)vm.CurrentPage!).ContinueCommand.ExecuteAsync(null));
+Check(vm.CurrentPage is BuildPageViewModel { Result: null, HasWarnings: true }, "The warning action must open the checks before starting a build.");
 
 // A first build with no toolkit yet: one button downloads it.
 foreach (var toolkitFolder in Directory.GetDirectories(Path.Combine(work, "toolkits")))
@@ -440,50 +509,27 @@ vm.OpenSession(ProjectSerializer.Load(bundlePath), bundlePath);
 ShowPage<BuildPageViewModel>();
 vm.Toast = null;
 Shoot("build-no-toolkit");
+vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+ShowPage<OverviewPageViewModel>();
+Check(vm.CurrentPage is OverviewPageViewModel { NeedsToolkit: true }, "Expected the first-run toolkit action.");
+Shoot("overview-no-toolkit");
 
 window.Close();
 Pump();
 
 internal sealed class NoDialogs : IDialogs
 {
+    public string? SavePath { get; set; }
+
     public Task<string?> OpenFileAsync(string title, params FilePickerFileType[] types) => Task.FromResult<string?>(null);
 
-    public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FilePickerFileType[] types) => Task.FromResult<string?>(null);
+    public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FilePickerFileType[] types) => Task.FromResult(SavePath);
 
     public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
 
     public Task<int> AskAsync(string title, string message, params string[] buttons) => Task.FromResult(0);
 
     public Task CopyTextAsync(string text) => Task.CompletedTask;
-}
-
-internal static class SampleLog
-{
-    private static string Line(string time, string component, string message, int type) =>
-        $"<![LOG[{message}]LOG]!><time=\"{time}.000+60\" date=\"12-13-2026\" component=\"{component}\" context=\"NT AUTHORITY\\SYSTEM\" type=\"{type}\" thread=\"7\" file=\"Invoke-AppDeployToolkit.ps1\">";
-
-    public static string Text => string.Join("\r\n", new[]
-    {
-        Line("09:14:02", "Open-ADTSession", "[Initialization] :: *******************************************************************************", 1),
-        Line("09:14:02", "Open-ADTSession", "[Initialization] :: [Contoso_Agent_2.4.1_x64_EN_01] install started.", 1),
-        Line("09:14:02", "Open-ADTSession", "[Initialization] :: [Contoso_Agent_2.4.1_x64_EN_01] script version is [1.0.0].", 1),
-        Line("09:14:03", "Open-ADTSession", "[Initialization] :: The following parameters were passed to [Invoke-AppDeployToolkit.ps1]: [-DeploymentType:'Install' -DeployMode:'Auto'].", 1),
-        Line("09:14:03", "Open-ADTSession", "[Initialization] :: [PSAppDeployToolkit] module version is [4.1.8].", 1),
-        Line("09:14:04", "Open-ADTSession", "[Initialization] :: Session 0 detected, no users logged on; deployment mode set to [Silent].", 1),
-        Line("09:14:05", "Show-ADTInstallationWelcome", "[Pre-Install] :: Bypassing Close Programs dialog because running in silent mode.", 1),
-        Line("09:14:05", "Show-ADTInstallationWelcome", "[Pre-Install] :: Stopping process [contosoagent].", 1),
-        Line("09:14:06", "Uninstall-ADTApplication", "[Pre-Install] :: Found no application(s) that matched the specified criteria.", 2),
-        Line("09:14:07", "Start-ADTMsiProcess", "[Install] :: Executing MSI action [Install].", 1),
-        Line("09:14:07", "Start-ADTProcess", "[Install] :: Preparing to execute process [C:\\Windows\\System32\\msiexec.exe]...", 1),
-        Line("09:15:41", "Start-ADTProcess", "[Install] :: Execution completed successfully with exit code [0].", 0),
-        Line("09:15:42", "Set-ADTRegistryKey", "[Post-Install] :: Setting registry key value: [HKLM\\SOFTWARE\\Contoso\\Agent] [DisableUpdates = 1].", 1),
-        Line("09:15:42", "Copy-ADTFile", "[Post-Install] :: Copying file(s) recursively in path [C:\\Windows\\IMECache\\settings.json] to destination [C:\\ProgramData\\Contoso\\Agent].", 1),
-        Line("09:15:43", "Remove-ADTFile", "[Post-Install] :: Skipping [C:\\Users\\Public\\Desktop\\Contoso Agent.lnk] because it does not exist.", 2),
-        Line("09:15:43", "Set-ADTServiceStartMode", "[Post-Install] :: Service [ContosoUpdater] could not be found.", 3),
-        Line("09:15:44", "Write-ADTLogEntry", "[Post-Install] :: Config length: 22", 1),
-        Line("09:15:44", "Close-ADTSession", "[Finalization] :: [Contoso_Agent_2.4.1_x64_EN_01] install completed in [101.95] seconds with exit code [0].", 0),
-        Line("09:15:44", "Close-ADTSession", "[Finalization] :: -------------------------------------------------------------------------------", 1),
-    });
 }
 
 internal static class SampleResults
@@ -632,56 +678,5 @@ internal static class SampleResults
         }
         """;
         File.WriteAllText(Path.Combine(folder, "switches.json"), json);
-    }
-
-    /// <summary>Packages at each stage of the workflow, for the Apps board.</summary>
-    public static void WriteBoard(string folder, string msi)
-    {
-        Directory.CreateDirectory(folder);
-        var apps = new (string Vendor, string Name, string Version, WorkflowStage Stage)[]
-        {
-            ("Northwind", "Viewer", "8.1.0", WorkflowStage.Published),
-            ("Tailspin", "Sync", "3.0.2", WorkflowStage.Built),
-            ("Woodgrove", "Reader", "24.1", WorkflowStage.Tested),
-            ("Adatum", "Remote Support", "15.4", WorkflowStage.ReadyToBuild),
-            ("Litware", "Scanner", "2.2", WorkflowStage.Published),
-            ("Proseware", "Time", "1.8", WorkflowStage.SettingUp),
-        };
-        foreach (var (vendor, name, version, stage) in apps)
-        {
-            var project = ProjectFactory.CreateFromInstaller(msi, "Packaging team", "Contoso IT");
-            project.App.Vendor = vendor;
-            project.App.Name = name;
-            project.App.Version = version;
-            project.Intune.DisplayName = string.Empty;
-            if (stage == WorkflowStage.SettingUp)
-            {
-                project.Detection.Rules[0].ProductCode = "{6F1D2B3A-4C5D}";
-            }
-
-            var fingerprint = ProjectFingerprint.Compute(project);
-            var when = DateTimeOffset.Now.AddDays(-apps.Length).AddHours(stage.GetHashCode());
-            if (stage >= WorkflowStage.Built)
-            {
-                project.Status.LastBuilt = when;
-                project.Status.LastBuildFingerprint = fingerprint;
-                project.Status.LastBuildOutput = Path.Combine(folder, name, "Output");
-            }
-
-            if (stage >= WorkflowStage.Tested)
-            {
-                project.Status.LastTest = new TestSummary { Scenario = "Lifecycle", Finished = when.AddHours(1), Passed = 11, Warnings = stage == WorkflowStage.Tested ? 1 : 0, Fingerprint = fingerprint };
-            }
-
-            if (stage == WorkflowStage.Published)
-            {
-                project.Status.Published = when.AddHours(2);
-                project.Status.PublishedFingerprint = fingerprint;
-            }
-
-            var dir = Path.Combine(folder, $"{vendor} {name}");
-            Directory.CreateDirectory(dir);
-            ProjectSerializer.Save(project, Path.Combine(dir, $"{vendor} {name}.pwproj"));
-        }
     }
 }

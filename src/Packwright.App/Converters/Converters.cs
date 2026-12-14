@@ -1,11 +1,6 @@
 using System.Globalization;
-using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Data.Converters;
-using Avalonia.Media;
-using Packwright.Core.Logs;
-using Packwright.Core.Validation;
 
 namespace Packwright.App.Converters;
 
@@ -67,48 +62,4 @@ public sealed class NullableDoubleConverter : IValueConverter
 
         return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var d) ? d : new BindingNotification(new FormatException("Enter a number."), BindingErrorType.DataValidationError);
     }
-}
-
-public sealed class SeverityBrushConverter : IValueConverter
-{
-    public static readonly SeverityBrushConverter Instance = new();
-
-    public static readonly SeverityBrushConverter Soft = new() { UseSoft = true };
-
-    public bool UseSoft { get; init; }
-
-    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var key = value switch
-        {
-            IssueSeverity.Error or LogSeverity.Error => "Error",
-            IssueSeverity.Warning or LogSeverity.Warning => "Warning",
-            LogSeverity.Success => "Success",
-            _ => "Muted",
-        };
-        if (UseSoft)
-        {
-            key = key == "Muted" ? "Sunken" : key + "Soft";
-        }
-
-        var app = Application.Current;
-        return app is not null && app.TryFindResource(key + "Brush", app.ActualThemeVariant, out var brush) ? brush : Brushes.Gray;
-    }
-
-    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
-}
-
-public sealed class SeverityIconConverter : IValueConverter
-{
-    public static readonly SeverityIconConverter Instance = new();
-
-    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
-    {
-        IssueSeverity.Error or LogSeverity.Error => "circle-x",
-        IssueSeverity.Warning or LogSeverity.Warning => "triangle-alert",
-        LogSeverity.Success => "circle-check",
-        _ => "info",
-    };
-
-    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
 }

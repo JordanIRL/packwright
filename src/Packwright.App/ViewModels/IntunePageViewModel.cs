@@ -31,12 +31,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public ObservableCollection<ReturnCodeEntry> ReturnCodes => Intune.ReturnCodes;
 
-    public string DisplayNamePlaceholder => IntuneArtifacts.DisplayName(WithoutOverrides());
-
-    public string PublisherPlaceholder => IntuneArtifacts.Publisher(WithoutOverrides());
-
-    public string DescriptionPlaceholder => IntuneArtifacts.Description(WithoutOverrides());
-
     public string InstallCommand => IntuneArtifacts.InstallCommand(Project);
 
     public string UninstallCommand => IntuneArtifacts.UninstallCommand(Project);
@@ -47,8 +41,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public IReadOnlyList<ChoiceItem> InstallExperiences { get; } =
     [
-        new("system", "System (recommended)"),
-        new("user", "User"),
+        new("system", "System (all users)"),
+        new("user", "Signed-in user"),
     ];
 
     public ChoiceItem SelectedInstallExperience
@@ -56,9 +50,10 @@ public sealed partial class IntunePageViewModel : PageViewModel
         get => InstallExperiences.FirstOrDefault(c => c.Value == Intune.InstallExperience) ?? InstallExperiences[0];
         set
         {
-            if (value is not null)
+            if (value is not null && Intune.InstallExperience != value.Value)
             {
                 Intune.InstallExperience = value.Value;
+                Project.App.RequireAdmin = value.Value == "system";
                 OnPropertyChanged();
             }
         }
@@ -134,9 +129,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(UninstallCommand));
         OnPropertyChanged(nameof(DefaultInstallCommand));
         OnPropertyChanged(nameof(DefaultUninstallCommand));
-        OnPropertyChanged(nameof(DisplayNamePlaceholder));
-        OnPropertyChanged(nameof(PublisherPlaceholder));
-        OnPropertyChanged(nameof(DescriptionPlaceholder));
     }
 
     /// <summary>A copy of the project with the Intune overrides cleared, to show what the defaults would be.</summary>
@@ -156,7 +148,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
             code++;
         }
 
-        ReturnCodes.Add(new ReturnCodeEntry { Code = code, Type = "success" });
+        ReturnCodes.Add(new ReturnCodeEntry { Code = code, Type = "failed" });
     }
 
     [RelayCommand]

@@ -465,11 +465,6 @@
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="MinHeight" Value="34" />
     </Style>
-    <Style Selector="CalendarDatePicker">
-        <Setter Property="CornerRadius" Value="6" />
-        <Setter Property="MinHeight" Value="34" />
-        <Setter Property="HorizontalAlignment" Value="Stretch" />
-    </Style>
     <Style Selector="CheckBox">
         <Setter Property="FontSize" Value="14" />
     </Style>
@@ -559,18 +554,6 @@
     </Style>
     <Style Selector="Window.simple TextBlock.param">
         <Setter Property="IsVisible" Value="False" />
-    </Style>
-
-    <Style Selector="DataGrid">
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="GridLinesVisibility" Value="None" />
-        <Setter Property="HeadersVisibility" Value="Column" />
-        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-    </Style>
-    <Style Selector="DataGridColumnHeader">
-        <Setter Property="Background" Value="{DynamicResource SunkenBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource SlateBrush}" />
-        <Setter Property="FontSize" Value="12" />
     </Style>
 
     <!-- Toast -->

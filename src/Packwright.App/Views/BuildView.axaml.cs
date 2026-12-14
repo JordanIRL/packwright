@@ -43,7 +43,6 @@ public sealed partial class BuildView : UserControl
         Control? target = section switch
         {
             "test" => ResultsCard.IsVisible ? ResultsCard : TestCard,
-            "publish" => PublishCard,
             _ => BuildCard,
         };
         if (target is { IsVisible: true })

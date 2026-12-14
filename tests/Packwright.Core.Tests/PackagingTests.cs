@@ -1,7 +1,6 @@
 using System.IO.Compression;
 using System.Xml.Linq;
 using Packwright.Core.Import;
-using Packwright.Core.Logs;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
@@ -126,11 +125,34 @@ public class PackagingTests
         var node = System.Text.Json.Nodes.JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
         node["signing"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = false, ["certificateThumbprint"] = "", ["timestampServer"] = "http://timestamp.digicert.com" };
         node["toolkit"]!["templatePath"] = "";
+        node["status"]!["published"] = "2026-12-01T10:00:00Z";
+        node["status"]!["publishedFingerprint"] = "old";
+        node["intune"]!["displayName"] = "Legacy name";
+        node["intune"]!["publisher"] = "Legacy publisher";
+        node["intune"]!["description"] = "Legacy description";
 
         var loaded = ProjectSerializer.Deserialize(node.ToJsonString());
 
         Assert.Equal(project.App.Name, loaded.App.Name);
         Assert.Equal(project.Toolkit.Version, loaded.Toolkit.Version);
+        Assert.DoesNotContain("published", ProjectSerializer.Serialize(loaded));
+        Assert.Equal(Generation.IntuneArtifacts.DisplayName(project), Generation.IntuneArtifacts.DisplayName(loaded));
+        Assert.Equal(Generation.IntuneArtifacts.Publisher(project), Generation.IntuneArtifacts.Publisher(loaded));
+        Assert.Equal(Generation.IntuneArtifacts.Description(project), Generation.IntuneArtifacts.Description(loaded));
+        Assert.Equal(Generation.ScriptGenerator.Generate(project), Generation.ScriptGenerator.Generate(loaded));
+    }
+
+    [Fact]
+    public void ScriptDetailsHaveDefaultsAndValidImportedValuesSurvive()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team");
+        Assert.Equal("Packaging team", project.App.ScriptAuthor);
+        Assert.Equal("1.0.0", project.App.ScriptVersion);
+        Assert.Equal(DateTime.Today, project.App.ScriptDate);
+        project.App.ScriptVersion = "Version one";
+        Assert.Contains("AppScriptVersion = '1.0.0'", Generation.ScriptGenerator.Generate(project));
+        project.App.ScriptVersion = "2.3.4";
+        Assert.Contains("AppScriptVersion = '2.3.4'", Generation.ScriptGenerator.Generate(project));
     }
 
     [Fact]
@@ -210,36 +232,5 @@ public class PackagingTests
         var conditional = loaded.Install.Post.Single(s => s.Type == "remove-file");
         Assert.Equal(ConditionKind.FileExists, conditional.Condition.Kind);
         Assert.True(conditional.ContinueOnError);
-    }
-
-    [Fact]
-    public void LogParserReadsCmTraceLogs()
-    {
-        const string log = "<![LOG[Installing [Contoso Agent].]LOG]!><time=\"14:03:05.123+000\" date=\"12-13-2026\" component=\"Install-ADTDeployment\" context=\"NT AUTHORITY\\SYSTEM\" type=\"1\" thread=\"7\" file=\"Invoke-AppDeployToolkit.ps1\">\n"
-            + "<![LOG[Exit code [1603].\nSecond line]LOG]!><time=\"14:03:09.000+000\" date=\"12-13-2026\" component=\"Start-ADTMsiProcess\" context=\"NT AUTHORITY\\SYSTEM\" type=\"3\" thread=\"7\" file=\"\">\n";
-
-        var entries = LogParser.Parse(log);
-
-        Assert.Equal(2, entries.Count);
-        Assert.Equal("Install-ADTDeployment", entries[0].Component);
-        Assert.Equal(LogSeverity.Info, entries[0].Severity);
-        Assert.Equal(LogSeverity.Error, entries[1].Severity);
-        Assert.Contains("Second line", entries[1].Message);
-        Assert.Equal(new DateTime(2026, 12, 13, 14, 3, 5, 123), entries[0].Time);
-    }
-
-    [Fact]
-    public void LogParserReadsLegacyLogs()
-    {
-        const string log = "[2026-12-13 14:03:10.000] [Post-Install] [Write-ADTLogEntry] [Warning] :: Something to look at\n"
-            + "continued here\n"
-            + "[2026-12-13 14:03:11.000] [Post-Install] [Close-ADTSession] [Info] :: Done\n";
-
-        var entries = LogParser.Parse(log);
-
-        Assert.Equal(2, entries.Count);
-        Assert.Equal(LogSeverity.Warning, entries[0].Severity);
-        Assert.Contains("continued here", entries[0].Message);
-        Assert.Equal("Close-ADTSession", entries[1].Component);
     }
 }

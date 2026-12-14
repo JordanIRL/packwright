@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Packwright.App.Services;
 
-/// <summary>Opens folders and files with the operating system, and runs package tests on Windows.</summary>
+/// <summary>Opens folders and files with the operating system.</summary>
 public static class Shell
 {
     public static bool IsWindows => OperatingSystem.IsWindows();
@@ -35,15 +35,16 @@ public static class Shell
         }
     }
 
-    public static void OpenFile(string path)
+    public static bool OpenFile(string path)
     {
         try
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            return true;
         }
         catch (Exception)
         {
-            // Ignored: the file type has no handler.
+            return false;
         }
     }
 
@@ -51,19 +52,4 @@ public static class Shell
 
     public static bool IsSandboxAvailable =>
         OperatingSystem.IsWindows() && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsSandbox.exe"));
-
-    /// <summary>Runs the packaged deployment on this computer, elevated, and returns its exit code.</summary>
-    public static async Task<int> RunPackageAsync(string packageDir, string deploymentType, string deployMode, CancellationToken ct = default)
-    {
-        var exe = Path.Combine(packageDir, "Invoke-AppDeployToolkit.exe");
-        var start = new ProcessStartInfo(exe, $"-DeploymentType {deploymentType} -DeployMode {deployMode}")
-        {
-            UseShellExecute = true,
-            Verb = "runas",
-            WorkingDirectory = packageDir,
-        };
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("The package could not be started.");
-        await process.WaitForExitAsync(ct);
-        return process.ExitCode;
-    }
 }

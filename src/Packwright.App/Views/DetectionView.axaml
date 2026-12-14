@@ -57,11 +57,7 @@
                     </StackPanel>
 
                     <!-- How to find the app -->
-                    <StackPanel Spacing="2">
-                        <TextBlock Classes="h3" Text="Find the app by" />
-                        <TextBlock Classes="help" Margin="0" TextWrapping="Wrap"
-                                   Text="Pick one. Packwright fills in the details from the installer." />
-                    </StackPanel>
+                    <TextBlock Classes="h3" Text="Detection method" />
                     <ListBox Classes="choices" ItemsSource="{Binding VisibleMethods}" SelectedItem="{Binding SelectedMethod}">
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:DetectionMethodViewModel">
@@ -95,10 +91,7 @@
                     <Border Classes="card" IsVisible="{Binding HasSelection}">
                         <StackPanel Spacing="16">
                             <Grid ColumnDefinitions="*,Auto,Auto" DataContext="{Binding SelectedRule}" x:DataType="vm:DetectionRuleViewModel">
-                                <StackPanel Spacing="3">
-                                    <TextBlock Classes="h3" Text="{Binding Title}" />
-                                    <TextBlock Classes="help" Margin="0" Text="{Binding KindOption.Description}" TextWrapping="Wrap" />
-                                </StackPanel>
+                                <TextBlock Classes="h3" Text="{Binding Title}" VerticalAlignment="Center" />
                                 <Button Grid.Column="1" Classes="ghost" VerticalAlignment="Top" Margin="12,0,0,0"
                                         IsVisible="{Binding $parent[UserControl].((vm:DetectionPageViewModel)DataContext).CanRefill}"
                                         Command="{Binding $parent[UserControl].((vm:DetectionPageViewModel)DataContext).RefillCommand}"

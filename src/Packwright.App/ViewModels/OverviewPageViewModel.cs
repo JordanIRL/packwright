@@ -1,149 +1,172 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.Core.Analysis;
+using Packwright.Core.Catalog;
+using Packwright.Core.Models;
+using Packwright.Core.Validation;
 using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
-/// <summary>Where the open package is in the workflow and what's left to do, step by step.</summary>
+/// <summary>Review the defaults and perform the next action without visiting every editor.</summary>
 public sealed partial class OverviewPageViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
-    private readonly ProjectSession _session;
 
-    public OverviewPageViewModel(MainWindowViewModel main, ProjectSession session)
+    public OverviewPageViewModel(MainWindowViewModel main, ProjectSession session, BuildPageViewModel build)
     {
         _main = main;
-        _session = session;
-        _session.PropertyChanged += (_, e) =>
+        Session = session;
+        Build = build;
+        Build.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(ProjectSession.Workflow))
+            if (e.PropertyName is nameof(Build.IsBuilding) or nameof(Build.HasToolkits) or nameof(Build.IsGettingToolkit))
             {
                 Refresh();
             }
         };
-        Refresh();
     }
 
     public override string Title => "Overview";
+    public override string Subtitle => string.Empty;
+    public override string Icon => "package";
 
-    public override string Subtitle => "Follow the next step or open any part of the package to review it.";
-
-    public override string Icon => "route";
-
-    public ProjectSession Session => _session;
-
-    [ObservableProperty] public partial IReadOnlyList<StageViewModel> Stages { get; set; } = [];
-
-    [ObservableProperty] public partial IReadOnlyList<GuideStepViewModel> Steps { get; set; } = [];
-
-    [ObservableProperty] public partial GuideStepViewModel? Next { get; set; }
-
-    [ObservableProperty] public partial string StageTitle { get; set; } = string.Empty;
-
-    [ObservableProperty] public partial string StageDescription { get; set; } = string.Empty;
-
-    [ObservableProperty] public partial string ProgressText { get; set; } = string.Empty;
-
-    public bool HasNext => Next is not null;
-
-    public bool IsComplete => Next is null;
-
-    public string AppTitle => _session.DisplayName;
-
-    public string SaveLabel => _session.FilePath is null ? "Save project" : "Save as…";
-
+    public ProjectSession Session { get; }
+    public BuildPageViewModel Build { get; }
+    public AppInfo App => Session.Project.App;
+    public string SaveLabel => Session.FilePath is null ? "Save project" : "Save as…";
     public IAsyncRelayCommand SaveAsCommand => _main.SaveAsCommand;
 
-    public string AppDetail
-    {
-        get
-        {
-            var app = _session.Project.App;
-            var parts = new[] { app.Vendor, app.Architecture }.Where(p => !string.IsNullOrWhiteSpace(p));
-            return string.Join(", ", parts);
-        }
-    }
+    [ObservableProperty] public partial IReadOnlyList<PackageRow> Rows { get; set; } = [];
 
-    partial void OnNextChanged(GuideStepViewModel? value)
-    {
-        OnPropertyChanged(nameof(HasNext));
-        OnPropertyChanged(nameof(IsComplete));
-    }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(NeedsToolkit))]
+    public partial OverviewAction Next { get; private set; } = new("build", "", "", "", "hammer");
+
+    public bool NeedsToolkit => Next.Key == "toolkit";
 
     public override void OnShown() => Refresh();
+    public override void OnProjectChanged() => Refresh();
 
     private void Refresh()
     {
-        if (_session.Workflow is not { } state)
+        if (Session.Workflow is not { } state)
         {
             return;
         }
 
-        var needsToolkit = state.Stage == WorkflowStage.ReadyToBuild && !_main.SettingsPage.HasToolkits;
-        var stage = needsToolkit ? WorkflowStage.SettingUp : state.Stage;
-        var current = (int)stage;
-        Stages = PackageWorkflow.Stages.Select(s => new StageViewModel(s, (int)s < current, (int)s == current, (int)s == PackageWorkflow.Stages.Count - 1)).ToList();
-        var next = state.Next;
-        var setup = new GuideStep("toolkit", "Add PSAppDeployToolkit", "Choose a toolkit version in Settings before your first build.", GuideState.Todo, "Open Settings");
-        Steps = state.Steps.Select((s, i) => new GuideStepViewModel(this, needsToolkit && s.Key == "build" ? setup : s, i + 1, s == next)).ToList();
-        Next = Steps.FirstOrDefault(s => s.IsNext);
-        ProgressText = $"{Steps.Count(s => s.IsDone)} of {Steps.Count} complete";
-        StageTitle = PackageWorkflow.StageTitle(stage);
-        StageDescription = needsToolkit ? "Add a toolkit on this computer to build the package." : PackageWorkflow.StageDescription(stage);
-        OnPropertyChanged(nameof(AppTitle));
         OnPropertyChanged(nameof(SaveLabel));
-        OnPropertyChanged(nameof(AppDetail));
+        Next = NextAction(state);
+        var project = Session.Project;
+        var installer = InstallerSwitches.MainInstaller(project);
+        string Summary(string key) => state.Steps.First(s => s.Key == key).Summary;
+        var detection = project.Detection.Rules is [{ Kind: DetectionKind.Msi } rule] && DetectionSuggestions.IsProductCode(rule.ProductCode)
+            ? "MSI product code" + (rule.CheckProductVersion ? $"  ·  Version {DetectionRule.OperatorText(rule.Operator)} {rule.ProductVersion}" : "")
+            : Summary("detection");
+
+        Rows =
+        [
+            new("installer", "scan-search", "Installer", installer?.FileName ?? "Add an installer"),
+            new("install", "download", "Install", Steps(project.Install)),
+            new("uninstall", "trash", "Uninstall", Steps(project.Uninstall)),
+            new("experience", "app-window", "User experience", Summary("experience")),
+            new("detection", "search", "Detection", detection),
+            new("intune", "cloud-upload", "Intune", Summary("intune")),
+        ];
+    }
+
+    private static string Steps(DeploymentFlow flow)
+    {
+        var count = flow.EnabledStepCount;
+        if (count != 1 || flow.Main.FirstOrDefault(s => s.Enabled) is not { } step)
+        {
+            return PackageWorkflow.Plural(count, "step");
+        }
+
+        return step.Type switch
+        {
+            "msi" when step.Get("Action") == "Uninstall" && step.Has("ProductCode") => "Remove by MSI product code",
+            "msi" when step.Get("Action") == "Install" && !step.Has("ArgumentList") => "Silent MSI install",
+            "uninstall-app" when step.Has("Name") => $"Remove {step.Get("Name")} from Installed apps",
+            "exe" when step.Has("ArgumentList") && !step.GetBool("SecureArgumentList") => $"Run {step.Get("FilePath")}  {step.Get("ArgumentList")}",
+            _ => StepCatalog.Find(step.Type)?.Title ?? "1 step",
+        };
+    }
+
+    private OverviewAction NextAction(WorkflowState state)
+    {
+        if (Build.IsBuilding)
+        {
+            return new("progress", "Building package…", "You can keep working while the build runs.", "View progress", "hammer");
+        }
+
+        if (state.Next is { } next && next.Key is not ("build" or "test"))
+        {
+            return new(next.Key, next.Title, next.Summary, next.Action, "triangle-alert", true);
+        }
+
+        if (state.Stage is WorkflowStage.Built or WorkflowStage.Tested)
+        {
+            var tested = state.Stage == WorkflowStage.Tested;
+            var test = state.Steps.First(s => s.Key == "test");
+            var failed = test.State == GuideState.Attention;
+            return new("test", failed ? "Test failed" : tested ? "Package tested" : "Package built",
+                test.Summary, failed || tested ? "View results" : "View tests", failed ? "triangle-alert" : "circle-check", failed);
+        }
+
+        if (!Build.HasToolkits)
+        {
+            return new("toolkit", "Add PSAppDeployToolkit", "Download the stable release from GitHub for your first build.",
+                Build.IsGettingToolkit ? "Downloading…" : "Download toolkit", "layers");
+        }
+
+        if (state.WarningCount > 0)
+        {
+            return new("warnings", $"Review {PackageWorkflow.Plural(state.WarningCount, "warning")}",
+                Session.Issues.First(i => i.Severity == IssueSeverity.Warning).Message, "View warnings", "triangle-alert", true);
+        }
+
+        var destination = Build.OutputPath is { } path ? $"Output folder  ·  {path}"
+            : "Your package will go in its own folder under Output, beside your project.";
+        return new("build", state.ChangedSinceBuild ? "Rebuild to include changes" : "Ready to build",
+            destination, Build.BuildLabel, "hammer");
     }
 
     [RelayCommand]
-    private void Go(GuideStepViewModel step) => _main.GoToGuideStep(step.Step);
+    private void Open(string key) => _main.GoToSection(key);
 
     [RelayCommand]
-    private void ShowApps() => _main.Navigate<AppsPageViewModel>();
+    private async Task Continue()
+    {
+        var action = Next;
+        _main.RefreshSession(force: true);
+        if (Next.Key != action.Key || _main.Session != Session)
+        {
+            return;
+        }
+
+        if (Session.Workflow?.Next?.Issue is { } issue)
+        {
+            _main.GoTo(issue);
+        }
+        else if (action.Key == "toolkit")
+        {
+            await Build.GetToolkitCommand.ExecuteAsync(null);
+        }
+        else if (action.Key == "build")
+        {
+            _main.Navigate(Build);
+            if (Build.BuildCommand.CanExecute(null))
+            {
+                await Build.BuildCommand.ExecuteAsync(null);
+            }
+        }
+        else
+        {
+            Open(action.Key);
+        }
+    }
 }
 
-/// <summary>A stage on the track at the top of the overview.</summary>
-public sealed class StageViewModel(WorkflowStage stage, bool isDone, bool isCurrent, bool isLast)
-{
-    public WorkflowStage Stage { get; } = stage;
+public sealed record PackageRow(string Key, string Icon, string Title, string Summary);
 
-    public string Title => PackageWorkflow.StageTitle(Stage);
-
-    public bool IsDone { get; } = isDone;
-
-    public bool IsCurrent { get; } = isCurrent;
-
-    public bool IsAhead => !IsDone && !IsCurrent;
-
-    public bool HasConnector => !isLast;
-}
-
-/// <summary>A step of the packaging guide.</summary>
-public sealed class GuideStepViewModel(OverviewPageViewModel owner, GuideStep step, int number, bool isNext)
-{
-    public OverviewPageViewModel Owner { get; } = owner;
-
-    public GuideStep Step { get; } = step;
-
-    public string Key => Step.Key;
-
-    public string Number { get; } = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-    public string Title => Step.Title;
-
-    public string Summary => Step.Summary;
-
-    public string Action => Step.Action;
-
-    public string ActionLabel => $"{Action} — {Title}";
-
-    public string NextLabel => Step.Issue is not null ? "Fix before building" : NeedsAttention ? "Needs attention" : "Next step";
-
-    public bool IsNext { get; } = isNext;
-
-    public bool IsDone => Step.State == GuideState.Done;
-
-    public bool NeedsAttention => Step.State == GuideState.Attention;
-
-    public bool IsTodo => Step.State == GuideState.Todo;
-}
+public sealed record OverviewAction(string Key, string Title, string Summary, string Label, string Icon, bool Attention = false);

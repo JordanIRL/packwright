@@ -8,7 +8,7 @@ Packwright uses the following software, fonts and icons. Full licence texts are 
 | --- | --- | --- | --- |
 | IBM Plex Sans and IBM Plex Mono | SIL Open Font License 1.1 ([text](licenses/IBM-Plex-OFL-1.1.txt)) | © 2017 IBM Corp., Reserved Font Name "Plex" | https://github.com/IBM/plex |
 | Lucide icons | ISC; icons derived from Feather are MIT ([text](licenses/Lucide-ISC.txt)) | © Lucide Icons and Contributors; © 2013-present Cole Bemis | https://lucide.dev |
-| Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent, Avalonia.Controls.DataGrid | MIT | © The AvaloniaUI Project | https://github.com/AvaloniaUI/Avalonia |
+| Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent | MIT | © The AvaloniaUI Project | https://github.com/AvaloniaUI/Avalonia |
 | AvaloniaEdit, AvaloniaEdit.TextMate | MIT | © The AvaloniaUI Project | https://github.com/AvaloniaUI/AvaloniaEdit |
 | TextMateSharp, TextMateSharp.Grammars | MIT | © Daniel Peñalba | https://github.com/danipen/TextMateSharp |
 | SkiaSharp, HarfBuzzSharp | MIT | © Microsoft Corporation | https://github.com/mono/SkiaSharp |

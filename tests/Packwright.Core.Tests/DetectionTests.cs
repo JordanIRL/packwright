@@ -21,8 +21,27 @@ public class DetectionTests
         Assert.True(fill.IsFilled);
         Assert.Equal("{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}", fill.Rule.ProductCode);
         Assert.Equal("2.4.1", fill.Rule.ProductVersion);
+        Assert.True(fill.Rule.CheckProductVersion);
+        Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
+        Assert.True(project.Detection.Rules[0].CheckProductVersion);
+        var definition = Generation.IntuneArtifacts.AppDefinitionJson(project, "Agent.intunewin", null);
+        Assert.Contains("\"productVersionOperator\": \"greaterThanOrEqual\"", definition);
+        Assert.Contains("\"productVersion\": \"2.4.1\"", definition);
         Assert.Contains("ContosoAgent-2.4.1-x64.msi", fill.Source);
         Assert.True(DetectionSuggestions.SameTarget(fill.Rule, project.Detection.Rules[0]));
+    }
+
+    [Fact]
+    public void MissingOrInvalidMsiVersionFallsBackToProductCode()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        foreach (var version in new[] { "", "latest", "1.2.3-beta" })
+        {
+            project.Files[0].Analysis!.ProductVersion = version;
+            var rule = DetectionSuggestions.Create(project, DetectionKind.Msi).Rule;
+            Assert.False(rule.CheckProductVersion);
+            Assert.True(DetectionSuggestions.IsProductCode(rule.ProductCode));
+        }
     }
 
     [Fact]
@@ -95,6 +114,7 @@ public class DetectionTests
         var fill = DetectionSuggestions.Create(project, DetectionKind.Msi);
         Assert.True(fill.IsFilled);
         Assert.Equal("{3B6E2F41-8C2D-4A7B-9E15-6D0C4F2A8B91}", fill.Rule.ProductCode);
+        Assert.False(fill.Rule.CheckProductVersion);
         Assert.Contains("packed inside ContosoWorkspace-4.2.0-setup.exe", fill.Source);
         Assert.Contains("one part of the app", fill.Caution);
         Assert.True(Assert.Single(DetectionSuggestions.MsiCandidates(project)).IsPacked);
@@ -227,15 +247,19 @@ public class DetectionTests
     }
 
     [Fact]
-    public void TheIntunePublisherFollowsTheVendor()
+    public void CompanyPortalDetailsFollowTheApplication()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
-        Assert.Equal(string.Empty, project.Intune.Publisher);
         Assert.Equal("Contoso", Generation.IntuneArtifacts.Publisher(project));
 
-        project.Intune.Publisher = "Contoso";
-        ProjectLinks.Follow(project, nameof(AppInfo.Vendor), "Contoso", "Contoso Ltd");
-        Assert.Equal("Contoso Ltd", project.Intune.Publisher);
+        project.App.Vendor = "Contoso Ltd";
+        project.App.Name = "Notes";
+        project.App.Description = "A text editor";
+        Assert.Equal("Contoso Ltd Notes", Generation.IntuneArtifacts.DisplayName(project));
+        Assert.Equal("Contoso Ltd", Generation.IntuneArtifacts.Publisher(project));
+        Assert.Equal("A text editor", Generation.IntuneArtifacts.Description(project));
+        project.App.Description = "";
+        Assert.Equal($"Contoso Ltd Notes {project.App.Version}", Generation.IntuneArtifacts.Description(project));
     }
 
     [Fact]

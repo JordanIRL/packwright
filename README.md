@@ -1,14 +1,12 @@
 # Packwright
 
-Packwright is a desktop app for building PSAppDeployToolkit packages. Drop in an installer, shape what happens before, during and after the install, and build a package that is checked, ready for Intune and easy to test. You don't need to have packaged an app before: each package has a guide to what's left to do, and settings start with recommended defaults.
-
-![Every package on one board, by whether it's being set up, built, tested or published](docs/images/apps.png)
+Packwright turns a Windows installer into a PSAppDeployToolkit package and an `.intunewin` file. Drop in an installer, check the app details and select **Save and build**. You can then test the package in Windows Sandbox.
 
 ## What it does
 
-**Guides you through each package.** The Apps board shows every package in the folders you keep them in, sorted by whether it's being set up, ready to build, built, tested or published. Each package's overview lists the steps from installer to Intune, marks what's done and what needs attention, and opens the page where the next step is done. Pages show the settings most packages need; turn on **Advanced settings** to see every toolkit option and the **Files** and **Repair** pages.
+**Review the package in one place.** Edit the publisher, name and version on **Overview**. Select a row to change the installer, deployment steps, prompts, detection or Intune settings. **More details** opens the Application page. **Advanced settings** puts every editor in the sidebar, including **Repair** and **Script**.
 
-![A package's overview, with its stage and the next step](docs/images/overview.png)
+![Overview with editable app details, the package settings and Save and build](docs/images/overview.png)
 
 **Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam, Citrix's setup engine, IExpress and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
 
@@ -35,11 +33,7 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
 
-**Draws the deployment as a flowchart.** Switch any install, uninstall or repair to its flowchart to see what happens on a device from start to finish: the questions the toolkit asks, the dialogs people see, every step in order, and each way it can end, such as being put off for later or stopping with an error, with its exit code.
-
-![The install as a flowchart, with the defer and error branches](docs/images/flowchart.png)
-
-**Designs what people see.** Pick how much people see: install quietly, ask people to close the app, let people put it off, or always ask first. With advanced settings, choose exactly when the welcome dialog appears, how many times and until when people can defer, countdowns, the progress message, the completion message and restart prompts. A preview shows the dialog as people will see it.
+**Choose when to show a prompt.** New packages start with no apps to close, progress windows or toolkit notifications. Add process names on **User experience** to give people 10 minutes to save their work when one of those apps is running. During installation, they can defer up to three times. **Settings** lets you enable progress windows for future packages. Use **Advanced settings** to customise the prompts for install, uninstall and repair separately.
 
 ![Apps to close, deferrals and a preview of the welcome dialog](docs/images/user-experience.png)
 
@@ -55,29 +49,23 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 The package records ownership in a separate `Packwright.<id>` value. It refuses to overwrite an existing entry it doesn't own. Uninstall removes its own unchanged entry and deletes a key it created only if the key is empty. Keep the same rule when updating the package version so upgrades retain that ownership.
 
-**Gets Intune settings right.** Set the install experience, restart behaviour, return codes, maximum run time and icon. Each build writes an `.intunewin` file, an app definition and a publish script.
+**Prepares the Intune app.** The Company Portal name, publisher and description come from **Application**. Set the install experience, restart behaviour, return codes, maximum run time and icon on **Intune**. Every build includes an `.intunewin` file, an app definition and a publish script.
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.
 
-**Builds and tests.** Builds the package from the toolkit template, writes the `.intunewin` file, and creates Windows Sandbox tests. The full lifecycle test installs, installs again over itself, repairs and uninstalls, and checks each exit code, the run time against Intune's limit, errors in the toolkit log, whether Intune's detection rule finds the app, the app's entry in Installed apps, shortcuts, pending restarts and anything the uninstall leaves behind. Results appear on **Build & test** as the test runs, and each package remembers when it was built, tested and published.
+**Tests in Windows Sandbox.** Choose **Full lifecycle** to install, reinstall, repair when configured, and uninstall the package. Packwright checks exit codes, run time, logs, detection, Installed apps, shortcuts, pending restarts and anything left behind. Choose **Install as people see it** to review the dialogs. Results appear on **Build & test** during the run. Select **Open the log** to read the toolkit log in your default viewer.
 
-![Results of a full lifecycle test in Windows Sandbox](docs/images/test-results.png)
+**Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test or copy the publish command. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
 
-**Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test, copy the publish command or mark the package as published. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
+Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a successful test of the current build moves the package to **Tested**. Packwright also checks the Intune app definition and archive metadata before offering the publish command.
 
-Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a report for the current build moves the package to **Tested**. Packwright also checks the Intune app definition and archive metadata before offering the publish command. If you skip creating the `.intunewin` file, any older archive stays in the folder and the publish controls stay disabled.
+**Reviews what the uninstall leaves behind.** Packwright separates the app's files, settings and extra installed apps from shared runtimes and changes Windows made. Review each suggested fix and choose which steps to add to Post-Uninstall. A cleanup step skips anything already gone and only removes a shared vendor folder or key once it's empty. Rebuild and test again to check the result.
 
-**Sorts what the uninstall leaves behind.** The test lists what is still there after the uninstall, on the PC and in the user's profile, and Packwright sorts it by cause: what the app itself left behind, other apps its installer added that its uninstall doesn't remove, shared runtimes such as .NET or Visual C++ that stay on purpose, and changes Windows, Microsoft Edge, the toolkit or the test made, which are set aside. One click adds the fix to Post-Uninstall: a **Clean up leftovers** step that deletes the app's folders, files, registry keys, services and scheduled tasks, on the PC and in every user's profile, and an uninstall step for each app left installed. A vendor folder or key other apps may share, such as `Program Files\Citrix`, is only deleted once it's empty, and anything already gone is skipped.
-
-![What a full lifecycle test found after the uninstall, sorted by cause, with the fixes](docs/images/leftovers.png)
+![A full lifecycle test in Windows Sandbox with individual uninstall fixes](docs/images/test-results.png)
 
 **Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. While a run goes, Packwright shows what's running and the last line written to the installer's log; afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
 
 ![The Sandbox check while it runs: the test package installed, what's running now and the last line of the installer's log](docs/images/sandbox-check.png)
-
-**Reads the logs.** Opens toolkit logs in CMTrace or legacy format and Intune Management Extension logs. Filter by severity, source or text, jump between problems, follow a log as it's written, and see the exit code and what it means.
-
-![A toolkit log with errors and warnings highlighted](docs/images/logs-dark.png)
 
 ## Requirements
 
@@ -85,19 +73,22 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 | --- | --- |
 | Create and build packages | Windows 10 or 11, or macOS |
 | Test in Windows Sandbox | Windows 10 or 11 Pro, Enterprise or Education with Windows Sandbox turned on |
-| Run a package on this computer | Windows. The package starts with administrator rights after you approve the prompt. |
 | Publish to Intune | The [IntuneWin32App](https://github.com/MSEndpointMgr/IntuneWin32App) PowerShell module and an Entra ID app registration with the `DeviceManagementApps.ReadWrite.All` delegated permission |
 | Build from source | The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
-Packwright builds with PSAppDeployToolkit 4.1. The first build downloads the latest release from the toolkit's GitHub releases when you select **Download the toolkit** on **Build & test**. To add other versions, open **Settings**: download one, or add the `PSAppDeployToolkit_Template_v4.zip` release file or an extracted template folder.
+Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default version in **Settings**. To change it, download another release or add a `PSAppDeployToolkit_Template_v4.zip` file or extracted template folder, then select **Make default**.
 
 ## Getting started
 
-1. On **Start**, choose or drop your installer. The package opens on its **Overview**. Select **Save project** to create a `.pwproj` file.
-2. Follow the checklist on **Overview**. Problems that block a build come first. Open a problem to jump to the affected file, step or detection rule. Use **Next** at the bottom of each page to move to the following one.
-3. Before your first build, open **Settings** and add PSAppDeployToolkit from GitHub, a ZIP file or a folder. You can also use the **Open Settings** shortcut on **Start**.
-4. On **Build & test**, select **Download the toolkit** the first time, then **Build package**, and run the full lifecycle test in Windows Sandbox.
-5. Publish to Intune with the publish script, then select **Mark as published**.
+1. Choose or drop an installer on **Start**. Check the app details on **Overview** and follow any prompts to fix issues.
+2. If you need PSAppDeployToolkit, select **Download toolkit** on **Overview** for the stable release or **Use a local copy** to import a ZIP or folder.
+3. Select **Save and build** and choose where to save your `.pwproj` file. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**. Existing projects keep their output settings.
+4. On **Build & test**, select **Run the test** for a full lifecycle check in Windows Sandbox. Review the results before publishing.
+5. To publish, copy the command, enter your tenant and app registration ID, and run it from the Intune folder. Check the upload in Intune.
+
+For a direct MSI with a valid version, detection checks the product code and requires that version or newer. Clear **Also check the version** on **Detection** to use the product code alone. New packages run as System by default, except for Squirrel installers, which run as the signed-in user. Changing **Install as** in Intune also updates **Needs administrator rights** in Application.
+
+New projects use the author from **Settings**, the creation date and script version `1.0.0`. Imported scripts keep their existing author, date and valid version. Older projects still open. If a project had separate Company Portal details, review **Application** before rebuilding. Saving the project drops the old overrides and manual publication status.
 
 Packwright stores paths to files, folders and branding images inside the project folder as relative paths. Move the whole folder to share those files with the project. **Save as…** on **Overview** creates a project that still points to the original files. It doesn't copy them.
 
@@ -109,7 +100,7 @@ If a source moves, open **Files**, select the missing item and choose **Locate f
 | --- | --- |
 | `Package` | The toolkit with your `Invoke-AppDeployToolkit.ps1`, your files in `Files` and `SupportFiles`, and your toolkit settings. Run `Invoke-AppDeployToolkit.exe` to deploy. |
 | `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. |
-| `Sandbox` | `Test-Lifecycle.wsb`, `Test-InstallUninstall.wsb`, `Test-Install.wsb`, `Test-Interactive.wsb`, the scripts they run, the detection test and the small package that checks the sandbox can install apps. Each test writes its results and logs to `Sandbox\Results`. |
+| `Sandbox` | `Test-Lifecycle.wsb`, `Test-Interactive.wsb`, the scripts they run, the detection test and the small package that checks the sandbox can install apps. Each test writes its results and logs to `Sandbox\Results`. |
 
 To publish, run the script from the `Intune` folder:
 
@@ -140,7 +131,7 @@ Use `win-arm64` or `osx-x64` for those platforms. Each build is the single Packw
 
 | Folder | Contents |
 | --- | --- |
-| `src/Packwright.Core` | Project model, installer analysis, script generation, import, validation, packaging and log reading |
+| `src/Packwright.Core` | Project model, installer analysis, script generation, import, validation, packaging and Sandbox reports |
 | `src/Packwright.App` | The desktop app, built with Avalonia |
 | `tests/Packwright.Core.Tests` | Tests that run against real toolkit files and test installers |
 | `tools/Packwright.Screenshots` | Renders every screen in the light and dark themes |

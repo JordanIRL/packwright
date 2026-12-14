@@ -80,7 +80,5 @@
     <StreamGeometry x:Key="Icon.x">M18 6 6 18 M6 6l12 12</StreamGeometry>
     <StreamGeometry x:Key="Icon.circle-minus">M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z M8 12h8</StreamGeometry>
     <StreamGeometry x:Key="Icon.route">M3 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15 M15 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z</StreamGeometry>
-    <StreamGeometry x:Key="Icon.square-kanban">M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z M8 7v7 M12 7v4 M16 7v9</StreamGeometry>
-    <StreamGeometry x:Key="Icon.workflow">M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-4a2 2 0 0 1 2 -2z M7 11v4a2 2 0 0 0 2 2h4 M15 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-4a2 2 0 0 1 2 -2z</StreamGeometry>
     <StreamGeometry x:Key="Icon.split">M16 3h5v5 M8 3H3v5 M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3 M15 9l6-6</StreamGeometry>
 </ResourceDictionary>

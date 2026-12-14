@@ -4,7 +4,6 @@ using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
-using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 using Packwright.Core.Workflow;
 
@@ -420,7 +419,9 @@ public class PackageTestTests
 
         SandboxConfig.Write(project, TestPaths.NewTempDirectory(), sandbox);
 
-        foreach (var scenario in Enum.GetValues<TestScenario>())
+        Assert.Equal([TestScenario.Lifecycle, TestScenario.Interactive], SandboxConfig.Scenarios);
+        Assert.Equal(["Test-Interactive.wsb", "Test-Lifecycle.wsb"], Directory.GetFiles(sandbox, "*.wsb").Select(Path.GetFileName).Order());
+        foreach (var scenario in SandboxConfig.Scenarios)
         {
             var wsb = File.ReadAllText(Path.Combine(sandbox, SandboxConfig.FileName(scenario)));
             Assert.Contains($"-Scenario {scenario}", wsb);
@@ -438,10 +439,31 @@ public class PackageTestTests
         Assert.True(File.Exists(Path.Combine(sandbox, SandboxPrep.CheckMsiFileName)));
         Assert.Contains(SandboxPrep.CheckProductCode, File.ReadAllText(Path.Combine(sandbox, "test-config.json")));
         var runner = File.ReadAllText(Path.Combine(sandbox, "Run-Test.ps1"));
+        Assert.Contains("[ValidateSet('Lifecycle', 'Interactive')]", runner);
         Assert.Contains("Initialize-Sandbox", runner);
         Assert.Contains("Test-SandboxInstall", runner);
         Assert.Contains("Save-InstallerLogs", runner);
         Assert.DoesNotContain("-Wait -PassThru", runner);
+    }
+
+    [Fact]
+    public void RebuildRetiresOnlyUnchangedSandboxLaunchers()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var package = TestPaths.NewTempDirectory();
+        var sandbox = TestPaths.NewTempDirectory();
+        var old = Path.Combine(sandbox, "Test-Install.wsb");
+        var custom = Path.Combine(sandbox, "Test-InstallUninstall.wsb");
+        var config = SandboxConfig.Wsb(package, sandbox, TestScenario.Lifecycle);
+        File.WriteAllText(old, config.Replace("-Scenario Lifecycle", "-Scenario Install"));
+        File.WriteAllText(custom, "<Configuration />");
+
+        SandboxConfig.Write(project, package, sandbox);
+
+        Assert.False(File.Exists(old));
+        Assert.Equal("<Configuration />", File.ReadAllText(custom));
+        Assert.True(File.Exists(Path.Combine(sandbox, "Test-Lifecycle.wsb")));
+        Assert.True(File.Exists(Path.Combine(sandbox, "Test-Interactive.wsb")));
     }
 
     [Fact]
@@ -557,12 +579,7 @@ public class WorkflowTests
         project.Status.LastTest = new TestSummary { Scenario = "Lifecycle", Finished = DateTimeOffset.Now, Passed = 12, Warnings = 1, Fingerprint = fingerprint };
         state = Evaluate(project);
         Assert.Equal(WorkflowStage.Tested, state.Stage);
-        Assert.Equal("publish", state.Next!.Key);
-
-        project.Status.Published = DateTimeOffset.Now;
-        project.Status.PublishedFingerprint = fingerprint;
-        state = Evaluate(project);
-        Assert.Equal(WorkflowStage.Published, state.Stage);
+        Assert.DoesNotContain(state.Steps, step => step.Key == "publish");
         Assert.Null(state.Next);
 
         project.App.Revision = "02";
@@ -647,66 +664,57 @@ public class WorkflowTests
         Assert.Equal(GuideState.Attention, step.State);
         Assert.Equal("Find switches", step.Action);
     }
-
-    [Fact]
-    public void WorkspaceFindsProjectsAndSkipsBuildOutput()
-    {
-        var root = TestPaths.NewTempDirectory();
-        var appDir = Path.Combine(root, "Contoso Agent");
-        Directory.CreateDirectory(Path.Combine(appDir, "Output", "Package"));
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
-        File.Copy(TestPaths.Msi, Path.Combine(appDir, Path.GetFileName(TestPaths.Msi)));
-        project.Files[0].SourcePath = Path.Combine(appDir, Path.GetFileName(TestPaths.Msi));
-        ProjectSerializer.Save(project, Path.Combine(appDir, "Contoso Agent.pwproj"));
-        File.WriteAllText(Path.Combine(appDir, "Output", "stray.pwproj"), "{}");
-        File.WriteAllText(Path.Combine(root, "broken.pwproj"), "not json");
-
-        var files = Workspace.FindProjects([root], []);
-
-        Assert.Equal(2, files.Count);
-        var apps = files.Select(Workspace.Load).ToList();
-        var good = apps.Single(a => a.Title == "Agent");
-        Assert.Equal("Contoso", good.Vendor);
-        Assert.NotNull(good.State);
-        Assert.NotEmpty(apps.Single(a => a.Title == "broken").Error);
-    }
-}
-
-public class FlowchartTests
-{
-    [Fact]
-    public void InstallFlowShowsTheDialogsBranchesAndSteps()
-    {
-        var project = GeneratorTests.RichProject();
-        project.Experience.InstallWelcome = WelcomeOptions.InstallDefaults();
-
-        var nodes = DeploymentFlowchart.Build(project, DeploymentType.Install);
-
-        Assert.Equal(FlowNodeKind.Start, nodes[0].Kind);
-        Assert.Equal(FlowNodeKind.End, nodes[^1].Kind);
-        Assert.Contains(nodes, n => n.Kind == FlowNodeKind.Decision && n.Title.StartsWith("Is ", StringComparison.Ordinal));
-        var welcome = nodes.Single(n => n.Title == "Welcome dialog");
-        Assert.Equal("warning", welcome.Branch!.Tone);
-        Assert.Contains("1602", welcome.Branch.Detail);
-        Assert.Contains(nodes, n => n.Kind == FlowNodeKind.Phase && n.Title == "Install");
-        Assert.Equal(project.Install.Pre.Count + project.Install.Main.Count + project.Install.Post.Count, nodes.Count(n => n.Kind == FlowNodeKind.Step));
-        Assert.Contains(nodes, n => n.Branch?.Tone == "error");
-    }
-
-    [Fact]
-    public void NoAppsToCloseMeansNoDialog()
-    {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
-
-        var nodes = DeploymentFlowchart.Build(project, DeploymentType.Install);
-
-        Assert.DoesNotContain(nodes, n => n.Title == "Welcome dialog");
-        Assert.Contains(nodes, n => n.Title == "No welcome dialog");
-    }
 }
 
 public sealed class ExperiencePresetTests
 {
+    [Fact]
+    public void NewInstallersRunInTheBackgroundUntilAnAppNeedsClosing()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var script = ScriptGenerator.Generate(project);
+        Assert.DoesNotContain("Show-ADTInstallationWelcome", script);
+        Assert.DoesNotContain("Show-ADTInstallationProgress", script);
+        Assert.False(project.Toolkit.BalloonNotifications);
+        Assert.False(project.Experience.RestartPrompt.Enabled);
+        Assert.Equal("system", project.Intune.InstallExperience);
+
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "agent" });
+        var withApps = ScriptGenerator.Generate(project);
+        Assert.Contains("AllowDeferCloseProcesses = $true", withApps);
+        Assert.Contains("DeferTimes = 3", withApps);
+        Assert.DoesNotContain("AllowDefer = $true", withApps);
+        Assert.Empty(ScriptAnalyzer.Analyze(withApps));
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            Assert.Equal(600, project.Experience.GetWelcome(type).CloseProcessesCountdown);
+        }
+    }
+
+    [Fact]
+    public void DeploymentProgressCanBeEnabledForAllOperations()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe, showProgress: true);
+        Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.True(project.Experience.GetProgress(type).Enabled));
+        Assert.Contains("Show-ADTInstallationProgress", ScriptGenerator.Generate(project));
+    }
+
+    [Fact]
+    public void ExistingProjectsKeepTheirOwnDeploymentSettings()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, showProgress: true);
+        project.Experience.InstallWelcome.AllowDeferOnlyWhenAppsOpen = false;
+        project.Experience.UninstallWelcome.CloseProcessesCountdown = 60;
+        project.Toolkit.BalloonNotifications = true;
+        project.Detection.Rules[0].CheckProductVersion = false;
+        var copy = Serialization.ProjectSerializer.Snapshot(project);
+        Assert.False(copy.Experience.InstallWelcome.AllowDeferOnlyWhenAppsOpen);
+        Assert.True(copy.Experience.InstallProgress.Enabled);
+        Assert.Equal(60, copy.Experience.UninstallWelcome.CloseProcessesCountdown);
+        Assert.True(copy.Toolkit.BalloonNotifications);
+        Assert.False(copy.Detection.Rules[0].CheckProductVersion);
+    }
+
     [Fact]
     public void NewPackagesStartWithTheRecommendedPreset()
     {

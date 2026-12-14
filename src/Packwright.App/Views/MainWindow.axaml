@@ -24,7 +24,6 @@
 
     <Window.DataTemplates>
         <DataTemplate DataType="vm:HomeViewModel"><v:HomeView /></DataTemplate>
-        <DataTemplate DataType="vm:AppsPageViewModel"><v:AppsView /></DataTemplate>
         <DataTemplate DataType="vm:OverviewPageViewModel"><v:OverviewView /></DataTemplate>
         <DataTemplate DataType="vm:InstallerPageViewModel"><v:InstallerView /></DataTemplate>
         <DataTemplate DataType="vm:ApplicationPageViewModel"><v:ApplicationView /></DataTemplate>
@@ -35,7 +34,6 @@
         <DataTemplate DataType="vm:IntunePageViewModel"><v:IntuneView /></DataTemplate>
         <DataTemplate DataType="vm:ScriptPageViewModel"><v:ScriptView /></DataTemplate>
         <DataTemplate DataType="vm:BuildPageViewModel"><v:BuildView /></DataTemplate>
-        <DataTemplate DataType="vm:LogsPageViewModel"><v:LogsView /></DataTemplate>
         <DataTemplate DataType="vm:SettingsPageViewModel"><v:SettingsView /></DataTemplate>
     </Window.DataTemplates>
 
@@ -70,9 +68,9 @@
         </Style>
     </Window.Styles>
 
-    <Grid ColumnDefinitions="232,*">
+    <Grid ColumnDefinitions="Auto,*">
         <!-- Navigation rail -->
-        <Border Background="{DynamicResource RailBrush}">
+        <Border Width="232" Background="{DynamicResource RailBrush}" IsVisible="{Binding ShowRail}">
             <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
                 <StackPanel Orientation="Horizontal" Margin="20,20,18,18" Spacing="10">
                     <Image Source="avares://Packwright/Assets/packwright-256.png" Width="26" Height="26" />
@@ -83,7 +81,7 @@
                         Background="{DynamicResource RailHoverBrush}">
                     <Grid ColumnDefinitions="*,Auto,Auto">
                         <StackPanel VerticalAlignment="Center" Spacing="1">
-                            <TextBlock Text="{Binding Session.DisplayName, FallbackValue=''}" Foreground="#FFFFFF" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Session.DisplayName, FallbackValue=''}" ToolTip.Tip="{Binding Session.DisplayName, FallbackValue=''}" Foreground="#FFFFFF" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding ProjectState}" FontSize="12" Foreground="{DynamicResource RailMutedBrush}" />
                         </StackPanel>
                         <Button Grid.Column="1" Classes="railaction" Command="{Binding SaveCommand}" ToolTip.Tip="Save" AutomationProperties.Name="Save project">
@@ -114,37 +112,24 @@
         </Border>
 
         <!-- Page -->
-        <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto">
-            <Grid Margin="40,30,40,20" ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="4">
-                    <TextBlock Classes="h1" Text="{Binding CurrentPage.Title, FallbackValue=''}" />
-                    <TextBlock Classes="lead" Text="{Binding CurrentPage.Subtitle, FallbackValue=''}" MaxWidth="760" HorizontalAlignment="Left" />
+        <Grid Grid.Column="1" RowDefinitions="Auto,*">
+            <Grid Margin="40,30,40,20" ColumnDefinitions="*,Auto" IsVisible="{Binding !IsStart}">
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Classes="h1" Text="{Binding CurrentPage.Title, FallbackValue=''}" IsVisible="{Binding !IsOverview}" />
+                    <TextBlock Classes="h1" Text="{Binding Session.DisplayName, FallbackValue=''}" TextTrimming="CharacterEllipsis" IsVisible="{Binding IsOverview}" />
+                    <TextBlock Classes="lead" Text="{Binding CurrentPage.Subtitle, FallbackValue=''}" MaxWidth="760" HorizontalAlignment="Left" IsVisible="{Binding !IsOverview}" />
                 </StackPanel>
                 <Border Grid.Column="1" Classes="sunken" CornerRadius="8" Padding="12,4,4,4" Margin="24,2,0,0" VerticalAlignment="Top"
                         IsVisible="{Binding ShowsAdvancedToggle}"
-                        ToolTip.Tip="Shows every toolkit option. Off, pages show the settings most packages need, with recommended defaults.">
+                        ToolTip.Tip="Show every page, including files, deployment steps and the generated script.">
                     <StackPanel Orientation="Horizontal" Spacing="2">
                         <TextBlock Text="Advanced settings" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource SlateBrush}" />
-                        <ToggleSwitch IsChecked="{Binding Ui.ShowAdvanced}" OnContent="" OffContent="" Margin="6,0,0,0" VerticalAlignment="Center" />
+                        <ToggleSwitch AutomationProperties.Name="Advanced settings" IsChecked="{Binding Ui.ShowAdvanced}" OnContent="" OffContent="" Margin="6,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
             </Grid>
 
             <ContentControl Grid.Row="1" Content="{Binding CurrentPage}" />
-
-            <!-- Next page in the workflow -->
-            <Border Grid.Row="2" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource SurfaceBrush}"
-                    Padding="40,10" IsVisible="{Binding HasNextItem}">
-                <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding StatusText}" />
-                    <Button Grid.Column="1" Command="{Binding GoNextCommand}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{Binding NextTitle}" />
-                            <c:LucideIcon NameKey="arrow-right" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
-            </Border>
 
             <Border Grid.Row="1" Classes="toast" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,28"
                     IsVisible="{Binding Toast, Converter={x:Static ObjectConverters.IsNotNull}}" IsHitTestVisible="False">

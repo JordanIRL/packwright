@@ -38,7 +38,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public override string Subtitle => "How Intune checks that the app is installed, and which devices can install it.";
 
-    public override string Icon => "scan-search";
+    public override string Icon => "search";
 
     public DetectionSettings Detection => _session.Project.Detection;
 

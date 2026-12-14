@@ -18,13 +18,9 @@ public sealed partial class InstallerPageViewModel
 
     [ObservableProperty] public partial double OptionScanPercent { get; set; }
 
-    [ObservableProperty] public partial bool ShowsMoreOptions { get; set; }
-
     [ObservableProperty] public partial bool ShowsMsiOptions { get; set; }
 
     [ObservableProperty] public partial IReadOnlyList<InstallerOptionRowViewModel> MainOptions { get; set; } = [];
-
-    [ObservableProperty] public partial IReadOnlyList<InstallerOptionRowViewModel> MoreOptions { get; set; } = [];
 
     [ObservableProperty] public partial IReadOnlyList<InstallerOptionRowViewModel> MsiOptions { get; set; } = [];
 
@@ -33,8 +29,6 @@ public sealed partial class InstallerPageViewModel
         RaiseOptionProperties();
         OnPropertyChanged(nameof(Sources));
     }
-
-    partial void OnShowsMoreOptionsChanged(bool value) => OnPropertyChanged(nameof(MoreOptionsToggleText));
 
     partial void OnShowsMsiOptionsChanged(bool value) => OnPropertyChanged(nameof(MsiOptionsToggleText));
 
@@ -47,15 +41,11 @@ public sealed partial class InstallerPageViewModel
 
     public bool HasMainOptions => MainOptions.Count > 0 && !IsScanningOptions;
 
-    public bool HasMoreOptions => MoreOptions.Count > 0 && !IsScanningOptions;
-
     public bool HasMsiOptions => MsiOptions.Count > 0 && !IsScanningOptions;
 
     public bool OptionsFoundNothing => Analysis?.Options is { Options.Count: 0 } && !IsScanningOptions;
 
     public bool CanScanOptions => InstallerFileExists && !IsScanningOptions;
-
-    public string MoreOptionsToggleText => ShowsMoreOptions ? "Hide" : $"Show {MoreOptions.Count}";
 
     public string MsiOptionsToggleText => ShowsMsiOptions ? "Hide" : $"Show {MsiOptions.Count}";
 
@@ -97,8 +87,8 @@ public sealed partial class InstallerPageViewModel
     {
         foreach (var name in new[]
         {
-            nameof(ShowsOptionsCard), nameof(HasOptionFinding), nameof(ShowsLookInside), nameof(HasMainOptions), nameof(HasMoreOptions), nameof(HasMsiOptions),
-            nameof(OptionsFoundNothing), nameof(CanScanOptions), nameof(MoreOptionsToggleText), nameof(MsiOptionsToggleText),
+            nameof(ShowsOptionsCard), nameof(HasOptionFinding), nameof(ShowsLookInside), nameof(HasMainOptions), nameof(HasMsiOptions),
+            nameof(OptionsFoundNothing), nameof(CanScanOptions), nameof(MsiOptionsToggleText),
             nameof(OptionsSummary), nameof(MsiOptionsIntro),
         })
         {
@@ -109,19 +99,17 @@ public sealed partial class InstallerPageViewModel
     private void RefreshOptions()
     {
         var options = Analysis?.Options?.Options ?? [];
-        var current = new HashSet<InstallerOption>(MainOptions.Concat(MoreOptions).Concat(MsiOptions).Select(r => r.Option));
+        var current = new HashSet<InstallerOption>(MainOptions.Concat(MsiOptions).Select(r => r.Option));
         if (!current.SetEquals(options))
         {
-            MainOptions = options.Where(o => o.Origin == OptionOrigin.Help || (o.Origin == OptionOrigin.Code && o.Confidence >= Confidence.Medium))
-                .Select(o => new InstallerOptionRowViewModel(this, o)).ToList();
-            MoreOptions = options.Where(o => o.Origin == OptionOrigin.Code && o.Confidence < Confidence.Medium)
+            MainOptions = options.Where(o => o.Origin != OptionOrigin.Msi)
                 .Select(o => new InstallerOptionRowViewModel(this, o)).ToList();
             MsiOptions = options.Where(o => o.Origin == OptionOrigin.Msi)
                 .Select(o => new InstallerOptionRowViewModel(this, o)).ToList();
         }
         else
         {
-            foreach (var row in MainOptions.Concat(MoreOptions).Concat(MsiOptions))
+            foreach (var row in MainOptions.Concat(MsiOptions))
             {
                 row.Refresh();
             }
@@ -152,14 +140,11 @@ public sealed partial class InstallerPageViewModel
         }
 
         InstallArguments = InstallerOptions.Apply(InstallArguments, option, value);
-        foreach (var row in MainOptions.Concat(MoreOptions).Concat(MsiOptions))
+        foreach (var row in MainOptions.Concat(MsiOptions))
         {
             row.Refresh();
         }
     }
-
-    [RelayCommand]
-    private void ToggleMoreOptions() => ShowsMoreOptions = !ShowsMoreOptions;
 
     [RelayCommand]
     private void ToggleMsiOptions() => ShowsMsiOptions = !ShowsMsiOptions;

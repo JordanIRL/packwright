@@ -12,17 +12,14 @@ public sealed class AppSettings
 
     public string Company { get; set; } = string.Empty;
 
+    public bool ShowDeploymentProgress { get; set; }
+
     /// <summary>System, Light or Dark.</summary>
     public string Theme { get; set; } = "System";
 
     public string DefaultToolkitVersion { get; set; } = string.Empty;
 
     public List<string> RecentProjects { get; set; } = [];
-
-    public List<string> RecentLogs { get; set; } = [];
-
-    /// <summary>Folders scanned for package projects on the Apps board.</summary>
-    public List<string> PackageFolders { get; set; } = [];
 
     /// <summary>Shows every setting instead of the essentials.</summary>
     public bool ShowAdvanced { get; set; }
@@ -31,7 +28,9 @@ public sealed class AppSettings
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packwright");
 
     [JsonIgnore]
-    public static string FilePath => Path.Combine(Folder, "settings.json");
+    public bool PersistChanges { get; init; } = true;
+
+    private static string FilePath => Path.Combine(Folder, "settings.json");
 
     public static AppSettings Load()
     {
@@ -52,6 +51,11 @@ public sealed class AppSettings
 
     public void Save()
     {
+        if (!PersistChanges)
+        {
+            return;
+        }
+
         try
         {
             Directory.CreateDirectory(Folder);
@@ -70,18 +74,6 @@ public sealed class AppSettings
         if (RecentProjects.Count > 12)
         {
             RecentProjects.RemoveRange(12, RecentProjects.Count - 12);
-        }
-
-        Save();
-    }
-
-    public void AddRecentLog(string path)
-    {
-        RecentLogs.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
-        RecentLogs.Insert(0, path);
-        if (RecentLogs.Count > 8)
-        {
-            RecentLogs.RemoveRange(8, RecentLogs.Count - 8);
         }
 
         Save();

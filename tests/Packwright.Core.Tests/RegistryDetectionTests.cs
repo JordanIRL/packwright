@@ -7,7 +7,6 @@ using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
-using Packwright.Core.Workflow;
 
 namespace Packwright.Core.Tests;
 
@@ -94,8 +93,8 @@ public class RegistryDetectionTests
         Assert.Contains(remove, script);
         Assert.True(script.IndexOf(add, StringComparison.Ordinal) > script.IndexOf("MARK: Post-Install", StringComparison.Ordinal));
         Assert.True(script.IndexOf(remove, StringComparison.Ordinal) > script.IndexOf("MARK: Post-Uninstallation", StringComparison.Ordinal));
-        Assert.Contains(DeploymentFlowchart.Build(reopened, DeploymentType.Install), n => n.Detail == RegistryTarget.Describe(rule));
-        Assert.DoesNotContain(DeploymentFlowchart.Build(reopened, DeploymentType.Repair), n => n.Detail == RegistryTarget.Describe(rule));
+        Assert.Single(RegistryTarget.Markers(reopened, DeploymentType.Install));
+        Assert.Empty(RegistryTarget.Markers(reopened, DeploymentType.Repair));
         rule.RegistryMarkerId = null;
         Assert.DoesNotContain("Update-PackwrightRegistryEntry", ScriptGenerator.Generate(project));
     }

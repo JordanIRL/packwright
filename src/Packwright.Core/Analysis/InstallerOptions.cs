@@ -697,6 +697,8 @@ public static partial class InstallerOptions
             Finish(existing);
         }
 
+        // A weak code match can enrich a documented option but should not be offered on its own.
+        result.RemoveAll(o => o.IsUnconfirmedCodeOption);
         return result;
     }
 

@@ -15,11 +15,11 @@
                     </StackPanel>
                     <Grid ColumnDefinitions="*,20,*,20,140" RowDefinitions="Auto,18,Auto">
                         <StackPanel>
-                            <TextBlock Classes="label" Text="Vendor" />
+                            <TextBlock Classes="label" Text="Publisher" />
                             <TextBox Text="{Binding App.Vendor}" PlaceholderText="Contoso" />
                         </StackPanel>
                         <StackPanel Grid.Column="2">
-                            <TextBlock Classes="label" Text="Name" />
+                            <TextBlock Classes="label" Text="App name" />
                             <TextBox Text="{Binding App.Name}" PlaceholderText="Agent" />
                         </StackPanel>
                         <StackPanel Grid.Column="4">
@@ -62,29 +62,6 @@
                             <TextBlock Classes="label" Text="Install name" />
                             <TextBox Text="{Binding App.InstallName}" PlaceholderText="Built from the details above" />
                             <TextBlock Classes="help" Text="Names the log file and the deferral history. Leave empty unless you need a fixed name." />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <Border Classes="card advanced">
-                <StackPanel Spacing="18">
-                    <StackPanel Spacing="3">
-                        <TextBlock Classes="h3" Text="Script details" />
-                        <TextBlock Classes="help" Margin="0" Text="Recorded at the top of the script and in the log." />
-                    </StackPanel>
-                    <Grid ColumnDefinitions="*,20,*,20,*">
-                        <StackPanel>
-                            <TextBlock Classes="label" Text="Script version" />
-                            <TextBox Text="{Binding App.ScriptVersion}" PlaceholderText="1.0.0" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Classes="label" Text="Date" />
-                            <CalendarDatePicker SelectedDate="{Binding ScriptDate}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="4">
-                            <TextBlock Classes="label" Text="Author" />
-                            <TextBox Text="{Binding App.ScriptAuthor}" PlaceholderText="Your name" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>
@@ -148,7 +125,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="card">
+            <Border Classes="card advanced">
                 <StackPanel Spacing="10">
                     <TextBlock Classes="h3" Text="Notes" />
                     <TextBox Classes="multiline" MinHeight="96" Text="{Binding Project.Notes}" PlaceholderText="Anything the next person to work on this package should know. Not included in the script." />

@@ -171,9 +171,32 @@ public sealed partial class ProjectSession : ObservableObject
     /// <summary>True when the project file holds every change, so status updates can be saved without asking.</summary>
     public bool IsSavedAndClean => FilePath is not null && ProjectSerializer.Serialize(Project) == _savedSnapshot;
 
+    // Two projects saved side by side must not replace each other's Package folders.
+    // Keep an explicit destination (including legacy "Output") when reopening a project.
+    public static string DefaultOutput(string projectPath)
+    {
+        var name = Path.GetFileNameWithoutExtension(projectPath).TrimEnd(' ', '.');
+        return Path.Combine("Output", name.Length == 0 ? "Package" : name);
+    }
+
     public void Save(string path)
     {
-        ProjectSerializer.Save(Project, path);
+        var folder = Project.Intune.OutputFolder;
+        if (FilePath is null ? folder == "Output" : folder == DefaultOutput(FilePath))
+        {
+            Project.Intune.OutputFolder = DefaultOutput(path);
+        }
+
+        try
+        {
+            ProjectSerializer.Save(Project, path);
+        }
+        catch
+        {
+            Project.Intune.OutputFolder = folder;
+            throw;
+        }
+
         _savedSnapshot = ProjectSerializer.Serialize(Project);
         _lastSnapshot = string.Empty;
         OnPropertyChanged(nameof(FilePath));

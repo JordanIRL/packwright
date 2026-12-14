@@ -223,6 +223,24 @@ public class InstallerOptionTests
     }
 
     [Fact]
+    public void WeakCodeGuessesAreDroppedWithoutChangingSavedSwitches()
+    {
+        var guess = new InstallerOption { Name = "PossibleOption", Origin = OptionOrigin.Code, Confidence = Confidence.Low };
+        var known = new InstallerOption { Name = "InstallChatPlugin", Origin = OptionOrigin.Code, Confidence = Confidence.Medium };
+        Assert.Same(known, Assert.Single(InstallerOptions.Merge([], [guess, known], [])));
+
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var installer = project.Files[0];
+        installer.Analysis!.Options = new OptionFinding { Options = [guess, known] };
+        InstallerSwitches.SetInstallArguments(project, installer, "/S /PossibleOption");
+
+        var reopened = Serialization.ProjectSerializer.Snapshot(project);
+        var file = reopened.Files[0];
+        Assert.Equal(known.Name, Assert.Single(file.Analysis!.Options!.Options).Name);
+        Assert.Equal("/S /PossibleOption", InstallerSwitches.InstallStep(reopened, file)!.Get("ArgumentList"));
+    }
+
+    [Fact]
     public void MsiSettingsSkipTheStandardProperties()
     {
         var options = InstallerOptions.FromMsi("ContosoPlugins.msi", new Dictionary<string, string>

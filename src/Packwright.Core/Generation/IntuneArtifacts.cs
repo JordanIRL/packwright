@@ -40,20 +40,12 @@ public static class IntuneArtifacts
             : $"{SetupFile} -DeploymentType {type} -DeployMode {deployMode}";
 
     public static string DisplayName(PackageProject project) =>
-        !string.IsNullOrWhiteSpace(project.Intune.DisplayName)
-            ? project.Intune.DisplayName.Trim()
-            : string.Join(' ', new[] { project.App.Vendor, project.App.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        string.Join(' ', new[] { project.App.Vendor, project.App.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
-    public static string Publisher(PackageProject project) =>
-        !string.IsNullOrWhiteSpace(project.Intune.Publisher) ? project.Intune.Publisher.Trim() : project.App.Vendor.Trim();
+    public static string Publisher(PackageProject project) => project.App.Vendor.Trim();
 
     public static string Description(PackageProject project)
     {
-        if (!string.IsNullOrWhiteSpace(project.Intune.Description))
-        {
-            return project.Intune.Description.Trim();
-        }
-
         if (!string.IsNullOrWhiteSpace(project.App.Description))
         {
             return project.App.Description.Trim();

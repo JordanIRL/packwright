@@ -6,7 +6,7 @@ using Packwright.Core.Serialization;
 
 namespace Packwright.Core.Models;
 
-/// <summary>Where a package is in the packaging workflow: built, tested and published, and for which version of the project.</summary>
+/// <summary>Where a package is in the packaging workflow: built and tested, and for which version of the project.</summary>
 public partial class ProjectStatus : ObservableObject
 {
     [ObservableProperty] public partial DateTimeOffset? LastBuilt { get; set; }
@@ -20,11 +20,6 @@ public partial class ProjectStatus : ObservableObject
     [ObservableProperty] public partial string LastBuildOutput { get; set; } = string.Empty;
 
     [ObservableProperty] public partial TestSummary? LastTest { get; set; }
-
-    [ObservableProperty] public partial DateTimeOffset? Published { get; set; }
-
-    /// <summary>Fingerprint of the project that was published.</summary>
-    [ObservableProperty] public partial string PublishedFingerprint { get; set; } = string.Empty;
 }
 
 /// <summary>The outcome of the latest package test.</summary>
@@ -81,28 +76,21 @@ public static class ProjectFingerprint
     /// <summary>The fingerprint as Packwright 0.9 worked it out, so packages built with it still count as built.</summary>
     public static string ComputeLegacy(PackageProject project) => Hash(Parse(project));
 
-    /// <summary>Tells whether stored fingerprints match the project, working each fingerprint out once.</summary>
-    public static Func<string?, bool> Matcher(PackageProject project, string? sourceHash = null)
+    public static bool Matches(PackageProject project, string? stored, string? sourceHash = null)
     {
-        string? current = null;
-        string? previous = null;
-        string? legacy = null;
-        return stored =>
+        if (string.IsNullOrEmpty(stored))
         {
-            if (string.IsNullOrEmpty(stored))
-            {
-                return false;
-            }
+            return false;
+        }
 
-            if (TracksSources(stored))
-            {
-                current ??= Compute(project, sourceHash);
-                return !current.EndsWith(':') && stored == current;
-            }
+        if (TracksSources(stored))
+        {
+            var current = Compute(project, sourceHash);
+            return !current.EndsWith(':') && stored == current;
+        }
 
-            // Older versions only recorded settings. Keep their history until the next build.
-            return stored == (previous ??= SettingsHash(project, normalizeImages: false)) || stored == (legacy ??= ComputeLegacy(project));
-        };
+        // Older versions only recorded settings. Keep their history until the next build.
+        return stored == SettingsHash(project, normalizeImages: false) || stored == ComputeLegacy(project);
     }
 
     private static JsonObject Parse(PackageProject project)
@@ -110,6 +98,13 @@ public static class ProjectFingerprint
         var node = JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
         node.Remove("status");
         node.Remove("notes");
+
+        // Match existing build hashes when the retired Company Portal overrides were empty.
+        // A project with custom overrides will need to rebuild using its application details.
+        var intune = node["intune"]!.AsObject();
+        intune.Insert(0, "displayName", "");
+        intune.Insert(1, "description", "");
+        intune.Insert(2, "publisher", "");
         return node;
     }
 

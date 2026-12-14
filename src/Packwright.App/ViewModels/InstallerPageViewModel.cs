@@ -30,7 +30,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public override string Title => "Installer";
 
-    public override string Subtitle => "What the installer is, and the switches that make it install without asking anything.";
+    public override string Subtitle => "Review the installer and its silent install options.";
 
     public override string Icon => "scan-search";
 
@@ -442,7 +442,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
             OnPropertyChanged();
             RefreshCandidates();
-            foreach (var row in MainOptions.Concat(MoreOptions).Concat(MsiOptions))
+            foreach (var row in MainOptions.Concat(MsiOptions))
             {
                 row.Refresh();
             }
@@ -596,9 +596,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     {
         get
         {
-            if (Project.ProjectDirectory is { } dir)
+            if (Project.ProjectDirectory is { } dir && Project.FilePath is { } path)
             {
-                return Path.Combine(dir, "Output", "Switch finder");
+                var folder = Project.Intune.OutputFolder == ProjectSession.DefaultOutput(path) ? Project.Intune.OutputFolder : "Output";
+                return Path.Combine(dir, folder, "Switch finder");
             }
 
             var name = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(Project.App.DisplayTitle) ? Path.GetFileNameWithoutExtension(FileName) : Project.App.DisplayTitle);

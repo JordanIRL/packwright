@@ -171,7 +171,7 @@ public static class ScriptGenerator
         w.Line($"    AppSuccessExitCodes = {Ps.ArrayLiteral(Ps.IntList(Ps.SplitCsv(app.SuccessExitCodes)))}");
         w.Line($"    AppRebootExitCodes = {Ps.ArrayLiteral(Ps.IntList(Ps.SplitCsv(app.RebootExitCodes)))}");
         w.Line($"    AppProcessesToClose = {ProcessesLiteral(project.Experience.ProcessesToClose)}");
-        w.Line($"    AppScriptVersion = {Ps.Quote(string.IsNullOrWhiteSpace(app.ScriptVersion) ? "1.0.0" : app.ScriptVersion)}");
+        w.Line($"    AppScriptVersion = {Ps.Quote(Version.TryParse(app.ScriptVersion, out _) ? app.ScriptVersion : "1.0.0")}");
         w.Line($"    AppScriptDate = {Ps.Quote(app.ScriptDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
         w.Line($"    AppScriptAuthor = {Ps.Quote(app.ScriptAuthor)}");
         w.Line($"    RequireAdmin = {(app.RequireAdmin ? "$true" : "$false")}");

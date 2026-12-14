@@ -9,7 +9,7 @@ public class GeneratorTests
 {
     internal static PackageProject RichProject()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT", showProgress: true);
         project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "contosoagent", Description = "Contoso Agent" });
         project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "winword.exe" });
         project.Experience.InstallWelcome.AllowDeferOnlyWhenAppsOpen = true;

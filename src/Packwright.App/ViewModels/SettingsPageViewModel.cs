@@ -23,7 +23,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public override string Title => "Settings";
 
-    public override string Subtitle => "Your details for new packages, the look of the app, and the toolkit versions you build with.";
+    public override string Subtitle => "Defaults for new packages, appearance and toolkit versions.";
 
     public override string Icon => "settings";
 
@@ -73,9 +73,22 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
     }
 
+    public bool ShowDeploymentProgress
+    {
+        get => _main.Settings.ShowDeploymentProgress;
+        set
+        {
+            _main.Settings.ShowDeploymentProgress = value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
     public ObservableCollection<ToolkitRowViewModel> Toolkits { get; } = [];
 
     public bool HasToolkits => Toolkits.Count > 0;
+
+    public ToolkitInfo? DefaultToolkit => Toolkits.FirstOrDefault(t => t.IsDefault)?.Toolkit;
 
     public string LibraryFolder => _main.Toolkits.Root;
 
@@ -114,14 +127,14 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     public async Task<ToolkitInfo> DownloadLatestAsync(IProgress<double>? progress = null)
     {
         var releases = await ToolkitLibrary.GetReleasesAsync(Http);
-        var release = releases.FirstOrDefault(r => !r.IsPrerelease) ?? releases.FirstOrDefault()
-            ?? throw new InvalidOperationException("GitHub lists no toolkit release with a v4 template.");
+        var release = releases.FirstOrDefault(r => !r.IsPrerelease)
+            ?? throw new InvalidOperationException("GitHub lists no stable toolkit release with a v4 template.");
         var info = await _main.Toolkits.DownloadAsync(Http, release, progress);
         RefreshToolkits();
         return info;
     }
 
-    private void RefreshToolkits()
+    internal void RefreshToolkits()
     {
         Toolkits.Clear();
         foreach (var toolkit in _main.Toolkits.List())
@@ -129,9 +142,9 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             Toolkits.Add(new ToolkitRowViewModel(toolkit, this, toolkit.Version == _main.Settings.DefaultToolkitVersion));
         }
 
-        if (!Toolkits.Any(t => t.IsDefault) && Toolkits.FirstOrDefault(t => !t.Toolkit.IsPrerelease) is { } first)
+        if (HasToolkits && DefaultToolkit is null)
         {
-            first.IsDefault = true;
+            (Toolkits.FirstOrDefault(t => !t.Toolkit.IsPrerelease) ?? Toolkits[0]).IsDefault = true;
         }
 
         OnPropertyChanged(nameof(HasToolkits));
@@ -149,7 +162,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     internal async Task RemoveAsync(ToolkitRowViewModel row)
     {
-        var answer = await _main.Dialogs.AskAsync($"Remove PSAppDeployToolkit {row.Toolkit.Display}?", "Packages that use this version can't be built until you add it again.", "Remove", "Cancel");
+        var answer = await _main.Dialogs.AskAsync($"Remove PSAppDeployToolkit {row.Toolkit.Display}?", "Future builds will use the default version from the remaining toolkits.", "Remove", "Cancel");
         if (answer != 0)
         {
             return;

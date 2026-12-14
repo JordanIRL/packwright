@@ -61,12 +61,12 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     public bool IsCustomPreset => SelectedPreset is null;
 
     public string AppsToCloseHint => HasProcesses
-        ? "These choices apply when one of the apps above is open."
-        : "Add the app's process name above so Packwright knows what to close. Without it, the app is never closed and nothing appears.";
+        ? "Choose what happens before installation."
+        : "With no apps listed, only “Always ask first” shows a welcome dialog.";
 
     public override string Title => "User experience";
 
-    public override string Subtitle => "What people see while the package runs: closing apps, deferrals, progress and restarts.";
+    public override string Subtitle => "Choose when to interrupt people during a deployment.";
 
     public override string Icon => "app-window";
 
@@ -152,7 +152,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         get
         {
             var parameters = ScriptGenerator.WelcomeParameters(Project, SelectedType);
-            if (Experience.GetWelcome(SelectedType).Mode == WelcomeMode.Never)
+            var mode = Experience.GetWelcome(SelectedType).Mode;
+            if (mode == WelcomeMode.Never || (mode == WelcomeMode.WhenAppsToClose && !Processes.Any(p => !string.IsNullOrWhiteSpace(p.Name))))
             {
                 return "# The welcome dialog isn't shown.";
             }
@@ -318,6 +319,7 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
             else if (e.PropertyName is nameof(WelcomeOptions.AllowDefer) or nameof(WelcomeOptions.AllowDeferOnlyWhenAppsOpen) or nameof(WelcomeOptions.Silent))
             {
                 OnPropertyChanged(nameof(CanDefer));
+                OnPropertyChanged(nameof(DeferralsEnabled));
                 OnPropertyChanged(nameof(IsInteractive));
             }
             else if (e.PropertyName == nameof(WelcomeOptions.DeferDeadline))
@@ -371,7 +373,17 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
 
     public bool IsInteractive => !Options.Silent;
 
-    public bool CanDefer => !Options.Silent && (Options.AllowDefer || Options.AllowDeferOnlyWhenAppsOpen);
+    public bool CanDefer => !Options.Silent && DeferralsEnabled;
+
+    public bool DeferralsEnabled
+    {
+        get => Options.AllowDefer || Options.AllowDeferOnlyWhenAppsOpen;
+        set
+        {
+            Options.AllowDefer = value;
+            Options.AllowDeferOnlyWhenAppsOpen = value && Options.Mode == WelcomeMode.WhenAppsToClose;
+        }
+    }
 
     public bool HasDeadline
     {

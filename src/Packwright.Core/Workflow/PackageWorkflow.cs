@@ -3,14 +3,13 @@ using Packwright.Core.Validation;
 
 namespace Packwright.Core.Workflow;
 
-/// <summary>The stages a package moves through, from first setup to published in Intune.</summary>
+/// <summary>The stages a package moves through, from first setup to a successful test.</summary>
 public enum WorkflowStage
 {
     SettingUp,
     ReadyToBuild,
     Built,
     Tested,
-    Published,
 }
 
 public enum GuideState
@@ -43,24 +42,12 @@ public sealed class WorkflowState
 
 public static class PackageWorkflow
 {
-    public static readonly IReadOnlyList<WorkflowStage> Stages = Enum.GetValues<WorkflowStage>();
-
     public static string StageTitle(WorkflowStage stage) => stage switch
     {
         WorkflowStage.SettingUp => "Setting up",
         WorkflowStage.ReadyToBuild => "Ready to build",
         WorkflowStage.Built => "Built",
-        WorkflowStage.Tested => "Tested",
-        _ => "Published",
-    };
-
-    public static string StageDescription(WorkflowStage stage) => stage switch
-    {
-        WorkflowStage.SettingUp => "Resolve the remaining problems before building.",
-        WorkflowStage.ReadyToBuild => "The package passed its build checks.",
-        WorkflowStage.Built => "Built, waiting for a test in Windows Sandbox.",
-        WorkflowStage.Tested => "Passed its tests, ready to publish.",
-        _ => "Uploaded to Intune.",
+        _ => "Tested",
     };
 
     public static WorkflowState Evaluate(PackageProject project, IReadOnlyList<ValidationIssue> issues, string? sourceHash = null,
@@ -73,9 +60,8 @@ public static class PackageWorkflow
             sourceHash ??= PackageSources.TryCompute(PackageSources.Capture(project), ct: ct);
         }
 
-        var matches = ProjectFingerprint.Matcher(project, sourceHash);
         var errors = issues.Where(i => i.Severity == IssueSeverity.Error).ToList();
-        var built = status.LastBuilt is not null && matches(status.LastBuildFingerprint);
+        var built = status.LastBuilt is not null && ProjectFingerprint.Matches(project, status.LastBuildFingerprint, sourceHash);
         var changedSinceBuild = status.LastBuilt is not null && !built;
         var reason = !changedSinceBuild ? string.Empty
             : tracked && sourceHash == string.Empty ? "Packwright couldn't read all the source files. Check their locations and permissions before building again."
@@ -84,8 +70,6 @@ public static class PackageWorkflow
                 : "The package settings have changed since the last build. Rebuild before testing or publishing.";
         var test = built && status.LastTest is { } t && t.Fingerprint == status.LastBuildFingerprint
             && t.BuildId == status.LastBuildId && (t.Passed > 0 || t.Failed > 0) ? t : null;
-        var published = built && status.Published is not null && matches(status.PublishedFingerprint)
-            && (!tracked || ProjectFingerprint.TracksSources(status.PublishedFingerprint));
 
         List<GuideStep> steps =
         [
@@ -101,11 +85,9 @@ public static class PackageWorkflow
             AreaStep("intune", "Intune settings", errors, [IssueArea.Intune, IssueArea.Toolkit], IntuneSummary(project), null),
             BuildStep(project, errors.Count, built, changedSinceBuild),
             TestStep(built, test),
-            PublishStep(project, built, published),
         ];
 
         var stage = errors.Count > 0 ? WorkflowStage.SettingUp
-            : published ? WorkflowStage.Published
             : test is { Failed: 0 } ? WorkflowStage.Tested
             : built ? WorkflowStage.Built
             : WorkflowStage.ReadyToBuild;
@@ -135,7 +117,8 @@ public static class PackageWorkflow
         }
 
         var source = a.SwitchCandidates.FirstOrDefault()?.Source;
-        var switches = string.IsNullOrWhiteSpace(a.SilentInstallArgs) ? "no switches" : a.SilentInstallArgs;
+        var args = Analysis.InstallerSwitches.InstallStep(project, installer)?.Get("ArgumentList") ?? a.SilentInstallArgs;
+        var switches = string.IsNullOrWhiteSpace(args) ? "no switches" : args;
         var from = source switch
         {
             SwitchSource.Tested => ", confirmed in Windows Sandbox",
@@ -146,9 +129,9 @@ public static class PackageWorkflow
             _ => string.Empty,
         };
 
-        if (a.Confidence == Confidence.Low)
+        if (a.Kind == InstallerKind.Exe && a.Confidence is Confidence.Low or Confidence.None)
         {
-            return new("installer", "Installer", $"{installer.FileName}. The installer type wasn't recognised, so {switches} is a guess. Check the winget catalogue or the installer's own help.", GuideState.Attention, "Find switches");
+            return new("installer", "Check the silent install", $"Packwright couldn't verify the switches for {installer.FileName}.", GuideState.Attention, "Find switches");
         }
 
         return a.Framework is InstallerFramework.Generic or InstallerFramework.None
@@ -187,9 +170,9 @@ public static class PackageWorkflow
             return new(key, title, problem.Message, GuideState.Attention, "Fix", problem);
         }
 
-        var install = Count(project.Install);
-        var uninstall = Count(project.Uninstall);
-        if (project.Install.Main.Count == 0)
+        var install = project.Install.EnabledStepCount;
+        var uninstall = project.Uninstall.EnabledStepCount;
+        if (!project.Install.Main.Any(s => s.Enabled))
         {
             return new("install", "Install and uninstall steps", "Add the step that runs the installer.", GuideState.Todo, "Add steps");
         }
@@ -229,7 +212,7 @@ public static class PackageWorkflow
 
         return changed
             ? new("build", "Rebuild the package", $"Last built {When(project.Status.LastBuilt)}. Build again to include your changes.", GuideState.Todo, "Build")
-            : new("build", "Build the package", "Choose an output folder and create the .intunewin file for Intune.", GuideState.Todo, "Open Build & test");
+            : new("build", "Build the package", "Create the .intunewin file for Intune.", GuideState.Todo, "Build package");
     }
 
     private static GuideStep TestStep(bool built, TestSummary? test)
@@ -252,49 +235,32 @@ public static class PackageWorkflow
         return new("test", "Test", test.Warnings > 0 ? $"Passed with {Plural(test.Warnings, "warning")} {When(test.Finished)}." : $"Every check passed {When(test.Finished)}.", GuideState.Done, "See results");
     }
 
-    private static GuideStep PublishStep(PackageProject project, bool built, bool published)
-    {
-        if (published)
-        {
-            return new("publish", "Publish to Intune", $"Published {When(project.Status.Published)}.", GuideState.Done, "Review");
-        }
-
-        if (project.Status.Published is not null)
-        {
-            return new("publish", "Publish to Intune", $"Changed since it was published {When(project.Status.Published)}. Build, test and publish the new version.", GuideState.Todo, "Publish");
-        }
-
-        return new("publish", "Publish to Intune", built ? "Upload the package with the publish script, then mark it as published." : "Build and test first, then upload the package to Intune.", GuideState.Todo, "Publish");
-    }
-
     private static string ExperienceSummary(PackageProject project)
     {
         var ux = project.Experience;
         var welcome = ux.InstallWelcome;
-        var apps = ux.ProcessesToClose.Count;
-        if (apps == 0)
+        var apps = ux.ProcessesToClose.Count(p => !string.IsNullOrWhiteSpace(p.Name));
+        if (welcome.Mode == WelcomeMode.Never || (apps == 0 && welcome.Mode != WelcomeMode.Always))
         {
-            return welcome.Mode == WelcomeMode.Always ? "Asks people before installing. No apps need closing." : "Installs without asking anything. No apps need closing.";
+            return ux.InstallProgress.Enabled ? "Show progress without a welcome prompt." : "No welcome prompt or progress window.";
         }
 
-        var closing = $"Closes {Plural(apps, "app")}";
-        if (welcome.Silent || welcome.Mode == WelcomeMode.Never)
+        if (welcome.Silent)
         {
-            return closing + " without asking.";
+            return apps == 0 ? "No welcome prompt." : $"Close {Plural(apps, "app")} without asking.";
         }
 
-        return welcome.AllowDefer && welcome.DeferTimes is > 0
-            ? $"{closing}, and people can put it off {Plural(welcome.DeferTimes.Value, "time")}."
-            : $"{closing} after asking people to save their work.";
+        var prompt = welcome.Mode == WelcomeMode.Always ? "Ask before installing" : $"Ask to close {Plural(apps, "app")}";
+        return (welcome.AllowDefer || (welcome.AllowDeferOnlyWhenAppsOpen && apps > 0)) && welcome.DeferTimes is > 0
+            ? $"{prompt}, up to {Plural(welcome.DeferTimes.Value, "deferral")}."
+            : prompt + ".";
     }
 
     private static string IntuneSummary(PackageProject project)
     {
         var who = string.Equals(project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase) ? "the signed-in user" : "System";
-        return $"Installs as {who}, with up to {project.Intune.MaxRuntimeMinutes} minutes to finish.";
+        return $"Install as {who}  ·  {project.Intune.MaxRuntimeMinutes} min limit";
     }
-
-    private static int Count(DeploymentFlow flow) => flow.Pre.Count + flow.Main.Count + flow.Post.Count;
 
     public static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 

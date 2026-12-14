@@ -12,87 +12,6 @@
         <KeyBinding Gesture="Escape" Command="{Binding Palette.CloseCommand}" />
     </UserControl.KeyBindings>
 
-    <UserControl.Styles>
-        <Style Selector="Border.flownode">
-            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="16,12" />
-        </Style>
-        <Style Selector="Border.flownode c|LucideIcon.flowicon">
-            <Setter Property="Foreground" Value="{DynamicResource SlateBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.start, Border.flownode.end">
-            <Setter Property="CornerRadius" Value="22" />
-            <Setter Property="Padding" Value="20,12" />
-        </Style>
-        <Style Selector="Border.flownode.start">
-            <Setter Property="Background" Value="{DynamicResource InkBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.start TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource SurfaceBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.start TextBlock.caption">
-            <Setter Property="Opacity" Value="0.8" />
-        </Style>
-        <Style Selector="Border.flownode.start c|LucideIcon.flowicon">
-            <Setter Property="Foreground" Value="{DynamicResource SurfaceBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.decision">
-            <Setter Property="BorderBrush" Value="{DynamicResource SlateBrush}" />
-            <Setter Property="BorderThickness" Value="1.5" />
-            <Setter Property="CornerRadius" Value="4" />
-        </Style>
-        <Style Selector="Border.flownode.dialog">
-            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentSoftBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.dialog c|LucideIcon.flowicon">
-            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.toolkit">
-            <Setter Property="Background" Value="{DynamicResource SunkenBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.step">
-            <Setter Property="BorderThickness" Value="4,1,1,1" />
-        </Style>
-        <Style Selector="Border.flownode.step.pre">
-            <Setter Property="BorderBrush" Value="{DynamicResource PhaseBeforeBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.step.main">
-            <Setter Property="BorderBrush" Value="{DynamicResource PhaseDuringBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.step.post">
-            <Setter Property="BorderBrush" Value="{DynamicResource PhaseAfterBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.off">
-            <Setter Property="Opacity" Value="0.55" />
-        </Style>
-        <Style Selector="Border.flownode.end.success">
-            <Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource SuccessSoftBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.end.success c|LucideIcon.flowicon">
-            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.end.warning">
-            <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource WarningSoftBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.end.warning c|LucideIcon.flowicon">
-            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.end.error">
-            <Setter Property="Background" Value="{DynamicResource ErrorSoftBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource ErrorSoftBrush}" />
-        </Style>
-        <Style Selector="Border.flownode.end.error c|LucideIcon.flowicon">
-            <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
-        </Style>
-    </UserControl.Styles>
-
     <UserControl.Resources>
         <!-- Shared header for each field: label, required marker and the toolkit parameter it sets. -->
         <c:FieldTemplateSelector x:Key="FieldTemplates">
@@ -197,103 +116,7 @@
     </UserControl.Resources>
 
     <Panel>
-      <Grid RowDefinitions="Auto,*">
-        <!-- Steps or flowchart -->
-        <Grid Margin="40,0,40,14" ColumnDefinitions="Auto,*">
-            <Border Classes="segments">
-                <StackPanel Orientation="Horizontal" Spacing="2">
-                    <RadioButton Classes="segment" GroupName="{Binding Verb}" IsChecked="{Binding ShowSteps}">
-                        <StackPanel Orientation="Horizontal" Spacing="7">
-                            <c:LucideIcon NameKey="list-tree" Width="15" Height="15" />
-                            <TextBlock Text="Steps" />
-                        </StackPanel>
-                    </RadioButton>
-                    <RadioButton Classes="segment" GroupName="{Binding Verb}" IsChecked="{Binding ShowFlowchart}">
-                        <StackPanel Orientation="Horizontal" Spacing="7">
-                            <c:LucideIcon NameKey="workflow" Width="15" Height="15" />
-                            <TextBlock Text="Flowchart" />
-                        </StackPanel>
-                    </RadioButton>
-                </StackPanel>
-            </Border>
-            <TextBlock Grid.Column="1" Classes="caption" Margin="14,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
-                       Text="{Binding FlowchartHint}" IsVisible="{Binding ShowFlowchart}" />
-        </Grid>
-
-        <!-- Flowchart -->
-        <ScrollViewer Grid.Row="1" IsVisible="{Binding ShowFlowchart}" HorizontalScrollBarVisibility="Auto">
-            <ItemsControl ItemsSource="{Binding Flowchart}" Margin="40,4,40,48">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:FlowchartNodeViewModel">
-                        <Grid ColumnDefinitions="420,Auto,300">
-                            <!-- Main path -->
-                            <StackPanel>
-                                <!-- Phase heading -->
-                                <Border IsVisible="{Binding IsPhase}" Padding="0,10,0,2">
-                                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                                        <Border Width="12" Height="12" CornerRadius="6" VerticalAlignment="Center"
-                                                Classes="phase-fill" Classes.pre="{Binding IsPre}" Classes.main="{Binding IsMain}" Classes.post="{Binding IsPost}" />
-                                        <TextBlock Classes="h3 phase" Classes.pre="{Binding IsPre}" Classes.main="{Binding IsMain}" Classes.post="{Binding IsPost}" Text="{Binding Title}" />
-                                        <TextBlock Classes="caption" Text="{Binding Detail}" VerticalAlignment="Center" IsVisible="{Binding HasDetail}" />
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Box -->
-                                <Border IsVisible="{Binding IsBox}" Classes="flownode"
-                                        Classes.start="{Binding IsStart}" Classes.decision="{Binding IsDecision}" Classes.dialog="{Binding IsDialog}"
-                                        Classes.toolkit="{Binding IsToolkit}" Classes.step="{Binding IsStep}" Classes.end="{Binding IsEnd}"
-                                        Classes.success="{Binding IsSuccess}" Classes.warning="{Binding IsWarning}" Classes.error="{Binding IsError}"
-                                        Classes.pre="{Binding IsPre}" Classes.main="{Binding IsMain}" Classes.post="{Binding IsPost}"
-                                        Classes.off="{Binding IsDisabled}">
-                                    <Grid ColumnDefinitions="Auto,*">
-                                        <c:LucideIcon NameKey="{Binding Icon}" Width="17" Height="17" Margin="0,1,12,0" VerticalAlignment="Top" Classes="flowicon" />
-                                        <StackPanel Grid.Column="1" Spacing="3">
-                                            <TextBlock Text="{Binding Title}" FontWeight="Medium" TextWrapping="Wrap" />
-                                            <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" />
-                                            <TextBlock Classes="caption" Foreground="{DynamicResource AccentBrush}" Text="{Binding Condition}" TextWrapping="Wrap" IsVisible="{Binding HasCondition}" />
-                                            <Border Classes="chip" HorizontalAlignment="Left" IsVisible="{Binding IsDisabled}" Margin="0,2,0,0">
-                                                <TextBlock Text="Off, so it doesn't run" />
-                                            </Border>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Arrow to the next box -->
-                                <StackPanel IsVisible="{Binding HasConnector}" HorizontalAlignment="Center">
-                                    <Border Width="2" Height="18" Background="{DynamicResource MutedBrush}" />
-                                    <Path Data="M0,0 L10,0 L5,6 Z" Fill="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <!-- Branch to the side -->
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,22,0,0" IsVisible="{Binding HasBranch}">
-                                <Border Width="28" Height="2" Background="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                                <Border Classes="chip" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding BranchLabel}" />
-                                </Border>
-                                <Border Width="22" Height="2" Background="{DynamicResource MutedBrush}" VerticalAlignment="Center" IsVisible="{Binding HasBranchNode}" />
-                                <Path Data="M0,0 L6,5 L0,10 Z" Fill="{DynamicResource MutedBrush}" VerticalAlignment="Center" IsVisible="{Binding HasBranchNode}" />
-                                <TextBlock Classes="caption" Margin="10,0,0,0" VerticalAlignment="Center" Text="carries on below" IsVisible="{Binding BranchRejoins}" />
-                            </StackPanel>
-                            <Panel Grid.Column="2" Margin="0,4,0,0" VerticalAlignment="Top" IsVisible="{Binding HasBranchNode}">
-                            <Border DataContext="{Binding Branch}" x:DataType="vm:FlowchartNodeViewModel"
-                                    Classes="flownode end" Classes.success="{Binding IsSuccess}" Classes.warning="{Binding IsWarning}" Classes.error="{Binding IsError}">
-                                <Grid ColumnDefinitions="Auto,*">
-                                    <c:LucideIcon NameKey="{Binding Icon}" Width="17" Height="17" Margin="0,1,12,0" VerticalAlignment="Top" Classes="flowicon" />
-                                    <StackPanel Grid.Column="1" Spacing="3">
-                                        <TextBlock Text="{Binding Title}" FontWeight="Medium" TextWrapping="Wrap" />
-                                        <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                            </Panel>
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
-
-        <Grid Grid.Row="1" ColumnDefinitions="*,440" IsVisible="{Binding ShowSteps}">
+        <Grid ColumnDefinitions="*,440">
             <!-- The route -->
             <ScrollViewer Padding="40,4,28,40">
                 <Grid>
@@ -597,8 +420,6 @@
                 </Panel>
             </Border>
         </Grid>
-
-      </Grid>
 
         <!-- Step picker -->
         <Panel IsVisible="{Binding Palette.IsOpen}" Background="#66101820">

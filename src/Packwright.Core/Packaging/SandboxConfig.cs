@@ -9,12 +9,6 @@ namespace Packwright.Core.Packaging;
 /// <summary>A package test that runs in Windows Sandbox.</summary>
 public enum TestScenario
 {
-    /// <summary>Install silently.</summary>
-    Install,
-
-    /// <summary>Install silently, then uninstall silently.</summary>
-    InstallUninstall,
-
     /// <summary>Install, install again, repair and uninstall, checking detection and leftovers.</summary>
     Lifecycle,
 
@@ -32,28 +26,22 @@ public static class SandboxConfig
     public const string SandboxPackageFolder = @"C:\Package";
     public const string SandboxToolsFolder = @"C:\Packwright";
 
-    public static readonly IReadOnlyList<TestScenario> Scenarios = [TestScenario.Lifecycle, TestScenario.InstallUninstall, TestScenario.Install, TestScenario.Interactive];
+    public static readonly IReadOnlyList<TestScenario> Scenarios = Enum.GetValues<TestScenario>();
 
     public static string FileName(TestScenario scenario) => scenario switch
     {
-        TestScenario.Install => "Test-Install.wsb",
-        TestScenario.InstallUninstall => "Test-InstallUninstall.wsb",
         TestScenario.Lifecycle => "Test-Lifecycle.wsb",
         _ => "Test-Interactive.wsb",
     };
 
     public static string Title(TestScenario scenario) => scenario switch
     {
-        TestScenario.Install => "Install",
-        TestScenario.InstallUninstall => "Install, then uninstall",
         TestScenario.Lifecycle => "Full lifecycle",
         _ => "Install as people see it",
     };
 
     public static string Description(TestScenario scenario) => scenario switch
     {
-        TestScenario.Install => "Installs silently and checks that Intune would detect the app.",
-        TestScenario.InstallUninstall => "Installs, uninstalls, and checks that the app is gone and nothing is left behind.",
         TestScenario.Lifecycle => "Installs, installs again over itself, repairs and uninstalls, checking detection, Installed apps, run time and leftovers.",
         _ => "Installs with every dialog showing, so you can see the welcome, progress and restart prompts.",
     };
@@ -71,7 +59,20 @@ public static class SandboxConfig
         }
 
         File.WriteAllText(Path.Combine(sandboxDir, "test-config.json"), TestConfigJson(project, buildId), new UTF8Encoding(false));
-        foreach (var scenario in Enum.GetValues<TestScenario>())
+
+        // A rebuild can reuse a Sandbox folder with older launchers. Only remove
+        // unchanged generated files so custom configurations and reports survive.
+        foreach (var retired in new[] { "Install", "InstallUninstall" })
+        {
+            var path = Path.Combine(sandboxDir, $"Test-{retired}.wsb");
+            var file = new FileInfo(path);
+            if (file.Exists && file.Length < 64 * 1024 && File.ReadAllText(path) == Configuration(packageDir, sandboxDir, retired))
+            {
+                File.Delete(path);
+            }
+        }
+
+        foreach (var scenario in Scenarios)
         {
             File.WriteAllText(Path.Combine(sandboxDir, FileName(scenario)), Wsb(packageDir, sandboxDir, scenario), new UTF8Encoding(false));
         }
@@ -117,7 +118,10 @@ public static class SandboxConfig
         }
     }
 
-    public static string Wsb(string packageDir, string sandboxDir, TestScenario scenario)
+    public static string Wsb(string packageDir, string sandboxDir, TestScenario scenario) =>
+        Configuration(packageDir, sandboxDir, scenario.ToString());
+
+    private static string Configuration(string packageDir, string sandboxDir, string scenario)
     {
         var doc = new XElement("Configuration",
             new XElement("VGpu", "Enable"),
@@ -164,12 +168,12 @@ public static class SandboxConfig
         repair, uninstall and leftovers.
 
         .PARAMETER Scenario
-        Install, InstallUninstall, Lifecycle (install, install again, repair, uninstall) or Interactive.
+        Lifecycle (install, install again, repair, uninstall) or Interactive.
         #>
         [CmdletBinding()]
         param
         (
-            [ValidateSet('Install', 'InstallUninstall', 'Lifecycle', 'Interactive')]
+            [ValidateSet('Lifecycle', 'Interactive')]
             [System.String]$Scenario = 'Lifecycle'
         )
 
@@ -528,10 +532,7 @@ public static class SandboxConfig
                     {
                         Add-Check -Id 'repair-exit' -Title 'Repair' -Status 'skipped' -Detail 'The package has no repair steps.' -Run 'Repair'
                     }
-                }
 
-                if ($Scenario -in 'InstallUninstall', 'Lifecycle')
-                {
                     $null = Invoke-Deployment -DeploymentType 'Uninstall' -DeployMode 'Silent' -Run 'Uninstall'
                     Test-Detected -Run 'Uninstall' -Expected $false
                     $remaining = @($added | Where-Object { $key = $_.key; @(Get-InstalledApps | Where-Object { $_.key -eq $key }).Count -gt 0 })

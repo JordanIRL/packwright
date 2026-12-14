@@ -27,11 +27,6 @@ public static class ProjectLinks
                 FollowName(project, before, after);
                 break;
             case nameof(AppInfo.Vendor):
-                if (project.Intune.Publisher.Length > 0 && project.Intune.Publisher == before)
-                {
-                    project.Intune.Publisher = after;
-                }
-
                 foreach (var rule in project.Detection.Rules.Where(r => r.Kind == DetectionKind.UninstallEntry && before.Length > 0))
                 {
                     if (rule.DisplayName.StartsWith(before + " ", StringComparison.Ordinal))
@@ -61,13 +56,15 @@ public static class ProjectLinks
 
     private static void FollowVersion(PackageProject project, string before, string after)
     {
-        if (before.Length == 0)
-        {
-            return;
-        }
-
         foreach (var rule in project.Detection.Rules)
         {
+            // Clearing the version field while retyping must not leave a required
+            // MSI version blank. Empty optional version filters stay optional.
+            if (before.Length == 0 && !(rule.Kind == DetectionKind.Msi && rule.CheckProductVersion))
+            {
+                continue;
+            }
+
             switch (rule.Kind)
             {
                 case DetectionKind.UninstallEntry when rule.MinimumVersion == before:

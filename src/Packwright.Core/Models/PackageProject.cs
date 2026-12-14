@@ -44,7 +44,7 @@ public partial class PackageProject : ObservableObject
     [ObservableProperty]
     public partial string Notes { get; set; } = string.Empty;
 
-    /// <summary>Where the package is in the workflow: built, tested, published.</summary>
+    /// <summary>Where the package is in the workflow: built and tested.</summary>
     [ObservableProperty]
     public partial ProjectStatus Status { get; set; } = new();
 
@@ -182,6 +182,9 @@ public partial class PackageFile : ObservableObject
 
 public partial class DeploymentFlow : ObservableObject
 {
+    [JsonIgnore]
+    public int EnabledStepCount => Pre.Concat(Main).Concat(Post).Count(s => s.Enabled);
+
     [ObservableProperty] public partial ObservableCollection<Step> Pre { get; set; } = [];
     [ObservableProperty] public partial ObservableCollection<Step> Main { get; set; } = [];
     [ObservableProperty] public partial ObservableCollection<Step> Post { get; set; } = [];

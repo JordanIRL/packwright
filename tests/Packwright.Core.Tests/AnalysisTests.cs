@@ -34,6 +34,32 @@ public class AnalysisTests
     }
 
     [Fact]
+    public void SquirrelDefaultsToTheSignedInUserWithUserDetection()
+    {
+        var path = Path.Combine(TestPaths.NewTempDirectory(), "NotesSetup.exe");
+        File.WriteAllText(path, "SquirrelSetup");
+        var project = ProjectFactory.CreateFromInstaller(path);
+
+        Assert.Equal(InstallerFramework.Squirrel, project.Files[0].Analysis!.Framework);
+        Assert.Equal("user", project.Intune.InstallExperience);
+        Assert.False(project.App.RequireAdmin);
+        Assert.Contains("HKCU:", Generation.DetectionScriptGenerator.ForProject(project));
+    }
+
+    [Theory]
+    [InlineData("arm64", "arm64")]
+    [InlineData("x86", "x64")]
+    public void NativeArm64InstallersTargetArm64ButX86StubsDoNotLimitThePayload(string stub, string target)
+    {
+        var project = ProjectFactory.CreateEmpty();
+        var analysis = InstallerAnalyzer.Analyze(TestPaths.NsisExe);
+        analysis.Architecture = stub;
+        ProjectFactory.AddInstaller(project, TestPaths.NsisExe, analysis, populateMetadata: true);
+        Assert.Equal(target, project.App.Architecture);
+        Assert.Equal(target, project.Detection.Requirements.Architecture);
+    }
+
+    [Fact]
     public void NsisInstallerIsRecognised()
     {
         var a = InstallerAnalyzer.Analyze(TestPaths.NsisExe);

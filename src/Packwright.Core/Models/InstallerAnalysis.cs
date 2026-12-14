@@ -386,6 +386,8 @@ public sealed class InstallerOption
     public List<string> FoundIn { get; set; } = [];
 
     public Confidence Confidence { get; set; }
+
+    internal bool IsUnconfirmedCodeOption => Origin == OptionOrigin.Code && Confidence < Confidence.Medium;
 }
 
 /// <summary>The result of looking inside an installer for the options it accepts.</summary>

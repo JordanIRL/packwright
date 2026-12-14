@@ -18,7 +18,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private readonly ProjectSession _session;
     private readonly DispatcherTimer _resultsTimer;
     private CancellationTokenSource? _cts;
-    private bool _loadingToolkits;
 
     public BuildPageViewModel(MainWindowViewModel main, ProjectSession session)
     {
@@ -29,11 +28,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
         SelectedScenario = Scenarios[0];
         _resultsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _resultsTimer.Tick += (_, _) => RefreshReports();
-        RefreshToolkits();
         RefreshReports();
     }
 
-    /// <summary>Raised when another page asks to show the test or publish section.</summary>
+    /// <summary>Raised when another page asks to show the build or test section.</summary>
     public event EventHandler<string>? FocusRequested;
 
     public void Focus(string section) => Dispatcher.UIThread.Post(() => FocusRequested?.Invoke(this, section), DispatcherPriority.Background);
@@ -85,8 +83,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string AllLeftoversHeader => $"Everything the test found ({SelectedReport?.Leftovers.Count ?? 0})";
 
-    public bool CanApplyAllLeftovers => LeftoverGroups.Count(g => g.CanApply) >= 2;
-
     private void RefreshLeftovers()
     {
         try
@@ -109,33 +105,17 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasIgnoredLeftovers));
         OnPropertyChanged(nameof(IgnoredLeftoversHeader));
         OnPropertyChanged(nameof(AllLeftoversHeader));
-        OnPropertyChanged(nameof(CanApplyAllLeftovers));
     }
 
     [RelayCommand]
-    private void ApplyLeftoverFix(LeftoverGroupView? group)
+    private void ApplyLeftoverFix(LeftoverGroupView? selected)
     {
-        if (group is not null)
+        if (selected is not { CanApply: true })
         {
-            AfterLeftoverFix(LeftoverAnalysis.Apply(group.Group, Project));
-        }
-    }
-
-    [RelayCommand]
-    private void ApplyAllLeftoverFixes()
-    {
-        // Uninstalling the other apps first lets their own uninstall remove their files.
-        var added = 0;
-        foreach (var group in LeftoverGroups.Where(g => g.CanApply).OrderBy(g => g.Group.Kind == LeftoverGroupKind.StillInstalled ? 0 : 1))
-        {
-            added += LeftoverAnalysis.Apply(group.Group, Project);
+            return;
         }
 
-        AfterLeftoverFix(added);
-    }
-
-    private void AfterLeftoverFix(int added)
-    {
+        var added = LeftoverAnalysis.Apply(selected.Group, Project);
         if (added > 0)
         {
             _main.ReloadFlowPage(DeploymentType.Uninstall);
@@ -146,7 +126,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
             group.Refresh();
         }
 
-        OnPropertyChanged(nameof(CanApplyAllLeftovers));
         _main.ShowToast(added switch
         {
             0 => "Those steps are already in the uninstall.",
@@ -199,7 +178,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool MissingPublishFiles => CanUseBuild && !HasPublishFiles;
 
-    public bool IsBuiltForCurrentVersion => _session.Workflow?.Stage is WorkflowStage.Built or WorkflowStage.Tested or WorkflowStage.Published;
+    public bool IsBuiltForCurrentVersion => _session.Workflow?.Stage is WorkflowStage.Built or WorkflowStage.Tested;
 
     public bool CanUseBuild => !IsBuilding && IsBuiltForCurrentVersion;
 
@@ -326,12 +305,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         var path = Path.Combine(sandbox, SandboxConfig.FileName(SelectedScenario.Scenario));
-        if (File.Exists(path))
+        if (!File.Exists(path) || !Shell.OpenFile(path))
         {
-            Shell.OpenFile(path);
-            TestResult = "Windows Sandbox is starting. Results appear here as each check finishes.";
-            _resultsTimer.Start();
+            TestResult = "Couldn't open the Sandbox test. Check that Windows Sandbox is enabled and rebuild if the test file is missing.";
+            return;
         }
+
+        TestResult = "Windows Sandbox is starting. Results appear here as each check finishes.";
+        _resultsTimer.Start();
     }
 
     [RelayCommand]
@@ -367,17 +348,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
-        _main.Navigate<LogsPageViewModel>();
-        await _main.LogsPage.OpenAsync(newest.FullName);
+        if (!Shell.OpenFile(newest.FullName))
+        {
+            Shell.OpenFolder(newest.FullName);
+        }
     }
 
     // ------------------------------------------------------------------ publish
-
-    public bool IsPublished => _session.Workflow?.Stage == WorkflowStage.Published;
-
-    public string PublishState => Project.Status.Published is { } p
-        ? IsPublished ? $"Published {PackageWorkflow.When(p)}." : $"An earlier version was published {PackageWorkflow.When(p)}. This version hasn't been published yet."
-        : "Not published yet.";
 
     public string PublishCommandText => ".\\Publish-IntuneApp.ps1 -TenantId <your tenant> -ClientId <app registration ID>";
 
@@ -404,38 +381,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         _main.ShowToast("Copied the publish command.");
     }
 
-    [RelayCommand(CanExecute = nameof(CanPublish))]
-    private async Task MarkPublished()
-    {
-        if (!await VerifyBuildAsync() || !CanPublish)
-        {
-            return;
-        }
-
-        _main.RecordStatus(_session, st =>
-        {
-            st.Published = DateTimeOffset.Now;
-            st.PublishedFingerprint = st.LastBuildFingerprint;
-        });
-        RaiseWorkflow();
-        _main.ShowToast("Marked as published.");
-    }
-
-    [RelayCommand]
-    private void MarkNotPublished()
-    {
-        _main.RecordStatus(_session, st =>
-        {
-            st.Published = null;
-            st.PublishedFingerprint = string.Empty;
-        });
-        RaiseWorkflow();
-    }
-
     private void RaiseWorkflow()
     {
-        OnPropertyChanged(nameof(IsPublished));
-        OnPropertyChanged(nameof(PublishState));
         OnPropertyChanged(nameof(IsBuiltForCurrentVersion));
         OnPropertyChanged(nameof(IsLegacyBuild));
         OnPropertyChanged(nameof(CanPublish));
@@ -445,9 +392,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CanUseBuild));
         OnPropertyChanged(nameof(IsHistoricalReport));
         RunTestCommand.NotifyCanExecuteChanged();
-        RunHereCommand.NotifyCanExecuteChanged();
         CopyPublishCommandCommand.NotifyCanExecuteChanged();
-        MarkPublishedCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasSandboxFiles));
         OnPropertyChanged(nameof(SandboxPath));
         OnPropertyChanged(nameof(IntuneFolder));
@@ -458,7 +403,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public override string Title => "Build & test";
 
-    public override string Subtitle => "Check for problems, build the package and the .intunewin file, then try it out.";
+    public override string Subtitle => "Create the Intune package and test it in Windows Sandbox.";
 
     public override string Icon => "hammer";
 
@@ -466,19 +411,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public PackageProject Project => _session.Project;
 
-    public ObservableCollection<ToolkitInfo> Toolkits { get; } = [];
+    public ToolkitInfo? DefaultToolkit => _main.SettingsPage.DefaultToolkit;
 
-    [ObservableProperty] public partial ToolkitInfo? SelectedToolkit { get; set; }
-
-    public bool HasToolkits => Toolkits.Count > 0;
-
-    [ObservableProperty] public partial bool CreateIntuneWin { get; set; } = true;
-
-    [ObservableProperty] public partial bool CreateSandboxFiles { get; set; } = true;
+    public bool HasToolkits => DefaultToolkit is not null;
 
     [ObservableProperty] public partial bool IsBuilding { get; set; }
-
-    [ObservableProperty] public partial bool IsTesting { get; set; }
 
     [ObservableProperty] public partial BuildResult? Result { get; set; }
 
@@ -503,12 +440,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     public bool HasLog => Log.Count > 0;
 
     public string CheckHeadline => HasErrors
-        ? (Errors.Count == 1 ? "1 problem stops the build" : $"{Errors.Count} problems stop the build")
-        : !HasToolkits
-            ? (HasWarnings ? "The package checks out, with warnings. Download the toolkit to build it." : "The package checks out. Download the toolkit to build it.")
-            : HasWarnings
-                ? (Warnings.Count == 1 ? "Ready to build, with 1 warning" : $"Ready to build, with {Warnings.Count} warnings")
-                : "Ready to build";
+        ? $"Fix {PackageWorkflow.Plural(Errors.Count, "problem")} before building"
+        : $"Review {PackageWorkflow.Plural(Warnings.Count, "warning")}";
 
     /// <summary>The resolved output folder, or null when the project hasn't been saved and the folder is relative.</summary>
     public string? OutputPath
@@ -530,23 +463,20 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
     }
 
-    public string OutputDisplay => OutputPath ?? "Save the project first, or choose a folder.";
+    public string OutputDisplay => OutputPath ?? "A folder named after your project inside Output";
+
+    public string BuildLabel => IsBuilding ? "Building…" : OutputPath is null ? "Save and build"
+        : Project.Status.LastBuilt is null ? "Build package" : "Rebuild package";
 
     public bool HasResult => Result is not null;
 
     public bool HasBuildError => !string.IsNullOrEmpty(BuildError);
 
-    public bool HasIntuneWin => Result?.IntuneWinFile is not null;
-
     public bool HasResultWarnings => Result?.Warnings.Count > 0;
 
     public bool HasTestResult => TestResult.Length > 0;
 
-    public bool CanRunHere => Shell.IsWindows && HasResult;
-
     public bool CanUseSandbox => CanUseBuild && HasSandboxFiles && Shell.IsSandboxAvailable;
-
-    public bool IsWindows => Shell.IsWindows;
 
     public string SandboxHint => !Shell.IsWindows
         ? "Windows Sandbox runs on Windows. Copy the output folder to a Windows PC with Windows Sandbox turned on and open a .wsb file in the Sandbox folder. Results appear here when the folder is back."
@@ -562,29 +492,17 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string IntuneWinSize => Result?.IntuneWinFile is { } f && File.Exists(f) ? $"{new FileInfo(f).Length / 1024.0 / 1024.0:0.0} MB" : string.Empty;
 
-    partial void OnSelectedToolkitChanged(ToolkitInfo? value)
-    {
-        // Picking a default when the page loads isn't a change to the project; choosing one or building is.
-        if (!_loadingToolkits && value is not null && Project.Toolkit.Version != value.Version)
-        {
-            Project.Toolkit.Version = value.Version;
-        }
-
-        BuildCommand.NotifyCanExecuteChanged();
-    }
-
     partial void OnIsBuildingChanged(bool value)
     {
         BuildCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(BuildLabel));
         RaiseWorkflow();
     }
 
     partial void OnResultChanged(BuildResult? value)
     {
         OnPropertyChanged(nameof(HasResult));
-        OnPropertyChanged(nameof(HasIntuneWin));
         OnPropertyChanged(nameof(HasResultWarnings));
-        OnPropertyChanged(nameof(CanRunHere));
         OnPropertyChanged(nameof(CanUseSandbox));
         OnPropertyChanged(nameof(IntuneWinName));
         OnPropertyChanged(nameof(IntuneWinSize));
@@ -596,8 +514,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     partial void OnTestResultChanged(string value) => OnPropertyChanged(nameof(HasTestResult));
 
-    partial void OnCreateSandboxFilesChanged(bool value) => OnPropertyChanged(nameof(CanUseSandbox));
-
     public override void OnShown()
     {
         RefreshToolkits();
@@ -608,8 +524,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             group.Refresh();
         }
-
-        OnPropertyChanged(nameof(CanApplyAllLeftovers));
         _resultsTimer.Start();
     }
 
@@ -633,61 +547,59 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CheckHeadline));
         OnPropertyChanged(nameof(OutputPath));
         OnPropertyChanged(nameof(OutputDisplay));
+        OnPropertyChanged(nameof(BuildLabel));
         BuildCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshToolkits()
     {
-        var current = SelectedToolkit?.Version;
-        _loadingToolkits = true;
-        Toolkits.Clear();
-        foreach (var toolkit in _main.Toolkits.List())
-        {
-            Toolkits.Add(toolkit);
-        }
-
-        SelectedToolkit = Toolkits.FirstOrDefault(t => t.Version == Project.Toolkit.Version)
-            ?? Toolkits.FirstOrDefault(t => t.Version == current)
-            ?? Toolkits.FirstOrDefault(t => t.Version == _main.Settings.DefaultToolkitVersion)
-            ?? Toolkits.FirstOrDefault(t => !t.IsPrerelease)
-            ?? Toolkits.FirstOrDefault();
-        _loadingToolkits = false;
+        _main.SettingsPage.RefreshToolkits();
+        OnPropertyChanged(nameof(DefaultToolkit));
+        BuildCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasToolkits));
         OnPropertyChanged(nameof(CheckHeadline));
     }
 
-    private bool CanBuild() => !IsBuilding && SelectedToolkit is not null && !HasErrors;
+    private bool CanBuild() => !IsBuilding && DefaultToolkit is not null && !HasErrors;
 
     [RelayCommand(CanExecute = nameof(CanBuild))]
     private async Task Build()
     {
         _main.RefreshSession(force: true);
-        if (SelectedToolkit is not { } toolkit || HasErrors)
+        if (DefaultToolkit is not { } toolkit || HasErrors)
         {
             return;
         }
 
-        var output = OutputPath;
-        if (output is null)
+        if (OutputPath is null && !await _main.SaveAsync())
         {
-            output = await _main.Dialogs.PickFolderAsync("Choose where to put the package");
-            if (output is null)
+            return;
+        }
+
+        if (OutputPath is not { } output || _main.Session != _session || HasErrors)
+        {
+            return;
+        }
+
+        if (HasUnrelatedOutput(output))
+        {
+            var answer = await _main.Dialogs.AskAsync("Replace existing output?",
+                $"Packwright cannot match this folder to your last build. Building here replaces the Package folder and updates Intune and Sandbox files.\n\n{output}",
+                "Choose folder", "Replace", "Cancel");
+            if (answer == 0)
+            {
+                await ChooseOutputFolder();
+            }
+
+            if (answer != 1 || _main.Session != _session)
             {
                 return;
             }
-
-            Project.Intune.OutputFolder = output;
-            OnPropertyChanged(nameof(OutputPath));
-            OnPropertyChanged(nameof(OutputDisplay));
-        }
-
-        if (Project.Toolkit.Version != toolkit.Version)
-        {
-            Project.Toolkit.Version = toolkit.Version;
         }
 
         // The user can keep editing or save a copy while the build runs.
         var snapshot = ProjectSerializer.Snapshot(Project);
+        snapshot.Toolkit.Version = toolkit.Version;
         IsBuilding = true;
         BuildError = null;
         Result = null;
@@ -701,8 +613,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
             {
                 ToolkitPath = toolkit.Path,
                 OutputPath = output,
-                CreateIntuneWin = CreateIntuneWin,
-                CreateSandboxFiles = CreateSandboxFiles,
             };
             var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, _cts.Token));
             if (_main.Session != _session)
@@ -712,6 +622,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
             _main.RecordStatus(_session, st =>
             {
+                Project.Toolkit.Version = toolkit.Version;
                 st.LastBuilt = DateTimeOffset.Now;
                 st.LastBuildId = result.BuildId;
                 st.LastBuildFingerprint = result.Fingerprint;
@@ -720,7 +631,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             Result = result;
             if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion)
             {
-                _main.ShowToast(result.IntuneWinFile is null ? "Package built." : $"Built {Path.GetFileName(result.IntuneWinFile)}.");
+                _main.ShowToast($"Built {Path.GetFileName(result.IntuneWinFile)}.");
             }
         }
         catch (OperationCanceledException)
@@ -740,6 +651,15 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
     }
 
+    private bool HasUnrelatedOutput(string output)
+    {
+        var intune = Path.Combine(output, "Intune");
+        var sandbox = Path.Combine(output, "Sandbox");
+        return (Directory.Exists(Path.Combine(output, "Package")) || Directory.Exists(intune) || Directory.Exists(sandbox))
+            && (Project.Status.LastBuildId is not { } id
+                || !PackageBuilder.HasPublishFiles(intune, id) || !SandboxConfig.MatchesBuild(sandbox, id));
+    }
+
     [RelayCommand]
     private void CancelBuild() => _cts?.Cancel();
 
@@ -752,18 +672,17 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
-        if (Project.ProjectDirectory is { } dir && folder.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
+        if (Project.ProjectDirectory is { } dir && Project.FilePath is { } path)
         {
-            var relative = Path.GetRelativePath(dir, folder);
-            Project.Intune.OutputFolder = relative == "." ? "Output" : relative;
+            Project.Intune.OutputFolder = Path.GetRelativePath(dir, folder) == "."
+                ? ProjectSession.DefaultOutput(path) : ProjectSerializer.MakeRelative(dir, folder);
         }
         else
         {
             Project.Intune.OutputFolder = folder;
         }
 
-        OnPropertyChanged(nameof(OutputPath));
-        OnPropertyChanged(nameof(OutputDisplay));
+        _main.RefreshSession(force: true);
     }
 
     [ObservableProperty] public partial bool IsGettingToolkit { get; set; }
@@ -815,60 +734,12 @@ public sealed partial class BuildPageViewModel : PageViewModel
         var path = which switch
         {
             "Package" => Result.PackagePath,
-            "Intune" => Result.IntuneWinFile ?? Result.IntunePath,
+            "Intune" => Result.IntuneWinFile,
             "Sandbox" => Result.SandboxPath,
             _ => Path.GetDirectoryName(Result.PackagePath)!,
         };
         Shell.OpenFolder(path);
     }
-
-    [RelayCommand(CanExecute = nameof(CanUseBuild))]
-    private async Task RunHere(string deploymentType)
-    {
-        if (Result is null || !Shell.IsWindows)
-        {
-            return;
-        }
-
-        var verb = deploymentType.ToLowerInvariant();
-        var answer = await _main.Dialogs.AskAsync(
-            $"{deploymentType} on this computer?",
-            $"This runs the package's {verb} as an administrator on this computer, showing every dialog. Changes it makes are real.",
-            deploymentType,
-            "Cancel");
-        if (answer != 0 || !await VerifyBuildAsync() || Result is null)
-        {
-            return;
-        }
-
-        IsTesting = true;
-        TestResult = string.Empty;
-        try
-        {
-            var code = await Shell.RunPackageAsync(Result.PackagePath, deploymentType, "Interactive");
-            TestResult = $"{deploymentType} finished with exit code {code}. {ExitCodeMeaning(code)}";
-        }
-        catch (Exception ex)
-        {
-            TestResult = $"The package didn't start: {ex.Message}";
-        }
-        finally
-        {
-            IsTesting = false;
-        }
-    }
-
-    public static string ExitCodeMeaning(int code) => code switch
-    {
-        0 => "It succeeded.",
-        3010 => "It succeeded and a restart is needed.",
-        1641 => "It succeeded and a restart was started.",
-        1602 => "The user deferred it.",
-        1618 => "Another installation was running, or a dialog timed out.",
-        60001 => "The script stopped with an error. Open the log to see why.",
-        60008 => "The toolkit module couldn't be loaded. Check that the PSAppDeployToolkit folder is complete.",
-        _ => "Open the log to see what happened.",
-    };
 }
 
 /// <summary>A test scenario offered on the Build &amp; test page.</summary>

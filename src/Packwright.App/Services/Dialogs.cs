@@ -25,7 +25,6 @@ public sealed class Dialogs(Func<TopLevel?> topLevel) : IDialogs
     public static readonly FilePickerFileType Projects = new("Packwright projects") { Patterns = ["*.pwproj"] };
     public static readonly FilePickerFileType Scripts = new("Deployment scripts") { Patterns = ["Invoke-AppDeployToolkit.ps1", "Deploy-Application.ps1", "*.ps1"] };
     public static readonly FilePickerFileType PowerShell = new("PowerShell script") { Patterns = ["*.ps1"] };
-    public static readonly FilePickerFileType Logs = new("Log files") { Patterns = ["*.log", "*.lo_", "*.txt"] };
     public static readonly FilePickerFileType Zip = new("ZIP archives") { Patterns = ["*.zip"] };
     public static readonly FilePickerFileType Images = new("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg"] };
     public static readonly FilePickerFileType AllFiles = new("All files") { Patterns = ["*"] };

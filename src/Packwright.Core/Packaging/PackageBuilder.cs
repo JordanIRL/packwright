@@ -14,10 +14,6 @@ public sealed class BuildOptions
 
     /// <summary>Folder that receives Package, Intune and Sandbox sub-folders.</summary>
     public required string OutputPath { get; init; }
-
-    public bool CreateIntuneWin { get; init; } = true;
-
-    public bool CreateSandboxFiles { get; init; } = true;
 }
 
 public sealed class BuildResult
@@ -27,7 +23,7 @@ public sealed class BuildResult
     public string Fingerprint { get; internal set; } = string.Empty;
     public string PackagePath { get; set; } = string.Empty;
     public string IntunePath { get; set; } = string.Empty;
-    public string? IntuneWinFile { get; set; }
+    public string IntuneWinFile { get; set; } = string.Empty;
     public string SandboxPath { get; set; } = string.Empty;
     public List<string> Log { get; } = [];
     public List<string> Warnings { get; } = [];
@@ -197,25 +193,17 @@ public static partial class PackageBuilder
             ? safe.Replace(' ', '_') + ".intunewin"
             : "Invoke-AppDeployToolkit.intunewin";
 
-        string? packageMac = null;
-        if (options.CreateIntuneWin)
+        Report("Creating .intunewin package...");
+        var created = await CreateIntuneWinAsync(packageDir, intuneDir, IntuneArtifacts.DisplayName(project), ct).ConfigureAwait(false);
+        var archivePath = Path.Combine(intuneDir, intunewinName);
+        if (!string.Equals(created, archivePath, StringComparison.OrdinalIgnoreCase))
         {
-            Report("Creating .intunewin package...");
-            var created = await CreateIntuneWinAsync(packageDir, intuneDir, IntuneArtifacts.DisplayName(project), ct).ConfigureAwait(false);
-            var target = Path.Combine(intuneDir, intunewinName);
-            if (!string.Equals(created, target, StringComparison.OrdinalIgnoreCase))
-            {
-                File.Move(created, target, overwrite: true);
-            }
+            File.Move(created, archivePath, overwrite: true);
+        }
 
-            result.IntuneWinFile = target;
-            packageMac = Convert.ToBase64String(IntuneWinPacker.ReadMetadata(target).Encryption.Mac);
-            Report($"Created {intunewinName} ({new FileInfo(target).Length / 1024.0 / 1024.0:0.0} MB)");
-        }
-        else if (File.Exists(Path.Combine(intuneDir, intunewinName)))
-        {
-            result.Warnings.Add($"This build skipped .intunewin creation. The existing {intunewinName} is from an earlier build.");
-        }
+        result.IntuneWinFile = archivePath;
+        var packageMac = Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archivePath).Encryption.Mac);
+        Report($"Created {intunewinName} ({new FileInfo(archivePath).Length / 1024.0 / 1024.0:0.0} MB)");
 
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, intunewinName, detectionFile, iconFile), new UTF8Encoding(true), ct).ConfigureAwait(false);
         var definition = IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile, result.BuildId, packageMac);
@@ -223,11 +211,8 @@ public static partial class PackageBuilder
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "README.txt"), IntuneReadme(project, intunewinName, detectionFile), new UTF8Encoding(false), ct).ConfigureAwait(false);
         Report("Wrote Intune publish script and app definition");
 
-        if (options.CreateSandboxFiles)
-        {
-            SandboxConfig.Write(project, packageDir, sandboxDir, result.BuildId);
-            Report("Wrote Windows Sandbox test files");
-        }
+        SandboxConfig.Write(project, packageDir, sandboxDir, result.BuildId);
+        Report("Wrote Windows Sandbox test files");
 
         sw.Stop();
         result.Duration = sw.Elapsed;

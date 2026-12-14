@@ -95,20 +95,17 @@ public partial class WelcomeOptions : ObservableObject
     /// Ask only when an app needs closing, allow three deferrals, then close the apps after a ten-minute countdown.
     /// With no apps to close, the install runs without any dialog.
     /// </summary>
-    public static WelcomeOptions InstallDefaults() => new()
+    public static WelcomeOptions InstallDefaults()
     {
-        Mode = WelcomeMode.WhenAppsToClose,
-        AllowDefer = true,
-        DeferTimes = 3,
-        CloseProcessesCountdown = 600,
-        CheckDiskSpace = true,
-        PersistPrompt = true,
-    };
+        var options = new WelcomeOptions { CheckDiskSpace = true, PersistPrompt = true };
+        ExperiencePresets.Apply(options, ExperiencePresets.Recommended);
+        return options;
+    }
 
     public static WelcomeOptions MaintenanceDefaults() => new()
     {
         Mode = WelcomeMode.WhenAppsToClose,
-        CloseProcessesCountdown = 60,
+        CloseProcessesCountdown = ExperiencePresets.CloseCountdownSeconds,
     };
 }
 

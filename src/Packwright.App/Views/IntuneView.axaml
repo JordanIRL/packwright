@@ -25,21 +25,7 @@
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="Company Portal" />
-                        <TextBlock Classes="help" Margin="0" Text="What people see when they browse for apps. The name, publisher and description come from the app's details unless you change them." />
-                    </StackPanel>
-                    <Grid ColumnDefinitions="*,16,*" Classes="advanced">
-                        <StackPanel>
-                            <TextBlock Classes="label" Text="Name" />
-                            <TextBox Text="{Binding Intune.DisplayName}" PlaceholderText="{Binding DisplayNamePlaceholder}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Classes="label" Text="Publisher" />
-                            <TextBox Text="{Binding Intune.Publisher}" PlaceholderText="{Binding PublisherPlaceholder}" />
-                        </StackPanel>
-                    </Grid>
-                    <StackPanel Classes="advanced">
-                        <TextBlock Classes="label" Text="Description" />
-                        <TextBox Classes="multiline" Text="{Binding Intune.Description}" PlaceholderText="{Binding DescriptionPlaceholder}" />
+                        <TextBlock Classes="help" Margin="0" Text="Edit the name, publisher and description in Overview under More details." />
                     </StackPanel>
                     <Grid ColumnDefinitions="*,16,*">
                         <StackPanel Grid.Column="2" Classes="advanced">
@@ -98,7 +84,7 @@
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="How Intune runs it" />
-                        <TextBlock Classes="help" Margin="0" Text="Intune runs Invoke-AppDeployToolkit.exe from the package. The toolkit decides whether to show dialogs unless you choose a mode." />
+                        <TextBlock Classes="help" Margin="0" Text="Changing the install account also updates the administrator requirement in Application." />
                     </StackPanel>
                     <Grid ColumnDefinitions="*,16,*">
                         <StackPanel>

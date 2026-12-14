@@ -189,6 +189,10 @@ public static partial class DetectionSuggestions
                 {
                     Kind = DetectionKind.Msi,
                     ProductCode = best.ProductCode,
+                    // A direct MSI can reuse its product code across updates. Avoid
+                    // inferring a component's version from a bundle or catalogue.
+                    CheckProductVersion = installer?.Analysis is { Kind: InstallerKind.Msi } msi
+                        && SameCode(msi.ProductCode, best.ProductCode) && Version.TryParse(msi.ProductVersion, out _),
                     ProductVersion = best.ProductVersion,
                     Operator = ComparisonOperator.GreaterThanOrEqual,
                 },

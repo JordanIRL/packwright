@@ -302,23 +302,6 @@
 
                     <ItemsControl ItemsSource="{Binding MainOptions}" IsVisible="{Binding HasMainOptions}" ItemTemplate="{StaticResource OptionRow}" />
 
-                    <StackPanel Spacing="0" IsVisible="{Binding HasMoreOptions}">
-                        <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,6">
-                            <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Classes="label" Margin="0" Text="More options found in its code" />
-                                <TextBlock Classes="help" Margin="0" Text="The installer reads these, but nothing says what they do. Test the package after setting one." />
-                            </StackPanel>
-                            <Button Grid.Column="1" Classes="ghost" Margin="16,0,0,0" VerticalAlignment="Center" Command="{Binding ToggleMoreOptionsCommand}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:LucideIcon NameKey="chevron-down" IsVisible="{Binding !ShowsMoreOptions}" />
-                                    <c:LucideIcon NameKey="chevron-up" IsVisible="{Binding ShowsMoreOptions}" />
-                                    <TextBlock Text="{Binding MoreOptionsToggleText}" />
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-                        <ItemsControl ItemsSource="{Binding MoreOptions}" IsVisible="{Binding ShowsMoreOptions}" ItemTemplate="{StaticResource OptionRow}" />
-                    </StackPanel>
-
                     <StackPanel Spacing="0" IsVisible="{Binding HasMsiOptions}">
                         <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,6">
                             <StackPanel Spacing="2" VerticalAlignment="Center">

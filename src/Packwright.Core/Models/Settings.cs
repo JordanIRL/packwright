@@ -5,9 +5,6 @@ namespace Packwright.Core.Models;
 
 public partial class IntuneSettings : ObservableObject
 {
-    [ObservableProperty] public partial string DisplayName { get; set; } = string.Empty;
-    [ObservableProperty] public partial string Description { get; set; } = string.Empty;
-    [ObservableProperty] public partial string Publisher { get; set; } = string.Empty;
     [ObservableProperty] public partial string Developer { get; set; } = string.Empty;
     [ObservableProperty] public partial string Owner { get; set; } = string.Empty;
     [ObservableProperty] public partial string Notes { get; set; } = string.Empty;

@@ -18,10 +18,24 @@ public static partial class ProjectFactory
     }
 
     /// <summary>Creates a ready-to-build project from an installer file.</summary>
-    public static PackageProject CreateFromInstaller(string installerPath, string author = "", string company = "")
+    public static PackageProject CreateFromInstaller(string installerPath, string author = "", string company = "", bool showProgress = false)
     {
         var project = CreateEmpty(author, company);
         var analysis = InstallerAnalyzer.Analyze(installerPath);
+        // Only apply deployment preferences to a new package. Adding a file to an
+        // existing or imported project must not change its prompts or run context.
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            project.Experience.GetProgress(type).Enabled = showProgress;
+        }
+
+        project.Toolkit.BalloonNotifications = false;
+        if (analysis.Framework == InstallerFramework.Squirrel)
+        {
+            project.Intune.InstallExperience = "user";
+            project.App.RequireAdmin = false;
+        }
+
         AddInstaller(project, installerPath, analysis, populateMetadata: true);
         return project;
     }
@@ -61,7 +75,10 @@ public static partial class ProjectFactory
             app.Version = analysis.BestVersion;
         }
 
-        if (!string.IsNullOrWhiteSpace(analysis.Architecture) && analysis.Kind is InstallerKind.Msi or InstallerKind.Msix)
+        // Many 64-bit apps use an x86 setup stub. A native ARM64 installer,
+        // however, needs an ARM64 device to run.
+        if (analysis.Architecture is "x86" or "x64" or "arm64"
+            && (analysis.Kind is InstallerKind.Msi or InstallerKind.Msix || analysis.Architecture == "arm64"))
         {
             app.Architecture = analysis.Architecture;
         }

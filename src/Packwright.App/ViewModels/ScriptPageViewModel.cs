@@ -45,7 +45,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
 
     public bool HasProblems => Problems.Count > 0;
 
-    public string ToolkitVersion => string.IsNullOrWhiteSpace(_session.Project.Toolkit.Version) ? ScriptGeneratorOptions.DefaultToolkitVersion : _session.Project.Toolkit.Version;
+    public string ToolkitVersion => _main.SettingsPage.DefaultToolkit?.Version ?? ScriptGeneratorOptions.DefaultToolkitVersion;
 
     /// <summary>Raised when the view should scroll the editor to a line.</summary>
     public event EventHandler<int>? LineRequested;

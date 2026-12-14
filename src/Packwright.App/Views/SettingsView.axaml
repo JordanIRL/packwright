@@ -10,10 +10,7 @@
 
             <Border Classes="card">
                 <StackPanel Spacing="16">
-                    <StackPanel Spacing="3">
-                        <TextBlock Classes="h3" Text="New packages" />
-                        <TextBlock Classes="help" Margin="0" Text="Filled in for you each time you start a package." />
-                    </StackPanel>
+                    <TextBlock Classes="h3" Text="New packages" />
                     <Grid ColumnDefinitions="*,16,*">
                         <StackPanel>
                             <TextBlock Classes="label" Text="Author" />
@@ -21,9 +18,10 @@
                         </StackPanel>
                         <StackPanel Grid.Column="2">
                             <TextBlock Classes="label" Text="Organisation" />
-                            <TextBox Text="{Binding Company}" PlaceholderText="Shown in every dialog" />
+                            <TextBox Text="{Binding Company}" PlaceholderText="Shown in deployment dialogs" />
                         </StackPanel>
                     </Grid>
+                    <CheckBox IsChecked="{Binding ShowDeploymentProgress}" Content="Show a progress window during install, uninstall and repair" />
                 </StackPanel>
             </Border>
 
@@ -44,7 +42,7 @@
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="PSAppDeployToolkit versions" />
-                        <TextBlock Classes="help" Margin="0" Text="Packages are built from these copies of the toolkit. Choose a version for each package on Build &amp; test." />
+                        <TextBlock Classes="help" Margin="0" Text="Every build uses the default version. Choose Make default to change it." />
                     </StackPanel>
 
                     <Border Classes="notice" IsVisible="{Binding !HasToolkits}">

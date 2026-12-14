@@ -166,6 +166,7 @@ public static class SandboxConfig
             runs = [System.Collections.Generic.List[System.Object]]::new()
             checks = [System.Collections.Generic.List[System.Object]]::new()
             leftovers = [System.Collections.Generic.List[System.String]]::new()
+            apps = [System.Collections.Generic.List[System.Object]]::new()
             logs = [System.Collections.Generic.List[System.String]]::new()
             sandbox = $null
         }
@@ -198,7 +199,8 @@ public static class SandboxConfig
             return 'failed'
         }
 
-        function Get-InstalledApps
+        # Every Installed apps entry, including the parts of bundles and updates that Installed apps hides.
+        function Get-UninstallEntries
         {
             $paths = @(
                 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
@@ -207,38 +209,79 @@ public static class SandboxConfig
             )
             foreach ($path in $paths)
             {
-                Get-ItemProperty -Path $path -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } | ForEach-Object {
-                    [pscustomobject]@{ key = $_.PSPath -replace '^.*::', ''; name = "$($_.DisplayName) $($_.DisplayVersion)".Trim() }
+                Get-ItemProperty -Path $path -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object {
+                    [pscustomobject]@{
+                        key = $_.PSPath -replace '^.*::', ''
+                        id = [System.String]$_.PSChildName
+                        name = [System.String]$_.DisplayName
+                        version = [System.String]$_.DisplayVersion
+                        publisher = [System.String]$_.Publisher
+                        installLocation = [System.String]$_.InstallLocation
+                        msi = ($_.WindowsInstaller -eq 1)
+                        hidden = ($_.SystemComponent -eq 1 -or [System.Boolean]$_.ParentKeyName)
+                    }
                 }
             }
         }
 
+        function Get-InstalledApps
+        {
+            Get-UninstallEntries | Where-Object { -not $_.hidden } | ForEach-Object { [pscustomobject]@{ key = $_.key; name = "$($_.name) $($_.version)".Trim() } }
+        }
+
+        function Add-SnapshotItem($List, $Item)
+        {
+            # Folders end with a backslash, so Packwright can tell them from files.
+            if ($Item.PSIsContainer) { $List.Add($Item.FullName + '\') } else { $List.Add($Item.FullName) }
+        }
+
+        function Add-SnapshotChildren($List, [System.String]$Folder)
+        {
+            Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue | ForEach-Object { Add-SnapshotItem $List $_ }
+        }
+
         function Get-Snapshot
         {
+            # Two levels deep where apps install, one level on the desktops, all of the Start menu.
             $files = [System.Collections.Generic.List[System.String]]::new()
-            foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:ProgramData\Package Cache", "$env:PUBLIC\Desktop"))
+            foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:ProgramData\Package Cache"))
             {
                 if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
                 foreach ($item in Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue)
                 {
-                    $files.Add($item.FullName)
-                    if ($item.PSIsContainer -and $root -notlike '*Desktop')
-                    {
-                        Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { $files.Add($_.FullName) }
-                    }
+                    Add-SnapshotItem $files $item
+                    if ($item.PSIsContainer) { Add-SnapshotChildren $files $item.FullName }
                 }
             }
             foreach ($item in Get-ChildItem -LiteralPath $env:ProgramData -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'Microsoft', 'Packages', 'Package Cache', 'USOShared', 'USOPrivate', 'regid.1991-06.com.microsoft', 'ssh', 'SoftwareDistribution' })
             {
-                $files.Add($item.FullName)
+                Add-SnapshotItem $files $item
+                Add-SnapshotChildren $files $item.FullName
             }
-            $startMenu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs"
-            Get-ChildItem -LiteralPath $startMenu -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $files.Add($_.FullName) }
+            foreach ($desktop in @("$env:PUBLIC\Desktop", [System.Environment]::GetFolderPath('Desktop')))
+            {
+                if ($desktop -and (Test-Path -LiteralPath $desktop)) { Add-SnapshotChildren $files $desktop }
+            }
+            foreach ($startMenu in @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"))
+            {
+                Get-ChildItem -LiteralPath $startMenu -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { Add-SnapshotItem $files $_ }
+            }
+
+            # The user's profile, for what the app, or the program it starts, writes for the user.
+            foreach ($root in @($env:APPDATA, $env:LOCALAPPDATA, (Join-Path -Path $env:USERPROFILE -ChildPath 'AppData\LocalLow')))
+            {
+                if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+                foreach ($item in Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'Microsoft', 'Packages', 'Temp' })
+                {
+                    Add-SnapshotItem $files $item
+                    if ($item.PSIsContainer -and -not ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { Add-SnapshotChildren $files $item.FullName }
+                }
+            }
 
             $registry = [System.Collections.Generic.List[System.String]]::new()
-            foreach ($root in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node')
+            foreach ($root in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\Software')
             {
-                foreach ($key in Get-ChildItem -Path $root -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -notin 'Microsoft', 'Classes', 'WOW6432Node', 'Policies', 'RegisteredApplications' })
+                foreach ($key in Get-ChildItem -Path $root -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -notin 'Microsoft', 'Classes', 'WOW6432Node', 'Policies', 'RegisteredApplications', 'AppDataLow' })
                 {
                     $registry.Add($key.Name)
                     Get-ChildItem -Path $key.PSPath -ErrorAction SilentlyContinue | ForEach-Object { $registry.Add($_.Name) }
@@ -413,11 +456,19 @@ public static class SandboxConfig
             {
                 $before = Get-Snapshot
                 $appsBefore = @(Get-InstalledApps | ForEach-Object { $_.key })
+                $entriesBefore = @(Get-UninstallEntries | ForEach-Object { $_.key })
                 $mode = if ($Scenario -eq 'Interactive') { 'Interactive' } else { 'Silent' }
 
                 $installType = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
                 Test-Detected -Run 'Install' -Expected $true
                 $added = @(Get-InstalledApps | Where-Object { $appsBefore -notcontains $_.key })
+
+                # Everything the install added to Installed apps, so Packwright can tell runtimes and add-ons apart.
+                $addedEntries = @(Get-UninstallEntries | Where-Object { $entriesBefore -notcontains $_.key })
+                foreach ($entry in $addedEntries)
+                {
+                    $report.apps.Add([pscustomobject]@{ key = $entry.id; name = $entry.name; version = $entry.version; publisher = $entry.publisher; installLocation = $entry.installLocation; msi = $entry.msi; hidden = $entry.hidden; removed = $null })
+                }
                 if ($added.Count -gt 0)
                 {
                     Add-Check -Id 'install-apps' -Title 'Shows in Installed apps' -Status 'passed' -Detail ("Added: {0}." -f (($added | ForEach-Object { $_.name }) -join ', ')) -Run 'Install'
@@ -458,6 +509,11 @@ public static class SandboxConfig
                     $null = Invoke-Deployment -DeploymentType 'Uninstall' -DeployMode 'Silent' -Run 'Uninstall'
                     Test-Detected -Run 'Uninstall' -Expected $false
                     $remaining = @($added | Where-Object { $key = $_.key; @(Get-InstalledApps | Where-Object { $_.key -eq $key }).Count -gt 0 })
+                    $entriesAfter = @(Get-UninstallEntries | ForEach-Object { $_.key })
+                    for ($i = 0; $i -lt $addedEntries.Count; $i++)
+                    {
+                        $report.apps[$i].removed = -not ($entriesAfter -contains $addedEntries[$i].key)
+                    }
                     if ($remaining.Count -eq 0)
                     {
                         Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'passed' -Detail 'Every entry the install added is gone.' -Run 'Uninstall'
@@ -468,7 +524,7 @@ public static class SandboxConfig
                     }
 
                     $leftovers = @(Compare-Snapshot -Before $before -After (Get-Snapshot))
-                    $leftovers | Select-Object -First 200 | ForEach-Object { $report.leftovers.Add($_) }
+                    $leftovers | Select-Object -First 1000 | ForEach-Object { $report.leftovers.Add($_) }
                     if ($leftovers.Count -eq 0)
                     {
                         Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'passed' -Detail 'No new files, folders, registry keys, services or scheduled tasks remain.' -Run 'Uninstall'

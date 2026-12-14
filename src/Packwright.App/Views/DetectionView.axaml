@@ -243,7 +243,7 @@
                                 </StackPanel>
                                 <StackPanel>
                                     <TextBlock Classes="label" Text="Value name" />
-                                    <TextBox Classes="code" Text="{Binding Rule.Item}" PlaceholderText="Leave empty to check the key itself" />
+                                    <TextBox Classes="code" Text="{Binding Rule.Item}" PlaceholderText="{Binding RegistryValuePlaceholder}" />
                                 </StackPanel>
                                 <StackPanel>
                                     <TextBlock Classes="label" Text="Check" />
@@ -259,7 +259,25 @@
                                         <TextBox Classes="code" Text="{Binding Rule.Value}" PlaceholderText="{Binding ValuePlaceholder}" />
                                     </StackPanel>
                                 </Grid>
-                                <CheckBox IsChecked="{Binding Rule.Check32BitOn64System}" Content="Look in the 32-bit registry on 64-bit Windows" />
+                                <CheckBox IsChecked="{Binding Use32BitRegistry}" Content="Look in the 32-bit registry on 64-bit Windows" />
+                                <Border Classes="sunken" Padding="14,12" CornerRadius="8">
+                                    <StackPanel Spacing="6">
+                                        <CheckBox IsChecked="{Binding CreateRegistryEntry}" IsEnabled="{Binding CanToggleRegistryEntry}"
+                                                  Content="Create this entry after installation" />
+                                        <TextBlock Classes="help" Margin="0" TextWrapping="Wrap" Text="{Binding RegistryHelp}" />
+                                        <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasRegistryLocation}" Margin="0,6,0,0">
+                                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock Classes="caption" Text="Registry Editor path" />
+                                                <SelectableTextBlock Classes="code" Text="{Binding RegistryLocation}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Classes="ghost" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Copy Registry Editor path" ToolTip.Tip="Copy Registry Editor path"
+                                                    Command="{Binding $parent[UserControl].((vm:DetectionPageViewModel)DataContext).CopyRegistryPathCommand}">
+                                                <c:LucideIcon NameKey="copy" />
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
 
                             <!-- Script -->

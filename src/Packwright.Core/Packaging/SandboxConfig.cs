@@ -58,7 +58,7 @@ public static class SandboxConfig
         _ => "Installs with every dialog showing, so you can see the welcome, progress and restart prompts.",
     };
 
-    public static void Write(PackageProject project, string packageDir, string sandboxDir)
+    public static void Write(PackageProject project, string packageDir, string sandboxDir, Guid? buildId = null)
     {
         Directory.CreateDirectory(sandboxDir);
         Directory.CreateDirectory(Path.Combine(sandboxDir, "Results"));
@@ -70,17 +70,18 @@ public static class SandboxConfig
             File.WriteAllText(Path.Combine(sandboxDir, DetectionTestGenerator.DetectionScriptFileName), detection, new UTF8Encoding(true));
         }
 
-        File.WriteAllText(Path.Combine(sandboxDir, "test-config.json"), TestConfigJson(project), new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(sandboxDir, "test-config.json"), TestConfigJson(project, buildId), new UTF8Encoding(false));
         foreach (var scenario in Enum.GetValues<TestScenario>())
         {
             File.WriteAllText(Path.Combine(sandboxDir, FileName(scenario)), Wsb(packageDir, sandboxDir, scenario), new UTF8Encoding(false));
         }
     }
 
-    public static string TestConfigJson(PackageProject project)
+    public static string TestConfigJson(PackageProject project, Guid? buildId = null)
     {
         var config = new
         {
+            buildId,
             appName = project.App.DisplayTitle,
             maxRuntimeMinutes = project.Intune.MaxRuntimeMinutes <= 0 ? 60 : project.Intune.MaxRuntimeMinutes,
             hasRepair = project.Repair.Main.Count + project.Repair.Pre.Count + project.Repair.Post.Count > 0,
@@ -90,6 +91,30 @@ public static class SandboxConfig
             hostWindows = WindowsBuild.ThisPc()?.ToString() ?? string.Empty,
         };
         return JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public static bool MatchesBuild(string sandboxDir, Guid? buildId)
+    {
+        try
+        {
+            using var config = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(sandboxDir, "test-config.json")));
+            var root = config.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("buildId", out var id) || id.ValueKind == JsonValueKind.Null)
+            {
+                return buildId is null;
+            }
+
+            return id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var found) && found == buildId;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
     }
 
     public static string Wsb(string packageDir, string sandboxDir, TestScenario scenario)
@@ -156,6 +181,7 @@ public static class SandboxConfig
         $null = New-Item -Path $resultsDir -ItemType Directory -Force
         $os = Get-CimInstance -ClassName Win32_OperatingSystem
         $report = [ordered]@{
+            buildId = $config.buildId
             scenario = $Scenario
             appName = $config.appName
             started = (Get-Date).ToString('o')

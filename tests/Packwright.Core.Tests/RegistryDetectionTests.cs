@@ -1,0 +1,225 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Packwright.Core.Analysis;
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
+using Packwright.Core.Packaging;
+using Packwright.Core.Serialization;
+using Packwright.Core.Validation;
+using Packwright.Core.Workflow;
+
+namespace Packwright.Core.Tests;
+
+public class RegistryDetectionTests
+{
+    private static PackageProject App()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Detection.Rules.Clear();
+        project.Detection.Rules.Add(new DetectionRule
+        {
+            Kind = DetectionKind.Registry,
+            Path = @"HKLM:\Software\Contoso\Agent",
+            Item = "InstalledVersion",
+            RegistryType = RegistryDetectionType.Version,
+            Value = "2.4.1",
+        });
+        return project;
+    }
+
+    [Theory]
+    [InlineData(@"HKEY_LOCAL_MACHINE\SOFTWARE\", false, false)]
+    [InlineData(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\", true, false)]
+    [InlineData(@"HKEY_CURRENT_USER\Software\", false, true)]
+    public void FullSandboxPathsRetainTheObservedHiveViewAndVersion(string prefix, bool redirected, bool user)
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.App.Architecture = redirected ? "x64" : "x86";
+        const string suffix = @"Microsoft\Windows\CurrentVersion\Uninstall\Example";
+        var path = prefix + suffix;
+        SwitchProbe.Apply(project, project.Files[0], new SwitchAttempt
+        {
+            NewApps = [new InstalledAppEntry { Key = path, DisplayName = "Example", DisplayVersion = "1.2.0" }],
+        });
+        var rule = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
+        Assert.Equal((user ? @"HKEY_CURRENT_USER\Software\" : @"HKEY_LOCAL_MACHINE\SOFTWARE\") + suffix, rule.Path);
+        Assert.Equal(redirected, rule.Check32BitOn64System);
+        Assert.Equal(path, RegistryTarget.For(rule).EditorPath);
+        Assert.Equal("1.2.0", rule.Value);
+        Assert.Null(rule.RegistryMarkerId);
+
+        rule.Path = DetectionSuggestions.UninstallKey + path;
+        rule.Check32BitOn64System = !redirected;
+        project.Detection.Rules = [rule];
+        var repaired = ProjectSerializer.Snapshot(project).Detection.Rules.Single();
+        Assert.Equal(path, RegistryTarget.For(repaired).EditorPath);
+        Assert.Equal("DisplayVersion", repaired.Item);
+        Assert.Equal(redirected, repaired.Check32BitOn64System);
+    }
+
+    [Theory]
+    [InlineData("", RegistryDetectionType.Exists, "")]
+    [InlineData("2026 R2", RegistryDetectionType.String, "DisplayVersion")]
+    public void MissingOrNonnumericDisplayVersionsDoNotProduceInvalidVersionRules(string version, RegistryDetectionType type, string item)
+    {
+        var project = App();
+        project.Files[0].Analysis!.InstalledApp = new InstalledAppRecord { Key = "Example", DisplayVersion = version };
+        var rule = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
+        Assert.Equal(type, rule.RegistryType);
+        Assert.Equal(item, rule.Item);
+        Assert.Equal(version, rule.Value);
+    }
+
+    [Fact]
+    public void DetectionIsReadOnlyUntilExplicitlyEnabledAndFollowsTheVersion()
+    {
+        var project = App();
+        var rule = project.Detection.Rules.Single();
+        var before = ProjectFingerprint.Compute(project);
+        Assert.DoesNotContain("registryMarkerId", ProjectSerializer.Serialize(project));
+        Assert.DoesNotContain("Update-PackwrightRegistryEntry", ScriptGenerator.Generate(project));
+        rule.RegistryMarkerId = Guid.NewGuid();
+        Assert.NotEqual(before, ProjectFingerprint.Compute(project));
+        project.App.Version = "2.5.0";
+        ProjectLinks.Follow(project, nameof(AppInfo.Version), "2.4.1", "2.5.0");
+        var reopened = ProjectSerializer.Snapshot(project);
+        Assert.Equal(rule.RegistryMarkerId, reopened.Detection.Rules.Single().RegistryMarkerId);
+        var script = ScriptGenerator.Generate(reopened);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+        var add = RegistryMarker.Command(rule, DeploymentType.Install);
+        var remove = RegistryMarker.Command(rule, DeploymentType.Uninstall);
+        Assert.Contains("-Data '2.5.0'", add);
+        Assert.Contains(add, script);
+        Assert.Contains(remove, script);
+        Assert.True(script.IndexOf(add, StringComparison.Ordinal) > script.IndexOf("MARK: Post-Install", StringComparison.Ordinal));
+        Assert.True(script.IndexOf(remove, StringComparison.Ordinal) > script.IndexOf("MARK: Post-Uninstallation", StringComparison.Ordinal));
+        Assert.Contains(DeploymentFlowchart.Build(reopened, DeploymentType.Install), n => n.Detail == RegistryTarget.Describe(rule));
+        Assert.DoesNotContain(DeploymentFlowchart.Build(reopened, DeploymentType.Repair), n => n.Detail == RegistryTarget.Describe(rule));
+        rule.RegistryMarkerId = null;
+        Assert.DoesNotContain("Update-PackwrightRegistryEntry", ScriptGenerator.Generate(project));
+    }
+
+    [Fact]
+    public async Task BuiltPackageAndIntuneUseTheSame32BitRegistryTarget()
+    {
+        var project = App();
+        var rule = project.Detection.Rules.Single();
+        rule.Path = @"Computer\HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Contoso\Agent";
+        rule.RegistryMarkerId = Guid.NewGuid();
+        var built = await PackageBuilder.BuildAsync(project, new BuildOptions
+        {
+            ToolkitPath = TestPaths.CreateToolkit(), OutputPath = TestPaths.NewTempDirectory(),
+        });
+        var deployment = File.ReadAllText(Path.Combine(built.PackagePath, "Invoke-AppDeployToolkit.ps1"));
+        var sandbox = File.ReadAllText(Path.Combine(built.SandboxPath, "Test-Detection.ps1"));
+        var publish = File.ReadAllText(Path.Combine(built.IntunePath, "Publish-IntuneApp.ps1"));
+        using var definition = JsonDocument.Parse(File.ReadAllText(Path.Combine(built.IntunePath, "IntuneApp.json")));
+        var exported = definition.RootElement.GetProperty("detectionRules")[0];
+        const string path = @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Agent";
+        Assert.Equal(path, exported.GetProperty("keyPath").GetString());
+        Assert.True(exported.GetProperty("check32BitOn64System").GetBoolean());
+        Assert.Contains(@"-Hive LocalMachine -View Registry32 -Path 'SOFTWARE\Contoso\Agent'", deployment);
+        Assert.Contains($"Get-PwRegistryKey -Path '{path}' -Use32Bit:$true", sandbox);
+        Assert.Contains($"-KeyPath '{path}' -ValueName 'InstalledVersion' -Check32BitOn64System $true", publish);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(deployment));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(sandbox));
+    }
+
+    [Theory]
+    [InlineData(@"HKLM\SOFTWARE", RegistryDetectionType.Exists, ComparisonOperator.Equal)]
+    [InlineData(@"HKCU\SOFTWARE\Custom", RegistryDetectionType.Exists, ComparisonOperator.Equal)]
+    [InlineData(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\App", RegistryDetectionType.Exists, ComparisonOperator.Equal)]
+    [InlineData(@"HKLM\SOFTWARE\Custom", RegistryDetectionType.DoesNotExist, ComparisonOperator.Equal)]
+    [InlineData(@"HKLM\SOFTWARE\Custom", RegistryDetectionType.Version, ComparisonOperator.GreaterThan)]
+    public void InvalidOrConflictingWritesAreBlocked(string path, RegistryDetectionType type, ComparisonOperator op)
+    {
+        var project = App();
+        var rule = project.Detection.Rules.Single();
+        rule.Path = path;
+        rule.RegistryType = type;
+        rule.Operator = op;
+        rule.RegistryMarkerId = Guid.NewGuid();
+        Assert.Contains(ProjectValidator.Validate(project), i => i.Target == rule && i.Severity == IssueSeverity.Error);
+        Assert.DoesNotContain("Update-PackwrightRegistryEntry -Hive", ScriptGenerator.Generate(project));
+    }
+
+    [Fact]
+    public async Task WindowsPowerShellCreatesDetectsUpdatesAndRemovesOnlyOwnedEntries()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Run only the generated registry helper and detector, never the installer.
+        var project = App();
+        project.Intune.InstallExperience = "user";
+        var folder = TestPaths.NewTempDirectory();
+        var root = @"Software\PackwrightTest_" + Guid.NewGuid().ToString("N");
+        var rule = project.Detection.Rules.Single();
+        rule.Path = @"HKCU\" + root + @"\App";
+        rule.RegistryMarkerId = Guid.NewGuid();
+        var add = RegistryMarker.Command(rule, DeploymentType.Install);
+        var remove = RegistryMarker.Command(rule, DeploymentType.Uninstall);
+        rule.Value = "2.5.0";
+        var newAdd = RegistryMarker.Command(rule, DeploymentType.Install);
+        var newRemove = RegistryMarker.Command(rule, DeploymentType.Uninstall);
+
+        var key = new DetectionRule { Kind = DetectionKind.Registry, Path = @"HKCU\" + root + @"\KeyOnly", RegistryMarkerId = Guid.NewGuid() };
+        var integer = new DetectionRule
+        {
+            Kind = DetectionKind.Registry, Path = @"HKCU\" + root + @"\Flags", RegistryMarkerId = Guid.NewGuid(),
+            Item = "Enabled", RegistryType = RegistryDetectionType.Integer, Value = "1", Check32BitOn64System = true,
+        };
+        project.Detection.Rules.Add(key);
+        project.Detection.Rules.Add(integer);
+        File.WriteAllText(Path.Combine(folder, "Detect.ps1"), DetectionTestGenerator.Script(project), new UTF8Encoding(true));
+        var script = $$"""
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $PSScriptRoot 'Detect.ps1')
+            {{RegistryMarker.Function}}
+            $test = 'HKCU:\{{root}}'
+            if (Test-Path -LiteralPath $test) { throw 'Test path already exists' }
+            try {
+                {{add}}
+                {{add}}
+                {{RegistryMarker.Command(key, DeploymentType.Install)}}
+                {{RegistryMarker.Command(integer, DeploymentType.Install)}}
+                if ((Test-PackwrightDetection).detected) { throw 'Older version matched' }
+                {{newAdd}}
+                {{remove}}
+                $result = Test-PackwrightDetection
+                if (!$result.detected) { throw ($result | ConvertTo-Json -Depth 4) }
+                Set-ItemProperty -LiteralPath "$test\App" -Name 'Unrelated' -Value 'keep'
+                {{newRemove}}
+                {{newRemove}}
+                {{RegistryMarker.Command(key, DeploymentType.Uninstall)}}
+                {{RegistryMarker.Command(integer, DeploymentType.Uninstall)}}
+                if ((Test-PackwrightDetection).detected) { throw 'Detection still matched after cleanup' }
+                if ((Test-Path "$test\KeyOnly") -or (Test-Path "$test\Flags")) { throw 'Empty keys left behind' }
+                $values = Get-ItemProperty -LiteralPath "$test\App"
+                if ($values.InstalledVersion -or $values.Unrelated -ne 'keep') { throw 'Wrong value removed' }
+                Set-ItemProperty -LiteralPath "$test\App" -Name 'InstalledVersion' -Value 'pre-existing'
+                $rejected = $false
+                try { {{add}} } catch { $rejected = $true }
+                {{remove}}
+                if (!$rejected -or (Get-ItemProperty "$test\App").InstalledVersion -ne 'pre-existing') { throw 'Overwrote pre-existing data' }
+            }
+            finally {
+                [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('{{root}}', $false)
+            }
+            """;
+        var file = Path.Combine(folder, "Marker.ps1");
+        File.WriteAllText(file, script, new UTF8Encoding(true));
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+        {
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-File", file },
+            RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+        };
+        using var process = Process.Start(start)!;
+        var error = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.True(process.ExitCode == 0, error);
+    }
+}

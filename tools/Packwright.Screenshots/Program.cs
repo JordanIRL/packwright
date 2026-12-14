@@ -213,7 +213,7 @@ foreach (var item in vm.NavItems.ToList())
             Shoot("build-done");
             if (build.Result is { } result)
             {
-                SampleResults.Write(result.SandboxPath);
+                SampleResults.Write(result.SandboxPath, result.BuildId);
                 build.OnShown();
                 vm.Toast = null;
                 Tall(2300, () => Shoot("build-test-results"));
@@ -476,13 +476,14 @@ internal static class SampleLog
 internal static class SampleResults
 {
     /// <summary>A finished full-lifecycle test, as the Sandbox runner writes it.</summary>
-    public static void Write(string sandboxDir)
+    public static void Write(string sandboxDir, Guid buildId)
     {
         var folder = Path.Combine(sandboxDir, "Results", "20261213-091402-Lifecycle");
         Directory.CreateDirectory(Path.Combine(folder, "Logs"));
         var started = DateTimeOffset.Now.AddMinutes(-9);
         var json = $$"""
         {
+          "buildId": "{{buildId}}",
           "scenario": "Lifecycle",
           "appName": "Contoso Agent 2.4.1",
           "started": "{{started:o}}",

@@ -173,19 +173,23 @@ public static class DetectionTestGenerator
 
             case DetectionKind.Registry:
             {
-                yield return $"$key = Get-PwRegistryKey -Path {Ps.SingleQuote(IntuneArtifacts.IntuneRegistryPath(rule.Path))} -Use32Bit:${(rule.Check32BitOn64System ? "true" : "false")}";
+                var target = RegistryTarget.For(rule);
+                yield return $"$key = Get-PwRegistryKey -Path {Ps.SingleQuote(target.Path)} -Use32Bit:${(target.Is32Bit ? "true" : "false")}";
                 yield return $"$name = {Ps.SingleQuote(rule.Item.Trim())}";
-                yield return "$found = ($null -ne $key) -and ([System.String]::IsNullOrEmpty($name) -or (@($key.GetValueNames()) -contains $name))";
+                var keyOnly = string.IsNullOrWhiteSpace(rule.Item) && rule.RegistryType is RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist;
+                yield return keyOnly ? "$found = $null -ne $key" : "$found = ($null -ne $key) -and (@($key.GetValueNames()) -contains $name)";
+                yield return $"$where = {Ps.SingleQuote(target.EditorPath)}";
+                yield return "$missing = if ($null -eq $key) { \"Registry key not found at $where.\" } elseif ($name) { \"Value '$name' not found at $where.\" } else { \"No default value at $where.\" }";
                 switch (rule.RegistryType)
                 {
                     case RegistryDetectionType.Exists:
-                        yield return "return @{ passed = $found; detail = $(if ($found) { 'Found in the registry.' } else { 'Not found in the registry.' }) }";
+                        yield return "return @{ passed = $found; detail = $(if ($found) { \"Found at $where.\" } else { $missing }) }";
                         break;
                     case RegistryDetectionType.DoesNotExist:
-                        yield return "return @{ passed = -not $found; detail = $(if ($found) { 'Found in the registry.' } else { 'Not found in the registry.' }) }";
+                        yield return "return @{ passed = -not $found; detail = $(if ($found) { \"Found at $where.\" } else { $missing }) }";
                         break;
                     default:
-                        yield return "if (-not $found) { return @{ passed = $false; detail = 'Not found in the registry.' } }";
+                        yield return "if (-not $found) { return @{ passed = $false; detail = $missing } }";
                         yield return "$raw = $key.GetValue($name)";
                         switch (rule.RegistryType)
                         {
@@ -203,7 +207,7 @@ public static class DetectionTestGenerator
                                 break;
                         }
 
-                        yield return $"return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = \"The value is $actual.\" }}";
+                        yield return $"return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = \"The value at $where is $raw.\" }}";
                         break;
                 }
 

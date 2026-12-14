@@ -130,11 +130,17 @@
                     </Grid>
                 </Border>
 
-                <Border Classes="notice warning" IsVisible="{Binding ChangedSinceBuild}">
+                <Border Classes="notice accent" IsVisible="{Binding Session.IsCheckingSources}">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
+                        <TextBlock Classes="body" Text="Comparing source files with the last build…" />
+                    </StackPanel>
+                </Border>
+                <Border Classes="notice warning" IsVisible="{Binding Session.ShowRebuildNotice}">
                     <Grid ColumnDefinitions="Auto,*">
                         <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
                         <TextBlock Grid.Column="1" Classes="body" FontSize="13.5"
-                                   Text="The package has changed since it was last built. Build it again so the .intunewin file and the tests include your changes." />
+                                       Text="{Binding Session.Workflow.RebuildReason, FallbackValue=''}" />
                     </Grid>
                 </Border>
 

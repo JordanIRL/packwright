@@ -30,6 +30,19 @@ public static class ProjectSerializer
             throw new NotSupportedException($"This project was saved by a newer version of Packwright (schema {project.SchemaVersion}).");
         }
 
+        // Early Sandbox suggestions prefixed a complete uninstall path a second time.
+        // Only repair that specific shape, retaining the user's value and comparison.
+        const string prefix = @"HKEY_LOCAL_MACHINE\" + RegistryTarget.Uninstall;
+        foreach (var rule in project.Detection.Rules.Where(r => r.Kind == DetectionKind.Registry && r.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+        {
+            var observed = RegistryTarget.Parse(rule.Path[prefix.Length..]);
+            if ((observed.IsMachine || observed.IsUser) && observed.ItemPath.StartsWith(RegistryTarget.Uninstall, StringComparison.OrdinalIgnoreCase))
+            {
+                rule.Path = observed.Path;
+                rule.Check32BitOn64System = observed.Is32Bit;
+            }
+        }
+
         return project;
     }
 

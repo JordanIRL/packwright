@@ -271,7 +271,7 @@ public sealed class WingetFinding
 /// <summary>An app's entry in Installed apps, as seen after it was installed.</summary>
 public sealed class InstalledAppRecord
 {
-    /// <summary>The entry's key under the Uninstall registry key.</summary>
+    /// <summary>The full key seen in Sandbox, or just its final name in older reports.</summary>
     public string Key { get; set; } = string.Empty;
 
     public string DisplayName { get; set; } = string.Empty;

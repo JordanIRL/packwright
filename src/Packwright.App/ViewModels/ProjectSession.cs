@@ -13,6 +13,9 @@ public sealed partial class ProjectSession : ObservableObject
 {
     private string _savedSnapshot;
     private string _lastSnapshot;
+    private string _sourceHash = string.Empty;
+    private string? _sourceMetadata;
+    private CancellationTokenSource? _sourceCheck;
 
     public ProjectSession(PackageProject project, string? path)
     {
@@ -58,13 +61,19 @@ public sealed partial class ProjectSession : ObservableObject
 
     [ObservableProperty] public partial bool IsDirty { get; set; }
 
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowRebuildNotice))]
+    public partial bool IsCheckingSources { get; private set; }
+
+    public bool ShowRebuildNotice => !IsCheckingSources && Workflow?.ChangedSinceBuild == true;
+
     public ObservableCollection<ValidationIssue> Issues { get; } = [];
 
     /// <summary>Imported steps carried over as PowerShell that haven't been checked yet.</summary>
     public HashSet<Guid> StepsToReview { get; } = [];
 
     /// <summary>Where the package is in the workflow, and what to do next.</summary>
-    [ObservableProperty] public partial WorkflowState? Workflow { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowRebuildNotice))]
+    public partial WorkflowState? Workflow { get; set; }
 
     public int ErrorCount => Issues.Count(i => i.Severity == IssueSeverity.Error);
 
@@ -90,12 +99,73 @@ public sealed partial class ProjectSession : ObservableObject
             Issues.Add(issue);
         }
 
-        Workflow = PackageWorkflow.Evaluate(Project, issues);
+        // A refresh happens on the UI thread, sometimes on every keystroke. Only use
+        // a digest computed in the background, never open large installers from here.
+        Workflow = PackageWorkflow.Evaluate(Project, issues, _sourceHash);
         OnPropertyChanged(nameof(ErrorCount));
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(DisplayName));
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
+    }
+
+    public void CancelSourceCheck() => _sourceCheck?.Cancel();
+
+    /// <summary>
+    /// Poll names, sizes and write times cheaply. Explicit checks always read the bytes,
+    /// including when a replacement installer has the original size and timestamp.
+    /// Returns true when the workflow should be refreshed.
+    /// </summary>
+    public async Task<bool> CheckSourcesAsync(bool full)
+    {
+        var build = Project.Status.LastBuildFingerprint;
+        if (!ProjectFingerprint.TracksSources(build) || (!full && _sourceCheck is not null))
+        {
+            return false;
+        }
+
+        CancelSourceCheck();
+        using var check = new CancellationTokenSource();
+        _sourceCheck = check;
+        var sources = PackageSources.Capture(Project);
+        var previous = _sourceMetadata;
+        IsCheckingSources = full;
+        try
+        {
+            var metadata = await Task.Run(() => PackageSources.TryCompute(sources, metadataOnly: true, ct: check.Token));
+            if (!full && metadata == previous && (metadata.Length == 0 || _sourceHash.Length != 0))
+            {
+                return false;
+            }
+
+            check.Token.ThrowIfCancellationRequested();
+            IsCheckingSources = true;
+            // If a file is missing, don't keep reading the other installers on every poll.
+            var digest = metadata.Length == 0 ? string.Empty
+                : await Task.Run(() => PackageSources.TryCompute(sources, ct: check.Token));
+            if (check.IsCancellationRequested || build != Project.Status.LastBuildFingerprint
+                || !sources.SequenceEqual(PackageSources.Capture(Project)))
+            {
+                return false;
+            }
+
+            _sourceMetadata = metadata;
+            var changed = digest != _sourceHash || metadata != previous;
+            _sourceHash = digest;
+            return full || changed;
+        }
+        catch (OperationCanceledException) when (check.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            if (_sourceCheck == check)
+            {
+                _sourceCheck = null;
+                IsCheckingSources = false;
+            }
+        }
     }
 
     /// <summary>True when the project file holds every change, so status updates can be saved without asking.</summary>

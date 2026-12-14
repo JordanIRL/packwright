@@ -363,12 +363,12 @@
                                                             <c:LucideIcon NameKey="{Binding Icon}" Width="17" Height="17" Classes="muted" Margin="0,0,12,0" VerticalAlignment="Center" />
                                                             <StackPanel Grid.Column="1" Spacing="1">
                                                                 <TextBlock FontWeight="Medium">
-                                                                    <Run Text="{Binding Title}" /><Run Text="   toolkit" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedBrush}" />
+                                                                    <Run Text="{Binding Title}" /><Run Text="{Binding Origin}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedBrush}" />
                                                                 </TextBlock>
                                                                 <TextBlock Classes="caption" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                             <Button Grid.Column="2" Classes="link" VerticalAlignment="Center" Content="Change"
-                                                                    Command="{Binding $parent[UserControl].((vm:FlowPageViewModel)DataContext).OpenExperienceCommand}" />
+                                                                    Command="{Binding $parent[UserControl].((vm:FlowPageViewModel)DataContext).EditToolkitActionCommand}" CommandParameter="{Binding}" />
                                                         </Grid>
                                                     </Panel>
                                                 </Grid>
@@ -436,12 +436,12 @@
                                                             <c:LucideIcon NameKey="{Binding Icon}" Width="17" Height="17" Classes="muted" Margin="0,0,12,0" VerticalAlignment="Center" />
                                                             <StackPanel Grid.Column="1" Spacing="1">
                                                                 <TextBlock FontWeight="Medium">
-                                                                    <Run Text="{Binding Title}" /><Run Text="   toolkit" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedBrush}" />
+                                                                    <Run Text="{Binding Title}" /><Run Text="{Binding Origin}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedBrush}" />
                                                                 </TextBlock>
-                                                                <TextBlock Classes="caption" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" Margin="0,0,8,0" />
                                                             </StackPanel>
                                                             <Button Grid.Column="2" Classes="link" VerticalAlignment="Center" Content="Change"
-                                                                    Command="{Binding $parent[UserControl].((vm:FlowPageViewModel)DataContext).OpenExperienceCommand}" />
+                                                                    Command="{Binding $parent[UserControl].((vm:FlowPageViewModel)DataContext).EditToolkitActionCommand}" CommandParameter="{Binding}" />
                                                         </Grid>
                                                     </Panel>
                                                 </Grid>

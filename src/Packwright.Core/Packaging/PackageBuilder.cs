@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
@@ -21,6 +22,9 @@ public sealed class BuildOptions
 
 public sealed class BuildResult
 {
+    public Guid BuildId { get; } = Guid.NewGuid();
+    public string SourceHash { get; internal set; } = string.Empty;
+    public string Fingerprint { get; internal set; } = string.Empty;
     public string PackagePath { get; set; } = string.Empty;
     public string IntunePath { get; set; } = string.Empty;
     public string? IntuneWinFile { get; set; }
@@ -71,6 +75,14 @@ public static partial class PackageBuilder
         CheckSource(project.ResolvePath(project.Toolkit.LogoPath));
         CheckSource(project.ResolvePath(project.Toolkit.LogoDarkPath));
         CheckSource(project.ResolvePath(project.Toolkit.BannerPath));
+        foreach (var rule in RegistryTarget.Markers(project, DeploymentType.Install))
+        {
+            if (RegistryTarget.CheckMarker(project, rule) is { } problem)
+            {
+                throw new InvalidOperationException(problem);
+            }
+        }
+
         foreach (var file in project.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -98,7 +110,9 @@ public static partial class PackageBuilder
         await File.WriteAllTextAsync(Path.Combine(packageDir, "Invoke-AppDeployToolkit.ps1"), script, new UTF8Encoding(true), ct).ConfigureAwait(false);
         Report("Wrote Invoke-AppDeployToolkit.ps1");
 
-        // Package content.
+        // Keep the staged paths in the same order as PackageSources.Capture. Reading the
+        // copies means a source replaced mid-build can't be mistaken for what we packaged.
+        var staged = new List<PackageSource>();
         foreach (var file in project.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -110,23 +124,25 @@ public static partial class PackageBuilder
             }
 
             Directory.CreateDirectory(folder);
+            var target = Path.Combine(folder, file.FileName);
+            staged.Add(new(target, file.IsDirectory));
             if (file.IsDirectory)
             {
-                ToolkitLibrary.CopyDirectory(source, Path.Combine(folder, Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, '/'))));
+                ToolkitLibrary.CopyDirectory(source, target);
                 Report($"Copied folder {file.FileName} to {file.Folder}");
             }
             else
             {
-                File.Copy(source, Path.Combine(folder, Path.GetFileName(source)), overwrite: true);
+                File.Copy(source, target, overwrite: true);
                 Report($"Copied {file.FileName} to {file.Folder}");
             }
         }
 
         // Branding.
         var assetNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        CopyAsset(project, project.Toolkit.LogoPath, "Logo", packageDir, assetNames, result);
-        CopyAsset(project, project.Toolkit.LogoDarkPath, "LogoDark", packageDir, assetNames, result);
-        CopyAsset(project, project.Toolkit.BannerPath, "Banner", packageDir, assetNames, result);
+        staged.Add(new(CopyAsset(project, project.Toolkit.LogoPath, "Logo", packageDir, assetNames, result)));
+        staged.Add(new(CopyAsset(project, project.Toolkit.LogoDarkPath, "LogoDark", packageDir, assetNames, result)));
+        staged.Add(new(CopyAsset(project, project.Toolkit.BannerPath, "Banner", packageDir, assetNames, result)));
 
         // Configuration and strings.
         var configFile = FindFile(packageDir, "Config", "config.psd1");
@@ -172,10 +188,16 @@ public static partial class PackageBuilder
             File.Copy(iconSource, Path.Combine(intuneDir, iconFile), overwrite: true);
         }
 
+        staged.Add(new(iconFile is null ? null : Path.Combine(intuneDir, iconFile)));
+        Report("Checking package file contents");
+        result.SourceHash = PackageSources.Compute(staged, ct);
+        result.Fingerprint = ProjectFingerprint.Compute(project, result.SourceHash);
+
         var intunewinName = SafeFileName($"{project.App.Vendor} {project.App.Name} {project.App.Version}".Trim()) is { Length: > 0 } safe
             ? safe.Replace(' ', '_') + ".intunewin"
             : "Invoke-AppDeployToolkit.intunewin";
 
+        string? packageMac = null;
         if (options.CreateIntuneWin)
         {
             Report("Creating .intunewin package...");
@@ -187,17 +209,23 @@ public static partial class PackageBuilder
             }
 
             result.IntuneWinFile = target;
+            packageMac = Convert.ToBase64String(IntuneWinPacker.ReadMetadata(target).Encryption.Mac);
             Report($"Created {intunewinName} ({new FileInfo(target).Length / 1024.0 / 1024.0:0.0} MB)");
+        }
+        else if (File.Exists(Path.Combine(intuneDir, intunewinName)))
+        {
+            result.Warnings.Add($"This build skipped .intunewin creation. The existing {intunewinName} is from an earlier build.");
         }
 
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, intunewinName, detectionFile, iconFile), new UTF8Encoding(true), ct).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.Combine(intuneDir, "IntuneApp.json"), IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile), new UTF8Encoding(false), ct).ConfigureAwait(false);
+        var definition = IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile, result.BuildId, packageMac);
+        await File.WriteAllTextAsync(Path.Combine(intuneDir, "IntuneApp.json"), definition, new UTF8Encoding(false), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "README.txt"), IntuneReadme(project, intunewinName, detectionFile), new UTF8Encoding(false), ct).ConfigureAwait(false);
         Report("Wrote Intune publish script and app definition");
 
         if (options.CreateSandboxFiles)
         {
-            SandboxConfig.Write(project, packageDir, sandboxDir);
+            SandboxConfig.Write(project, packageDir, sandboxDir, result.BuildId);
             Report("Wrote Windows Sandbox test files");
         }
 
@@ -205,6 +233,40 @@ public static partial class PackageBuilder
         result.Duration = sw.Elapsed;
         Report($"Build finished in {sw.Elapsed.TotalSeconds:0.0} s");
         return result;
+    }
+
+    private sealed record PublishFiles(Guid? BuildId, string? PackageFile, string? PackageMac);
+
+    /// <summary>
+    /// Check the build ID in the app definition and the per-archive MAC already in Detection.xml.
+    /// This identifies an archive without extracting it or hashing it again.
+    /// </summary>
+    public static bool HasPublishFiles(string intuneDir, Guid? buildId)
+    {
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(intuneDir, "IntuneApp.json"));
+            var files = JsonSerializer.Deserialize<PublishFiles>(stream, JsonSerializerOptions.Web);
+            if (files?.PackageFile is not { Length: > 0 } name || Path.GetFileName(name) != name
+                || files.BuildId != buildId || !File.Exists(Path.Combine(intuneDir, "Publish-IntuneApp.ps1")))
+            {
+                return false;
+            }
+
+            var archive = Path.Combine(intuneDir, name);
+            if (buildId is null)
+            {
+                return File.Exists(archive);
+            }
+
+            return !string.IsNullOrEmpty(files.PackageMac)
+                && files.PackageMac == Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archive).Encryption.Mac);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+            or InvalidDataException or System.Xml.XmlException or FormatException or OverflowException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static bool ContainsPath(string folder, string path)
@@ -257,18 +319,18 @@ public static partial class PackageBuilder
         return sb.ToString();
     }
 
-    private static void CopyAsset(PackageProject project, string path, string key, string packageDir, Dictionary<string, string> names, BuildResult result)
+    private static string? CopyAsset(PackageProject project, string path, string key, string packageDir, Dictionary<string, string> names, BuildResult result)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            return;
+            return null;
         }
 
         var source = project.ResolvePath(path);
         if (!File.Exists(source))
         {
             result.Warnings.Add($"Branding image {path} wasn't found.");
-            return;
+            return null;
         }
 
         var assets = Path.Combine(packageDir, "Assets");
@@ -276,6 +338,7 @@ public static partial class PackageBuilder
         var name = $"{key}{Path.GetExtension(source).ToLowerInvariant()}";
         File.Copy(source, Path.Combine(assets, name), overwrite: true);
         names[key] = name;
+        return Path.Combine(assets, name);
     }
 
     private static string? FindFile(string root, string folder, string file)

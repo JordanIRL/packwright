@@ -68,7 +68,11 @@
                     </StackPanel>
                 </Button>
             </WrapPanel>
-            <TextBlock Classes="caption" Text="{Binding FoldersHint}" />
+            <TextBlock Classes="caption" Text="{Binding FoldersHint}" IsVisible="{Binding !IsLoading}" />
+            <StackPanel Orientation="Horizontal" Spacing="12" IsVisible="{Binding IsLoading}">
+                <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
+                <TextBlock Classes="caption" Text="Checking projects and source files…" />
+            </StackPanel>
         </StackPanel>
 
         <!-- Empty state -->

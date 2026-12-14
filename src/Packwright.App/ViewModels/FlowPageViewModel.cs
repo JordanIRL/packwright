@@ -165,7 +165,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         }
     }
 
-    /// <summary>Lists what the toolkit does around the steps, from the User experience settings.</summary>
+    /// <summary>Lists actions configured on User experience and Detection around the package steps.</summary>
     private void RefreshToolkitActions()
     {
         var project = _session.Project;
@@ -201,6 +201,12 @@ public sealed partial class FlowPageViewModel : PageViewModel
         }
 
         var after = new List<ToolkitAction>();
+        foreach (var marker in RegistryTarget.Markers(project, Type))
+        {
+            var title = Type == DeploymentType.Install ? "Create detection entry" : "Remove detection entry";
+            after.Add(new ToolkitAction(title, RegistryTarget.Describe(marker), "list-tree", marker));
+        }
+
         if (Type == DeploymentType.Install && ux.CompletionPrompt.Enabled)
         {
             after.Add(new ToolkitAction("Completion message", ux.CompletionPrompt.Message.Split('\n')[0], "message-square"));
@@ -233,7 +239,21 @@ public sealed partial class FlowPageViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private void OpenExperience() => _main.Navigate<ExperiencePageViewModel>();
+    private void EditToolkitAction(ToolkitAction action)
+    {
+        if (action.Marker is { } marker)
+        {
+            _main.Navigate<DetectionPageViewModel>();
+            if (_main.CurrentPage is DetectionPageViewModel detection)
+            {
+                detection.SelectedRule = detection.Rules.FirstOrDefault(r => r.Rule == marker);
+            }
+        }
+        else
+        {
+            _main.Navigate<ExperiencePageViewModel>();
+        }
+    }
 
     public void OpenPalette(PhaseViewModel phase)
     {
@@ -391,9 +411,17 @@ public sealed partial class PhaseViewModel : ObservableObject
 
     public bool HasToolkitAfter => ToolkitAfter.Count > 0;
 
-    partial void OnToolkitBeforeChanged(IReadOnlyList<ToolkitAction> value) => OnPropertyChanged(nameof(HasToolkitBefore));
+    partial void OnToolkitBeforeChanged(IReadOnlyList<ToolkitAction> value)
+    {
+        OnPropertyChanged(nameof(HasToolkitBefore));
+        OnPropertyChanged(nameof(IsEmpty));
+    }
 
-    partial void OnToolkitAfterChanged(IReadOnlyList<ToolkitAction> value) => OnPropertyChanged(nameof(HasToolkitAfter));
+    partial void OnToolkitAfterChanged(IReadOnlyList<ToolkitAction> value)
+    {
+        OnPropertyChanged(nameof(HasToolkitAfter));
+        OnPropertyChanged(nameof(IsEmpty));
+    }
 
     public FlowPageViewModel Page => _page;
 
@@ -428,7 +456,7 @@ public sealed partial class PhaseViewModel : ObservableObject
         },
     };
 
-    public bool IsEmpty => Steps.Count == 0;
+    public bool IsEmpty => Steps.Count == 0 && !HasToolkitBefore && !HasToolkitAfter;
 
     partial void OnSelectedStepChanged(StepViewModel? value)
     {
@@ -466,7 +494,10 @@ public sealed partial class PhaseViewModel : ObservableObject
     private void Add() => _page.OpenPalette(this);
 }
 
-public sealed record ToolkitAction(string Title, string Detail, string Icon);
+public sealed record ToolkitAction(string Title, string Detail, string Icon, DetectionRule? Marker = null)
+{
+    public string Origin => Marker is null ? "   toolkit" : "   Detection";
+}
 
 /// <summary>The searchable list of step types.</summary>
 public sealed partial class StepPaletteViewModel : ObservableObject

@@ -23,6 +23,21 @@
         <StackPanel Margin="40,4,40,48" MaxWidth="940" HorizontalAlignment="Left" Spacing="20">
 
             <!-- Checks -->
+            <Border Classes="notice accent" IsVisible="{Binding Session.IsCheckingSources}">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
+                    <TextBlock Classes="body" Text="Comparing source files with the last build…" />
+                </StackPanel>
+            </Border>
+            <Border Classes="notice accent" IsVisible="{Binding IsLegacyBuild}">
+                <TextBlock Classes="body" Text="This build only recorded project settings. Build again to track changes to the installer, support files and images." />
+            </Border>
+            <Border Classes="notice warning" IsVisible="{Binding Session.ShowRebuildNotice}">
+                <Grid ColumnDefinitions="Auto,*">
+                    <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,2,12,0" VerticalAlignment="Top" />
+                    <TextBlock Grid.Column="1" Classes="body" Text="{Binding Session.Workflow.RebuildReason, FallbackValue=''}" />
+                </Grid>
+            </Border>
             <Border Classes="card">
                 <StackPanel Spacing="14">
                     <Grid ColumnDefinitions="Auto,*">
@@ -133,7 +148,8 @@
             <Border Classes="card" IsVisible="{Binding HasResult}">
                 <StackPanel Spacing="16">
                     <Grid ColumnDefinitions="Auto,*,Auto">
-                        <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" Margin="0,0,12,0" VerticalAlignment="Center" />
+                        <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" Margin="0,0,12,0" VerticalAlignment="Center" IsVisible="{Binding IsBuiltForCurrentVersion}" />
+                        <c:LucideIcon NameKey="clock" Width="22" Height="22" Classes="muted" Margin="0,0,12,0" VerticalAlignment="Center" IsVisible="{Binding !IsBuiltForCurrentVersion}" />
                         <TextBlock Grid.Column="1" Classes="h3" Text="{Binding ResultHeadline}" VerticalAlignment="Center" />
                         <Button Grid.Column="2" Command="{Binding OpenOutputCommand}" CommandParameter="Output">
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -148,7 +164,7 @@
                                 <c:LucideIcon NameKey="package" Width="20" Height="20" Classes="accent" Margin="0,2,12,0" VerticalAlignment="Top" />
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <TextBlock Text="Package" FontWeight="Medium" />
-                                    <TextBlock Classes="caption" Text="The toolkit, your files and the script. Run Invoke-AppDeployToolkit.exe to deploy." TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Text="The toolkit, your files and the deployment script." TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
                         </Button>
@@ -186,14 +202,17 @@
                         <TextBlock Classes="help" Margin="0" Text="{Binding SandboxHint}" />
                     </StackPanel>
 
-                    <Border Classes="notice warning" IsVisible="{Binding NeedsRebuildForTests}">
+                    <Border Classes="notice warning" IsVisible="{Binding Session.ShowRebuildNotice}">
                         <Grid ColumnDefinitions="Auto,*">
                             <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
                             <TextBlock Grid.Column="1" Classes="body" FontSize="13.5" TextWrapping="Wrap"
-                                       Text="The package has changed since it was built. Build it again first so the test uses your changes." />
+                                       Text="{Binding Session.Workflow.RebuildReason, FallbackValue=''}" />
                         </Grid>
                     </Border>
 
+                    <Border Classes="notice warning" IsVisible="{Binding MissingSandboxFiles}">
+                        <TextBlock Classes="body" Text="There are no Sandbox test files for this build. Select “Add Windows Sandbox test files” and build again to run a Sandbox test." />
+                    </Border>
                     <ListBox Classes="choices" ItemsSource="{Binding Scenarios}" SelectedItem="{Binding SelectedScenario}">
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:TestScenarioOption">
@@ -205,8 +224,8 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <WrapPanel>
-                        <Button Classes="primary" Margin="0,0,8,0" Command="{Binding RunTestCommand}" IsEnabled="{Binding CanUseSandbox}">
+                    <WrapPanel IsEnabled="{Binding !Session.IsCheckingSources}">
+                        <Button Classes="primary" Margin="0,0,8,0" Command="{Binding RunTestCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:LucideIcon NameKey="shield-check" />
                                 <TextBlock Text="Run the test" />
@@ -224,7 +243,7 @@
                         <TextBlock Classes="body" FontSize="13.5" Text="{Binding TestResult}" TextWrapping="Wrap" />
                     </Border>
 
-                    <StackPanel Spacing="10" IsVisible="{Binding CanRunHere}">
+                    <StackPanel Spacing="10" IsVisible="{Binding CanRunHere}" IsEnabled="{Binding !Session.IsCheckingSources}">
                         <Border Classes="divider" />
                         <StackPanel Spacing="3">
                             <TextBlock Classes="label" Margin="0" Text="Run on this computer" />
@@ -243,6 +262,9 @@
             <!-- Test results -->
             <Border x:Name="ResultsCard" Classes="card" IsVisible="{Binding HasReports}">
                 <StackPanel Spacing="16">
+                    <Border Classes="notice warning" IsVisible="{Binding IsHistoricalReport}">
+                        <TextBlock Classes="body" Text="This report is from an earlier build. It doesn't count toward the current package." />
+                    </Border>
                     <Grid ColumnDefinitions="Auto,*,Auto">
                         <Panel Margin="0,0,12,0" VerticalAlignment="Top">
                             <c:LucideIcon NameKey="circle-check" Width="22" Height="22" Classes="success" IsVisible="{Binding SelectedReportPassed}" />
@@ -325,9 +347,15 @@
                             <TextBlock Classes="help" Margin="0" Text="{Binding PublishState}" />
                         </StackPanel>
                     </Grid>
-                    <TextBlock Classes="body" FontSize="13.5" TextWrapping="Wrap"
+                    <Border Classes="notice warning" IsVisible="{Binding Session.ShowRebuildNotice}">
+                        <TextBlock Classes="body" Text="Build the current package before publishing to Intune." />
+                    </Border>
+                    <Border Classes="notice warning" IsVisible="{Binding MissingPublishFiles}">
+                        <TextBlock Classes="body" Text="The Intune folder is missing files for this build or contains a different package. Select “Create the .intunewin file for Intune” and build again." />
+                    </Border>
+                    <TextBlock Classes="body" FontSize="13.5" TextWrapping="Wrap" IsVisible="{Binding CanPublish}"
                                Text="Open PowerShell in the Intune folder and run Publish-IntuneApp.ps1. It signs in to Microsoft Graph and uploads the .intunewin file with its name, commands, return codes and detection rule. Then mark the package as published so the Apps board moves it along." />
-                    <Border Classes="codeblock">
+                    <Border Classes="codeblock" IsVisible="{Binding CanPublish}" IsEnabled="{Binding !Session.IsCheckingSources}">
                         <Grid ColumnDefinitions="*,Auto">
                             <SelectableTextBlock Classes="code" Text="{Binding PublishCommandText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="ghost" Margin="10,0,0,0" Command="{Binding CopyPublishCommandCommand}">
@@ -345,7 +373,7 @@
                                 <TextBlock Text="Open the Intune folder" />
                             </StackPanel>
                         </Button>
-                        <Button Classes="primary" Margin="0,0,8,0" Command="{Binding MarkPublishedCommand}" IsVisible="{Binding !IsPublished}">
+                        <Button Classes="primary" Margin="0,0,8,0" Command="{Binding MarkPublishedCommand}" IsVisible="{Binding !IsPublished}" IsEnabled="{Binding !Session.IsCheckingSources}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:LucideIcon NameKey="badge-check" />
                                 <TextBlock Text="Mark as published" />

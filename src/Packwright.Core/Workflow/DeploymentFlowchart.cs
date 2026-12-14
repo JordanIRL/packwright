@@ -169,11 +169,13 @@ public static class DeploymentFlowchart
         }
 
         var flow = project.GetFlow(type);
+        var markers = RegistryTarget.Markers(project, type).ToList();
         var anyStep = false;
         foreach (var phase in Enum.GetValues<Phase>())
         {
             var steps = flow.Get(phase);
-            if (steps.Count == 0 && phase != Phase.Main)
+            var hasMarkers = phase == Phase.Post && markers.Count > 0;
+            if (steps.Count == 0 && phase != Phase.Main && !hasMarkers)
             {
                 continue;
             }
@@ -188,7 +190,7 @@ public static class DeploymentFlowchart
                     Phase.Main => type switch { DeploymentType.Install => "Install", DeploymentType.Uninstall => "Uninstall", _ => "Repair" },
                     _ => $"After {verb}",
                 },
-                Detail = steps.Count == 0 ? "No steps yet." : string.Empty,
+                Detail = steps.Count == 0 && !hasMarkers ? "No steps yet." : string.Empty,
             });
 
             foreach (var step in steps)
@@ -204,6 +206,21 @@ public static class DeploymentFlowchart
                     Condition = step.Condition.Describe(),
                     Disabled = !step.Enabled,
                 });
+            }
+
+            if (hasMarkers)
+            {
+                foreach (var rule in markers)
+                {
+                    anyStep = true;
+                    nodes.Add(new FlowNode
+                    {
+                        Kind = FlowNodeKind.Toolkit,
+                        Phase = phase,
+                        Title = type == DeploymentType.Install ? "Create detection entry" : "Remove detection entry",
+                        Detail = RegistryTarget.Describe(rule),
+                    });
+                }
             }
         }
 

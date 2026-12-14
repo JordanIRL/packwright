@@ -63,26 +63,7 @@ public static class IntuneArtifacts
     }
 
     /// <summary>Converts HKLM:\ style paths to the HKEY_LOCAL_MACHINE\ form Intune expects.</summary>
-    public static string IntuneRegistryPath(string path)
-    {
-        var p = path.Trim().Replace("Registry::", string.Empty, StringComparison.OrdinalIgnoreCase);
-        (string Short, string Long)[] map =
-        [
-            ("HKLM:\\", "HKEY_LOCAL_MACHINE\\"), ("HKLM\\", "HKEY_LOCAL_MACHINE\\"),
-            ("HKCU:\\", "HKEY_CURRENT_USER\\"), ("HKCU\\", "HKEY_CURRENT_USER\\"),
-            ("HKCR:\\", "HKEY_CLASSES_ROOT\\"), ("HKCR\\", "HKEY_CLASSES_ROOT\\"),
-            ("HKU:\\", "HKEY_USERS\\"), ("HKU\\", "HKEY_USERS\\"),
-        ];
-        foreach (var (s, l) in map)
-        {
-            if (p.StartsWith(s, StringComparison.OrdinalIgnoreCase))
-            {
-                return l + p[s.Length..];
-            }
-        }
-
-        return p;
-    }
+    public static string IntuneRegistryPath(string path) => RegistryTarget.Parse(path).Path;
 
     public static string OperatorName(ComparisonOperator op) => op switch
     {
@@ -96,7 +77,8 @@ public static class IntuneArtifacts
     };
 
     /// <summary>A portable description of the Win32 app that other tooling can consume.</summary>
-    public static string AppDefinitionJson(PackageProject project, string intunewinFileName, string? detectionScriptFileName)
+    public static string AppDefinitionJson(PackageProject project, string intunewinFileName, string? detectionScriptFileName,
+        Guid? buildId = null, string? packageMac = null)
     {
         var i = project.Intune;
         var root = new JsonObject
@@ -129,6 +111,12 @@ public static class IntuneArtifacts
             ["requirements"] = RequirementsJson(project.Detection.Requirements),
             ["detectionRules"] = new JsonArray(project.Detection.Rules.Select(r => (JsonNode)RuleJson(r, detectionScriptFileName)).ToArray()),
         };
+        if (buildId is not null)
+        {
+            root["buildId"] = buildId.Value;
+            root["packageMac"] = packageMac;
+        }
+
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -193,8 +181,8 @@ public static class IntuneArtifacts
         {
             ["type"] = "registry",
             ["keyPath"] = IntuneRegistryPath(r.Path),
-            ["valueName"] = r.Item,
-            ["check32BitOn64System"] = r.Check32BitOn64System,
+            ["valueName"] = r.Item.Trim(),
+            ["check32BitOn64System"] = RegistryTarget.For(r).Is32Bit,
             ["operationType"] = r.RegistryType switch
             {
                 RegistryDetectionType.Exists => "exists",
@@ -204,7 +192,7 @@ public static class IntuneArtifacts
                 _ => "version",
             },
             ["operator"] = r.RegistryType is RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist ? "notConfigured" : OperatorName(r.Operator),
-            ["comparisonValue"] = r.RegistryType is RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist ? null : r.Value,
+            ["comparisonValue"] = r.RegistryType is RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist ? null : RegistryTarget.MarkerData(r),
         },
         _ => new JsonObject
         {
@@ -412,9 +400,10 @@ public static class IntuneArtifacts
                     _ => $"New-IntuneWin32AppDetectionRuleFile -DateCreated {common} -Operator {op} -DateTimeValue ([System.DateTime]{Ps.SingleQuote(r.Value.Trim())})",
                 };
             case DetectionKind.Registry:
-                var key = $"-KeyPath {Ps.SingleQuote(IntuneRegistryPath(r.Path))}";
+                var target = RegistryTarget.For(r);
+                var key = $"-KeyPath {Ps.SingleQuote(target.Path)}";
                 var value = string.IsNullOrWhiteSpace(r.Item) ? string.Empty : $" -ValueName {Ps.SingleQuote(r.Item.Trim())}";
-                var bits = r.Check32BitOn64System ? " -Check32BitOn64System $true" : string.Empty;
+                var bits = target.Is32Bit ? " -Check32BitOn64System $true" : string.Empty;
                 return r.RegistryType switch
                 {
                     RegistryDetectionType.Exists => $"New-IntuneWin32AppDetectionRuleRegistry -Existence {key}{value}{bits} -DetectionType 'exists'",

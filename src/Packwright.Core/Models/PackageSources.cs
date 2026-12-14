@@ -1,0 +1,110 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Packwright.Core.Models;
+
+/// <summary>One input copied to a package. A null path represents an unused branding slot.</summary>
+public readonly record struct PackageSource(string? Path, bool IsDirectory = false, bool Optional = false);
+
+public static class PackageSources
+{
+    /// <summary>Capture paths on the caller's thread before reading files in the background.</summary>
+    public static PackageSource[] Capture(PackageProject project)
+    {
+        PackageSource Image(string path) => new(string.IsNullOrWhiteSpace(path) ? null : project.ResolvePath(path), Optional: true);
+        return [
+            .. project.Files.Select(f => new PackageSource(project.ResolvePath(f.SourcePath), f.IsDirectory)),
+            Image(project.Toolkit.LogoPath),
+            Image(project.Toolkit.LogoDarkPath),
+            Image(project.Toolkit.BannerPath),
+            Image(project.Intune.IconPath),
+        ];
+    }
+
+    /// <summary>
+    /// Hash inputs in package order. Only names inside a directory matter here, so the hash of
+    /// staged copies can be compared with the originals even when a branding image was renamed.
+    /// </summary>
+    public static string Compute(IEnumerable<PackageSource> sources, CancellationToken ct = default, bool metadataOnly = false)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = metadataOnly ? [] : new byte[128 * 1024];
+
+        void Append(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
+
+        void AddFile(string path)
+        {
+            if (metadataOnly)
+            {
+                var info = new FileInfo(path);
+                Append($"{info.Length}/{info.LastWriteTimeUtc.Ticks}");
+                return;
+            }
+
+            using var input = File.OpenRead(path);
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            int count;
+            while ((count = input.Read(buffer)) > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                digest.AppendData(buffer, 0, count);
+            }
+
+            hash.AppendData(digest.GetHashAndReset());
+        }
+
+        void AddDirectory(string path)
+        {
+            foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (entry is DirectoryInfo)
+                {
+                    Append("dir/" + entry.Name);
+                    AddDirectory(entry.FullName);
+                }
+                else
+                {
+                    Append("file/" + entry.Name);
+                    AddFile(entry.FullName);
+                }
+            }
+
+            Append("end");
+        }
+
+        foreach (var source in sources)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (source.Path is null || (source.Optional && !File.Exists(source.Path)))
+            {
+                Append("none");
+            }
+            else if (source.IsDirectory)
+            {
+                Append("dir");
+                AddDirectory(source.Path);
+            }
+            else
+            {
+                Append("file");
+                AddFile(source.Path);
+            }
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    /// <summary>A missing or locked source must never make the last build appear current.</summary>
+    public static string TryCompute(PackageSource[] sources, bool metadataOnly = false, CancellationToken ct = default)
+    {
+        try
+        {
+            return Compute(sources, ct, metadataOnly);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return string.Empty;
+        }
+    }
+}

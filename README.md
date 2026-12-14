@@ -4,19 +4,19 @@ Packwright turns a Windows installer into a PSAppDeployToolkit package and an `.
 
 ## What it does
 
-**Review the package in one place.** Edit the publisher, name and version on **Overview**. Select a row to change the installer, deployment steps, prompts, detection or Intune settings. **More details** opens the Application page. **Advanced settings** puts every editor in the sidebar, including **Repair** and **Script**.
+**Build from Overview.** Edit the publisher, name, version and install account in one place. Select a row to change the installer, deployment steps, prompts, detection or Intune settings. **More details** opens the Application page. **Advanced settings** puts every editor in the sidebar, including **Repair** and **Script**.
 
 ![Overview with editable app details, the package settings and Save and build](docs/images/overview.png)
 
 **Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam, Citrix's setup engine, IExpress and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
 
-**Finds silent switches without installing anything.** The Installer page reads the switches from the installer and from what is already known about it, and shows where it looked and what each place said:
+**Finds silent switches.** For EXE installers, Packwright checks the file and the winget catalogue in the background. **Skip checks** keeps the current settings and lets you build offline. Late results from skipped checks are ignored. The **Installer** page shows the switches in use. Select **Show checks** to see the sources and try other checks.
 
 - **Installer type.** The marks the tool that built the installer leaves in the file, mapped to the switches that tool always accepts.
 - **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC.
 - **Text inside the installer.** Usage messages many installers carry, such as `/silent` or `/quiet` with their explanation.
 - **The winget community catalogue.** The switches winget uses for the app, read from its manifest in the microsoft/winget-pkgs repository, for the installer's own version when it's listed and matched by SHA-256 when it's the exact same file. Checked automatically when the page opens.
-- **The installer's own help.** On Windows, one click starts the installer with `/?` for a few seconds, without administrator rights, reads the switches it lists and closes it.
+- **The installer's own help.** On Windows, **Read its help** runs the installer under your account with a help argument such as `/?` for a few seconds. Only use this optional check with an installer you trust.
 - **Files packed inside the installer.** Bootstrappers that carry their payload in cabinets, as Citrix Workspace's does, are unpacked offline (MSZIP and LZX), and the usage text inside them is read for the silent switches.
 
 Suggestions are ordered by how much their source can be trusted, and switches several sources agree on are shown once with each source. Windows Sandbox is an optional extra check: it installs the app in a throwaway copy of Windows with each set of switches until one works, then checks the uninstall and fills in the detection rule.
@@ -57,7 +57,9 @@ The package records ownership in a separate `Packwright.<id>` value. It refuses 
 
 **Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test or copy the publish command. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
 
-Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a successful test of the current build moves the package to **Tested**. Packwright also checks the Intune app definition and archive metadata before offering the publish command.
+Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a successful test of the current build moves the package to **Tested**. Packwright checks the app definition, archive metadata, publish script and any referenced detection script or icon before offering the publish command.
+
+**Keeps the previous build during a rebuild.** Packwright prepares the new files in a temporary folder alongside the old build, so leave space for both. You can stop the build while it prepares the files. If replacing them fails, Packwright tries to restore the previous files. Rebuilding keeps Sandbox results and older archives with different filenames.
 
 **Reviews what the uninstall leaves behind.** Packwright separates the app's files, settings and extra installed apps from shared runtimes and changes Windows made. Review each suggested fix and choose which steps to add to Post-Uninstall. A cleanup step skips anything already gone and only removes a shared vendor folder or key once it's empty. Rebuild and test again to check the result.
 
@@ -82,11 +84,11 @@ Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default vers
 
 1. Choose or drop an installer on **Start**. Check the app details on **Overview** and follow any prompts to fix issues.
 2. If you need PSAppDeployToolkit, select **Download toolkit** on **Overview** for the stable release or **Use a local copy** to import a ZIP or folder.
-3. Select **Save and build** and choose where to save your `.pwproj` file. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**. Existing projects keep their output settings.
-4. On **Build & test**, select **Run the test** for a full lifecycle check in Windows Sandbox. Review the results before publishing.
+3. Select **Save and build**. Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
+4. Follow progress on **Overview**. When the build finishes, select **Show .intunewin** to locate the archive, or **View tests** and then **Run the test** for a full lifecycle check in Windows Sandbox. Review the results before publishing.
 5. To publish, copy the command, enter your tenant and app registration ID, and run it from the Intune folder. Check the upload in Intune.
 
-For a direct MSI with a valid version, detection checks the product code and requires that version or newer. Clear **Also check the version** on **Detection** to use the product code alone. New packages run as System by default, except for Squirrel installers, which run as the signed-in user. Changing **Install as** in Intune also updates **Needs administrator rights** in Application.
+For a direct MSI with a valid version, detection checks the product code and requires that version or newer. Clear **Also check the version** on **Detection** to use the product code alone. New packages run as System by default, except for Squirrel installers, which run as the signed-in user. Changing **Install as** on **Overview** or **Intune** also updates **Needs administrator rights** in Application. Packwright flags a signed-in user install if the MSI step still specifies `ALLUSERS=1`.
 
 New projects use the author from **Settings**, the creation date and script version `1.0.0`. Imported scripts keep their existing author, date and valid version. Older projects still open. If a project had separate Company Portal details, review **Application** before rebuilding. Saving the project drops the old overrides and manual publication status.
 

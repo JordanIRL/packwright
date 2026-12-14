@@ -2,6 +2,7 @@ using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Validation;
 
@@ -86,6 +87,12 @@ public static class ProjectValidator
 
     private static void ValidateFiles(PackageProject project, List<ValidationIssue> issues, bool onDisk)
     {
+        foreach (var file in project.Files.Where(f => !PackageBuilder.IsValidTarget(f)))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Files,
+                $"Check the destination for {file.FileName}. Use a subfolder inside Files or SupportFiles, or leave it blank.", Target: file));
+        }
+
         if (!onDisk)
         {
             return;
@@ -241,6 +248,14 @@ public static class ProjectValidator
             if (step.Type == "msi" && !step.Has("FilePath") && !step.Has("ProductCode"))
             {
                 issues.Add(new(IssueSeverity.Error, area, $"{where}: choose an MSI file or enter a product code.", step));
+            }
+
+            if (step.Type == "msi" && step.Get("Action") == "Install" && project.Intune.InstallExperience == "user"
+                && (step.Get("ArgumentList") + " " + step.Get("AdditionalArgumentList")).Split(' ')
+                    .Contains("ALLUSERS=1", StringComparer.OrdinalIgnoreCase))
+            {
+                issues.Add(new(IssueSeverity.Warning, area,
+                    "This MSI step requests installation for all users (ALLUSERS=1). Choose System on Overview or review the MSI arguments.", step));
             }
 
             if (step.Type == "uninstall-app" && !step.Has("Name") && !step.Has("ProductCode") && !step.Has("FilterScript"))

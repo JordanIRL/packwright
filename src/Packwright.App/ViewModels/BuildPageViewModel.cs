@@ -19,11 +19,24 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private readonly DispatcherTimer _resultsTimer;
     private CancellationTokenSource? _cts;
 
-    public BuildPageViewModel(MainWindowViewModel main, ProjectSession session)
+    public BuildPageViewModel(MainWindowViewModel main, ProjectSession session, InstallerPageViewModel installer)
     {
         _main = main;
         _session = session;
-        Log.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasLog));
+        Installer = installer;
+        installer.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Installer.IsCheckingInstaller))
+            {
+                BuildCommand.NotifyCanExecuteChanged();
+                RaiseWorkflow();
+            }
+        };
+        Log.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasLog));
+            OnPropertyChanged(nameof(LatestProgress));
+        };
         Scenarios = SandboxConfig.Scenarios.Select(s => new TestScenarioOption(s)).ToList();
         SelectedScenario = Scenarios[0];
         _resultsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -54,9 +67,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public IReadOnlyList<TestRunView> SelectedRuns => SelectedReport?.Runs.Select(r => new TestRunView(r)).ToList() ?? [];
 
-    public bool ShowTestCard => HasResult || HasSandboxFiles;
+    public bool ShowTestCard => HasResult || HasSandboxFiles || MissingSandboxFiles;
 
-    public bool ShowPublishCard => HasResult || (IntuneFolder is { } f && Directory.Exists(f));
+    public bool ShowPublishCard => HasResult || HasPublishFiles || MissingPublishFiles;
 
     public bool SelectedHasLeftovers => SelectedReport?.Leftovers.Count > 0;
 
@@ -170,7 +183,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool HasSandboxFiles { get; private set; }
 
-    private bool HasPublishFiles { get; set; }
+    private string? _archivePath;
+
+    public bool HasPublishFiles => _archivePath is not null;
 
     public bool MissingSandboxFiles => CanUseBuild && !HasSandboxFiles;
 
@@ -180,17 +195,20 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool IsBuiltForCurrentVersion => _session.Workflow?.Stage is WorkflowStage.Built or WorkflowStage.Tested;
 
-    public bool CanUseBuild => !IsBuilding && IsBuiltForCurrentVersion;
+    public bool CanUseBuild => !IsBuilding && !Installer.IsCheckingInstaller && IsBuiltForCurrentVersion;
 
     public bool IsLegacyBuild => IsBuiltForCurrentVersion && !ProjectFingerprint.TracksSources(Project.Status.LastBuildFingerprint);
 
     public bool IsHistoricalReport => SelectedReport is { } report && (!IsBuiltForCurrentVersion || !report.MatchesBuild(Project.Status));
 
-    private void RefreshOutputs()
+    internal void RefreshOutputs()
     {
-        HasSandboxFiles = SandboxPath is { } p && File.Exists(Path.Combine(p, "Run-Test.ps1"))
-            && SandboxConfig.MatchesBuild(p, Project.Status.LastBuildId);
-        HasPublishFiles = IntuneFolder is { } folder && PackageBuilder.HasPublishFiles(folder, Project.Status.LastBuildId);
+        HasSandboxFiles = SandboxConfig.HasTestFiles(Project);
+        _archivePath = IntuneFolder is { } folder ? PackageBuilder.FindPublishArchive(folder, Project.Status.LastBuildId) : null;
+        OnPropertyChanged(nameof(HasPublishFiles));
+        OnPropertyChanged(nameof(HasResult));
+        OnPropertyChanged(nameof(IntuneWinName));
+        OnPropertyChanged(nameof(IntuneWinSize));
         RaiseWorkflow();
     }
 
@@ -409,6 +427,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public ProjectSession Session => _session;
 
+    public InstallerPageViewModel Installer { get; }
+
+    [RelayCommand]
+    private void SkipChecks() => Installer.StopChecks();
+
     public PackageProject Project => _session.Project;
 
     public ToolkitInfo? DefaultToolkit => _main.SettingsPage.DefaultToolkit;
@@ -439,6 +462,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool HasLog => Log.Count > 0;
 
+    public string LatestProgress => Log.LastOrDefault() ?? "Preparing the package…";
+
     public string CheckHeadline => HasErrors
         ? $"Fix {PackageWorkflow.Plural(Errors.Count, "problem")} before building"
         : $"Review {PackageWorkflow.Plural(Warnings.Count, "warning")}";
@@ -465,10 +490,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string OutputDisplay => OutputPath ?? "A folder named after your project inside Output";
 
-    public string BuildLabel => IsBuilding ? "Building…" : OutputPath is null ? "Save and build"
+    public string BuildLabel => IsBuilding ? "Building…" : Session.IsDirty || Session.FilePath is null ? "Save and build"
         : Project.Status.LastBuilt is null ? "Build package" : "Rebuild package";
 
-    public bool HasResult => Result is not null;
+    public bool HasResult => !IsBuilding && HasPublishFiles;
 
     public bool HasBuildError => !string.IsNullOrEmpty(BuildError);
 
@@ -484,29 +509,25 @@ public sealed partial class BuildPageViewModel : PageViewModel
             ? "Each test starts a clean, disposable copy of Windows, runs the package and checks the result. Nothing changes on this computer."
             : "Windows Sandbox isn't turned on. Turn on the Windows Sandbox feature in Windows Features, then restart.";
 
-    public string ResultHeadline => Result is null ? string.Empty
-        : !IsBuiltForCurrentVersion ? "Previous build"
-        : $"Built in {Result.Duration.TotalSeconds:0.0} seconds";
+    public string ResultHeadline => !IsBuiltForCurrentVersion ? "Previous build"
+        : Result is { } result ? $"Built in {result.Duration.TotalSeconds:0.0} seconds"
+        : $"Built {PackageWorkflow.When(Project.Status.LastBuilt)}";
 
-    public string IntuneWinName => Result?.IntuneWinFile is { } f ? Path.GetFileName(f) : string.Empty;
+    public string IntuneWinName => Path.GetFileName(_archivePath) ?? string.Empty;
 
-    public string IntuneWinSize => Result?.IntuneWinFile is { } f && File.Exists(f) ? $"{new FileInfo(f).Length / 1024.0 / 1024.0:0.0} MB" : string.Empty;
+    public string IntuneWinSize => _archivePath is { } f && new FileInfo(f) is { Exists: true } file ? $"{file.Length / 1024.0 / 1024.0:0.0} MB" : string.Empty;
 
     partial void OnIsBuildingChanged(bool value)
     {
         BuildCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(BuildLabel));
+        OnPropertyChanged(nameof(HasResult));
         RaiseWorkflow();
     }
 
     partial void OnResultChanged(BuildResult? value)
     {
-        OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(HasResultWarnings));
-        OnPropertyChanged(nameof(CanUseSandbox));
-        OnPropertyChanged(nameof(IntuneWinName));
-        OnPropertyChanged(nameof(IntuneWinSize));
-        RefreshOutputs();
         RefreshReports();
     }
 
@@ -560,23 +581,23 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CheckHeadline));
     }
 
-    private bool CanBuild() => !IsBuilding && DefaultToolkit is not null && !HasErrors;
+    private bool CanBuild() => !IsBuilding && !Installer.IsCheckingInstaller && DefaultToolkit is not null && !HasErrors;
 
     [RelayCommand(CanExecute = nameof(CanBuild))]
     private async Task Build()
     {
         _main.RefreshSession(force: true);
-        if (DefaultToolkit is not { } toolkit || HasErrors)
+        if (!CanBuild() || DefaultToolkit is not { } toolkit || _main.Session != _session)
         {
             return;
         }
 
-        if (OutputPath is null && !await _main.SaveAsync())
+        if (Session.IsDirty && !await _main.SaveAsync())
         {
             return;
         }
 
-        if (OutputPath is not { } output || _main.Session != _session || HasErrors)
+        if (OutputPath is not { } output || _main.Session != _session || !CanBuild())
         {
             return;
         }
@@ -591,18 +612,18 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 await ChooseOutputFolder();
             }
 
-            if (answer != 1 || _main.Session != _session)
+            if (answer != 1 || _main.Session != _session || !CanBuild())
             {
                 return;
             }
         }
 
         // The user can keep editing or save a copy while the build runs.
+        Installer.StopChecks();
         var snapshot = ProjectSerializer.Snapshot(Project);
         snapshot.Toolkit.Version = toolkit.Version;
         IsBuilding = true;
         BuildError = null;
-        Result = null;
         TestResult = string.Empty;
         Log.Clear();
         _cts = new CancellationTokenSource();
@@ -629,25 +650,29 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 st.LastBuildOutput = output;
             });
             Result = result;
-            if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion)
-            {
-                _main.ShowToast($"Built {Path.GetFileName(result.IntuneWinFile)}.");
-            }
         }
         catch (OperationCanceledException)
         {
-            BuildError = "The build was stopped.";
+            _main.ShowToast("Build stopped. Existing output was kept.");
+            return;
         }
         catch (Exception ex)
         {
             BuildError = ex.Message;
             _main.RefreshSession(force: true);
+            return;
         }
         finally
         {
+            RefreshOutputs();
             IsBuilding = false;
             _cts.Dispose();
             _cts = null;
+        }
+
+        if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion && _main.CurrentPage == this)
+        {
+            _main.ShowToast($"Built {IntuneWinName}.");
         }
     }
 
@@ -726,17 +751,20 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand]
     private void OpenOutput(string which)
     {
-        if (Result is null)
+        RefreshOutputs();
+        if (!HasResult)
         {
+            _main.ShowToast("The build files have changed. Rebuild to restore them.");
             return;
         }
 
+        var output = Project.Status.LastBuildOutput;
         var path = which switch
         {
-            "Package" => Result.PackagePath,
-            "Intune" => Result.IntuneWinFile,
-            "Sandbox" => Result.SandboxPath,
-            _ => Path.GetDirectoryName(Result.PackagePath)!,
+            "Package" => Path.Combine(output, "Package"),
+            "Intune" => _archivePath!,
+            "Sandbox" => Path.Combine(output, "Sandbox"),
+            _ => output,
         };
         Shell.OpenFolder(path);
     }

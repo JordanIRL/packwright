@@ -18,6 +18,36 @@ public static class InstallerSwitches
     public static Step? UninstallStep(PackageProject project) =>
         project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");
 
+    /// <summary>A background check may replace the default switches, but only on steps still using them.</summary>
+    public static bool TryAdoptSuggestion(PackageProject project, PackageFile installer, SwitchCandidate? previous)
+    {
+        if (previous is null || installer.Analysis?.SwitchCandidates.FirstOrDefault() is not { } best
+            || SwitchSuggestions.Same(best.Install, previous.Install)
+            || InstallStep(project, installer) is not { } install
+            || !string.Equals(install.Get("FilePath").Replace('/', '\\'), installer.RelativeTarget, StringComparison.OrdinalIgnoreCase)
+            || install.Get("ArgumentList").Trim() != previous.Install.Trim())
+        {
+            return false;
+        }
+
+        install.Set("ArgumentList", best.Install);
+        foreach (var repair in project.Repair.Main.Where(s => s.Type == "exe"
+            && string.Equals(s.Get("FilePath"), install.Get("FilePath"), StringComparison.OrdinalIgnoreCase)
+            && s.Get("ArgumentList").Trim() == previous.Install.Trim()))
+        {
+            repair.Set("ArgumentList", best.Install);
+        }
+
+        if (UninstallStep(project) is { } uninstall && !string.IsNullOrWhiteSpace(best.Uninstall)
+            && string.Equals(uninstall.Get("ApplicationType"), "EXE", StringComparison.OrdinalIgnoreCase)
+            && uninstall.Get("ArgumentList").Trim() == previous.Uninstall.Trim())
+        {
+            uninstall.Set("ArgumentList", best.Uninstall);
+        }
+
+        return true;
+    }
+
     /// <summary>Uses a set of switches for the install, repair and uninstall steps.</summary>
     public static void Use(PackageProject project, PackageFile installer, SwitchCandidate candidate)
     {

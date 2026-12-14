@@ -125,16 +125,24 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         _ => "Windows Installer packages (.msi) always install silently with the options PSAppDeployToolkit adds, so there are no switches to find.",
     };
 
-    public string GuessWarning => "Packwright couldn't tell which tool made this installer, so the switches below are a guess. Check the winget catalogue and the installer's own help above, or look up the vendor's deployment guide.";
-
     // ------------------------------------------------------------------ where the switches come from
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly HashSet<string> _autoChecked = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _checks;
 
-    [ObservableProperty] public partial bool IsCheckingWinget { get; set; }
+    internal CancellationToken CheckToken => (_checks ??= new()).Token;
 
-    [ObservableProperty] public partial bool IsReadingHelp { get; set; }
+    public bool IsCheckingInstaller => IsCheckingWinget || IsScanningOptions || IsReadingHelp || IsReadingInstaller;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
+    public partial bool IsCheckingWinget { get; set; }
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
+    public partial bool IsReadingHelp { get; set; }
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
+    public partial bool IsReadingInstaller { get; private set; }
 
     [ObservableProperty] public partial bool ShowsHelpText { get; set; }
 
@@ -258,26 +266,71 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
 
         return new SwitchSourceRowViewModel(title,
-            $"Not read yet. Packwright starts the installer with {argument} for a few seconds, without administrator rights so it can't change this PC, and reads the switches it lists.",
+            $"This runs the installer with {argument} under your account for a few seconds. Only use it with an installer you trust.",
             SourceState.NotChecked, "Read its help", ReadHelpCommand);
     }
 
-    /// <summary>Remembers which suggestion the install step used, so a better one can replace it when the user hasn't picked another.</summary>
-    private string? DefaultSuggestion() => Analysis?.SwitchCandidates.FirstOrDefault()?.Install;
-
-    private void AdoptBetterSuggestion(string? before, string sourceName)
+    /// <summary>Let a build proceed immediately, even when a pending lookup takes time to stop.</summary>
+    public void StopChecks()
     {
-        if (Installer is not { } f || f.Analysis is not { } a || a.SwitchCandidates.FirstOrDefault() is not { } best)
-        {
-            return;
-        }
+        var checks = _checks;
+        _checks = null;
+        _optionScan = null;
+        checks?.Cancel();
+        checks?.Dispose();
+        IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = false;
+    }
 
-        var current = InstallArguments.Trim();
-        if (before is not null && string.Equals(current, before.Trim(), StringComparison.Ordinal) && !SwitchSuggestions.Same(best.Install, before))
+    // Checks can finish after a build starts, an installer is moved or a different project opens.
+    // Apply findings and errors only to the same file and the same analysis that started the check.
+    private async Task RunCheckAsync<T>(PackageFile file, Action<bool> setBusy,
+        Func<CancellationToken, Task<T>> read, Action<T> apply, Action<string> failed)
+    {
+        var token = CheckToken;
+        var path = Project.ResolvePath(file.SourcePath);
+        var analysis = file.Analysis;
+        bool IsCurrent() => !token.IsCancellationRequested && _main.Session == _session
+            && Installer == file && file.Analysis == analysis && Project.ResolvePath(file.SourcePath) == path;
+
+        setBusy(true);
+        try
         {
-            InstallerSwitches.EnsureInstallStep(Project, f);
-            InstallerSwitches.Use(Project, f, best);
-            _main.ShowToast($"Using {best.Install}, from {sourceName}.");
+            var result = await read(token);
+            if (IsCurrent())
+            {
+                apply(result);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrent())
+            {
+                failed(ex.Message);
+            }
+        }
+        finally
+        {
+            // StopChecks already cleared the flags. A newer check may own them now.
+            if (!token.IsCancellationRequested)
+            {
+                setBusy(false);
+                if (_main.Session == _session)
+                {
+                    _main.RefreshSession();
+                    if (_main.CurrentPage != this)
+                    {
+                        Refresh();
+                    }
+                }
+            }
+        }
+    }
+
+    private void AdoptBetterSuggestion(PackageFile file, SwitchCandidate? before, string sourceName)
+    {
+        if (InstallerSwitches.TryAdoptSuggestion(Project, file, before))
+        {
+            _main.ShowToast($"Using {InstallArguments}, from {sourceName}.");
         }
     }
 
@@ -289,30 +342,28 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return;
         }
 
-        IsCheckingWinget = true;
-        try
+        async Task<WingetFinding> Lookup(CancellationToken token)
         {
             var path = Project.ResolvePath(f.SourcePath);
-            var ids = await WingetCatalog.SearchWithWingetAsync(a, CancellationToken.None);
-            var finding = await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids);
-            var before = DefaultSuggestion();
+            var ids = await WingetCatalog.SearchWithWingetAsync(a, token);
+            token.ThrowIfCancellationRequested();
+            return await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids, token);
+        }
+
+        void Apply(WingetFinding finding)
+        {
+            var before = a.SwitchCandidates.FirstOrDefault();
             var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
             WingetCatalog.Apply(a, finding);
-            AdoptBetterSuggestion(before, "the winget catalogue");
+            AdoptBetterSuggestion(f, before, "the winget catalogue");
             if (DetectionSuggestions.Improve(Project, defaultDetection) is { } detection)
             {
                 _main.ShowToast($"Detection now uses {RuleKindOption.For(detection.Rule.Kind).Title.ToLowerInvariant()}, from the winget catalogue.");
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            a.Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = $"The lookup failed: {ex.Message}" };
-        }
-        finally
-        {
-            IsCheckingWinget = false;
-            Refresh();
-        }
+
+        await RunCheckAsync(f, busy => IsCheckingWinget = busy, Lookup, Apply,
+            error => a.Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = $"The lookup failed: {error}" });
     }
 
     [RelayCommand]
@@ -340,26 +391,20 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return;
         }
 
-        IsReadingHelp = true;
-        try
+        Task<HelpFinding> Read(CancellationToken token) => Task.Run(() => OperatingSystem.IsWindows()
+            ? InstallerHelp.ReadAsync(path, argument, token)
+            : Task.FromResult(new HelpFinding { Argument = argument, Problem = "Reading an installer's help needs Windows." }), token);
+
+        void Apply(HelpFinding finding)
         {
-            var finding = await Task.Run(() => OperatingSystem.IsWindows()
-                ? InstallerHelp.ReadAsync(path, argument)
-                : Task.FromResult(new HelpFinding { Argument = argument, Problem = "Reading an installer's help needs Windows." }));
-            var before = DefaultSuggestion();
+            var before = a.SwitchCandidates.FirstOrDefault();
             InstallerHelp.Apply(a, finding);
-            AdoptBetterSuggestion(before, "the installer's own help");
+            AdoptBetterSuggestion(f, before, "the installer's own help");
             ShowsHelpText = finding.Switches.Count == 0 && finding.Text.Length > 0;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            a.Help = new HelpFinding { CheckedUtc = DateTime.UtcNow, Argument = argument, Problem = $"Couldn't read the help: {ex.Message}" };
-        }
-        finally
-        {
-            IsReadingHelp = false;
-            Refresh();
-        }
+
+        await RunCheckAsync(f, busy => IsReadingHelp = busy, Read, Apply,
+            error => a.Help = new HelpFinding { CheckedUtc = DateTime.UtcNow, Argument = argument, Problem = $"Couldn't read the help: {error}" });
     }
 
     [RelayCommand]
@@ -381,8 +426,15 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return;
         }
 
-        var before = DefaultSuggestion();
-        var fresh = await Task.Run(() => InstallerAnalyzer.Analyze(path));
+        await RunCheckAsync(f, busy => IsReadingInstaller = busy,
+            token => Task.Run(() => InstallerAnalyzer.Analyze(path), token),
+            fresh => ReplaceAnalysis(f, old, fresh),
+            error => _main.ShowToast($"Couldn't read {f.FileName}: {error}"));
+    }
+
+    private void ReplaceAnalysis(PackageFile f, InstallerAnalysis old, InstallerAnalysis fresh)
+    {
+        var before = old.SwitchCandidates.FirstOrDefault();
         if (old.Winget is { } w)
         {
             WingetCatalog.Apply(fresh, w);
@@ -404,15 +456,14 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
 
         f.Analysis = fresh;
-        AdoptBetterSuggestion(before, "the installer");
-        Refresh();
+        AdoptBetterSuggestion(f, before, "the installer");
         _main.ShowToast($"Read {f.FileName} again.");
     }
 
     /// <summary>Checks the catalogue once on its own the first time an installer that needs switches is shown.</summary>
     private void CheckWingetOnce()
     {
-        if (Analysis is { Winget: null } && NeedsSwitches && Installer is { } f && _autoChecked.Add(f.SourcePath))
+        if (Analysis is { Winget: null } && NeedsSwitches && Installer is { } f && _autoChecked.Add(Project.ResolvePath(f.SourcePath)))
         {
             _ = CheckWinget();
         }
@@ -493,27 +544,30 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         RaiseHowFound();
     }
 
-    /// <summary>The switches in use come from a source Packwright is sure of.</summary>
-    public bool SwitchesAreSure => Candidates.Any(c => c.IsInUse && c.Candidate.Confidence == Confidence.High);
-
     [ObservableProperty] public partial bool IsHowFoundOpen { get; set; }
 
-    /// <summary>Where Packwright looked, and its suggestions. Simple settings fold them away once the switches in use are sure.</summary>
-    public bool ShowsHowFound => IsHowFoundOpen || UiPreferences.Current.ShowAdvanced || !SwitchesAreSure;
+    private SwitchCandidateViewModel? InUse => Candidates.FirstOrDefault(c => c.IsInUse);
 
-    public bool CanFoldHowFound => SwitchesAreSure && !UiPreferences.Current.ShowAdvanced;
+    public bool ShowSuggestions => HasCandidates && (ShowsHowFound || Candidates.Count > 1 || !HasInstallStep || SwitchesUnverified);
 
-    public string HowFoundToggleText => IsHowFoundOpen ? "Hide" : "Show";
+    public bool SwitchesUnverified => InUse?.Candidate.Confidence is null or Confidence.Low or Confidence.None;
 
-    public string HowFoundSummary => Candidates.FirstOrDefault(c => c.IsInUse) is { } inUse
-        ? (inUse.HasReason ? inUse.Reason : $"From {inUse.SourceText.ToLowerInvariant()}.")
-        : string.Empty;
+    public bool ShowsHowFound => IsHowFoundOpen || UiPreferences.Current.ShowAdvanced;
+
+    public bool CanFoldHowFound => !UiPreferences.Current.ShowAdvanced;
+
+    public string HowFoundToggleText => IsHowFoundOpen ? "Hide checks" : "Show checks";
+
+    public string HowFoundSummary => !HasInstallStep ? "Review the suggestions before adding an install step."
+        : SwitchesUnverified ? "Check these switches against the vendor’s instructions or test them in Windows Sandbox."
+        : InUse is { HasReason: true } choice ? choice.Reason : $"Suggested by {InUse?.SourceText}.";
 
     partial void OnIsHowFoundOpenChanged(bool value) => RaiseHowFound();
 
     private void RaiseHowFound()
     {
-        OnPropertyChanged(nameof(SwitchesAreSure));
+        OnPropertyChanged(nameof(ShowSuggestions));
+        OnPropertyChanged(nameof(SwitchesUnverified));
         OnPropertyChanged(nameof(ShowsHowFound));
         OnPropertyChanged(nameof(CanFoldHowFound));
         OnPropertyChanged(nameof(HowFoundToggleText));
@@ -530,13 +584,13 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
         // Options picked under Installer options come on top of the silent switches, so they don't count against a suggestion.
         var bare = WithoutOptions(current);
-        bool InUse(SwitchCandidate c) => string.Equals(c.Install.Trim(), current, StringComparison.OrdinalIgnoreCase) || (bare.Length > 0 && SwitchSuggestions.Same(c.Install, bare));
+        bool Matches(SwitchCandidate c) => SwitchSuggestions.Same(c.Install, current) || (bare.Length > 0 && SwitchSuggestions.Same(c.Install, bare));
 
         // Once a real source names switches, the common guesses only add noise; the one in use stays.
         var hasRealSource = all.Any(c => c.Source != SwitchSource.Common);
         Candidates = all
-            .Where(c => !hasRealSource || c.Source != SwitchSource.Common || InUse(c))
-            .Select(c => new SwitchCandidateViewModel(this, c, InUse(c)))
+            .Where(c => !hasRealSource || c.Source != SwitchSource.Common || Matches(c))
+            .Select(c => new SwitchCandidateViewModel(this, c, Matches(c)))
             .ToList();
     }
 
@@ -989,7 +1043,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             nameof(NeedsSwitches), nameof(AlwaysSilentText), nameof(HasInstallStep), nameof(LacksInstallStep), nameof(InstallArguments),
             nameof(HasUninstallStep), nameof(UninstallUsesMsi), nameof(UninstallTakesSwitches), nameof(UninstallName),
             nameof(UninstallArguments), nameof(UninstallHelp), nameof(InstallerFileExists), nameof(CanFindSwitches), nameof(FinderHint),
-            nameof(Sources), nameof(GuessWarning), nameof(IsRecognised), nameof(ShowsSure), nameof(ShowsLikely), nameof(ShowsGuess),
+            nameof(Sources), nameof(IsRecognised), nameof(ShowsSure), nameof(ShowsLikely), nameof(ShowsGuess),
         })
         {
             OnPropertyChanged(name);

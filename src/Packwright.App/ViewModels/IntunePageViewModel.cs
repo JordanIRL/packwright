@@ -61,7 +61,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public IReadOnlyList<ChoiceItem> RestartBehaviors { get; } =
     [
-        new("basedOnReturnCode", "Decide from the return code"),
+        new("basedOnReturnCode", "Restart based on the return code"),
         new("allow", "Intune may restart the device"),
         new("suppress", "Never restart"),
         new("force", "Always restart"),

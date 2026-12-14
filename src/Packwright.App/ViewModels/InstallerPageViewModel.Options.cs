@@ -12,7 +12,8 @@ public sealed partial class InstallerPageViewModel
     private CancellationTokenSource? _optionScan;
     private readonly HashSet<string> _autoScanned = new(StringComparer.OrdinalIgnoreCase);
 
-    [ObservableProperty] public partial bool IsScanningOptions { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
+    public partial bool IsScanningOptions { get; set; }
 
     [ObservableProperty] public partial string OptionScanText { get; set; } = string.Empty;
 
@@ -167,13 +168,18 @@ public sealed partial class InstallerPageViewModel
             return;
         }
 
-        _optionScan = new CancellationTokenSource();
-        var token = _optionScan.Token;
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(CheckToken);
+        _optionScan = scan;
+        var token = scan.Token;
         OptionScanText = "Looking for files packed inside the installer...";
         OptionScanPercent = 0;
-        IsScanningOptions = true;
         var progress = new Progress<OptionScanProgress>(p =>
         {
+            if (_optionScan != scan || token.IsCancellationRequested)
+            {
+                return;
+            }
+
             OptionScanPercent = p.Fraction * 100;
             OptionScanText = p.Stage switch
             {
@@ -183,34 +189,42 @@ public sealed partial class InstallerPageViewModel
             };
         });
 
-        try
+        void Apply(OptionFinding finding)
         {
-            var finding = await Task.Run(() => InstallerContents.FindOptions(path, a, progress, token), token);
-            var before = DefaultSuggestion();
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var before = a.SwitchCandidates.FirstOrDefault();
             InstallerContents.Apply(a, finding);
-            AdoptBetterSuggestion(before, "the usage text packed inside the installer");
+            AdoptBetterSuggestion(f, before, "the usage text packed inside the installer");
         }
-        catch (OperationCanceledException)
+
+        void Failed(string error)
         {
-            _main.ShowToast("Stopped looking inside the installer.");
+            if (!token.IsCancellationRequested)
+            {
+                a.Options = new OptionFinding { CheckedUtc = DateTime.UtcNow, Problem = $"Packwright couldn't look inside the installer: {error}" };
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CompressedDataException or InvalidDataException)
+
+        await RunCheckAsync(f, busy => IsScanningOptions = busy,
+            _ => Task.Run(() => InstallerContents.FindOptions(path, a, progress, token), token), Apply, Failed);
+        if (_optionScan == scan)
         {
-            a.Options = new OptionFinding { CheckedUtc = DateTime.UtcNow, Problem = $"Packwright couldn't look inside the installer: {ex.Message}" };
-        }
-        finally
-        {
-            IsScanningOptions = false;
-            _optionScan.Dispose();
             _optionScan = null;
-            Refresh();
+            if (token.IsCancellationRequested)
+            {
+                _main.ShowToast("Stopped looking inside the installer.");
+            }
         }
     }
 
     /// <summary>Looks inside the installer once on its own the first time it's shown.</summary>
     private void ScanOptionsOnce()
     {
-        if (Analysis is { Options: null } && NeedsSwitches && InstallerFileExists && Installer is { } f && _autoScanned.Add(f.SourcePath))
+        if (Analysis is { Options: null } && NeedsSwitches && InstallerFileExists && Installer is { } f && _autoScanned.Add(Project.ResolvePath(f.SourcePath)))
         {
             _ = ScanOptions();
         }

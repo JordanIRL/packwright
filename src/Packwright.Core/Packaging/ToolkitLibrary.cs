@@ -222,11 +222,12 @@ public sealed partial class ToolkitLibrary
         }
     }
 
-    public static void CopyDirectory(string source, string target, Func<string, bool>? include = null)
+    public static void CopyDirectory(string source, string target, Func<string, bool>? include = null, CancellationToken ct = default)
     {
         Directory.CreateDirectory(target);
         foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
         {
+            ct.ThrowIfCancellationRequested();
             var rel = System.IO.Path.GetRelativePath(source, dir);
             if (include is null || include(rel))
             {
@@ -236,6 +237,7 @@ public sealed partial class ToolkitLibrary
 
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {
+            ct.ThrowIfCancellationRequested();
             var rel = System.IO.Path.GetRelativePath(source, file);
             if (include is not null && !include(rel))
             {

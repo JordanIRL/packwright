@@ -47,19 +47,16 @@ public static partial class PackageBuilder
             ?? throw new InvalidOperationException($"'{options.ToolkitPath}' isn't a PSAppDeployToolkit v4 template folder.");
 
         var output = Path.GetFullPath(options.OutputPath);
-        var packageDir = Path.Combine(output, "Package");
-        var intuneDir = Path.Combine(output, "Intune");
-        var sandboxDir = Path.Combine(output, "Sandbox");
-        result.PackagePath = packageDir;
-        result.IntunePath = intuneDir;
-        result.SandboxPath = sandboxDir;
+        result.PackagePath = Path.Combine(output, "Package");
+        result.IntunePath = Path.Combine(output, "Intune");
+        result.SandboxPath = Path.Combine(output, "Sandbox");
 
         // The Package directory is replaced on every build. Never use it as a source
         // or recursively copy a source folder into itself.
         void CheckSource(string? source, bool directory = false)
         {
             if (!string.IsNullOrWhiteSpace(source)
-                && (ContainsPath(packageDir, source) || (directory && ContainsPath(source, packageDir))))
+                && (ContainsPath(result.PackagePath, source) || (directory && ContainsPath(source, result.PackagePath))))
             {
                 throw new InvalidOperationException($"The package output overlaps {source}. Choose an output folder separate from your source files.");
             }
@@ -82,6 +79,11 @@ public static partial class PackageBuilder
         foreach (var file in project.Files)
         {
             ct.ThrowIfCancellationRequested();
+            if (!IsValidTarget(file))
+            {
+                throw new InvalidOperationException($"Choose a relative destination inside {file.Folder} for {file.FileName} on the Files page.");
+            }
+
             var source = project.ResolvePath(file.SourcePath);
             CheckSource(source, file.IsDirectory);
             if (!file.ExistsAt(source))
@@ -92,12 +94,11 @@ public static partial class PackageBuilder
 
         ct.ThrowIfCancellationRequested();
         Report($"Using PSAppDeployToolkit {toolkit.Version} from {toolkit.Path}");
-        if (Directory.Exists(packageDir))
-        {
-            Directory.Delete(packageDir, recursive: true);
-        }
+        using var staging = new BuildStaging(output);
+        var packageDir = staging.Package;
+        var intuneDir = staging.Intune;
 
-        ToolkitLibrary.CopyDirectory(toolkit.Path, packageDir);
+        ToolkitLibrary.CopyDirectory(toolkit.Path, packageDir, ct: ct);
         Report("Copied toolkit template");
 
         // Generated script.
@@ -113,18 +114,12 @@ public static partial class PackageBuilder
         {
             ct.ThrowIfCancellationRequested();
             var source = project.ResolvePath(file.SourcePath);
-            var folder = Path.Combine(packageDir, file.Folder.ToString());
-            if (!string.IsNullOrWhiteSpace(file.SubFolder))
-            {
-                folder = Path.Combine(folder, file.SubFolder.Replace('\\', Path.DirectorySeparatorChar));
-            }
-
-            Directory.CreateDirectory(folder);
-            var target = Path.Combine(folder, file.FileName);
+            var target = Path.Combine(packageDir, file.Folder.ToString(), file.RelativeTarget.Replace('\\', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             staged.Add(new(target, file.IsDirectory));
             if (file.IsDirectory)
             {
-                ToolkitLibrary.CopyDirectory(source, target);
+                ToolkitLibrary.CopyDirectory(source, target, ct: ct);
                 Report($"Copied folder {file.FileName} to {file.Folder}");
             }
             else
@@ -201,18 +196,22 @@ public static partial class PackageBuilder
             File.Move(created, archivePath, overwrite: true);
         }
 
-        result.IntuneWinFile = archivePath;
+        result.IntuneWinFile = Path.Combine(result.IntunePath, intunewinName);
         var packageMac = Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archivePath).Encryption.Mac);
         Report($"Created {intunewinName} ({new FileInfo(archivePath).Length / 1024.0 / 1024.0:0.0} MB)");
 
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, intunewinName, detectionFile, iconFile), new UTF8Encoding(true), ct).ConfigureAwait(false);
-        var definition = IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile, result.BuildId, packageMac);
+        var definition = IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile, result.BuildId, packageMac, iconFile);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "IntuneApp.json"), definition, new UTF8Encoding(false), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "README.txt"), IntuneReadme(project, intunewinName, detectionFile), new UTF8Encoding(false), ct).ConfigureAwait(false);
         Report("Wrote Intune publish script and app definition");
 
-        SandboxConfig.Write(project, packageDir, sandboxDir, result.BuildId);
+        SandboxConfig.WriteFiles(project, result.PackagePath, staging.Sandbox, result.SandboxPath, result.BuildId);
         Report("Wrote Windows Sandbox test files");
+
+        // Once the first rename starts, finish the swap or roll back as a unit.
+        ct.ThrowIfCancellationRequested();
+        staging.Commit();
 
         sw.Stop();
         result.Duration = sw.Elapsed;
@@ -220,38 +219,56 @@ public static partial class PackageBuilder
         return result;
     }
 
-    private sealed record PublishFiles(Guid? BuildId, string? PackageFile, string? PackageMac);
+    private sealed record DetectionReference(string? Type, string? ScriptFile);
+    private sealed record PublishFiles(Guid? BuildId, string? PackageFile, string? PackageMac, string? IconFile, DetectionReference?[]? DetectionRules);
+
+    public static bool HasPublishFiles(string intuneDir, Guid? buildId) => FindPublishArchive(intuneDir, buildId) is not null;
 
     /// <summary>
-    /// Check the build ID in the app definition and the per-archive MAC already in Detection.xml.
-    /// This identifies an archive without extracting it or hashing it again.
+    /// Locate the archive named in the app definition and check required publish files.
+    /// The per-archive MAC in Detection.xml identifies the build without rereading the whole archive.
     /// </summary>
-    public static bool HasPublishFiles(string intuneDir, Guid? buildId)
+    public static string? FindPublishArchive(string intuneDir, Guid? buildId)
     {
         try
         {
-            using var stream = File.OpenRead(Path.Combine(intuneDir, "IntuneApp.json"));
+            var folder = Path.GetFullPath(intuneDir);
+            bool Exists(string? file) => !string.IsNullOrWhiteSpace(file) && !file.AsSpan().ContainsAny('/', '\\', ':')
+                && File.Exists(Path.Combine(folder, file));
+
+            using var stream = File.OpenRead(Path.Combine(folder, "IntuneApp.json"));
             var files = JsonSerializer.Deserialize<PublishFiles>(stream, JsonSerializerOptions.Web);
-            if (files?.PackageFile is not { Length: > 0 } name || Path.GetFileName(name) != name
-                || files.BuildId != buildId || !File.Exists(Path.Combine(intuneDir, "Publish-IntuneApp.ps1")))
+            if (files?.PackageFile is not { } name || !name.EndsWith(".intunewin", StringComparison.OrdinalIgnoreCase)
+                || files.BuildId != buildId || !Exists(name) || !Exists("Publish-IntuneApp.ps1")
+                || (files.IconFile is not null && !Exists(files.IconFile))
+                || files.DetectionRules?.Any(rule => rule is null || (rule.Type == "script" && !Exists(rule.ScriptFile))) == true)
             {
-                return false;
+                return null;
             }
 
-            var archive = Path.Combine(intuneDir, name);
-            if (buildId is null)
+            var archive = Path.Combine(folder, name);
+            if (buildId is not null && (string.IsNullOrEmpty(files.PackageMac)
+                || files.PackageMac != Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archive).Encryption.Mac)))
             {
-                return File.Exists(archive);
+                return null;
             }
 
-            return !string.IsNullOrEmpty(files.PackageMac)
-                && files.PackageMac == Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archive).Encryption.Mac);
+            return archive;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
-            or InvalidDataException or System.Xml.XmlException or FormatException or OverflowException or ArgumentException)
+            or InvalidDataException or System.Xml.XmlException or FormatException or OverflowException or ArgumentException or NotSupportedException)
         {
-            return false;
+            return null;
         }
+    }
+
+    /// <summary>Package targets are relative Windows paths, including when building on macOS.</summary>
+    public static bool IsValidTarget(PackageFile file)
+    {
+        var target = file.RelativeTarget;
+        return Enum.IsDefined(file.Folder) && file.FileName is not ("" or "." or "..")
+            && !target.StartsWith('\\') && !target.StartsWith('/') && !target.Contains(':')
+            && !target.Split('\\', '/').Any(part => part.TrimEnd(' ') == "..");
     }
 
     private static bool ContainsPath(string folder, string path)

@@ -48,6 +48,16 @@ public static class SandboxConfig
 
     public static void Write(PackageProject project, string packageDir, string sandboxDir, Guid? buildId = null)
     {
+        WriteFiles(project, packageDir, sandboxDir, sandboxDir, buildId);
+        foreach (var path in RetiredLaunchers(packageDir, sandboxDir))
+        {
+            File.Delete(path);
+        }
+    }
+
+    // The .wsb mappings must use the final host folders even when staging a build.
+    internal static void WriteFiles(PackageProject project, string packageDir, string sandboxDir, string hostSandboxDir, Guid? buildId)
+    {
         Directory.CreateDirectory(sandboxDir);
         Directory.CreateDirectory(Path.Combine(sandboxDir, "Results"));
         File.WriteAllText(Path.Combine(sandboxDir, "Run-Test.ps1"), RunnerScript, new UTF8Encoding(true));
@@ -59,7 +69,14 @@ public static class SandboxConfig
         }
 
         File.WriteAllText(Path.Combine(sandboxDir, "test-config.json"), TestConfigJson(project, buildId), new UTF8Encoding(false));
+        foreach (var scenario in Scenarios)
+        {
+            File.WriteAllText(Path.Combine(sandboxDir, FileName(scenario)), Wsb(packageDir, hostSandboxDir, scenario), new UTF8Encoding(false));
+        }
+    }
 
+    internal static IEnumerable<string> RetiredLaunchers(string packageDir, string sandboxDir)
+    {
         // A rebuild can reuse a Sandbox folder with older launchers. Only remove
         // unchanged generated files so custom configurations and reports survive.
         foreach (var retired in new[] { "Install", "InstallUninstall" })
@@ -68,13 +85,8 @@ public static class SandboxConfig
             var file = new FileInfo(path);
             if (file.Exists && file.Length < 64 * 1024 && File.ReadAllText(path) == Configuration(packageDir, sandboxDir, retired))
             {
-                File.Delete(path);
+                yield return path;
             }
-        }
-
-        foreach (var scenario in Scenarios)
-        {
-            File.WriteAllText(Path.Combine(sandboxDir, FileName(scenario)), Wsb(packageDir, sandboxDir, scenario), new UTF8Encoding(false));
         }
     }
 
@@ -92,6 +104,26 @@ public static class SandboxConfig
             hostWindows = WindowsBuild.ThisPc()?.ToString() ?? string.Empty,
         };
         return JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>Check that all files needed by the two Sandbox launchers are available for this build.</summary>
+    public static bool HasTestFiles(PackageProject project)
+    {
+        var output = project.Status.LastBuildOutput;
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return false;
+        }
+
+        var folder = Path.Combine(output, "Sandbox");
+        bool Exists(string file) => File.Exists(Path.Combine(folder, file));
+        return File.Exists(Path.Combine(output, "Package", IntuneArtifacts.SetupFile))
+            && File.Exists(Path.Combine(output, "Package", "Invoke-AppDeployToolkit.ps1"))
+            && Exists("Run-Test.ps1") && Exists("Test-Detection.ps1")
+            && Exists(SandboxPrep.ScriptFileName) && Exists(SandboxPrep.CheckMsiFileName)
+            && (!project.Detection.Rules.Any(r => r.IsScriptBased) || Exists(DetectionTestGenerator.DetectionScriptFileName))
+            && Scenarios.All(s => Exists(FileName(s)))
+            && MatchesBuild(folder, project.Status.LastBuildId);
     }
 
     public static bool MatchesBuild(string sandboxDir, Guid? buildId)

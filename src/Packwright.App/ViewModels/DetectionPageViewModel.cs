@@ -189,7 +189,9 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     partial void OnIsLookingInsideChanged(bool value) => OnPropertyChanged(nameof(CanUseRecommended));
 
-    public override void OnShown()
+    public override void OnShown() => OnProjectChanged();
+
+    public override void OnProjectChanged()
     {
         SyncRules();
         OnPropertyChanged(nameof(InstallerName));
@@ -231,8 +233,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             _quiet--;
         }
     }
-
-    public override void OnProjectChanged() => Refresh();
 
     private void Refresh()
     {
@@ -357,6 +357,10 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             return;
         }
 
+        var token = installer.CheckToken;
+        var file = installer.Installer;
+        var analysis = installer.Analysis;
+        var original = SelectedRule;
         IsLookingInside = true;
         LookInsideText = $"Looking inside {InstallerName} for an MSI it carries...";
         try
@@ -364,6 +368,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             var scan = installer.IsScanningOptions ? Task.CompletedTask : installer.ScanOptionsCommand.ExecuteAsync(null);
             while (!scan.IsCompleted || installer.IsScanningOptions)
             {
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 if (installer.OptionScanText.Length > 0)
                 {
                     LookInsideText = installer.OptionScanText;
@@ -379,10 +388,17 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             IsLookingInside = false;
         }
 
+        if (token.IsCancellationRequested || _main.Session != _session || SelectedRule != original
+            || installer.Installer != file || installer.Analysis != analysis || analysis?.Options is null)
+        {
+            return;
+        }
+
         _previous.Remove(DetectionKind.Msi);
         if (SelectedRule is { IsMsi: true, IsEdited: false } rule)
         {
             Replace(rule, Fill(DetectionKind.Msi));
+            _main.RefreshSession();
             if (SelectedRule is { HasProblem: false })
             {
                 _main.ShowToast($"Found the product code inside {InstallerName}.");

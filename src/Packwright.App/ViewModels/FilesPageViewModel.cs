@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
 
 namespace Packwright.App.ViewModels;
@@ -242,6 +243,7 @@ public sealed partial class PackageFileViewModel : ObservableObject
             File.Folder = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Destination));
+            OnPropertyChanged(nameof(HasValidTarget));
             OnPropertyChanged(nameof(Description));
         }
     }
@@ -254,10 +256,13 @@ public sealed partial class PackageFileViewModel : ObservableObject
             File.SubFolder = value ?? string.Empty;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Destination));
+            OnPropertyChanged(nameof(HasValidTarget));
         }
     }
 
     public string Destination => $"{File.Folder}\\{File.RelativeTarget}";
+
+    public bool HasValidTarget => PackageBuilder.IsValidTarget(File);
 
     public string Size => !Exists || File.IsDirectory ? string.Empty
         : FormatSize(File.Analysis?.FileSize ?? (System.IO.File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0));

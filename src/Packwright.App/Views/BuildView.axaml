@@ -13,7 +13,7 @@
                 <Border Grid.Column="2" Classes="chip" Margin="12,0,8,0">
                     <TextBlock Text="{Binding AreaName}" />
                 </Border>
-                <Button Grid.Column="3" Classes="link" Content="Fix" VerticalAlignment="Center"
+                <Button Grid.Column="3" Classes="link" Content="Fix" VerticalAlignment="Center" AutomationProperties.Name="{Binding Message, StringFormat='Fix {0}'}"
                         Command="{Binding $parent[UserControl].((vm:BuildPageViewModel)DataContext).GoToCommand}" CommandParameter="{Binding}" />
             </Grid>
         </DataTemplate>
@@ -23,6 +23,13 @@
         <StackPanel Margin="40,4,40,48" MaxWidth="940" HorizontalAlignment="Left" Spacing="16" MinWidth="740">
 
             <!-- Checks -->
+            <Border Classes="notice accent" IsVisible="{Binding Installer.IsCheckingInstaller}">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="Checking the installer for silent switches and detection details…" />
+                    <Button Grid.Column="2" Command="{Binding SkipChecksCommand}" Margin="12,0,0,0">Skip checks</Button>
+                </Grid>
+            </Border>
             <Border Classes="notice accent" IsVisible="{Binding Session.IsCheckingSources}">
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
@@ -101,6 +108,7 @@
                             <Button Grid.Column="3" Margin="8,0,0,0" Command="{Binding CancelBuildCommand}" IsVisible="{Binding IsBuilding}">Stop</Button>
                         </Grid>
                         <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBuilding}" />
+                        <TextBlock Classes="help" Margin="0" Text="{Binding LatestProgress}" IsVisible="{Binding IsBuilding}" />
                     </StackPanel>
 
                     <Border Classes="notice error" IsVisible="{Binding HasBuildError}">
@@ -395,7 +403,7 @@
                             </Button>
                         </Grid>
                     </Border>
-                    <Button HorizontalAlignment="Left" Command="{Binding OpenIntuneFolderCommand}">
+                    <Button HorizontalAlignment="Left" Command="{Binding OpenIntuneFolderCommand}" IsEnabled="{Binding HasPublishFiles}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <c:LucideIcon NameKey="folder-open" />
                             <TextBlock Text="Open the Intune folder" />

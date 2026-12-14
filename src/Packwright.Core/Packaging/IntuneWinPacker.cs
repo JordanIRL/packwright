@@ -36,7 +36,8 @@ public static class IntuneWinPacker
         try
         {
             var contentZip = Path.Combine(work, "content.zip");
-            await Task.Run(() => ZipFile.CreateFromDirectory(sourceFolder, contentZip, CompressionLevel.Optimal, includeBaseDirectory: false), ct).ConfigureAwait(false);
+            await ZipFile.CreateFromDirectoryAsync(sourceFolder, contentZip, CompressionLevel.Optimal,
+                includeBaseDirectory: false, ct).ConfigureAwait(false);
 
             var encrypted = Path.Combine(work, "IntunePackage.intunewin");
             var encryption = await EncryptAsync(contentZip, encrypted, ct).ConfigureAwait(false);

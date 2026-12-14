@@ -9,9 +9,10 @@ public class GeneratorTests
 {
     internal static PackageProject RichProject()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT", showProgress: true);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT");
         project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "contosoagent", Description = "Contoso Agent" });
         project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "winword.exe" });
+        ExperiencePresets.Apply(project.Experience.InstallWelcome, ExperiencePreset.AllowDefer);
         project.Experience.InstallWelcome.AllowDeferOnlyWhenAppsOpen = true;
         project.Experience.InstallWelcome.DeferDeadline = new DateTime(2027, 1, 31, 18, 0, 0);
         project.Experience.InstallWelcome.CloseProcessesCountdown = 600;
@@ -136,5 +137,39 @@ public class GeneratorTests
         var json = IntuneArtifacts.AppDefinitionJson(project, "Contoso_Contoso Agent_2.4.1.intunewin", null);
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         Assert.Equal("packwright.intune-win32app/1", doc.RootElement.GetProperty("schema").GetString());
+    }
+
+    [Fact]
+    public void NewPackagesNeedWindows11Version25H2AndOfferOnly24H2OrLater()
+    {
+        Assert.Equal("W11_25H2", new RequirementSettings().MinimumWindowsRelease);
+        Assert.Equal(["W11_24H2", "W11_25H2", "W11_26H2"], RequirementSettings.WindowsReleases);
+        Assert.Equal("Windows 11 26H2", RequirementSettings.WindowsReleaseTitle("W11_26H2"));
+    }
+
+    [Theory]
+    [InlineData("W11_24H2", "Windows11_24H2")]
+    [InlineData("W11_25H2", "Windows11_25H2")]
+    [InlineData("W11_26H2", "Windows11_26H2")]
+    public void PublishScriptSetsReleasesTheModuleDoesNotListYet(string release, string intuneValue)
+    {
+        var project = RichProject();
+        project.Detection.Requirements.MinimumWindowsRelease = release;
+        var script = IntuneArtifacts.PublishScript(project, "Contoso_Contoso Agent_2.4.1.intunewin", null, null);
+
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+        Assert.Contains("-MinimumSupportedWindowsRelease 'W11_22H2'", script);
+        Assert.Contains($"$requirementRule['minimumSupportedWindowsRelease'] = '{intuneValue}'", script);
+    }
+
+    [Fact]
+    public void PublishScriptPassesAnOlderSavedReleaseToTheModuleAsItIs()
+    {
+        var project = RichProject();
+        project.Detection.Requirements.MinimumWindowsRelease = "W10_22H2";
+        var script = IntuneArtifacts.PublishScript(project, "Contoso_Contoso Agent_2.4.1.intunewin", null, null);
+
+        Assert.Contains("-MinimumSupportedWindowsRelease 'W10_22H2'", script);
+        Assert.DoesNotContain("$requirementRule['minimumSupportedWindowsRelease']", script);
     }
 }

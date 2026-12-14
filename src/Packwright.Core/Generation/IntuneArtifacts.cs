@@ -269,10 +269,13 @@ public static class IntuneArtifacts
         L(")");
         L();
         var r = project.Detection.Requirements;
+        // IntuneWin32App 1.5.0 lists Windows releases up to Windows 11 22H2. For a later one, pass a release it
+        // accepts and then set the value Intune stores, which the module copies into the app unchanged.
+        var moduleAccepts = RequirementSettings.ModuleAccepts(r.MinimumWindowsRelease);
         var req = new List<string>
         {
             $"-Architecture {Ps.SingleQuote(r.Architecture)}",
-            $"-MinimumSupportedWindowsRelease {Ps.SingleQuote(r.MinimumWindowsRelease)}",
+            $"-MinimumSupportedWindowsRelease {Ps.SingleQuote(moduleAccepts ? r.MinimumWindowsRelease : "W11_22H2")}",
         };
         if (r.MinimumFreeDiskSpaceMB is > 0)
         {
@@ -296,6 +299,12 @@ public static class IntuneArtifacts
 
         L("# Requirements.");
         L($"$requirementRule = New-IntuneWin32AppRequirementRule {string.Join(' ', req)}");
+        if (!moduleAccepts)
+        {
+            L($"# IntuneWin32App doesn't list {RequirementSettings.WindowsReleaseTitle(r.MinimumWindowsRelease)} yet, so set the minimum Windows release directly.");
+            L($"$requirementRule['minimumSupportedWindowsRelease'] = {Ps.SingleQuote(RequirementSettings.GraphWindowsRelease(r.MinimumWindowsRelease))}");
+        }
+
         L();
 
         var extraCodes = i.ReturnCodes.Where(c => !ModuleDefaultReturnCodes.ContainsKey(c.Code)).ToList();

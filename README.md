@@ -19,7 +19,7 @@ Packwright turns a Windows installer into a PSAppDeployToolkit package and an `.
 - **The installer's own help.** On Windows, **Read its help** runs the installer under your account with a help argument such as `/?` for a few seconds. Only use this optional check with an installer you trust.
 - **Files packed inside the installer.** Bootstrappers that carry their payload in cabinets, as Citrix Workspace's does, are unpacked offline (MSZIP and LZX), and the usage text inside them is read for the silent switches.
 
-Suggestions are ordered by how much their source can be trusted, and switches several sources agree on are shown once with each source. Windows Sandbox is an optional extra check: it installs the app in a throwaway copy of Windows with each set of switches until one works, then checks the uninstall and fills in the detection rule.
+Suggestions are ordered by how much their source can be trusted, and switches several sources agree on are shown once with each source. Testing the built package in Windows Sandbox installs it for real with the switches you chose.
 
 ![Where Packwright looked for an installer's silent switches, with the help text the installer listed](docs/images/installer.png)
 
@@ -33,11 +33,11 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
 
-**Choose when to show a prompt.** New packages start with no apps to close, progress windows or toolkit notifications. Add process names on **User experience** to give people 10 minutes to save their work when one of those apps is running. During installation, they can defer up to three times. **Settings** lets you enable progress windows for future packages. Use **Advanced settings** to customise the prompts for install, uninstall and repair separately.
+**Choose when to show a prompt.** New packages never show the welcome dialog and show a progress window while they install, uninstall and repair. Add process names on **User experience** and any of those apps that are running are closed without asking. To give people time to save their work instead, choose **Ask to close apps**, **Allow deferrals** or **Always ask first**. Use **Advanced settings** to customise the prompts for install, uninstall and repair separately.
 
-![Apps to close, deferrals and a preview of the welcome dialog](docs/images/user-experience.png)
+![Apps to close, the install prompt choices with Close without asking as the default, and the progress window](docs/images/user-experience.png)
 
-**Detects the app properly.** Pick how Intune finds the app: by its MSI product code, by its name in Installed apps, or by a file or folder. Packwright fills in the details from the installer, an MSI packed inside it, the winget catalogue or what the Sandbox check saw, and shows where they came from. Pick another way and the rule is replaced and filled in again. When you change the app's name, version or publisher, the details filled in from them follow. With advanced settings, combine rules, use registry rules or write a detection script. Each rule is checked before you build. Set the architecture and minimum Windows release the app needs.
+**Detects the app properly.** Pick how Intune finds the app: by its MSI product code, by its name in Installed apps, or by a file or folder. Packwright fills in the details from the installer, an MSI packed inside it or the winget catalogue, and shows where they came from. Pick another way and the rule is replaced and filled in again. Every rule Packwright fills in finds the app's version or later, so a device that already has a newer build isn't sent this one again. When you change the app's name, version or publisher, the details filled in from them follow. With advanced settings, combine rules, use registry rules or write a detection script. Each rule is checked before you build. Set the architecture and minimum Windows release the app needs: Windows 11 24H2, 25H2 or 26H2, with 25H2 for new packages.
 
 ![Detection by the app's name in Installed apps, filled in from the installer](docs/images/detection.png)
 
@@ -65,9 +65,7 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 
 ![A full lifecycle test in Windows Sandbox with individual uninstall fixes](docs/images/test-results.png)
 
-**Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. While a run goes, Packwright shows what's running and the last line written to the installer's log; afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
-
-![The Sandbox check while it runs: the test package installed, what's running now and the last line of the installer's log](docs/images/sandbox-check.png)
+**Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. Afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
 
 ## Requirements
 

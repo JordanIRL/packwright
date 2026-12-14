@@ -669,32 +669,32 @@ public class WorkflowTests
 public sealed class ExperiencePresetTests
 {
     [Fact]
-    public void NewInstallersRunInTheBackgroundUntilAnAppNeedsClosing()
+    public void NewInstallersNeverShowTheWelcomeDialogAndCloseListedAppsWithoutAsking()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
         var script = ScriptGenerator.Generate(project);
         Assert.DoesNotContain("Show-ADTInstallationWelcome", script);
-        Assert.DoesNotContain("Show-ADTInstallationProgress", script);
         Assert.False(project.Toolkit.BalloonNotifications);
         Assert.False(project.Experience.RestartPrompt.Enabled);
         Assert.Equal("system", project.Intune.InstallExperience);
 
         project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "agent" });
         var withApps = ScriptGenerator.Generate(project);
-        Assert.Contains("AllowDeferCloseProcesses = $true", withApps);
-        Assert.Contains("DeferTimes = 3", withApps);
-        Assert.DoesNotContain("AllowDefer = $true", withApps);
+        Assert.Contains("Show-ADTInstallationWelcome", withApps);
+        Assert.Matches(@"(-Silent\b|Silent = \$true)", withApps);
+        Assert.DoesNotMatch(@"(-AllowDefer|AllowDefer(CloseProcesses)? = )", withApps);
+        Assert.DoesNotMatch(@"CloseProcessesCountdown", withApps);
         Assert.Empty(ScriptAnalyzer.Analyze(withApps));
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
-            Assert.Equal(600, project.Experience.GetWelcome(type).CloseProcessesCountdown);
+            Assert.Equal(ExperiencePresets.Default, ExperiencePresets.Match(project.Experience.GetWelcome(type)));
         }
     }
 
     [Fact]
-    public void DeploymentProgressCanBeEnabledForAllOperations()
+    public void NewPackagesShowProgressForAllOperations()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe, showProgress: true);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
         Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.True(project.Experience.GetProgress(type).Enabled));
         Assert.Contains("Show-ADTInstallationProgress", ScriptGenerator.Generate(project));
     }
@@ -702,23 +702,26 @@ public sealed class ExperiencePresetTests
     [Fact]
     public void ExistingProjectsKeepTheirOwnDeploymentSettings()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, showProgress: true);
-        project.Experience.InstallWelcome.AllowDeferOnlyWhenAppsOpen = false;
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Experience.InstallWelcome.Silent = false;
+        project.Experience.InstallProgress.Enabled = false;
         project.Experience.UninstallWelcome.CloseProcessesCountdown = 60;
         project.Toolkit.BalloonNotifications = true;
         project.Detection.Rules[0].CheckProductVersion = false;
         var copy = Serialization.ProjectSerializer.Snapshot(project);
-        Assert.False(copy.Experience.InstallWelcome.AllowDeferOnlyWhenAppsOpen);
-        Assert.True(copy.Experience.InstallProgress.Enabled);
+        Assert.False(copy.Experience.InstallWelcome.Silent);
+        Assert.False(copy.Experience.InstallProgress.Enabled);
         Assert.Equal(60, copy.Experience.UninstallWelcome.CloseProcessesCountdown);
         Assert.True(copy.Toolkit.BalloonNotifications);
         Assert.False(copy.Detection.Rules[0].CheckProductVersion);
     }
 
     [Fact]
-    public void NewPackagesStartWithTheRecommendedPreset()
+    public void NewPackagesStartWithTheDefaultPreset()
     {
-        Assert.Equal(ExperiencePresets.Recommended, ExperiencePresets.Match(WelcomeOptions.InstallDefaults()));
+        Assert.Equal(ExperiencePreset.Quiet, ExperiencePresets.Default);
+        Assert.Equal(ExperiencePresets.Default, ExperiencePresets.Match(WelcomeOptions.InstallDefaults()));
+        Assert.Equal(ExperiencePresets.Default, ExperiencePresets.Match(WelcomeOptions.MaintenanceDefaults()));
     }
 
     [Theory]
@@ -738,8 +741,25 @@ public sealed class ExperiencePresetTests
     public void OwnSettingsMatchNoPreset()
     {
         var options = WelcomeOptions.InstallDefaults();
+        ExperiencePresets.Apply(options, ExperiencePreset.AllowDefer);
         options.ForceCountdown = 300;
         Assert.Null(ExperiencePresets.Match(options));
+    }
+
+    [Fact]
+    public void ClosingWithoutAskingIgnoresDeferralSettingsKeptForLater()
+    {
+        var options = WelcomeOptions.InstallDefaults();
+        ExperiencePresets.Apply(options, ExperiencePreset.AllowDefer);
+        options.Silent = true;
+        Assert.Equal(ExperiencePreset.Quiet, ExperiencePresets.Match(options));
+
+        var project = new PackageProject();
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "agent" });
+        project.Experience.InstallWelcome = options;
+        var names = ScriptGenerator.WelcomeParameters(project, DeploymentType.Install).Select(p => p.Name).ToList();
+        Assert.Contains("Silent", names);
+        Assert.DoesNotContain(names, n => n.Contains("Defer") || n.Contains("Countdown"));
     }
 
     [Fact]

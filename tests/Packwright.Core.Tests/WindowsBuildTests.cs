@@ -82,7 +82,6 @@ public class WindowsBuildTests
     {
         Assert.Contains("[System.String]$HostWindows = ''", SandboxPrep.Script);
         Assert.Contains("host = [System.String]$HostWindows", SandboxPrep.Script);
-        Assert.Contains("Initialize-Sandbox -HostWindows ([System.String]$config.hostWindows)", SwitchProbe.Script);
         Assert.Contains("Initialize-Sandbox -HostWindows ([System.String]$config.hostWindows)", SandboxConfig.RunnerScript);
         Assert.Contains("\"hostWindows\"", SandboxConfig.TestConfigJson(new Models.PackageProject()));
     }

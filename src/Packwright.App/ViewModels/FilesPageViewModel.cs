@@ -63,7 +63,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
     private void Recheck()
     {
         RefreshFiles();
-        _main.RefreshSession(force: true);
+        _ = _main.VerifySourcesAsync(Session);
     }
 
     [RelayCommand]

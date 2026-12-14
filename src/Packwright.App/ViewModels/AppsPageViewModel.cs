@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.Core.Serialization;
 using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
@@ -9,7 +10,7 @@ namespace Packwright.App.ViewModels;
 public sealed partial class AppsPageViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
-    private int _loadVersion;
+    private CancellationTokenSource? _load;
 
     public AppsPageViewModel(MainWindowViewModel main)
     {
@@ -59,28 +60,43 @@ public sealed partial class AppsPageViewModel : PageViewModel
         _ = RefreshAsync();
     }
 
+    public override void OnHidden() => _load?.Cancel();
+
     [RelayCommand]
     public async Task RefreshAsync()
     {
-        var version = ++_loadVersion;
+        _load?.Cancel();
+        using var load = new CancellationTokenSource();
+        _load = load;
         IsLoading = true;
         var folders = _main.Settings.PackageFolders.ToList();
         var recent = _main.Settings.RecentProjects.ToList();
 
         // The open project may have unsaved changes; show it as it is now, not as it was saved.
         var openPath = _main.Session?.FilePath;
-        var openState = _main.Session?.Workflow;
-        var openApp = _main.Session?.Project.App;
-
-        var apps = await Task.Run(() =>
+        var open = openPath is null ? null : ProjectSerializer.Snapshot(_main.Session!.Project);
+        bool IsOpen(string path) => string.Equals(path, openPath, StringComparison.OrdinalIgnoreCase);
+        List<WorkspaceApp> apps;
+        try
         {
-            var paths = Workspace.FindProjects(folders, recent);
-            return paths.Select(Workspace.Load).ToList();
-        });
-
-        if (version != _loadVersion)
+            apps = await Task.Run(() =>
+            {
+                var paths = Workspace.FindProjects(folders, recent);
+                return paths.Select(path => Workspace.Load(path, load.Token, IsOpen(path) ? open : null)).ToList();
+            }, load.Token);
+            load.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
         {
             return;
+        }
+        finally
+        {
+            if (_load == load)
+            {
+                _load = null;
+                IsLoading = false;
+            }
         }
 
         foreach (var column in Columns)
@@ -90,10 +106,7 @@ public sealed partial class AppsPageViewModel : PageViewModel
 
         foreach (var app in apps.OrderByDescending(a => a.Modified))
         {
-            var isOpen = openPath is not null && string.Equals(app.Path, openPath, StringComparison.OrdinalIgnoreCase);
-            var card = isOpen && openApp is not null
-                ? new AppCardViewModel(this, app, openState, openApp.Vendor, openApp.Name, openApp.Version, isOpen: true)
-                : new AppCardViewModel(this, app, app.State, app.Vendor, app.Title, app.Version, isOpen: false);
+            var card = new AppCardViewModel(this, app, app.State, app.Vendor, app.Title, app.Version, IsOpen(app.Path));
             Columns.First(c => c.Stage == card.Stage).Apps.Add(card);
         }
 
@@ -103,7 +116,6 @@ public sealed partial class AppsPageViewModel : PageViewModel
         }
 
         AppCount = apps.Count;
-        IsLoading = false;
     }
 
     private void RefreshFolders()

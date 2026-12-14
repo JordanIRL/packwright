@@ -14,6 +14,9 @@ public partial class ProjectStatus : ObservableObject
     /// <summary>Fingerprint of the project when it was last built.</summary>
     [ObservableProperty] public partial string LastBuildFingerprint { get; set; } = string.Empty;
 
+    /// <summary>Identifies one build, even when the exact same inputs are built twice.</summary>
+    [ObservableProperty] public partial Guid? LastBuildId { get; set; }
+
     [ObservableProperty] public partial string LastBuildOutput { get; set; } = string.Empty;
 
     [ObservableProperty] public partial TestSummary? LastTest { get; set; }
@@ -27,6 +30,7 @@ public partial class ProjectStatus : ObservableObject
 /// <summary>The outcome of the latest package test.</summary>
 public sealed class TestSummary
 {
+    public Guid? BuildId { get; set; }
     public string Scenario { get; set; } = string.Empty;
     public DateTimeOffset Finished { get; set; }
     public int Passed { get; set; }
@@ -39,12 +43,15 @@ public sealed class TestSummary
 
 public static class ProjectFingerprint
 {
-    /// <summary>
-    /// A hash of everything that changes the built package. The workflow status, notes and what Packwright read from
-    /// installers are left out, and file paths count as full paths, so saving the project or reading an installer
-    /// again doesn't make a build look out of date.
-    /// </summary>
-    public static string Compute(PackageProject project)
+    /// <summary>Combine project settings with the contents of the inputs, or their staged copies during a build.</summary>
+    public static string Compute(PackageProject project, string? sourceHash = null) =>
+        SettingsHash(project) + ":" + (sourceHash ?? PackageSources.TryCompute(PackageSources.Capture(project)));
+
+    public static bool TracksSources(string? fingerprint) => fingerprint?.Contains(':') == true;
+
+    // Saving a project can make absolute paths relative. Reading installer details again
+    // also changes the document. Neither changes the package.
+    private static string SettingsHash(PackageProject project, bool normalizeImages = true)
     {
         var node = Parse(project);
         if (node["files"] is JsonArray files)
@@ -59,6 +66,15 @@ public static class ProjectFingerprint
             }
         }
 
+        if (normalizeImages)
+        {
+            string Resolve(string source) => string.IsNullOrWhiteSpace(source) ? string.Empty : project.ResolvePath(source).Replace('\\', '/');
+            node["toolkit"]!["logoPath"] = Resolve(project.Toolkit.LogoPath);
+            node["toolkit"]!["logoDarkPath"] = Resolve(project.Toolkit.LogoDarkPath);
+            node["toolkit"]!["bannerPath"] = Resolve(project.Toolkit.BannerPath);
+            node["intune"]!["iconPath"] = Resolve(project.Intune.IconPath);
+        }
+
         return Hash(node);
     }
 
@@ -66,11 +82,27 @@ public static class ProjectFingerprint
     public static string ComputeLegacy(PackageProject project) => Hash(Parse(project));
 
     /// <summary>Tells whether stored fingerprints match the project, working each fingerprint out once.</summary>
-    public static Func<string?, bool> Matcher(PackageProject project)
+    public static Func<string?, bool> Matcher(PackageProject project, string? sourceHash = null)
     {
-        var current = Compute(project);
+        string? current = null;
+        string? previous = null;
         string? legacy = null;
-        return stored => !string.IsNullOrEmpty(stored) && (stored == current || stored == (legacy ??= ComputeLegacy(project)));
+        return stored =>
+        {
+            if (string.IsNullOrEmpty(stored))
+            {
+                return false;
+            }
+
+            if (TracksSources(stored))
+            {
+                current ??= Compute(project, sourceHash);
+                return !current.EndsWith(':') && stored == current;
+            }
+
+            // Older versions only recorded settings. Keep their history until the next build.
+            return stored == (previous ??= SettingsHash(project, normalizeImages: false)) || stored == (legacy ??= ComputeLegacy(project));
+        };
     }
 
     private static JsonObject Parse(PackageProject project)

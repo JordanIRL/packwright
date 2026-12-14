@@ -36,7 +36,7 @@ public sealed class DetectionFill
 /// </summary>
 public static partial class DetectionSuggestions
 {
-    public const string UninstallKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
+    public const string UninstallKey = @"HKEY_LOCAL_MACHINE\" + RegistryTarget.Uninstall;
 
     [GeneratedRegex(@"visual c\+\+|vc_?redist|vcruntime|\.net (desktop )?runtime|windowsdesktop-runtime|webview2|directx|sql server.*(local ?db|express)|redistributable", RegexOptions.IgnoreCase)]
     private static partial Regex SharedRuntime();
@@ -283,34 +283,47 @@ public static partial class DetectionSuggestions
         var app = project.App;
         var a = installer?.Analysis;
         var version = FirstNonEmpty(app.Version, a?.BestVersion);
-        DetectionFill Uninstall(string key, string source, bool is32 = false) => new()
+        DetectionFill Uninstall(string key, string source, string displayVersion)
         {
-            Rule = new DetectionRule
+            // The probe reports PSPath including the hive and view. Catalogue entries
+            // and older reports may only have the name below Uninstall.
+            var target = RegistryTarget.Parse(key);
+            if (!target.IsValid)
             {
-                Kind = DetectionKind.Registry,
-                Path = UninstallKey + key,
-                Item = version.Length > 0 ? "DisplayVersion" : string.Empty,
-                RegistryType = version.Length > 0 ? RegistryDetectionType.Version : RegistryDetectionType.Exists,
-                Operator = ComparisonOperator.GreaterThanOrEqual,
-                Value = version,
-                Check32BitOn64System = is32,
-            },
-            Source = source,
-        };
+                target = RegistryTarget.Parse(UninstallKey + key, app.Architecture == "x86");
+            }
+
+            var numeric = Regex.IsMatch(displayVersion, @"^\d+(\.\d+){0,3}$");
+            return new DetectionFill
+            {
+                Rule = new DetectionRule
+                {
+                    Kind = DetectionKind.Registry,
+                    Path = target.Path,
+                    Item = displayVersion.Length > 0 ? "DisplayVersion" : string.Empty,
+                    RegistryType = displayVersion.Length == 0 ? RegistryDetectionType.Exists
+                        : numeric ? RegistryDetectionType.Version : RegistryDetectionType.String,
+                    Operator = numeric ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.Equal,
+                    Value = displayVersion,
+                    Check32BitOn64System = target.Is32Bit,
+                },
+                Source = source,
+            };
+        }
 
         if (a?.InstalledApp is { Key.Length: > 0 } seen)
         {
-            return Uninstall(seen.Key, $"The Installed apps entry the Windows Sandbox check saw {installer!.FileName} add.", app.Architecture == "x86");
+            return Uninstall(seen.Key, $"The Installed apps entry the Windows Sandbox check saw {installer!.FileName} add.", seen.DisplayVersion.Trim());
         }
 
         if (a is { Kind: InstallerKind.Msi } && IsProductCode(a.ProductCode))
         {
-            return Uninstall(Normalise(a.ProductCode), $"The Installed apps entry Windows Installer adds for {installer!.FileName}.", app.Architecture == "x86");
+            return Uninstall(Normalise(a.ProductCode), $"The Installed apps entry Windows Installer adds for {installer!.FileName}.", version);
         }
 
         if (a?.Winget is { Found: true, ProductCode.Length: > 0 } w)
         {
-            return Uninstall(w.ProductCode, $"The Installed apps entry the winget catalogue gives for {w.Id}.", app.Architecture == "x86");
+            return Uninstall(w.ProductCode, $"The Installed apps entry the winget catalogue gives for {w.Id}.", version);
         }
 
         var key = string.Join('\\', new[] { app.Vendor, app.Name }.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v.Trim()).DefaultIfEmpty("App"));

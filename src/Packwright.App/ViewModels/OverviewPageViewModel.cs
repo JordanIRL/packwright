@@ -42,8 +42,6 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
     [ObservableProperty] public partial string StageDescription { get; set; } = string.Empty;
 
-    [ObservableProperty] public partial bool ChangedSinceBuild { get; set; }
-
     [ObservableProperty] public partial string ProgressText { get; set; } = string.Empty;
 
     public bool HasNext => Next is not null;
@@ -92,7 +90,6 @@ public sealed partial class OverviewPageViewModel : PageViewModel
         ProgressText = $"{Steps.Count(s => s.IsDone)} of {Steps.Count} complete";
         StageTitle = PackageWorkflow.StageTitle(stage);
         StageDescription = needsToolkit ? "Add a toolkit on this computer to build the package." : PackageWorkflow.StageDescription(stage);
-        ChangedSinceBuild = state.ChangedSinceBuild;
         OnPropertyChanged(nameof(AppTitle));
         OnPropertyChanged(nameof(SaveLabel));
         OnPropertyChanged(nameof(AppDetail));

@@ -30,6 +30,16 @@ public static class ScriptGenerator
         WriteParamBlock(w);
         WriteVariables(w, project, options);
 
+        if (RegistryTarget.Markers(project, DeploymentType.Install).Any())
+        {
+            foreach (var line in RegistryMarker.Function.Split('\n'))
+            {
+                w.Line(line.TrimEnd('\r'));
+            }
+
+            w.Line();
+        }
+
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             WriteDeploymentFunction(w, project, type);
@@ -263,6 +273,19 @@ public static class ScriptGenerator
 
                 w.Line();
                 wroteSomething = true;
+            }
+
+            if (phase == Phase.Post)
+            {
+                foreach (var rule in RegistryTarget.Markers(project, type))
+                {
+                    w.Line("    ## Registry entry managed on the Detection page.");
+                    w.Line(RegistryTarget.CheckMarker(project, rule) is { } problem
+                        ? "    throw " + Ps.SingleQuote(problem)
+                        : "    " + RegistryMarker.Command(rule, type));
+                    w.Line();
+                    wroteSomething = true;
+                }
             }
 
             if (phase == Phase.Post && type == DeploymentType.Install)

@@ -69,7 +69,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     public string SelectedReportWhen => SelectedReport switch
     {
         null => string.Empty,
-        { Finished: { } f } => $"Finished {PackageWorkflow.When(f)} in Windows Sandbox on {SelectedReport.WindowsText}",
+        { Finished: { } f } => $"Finished {PackageWorkflow.When(f)} in Windows Sandbox"
+            + (SelectedReport.WindowsText is { Length: > 0 } windows ? $" on {windows}" : string.Empty),
         { StoppedEarly: true } => $"Stopped {PackageWorkflow.When(new DateTimeOffset(SelectedReport.LastSignUtc, TimeSpan.Zero))} without finishing. Windows Sandbox was closed, or Windows stopped it. Run the test again to get full results.",
         _ => "Still running in Windows Sandbox",
     };
@@ -97,14 +98,46 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
     }
 
-    public bool HasSandboxFiles => SandboxPath is { } p && File.Exists(Path.Combine(p, "Run-Test.ps1"));
+    public bool HasSandboxFiles { get; private set; }
+
+    private bool HasPublishFiles { get; set; }
+
+    public bool MissingSandboxFiles => CanUseBuild && !HasSandboxFiles;
+
+    public bool CanPublish => CanUseBuild && HasPublishFiles;
+
+    public bool MissingPublishFiles => CanUseBuild && !HasPublishFiles;
 
     public bool IsBuiltForCurrentVersion => _session.Workflow?.Stage is WorkflowStage.Built or WorkflowStage.Tested or WorkflowStage.Published;
 
-    public bool NeedsRebuildForTests => HasSandboxFiles && !IsBuiltForCurrentVersion;
+    public bool CanUseBuild => !IsBuilding && IsBuiltForCurrentVersion;
+
+    public bool IsLegacyBuild => IsBuiltForCurrentVersion && !ProjectFingerprint.TracksSources(Project.Status.LastBuildFingerprint);
+
+    public bool IsHistoricalReport => SelectedReport is { } report && (!IsBuiltForCurrentVersion || !report.MatchesBuild(Project.Status));
+
+    private void RefreshOutputs()
+    {
+        HasSandboxFiles = SandboxPath is { } p && File.Exists(Path.Combine(p, "Run-Test.ps1"))
+            && SandboxConfig.MatchesBuild(p, Project.Status.LastBuildId);
+        HasPublishFiles = IntuneFolder is { } folder && PackageBuilder.HasPublishFiles(folder, Project.Status.LastBuildId);
+        RaiseWorkflow();
+    }
+
+    private async Task<bool> VerifyBuildAsync()
+    {
+        if (IsBuilding || !await _main.VerifySourcesAsync(_session))
+        {
+            return false;
+        }
+
+        RefreshOutputs();
+        return CanUseBuild;
+    }
 
     partial void OnSelectedReportChanged(TestReport? value)
     {
+        OnPropertyChanged(nameof(IsHistoricalReport));
         OnPropertyChanged(nameof(SelectedChecks));
         OnPropertyChanged(nameof(SelectedRuns));
         OnPropertyChanged(nameof(SelectedHasLeftovers));
@@ -127,7 +160,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         var reports = TestReport.ReadAll(sandbox);
         var selectedFolder = SelectedReport?.Folder;
         var changed = reports.Count != Reports.Count
-            || reports.Zip(Reports).Any(p => p.First.Folder != p.Second.Folder || p.First.Checks.Count != p.Second.Checks.Count || p.First.IsFinished != p.Second.IsFinished);
+            || reports.Zip(Reports).Any(p => p.First.Folder != p.Second.Folder || p.First.BuildId != p.Second.BuildId
+                || p.First.Checks.Count != p.Second.Checks.Count || p.First.Finished != p.Second.Finished);
         if (!changed)
         {
             // Keep the time each running test last saved, so one that stops saving shows as stopped.
@@ -144,25 +178,42 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 OnPropertyChanged(nameof(SelectedReportRunning));
             }
 
+            RecordLatestTest();
             return;
         }
 
+        // Follow a newly started test for this build, but keep a manually selected
+        // report open when the timer is just refreshing the existing checks.
+        var current = reports.FirstOrDefault(r => r.MatchesBuild(Project.Status));
+        var newTest = current is not null && !Reports.Any(r => r.Folder == current.Folder && r.BuildId == current.BuildId);
         Reports.Clear();
         foreach (var report in reports)
         {
             Reports.Add(report);
         }
 
-        SelectedReport = (selectedFolder is null ? null : Reports.FirstOrDefault(r => r.Folder == selectedFolder && r != Reports[0])) ?? Reports.FirstOrDefault();
+        SelectedReport = newTest ? current
+            : Reports.FirstOrDefault(r => r.Folder == selectedFolder) ?? current ?? Reports.FirstOrDefault();
         OnPropertyChanged(nameof(HasReports));
         OnPropertyChanged(nameof(HasManyReports));
 
-        var latest = reports.FirstOrDefault(r => r.IsFinished);
-        if (latest?.Finished is { } finished && (Project.Status.LastTest is null || Project.Status.LastTest.Finished < finished)
-            && IsBuiltForCurrentVersion)
+        RecordLatestTest();
+    }
+
+    private void RecordLatestTest()
+    {
+        if (!CanUseBuild || _session.IsCheckingSources || _main.Session != _session)
+        {
+            return;
+        }
+
+        var latest = TestReport.LatestForBuild(Reports, Project.Status);
+        var previous = Project.Status.LastTest;
+        if (latest?.Finished is { } finished && (previous is null || previous.BuildId != latest.BuildId || previous.Finished < finished))
         {
             _main.RecordStatus(_session, st => st.LastTest = new TestSummary
             {
+                BuildId = latest.BuildId,
                 Scenario = latest.Scenario,
                 Finished = finished,
                 Passed = latest.PassedCount,
@@ -174,10 +225,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
     }
 
-    [RelayCommand]
-    private void RunTest()
+    [RelayCommand(CanExecute = nameof(CanUseSandbox))]
+    private async Task RunTest()
     {
-        if (SandboxPath is not { } sandbox)
+        if (!await VerifyBuildAsync() || !CanUseSandbox || SandboxPath is not { } sandbox)
         {
             return;
         }
@@ -249,21 +300,30 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanPublish))]
     private async Task CopyPublishCommand()
     {
+        if (!await VerifyBuildAsync() || !CanPublish)
+        {
+            return;
+        }
+
         await _main.Dialogs.CopyTextAsync(PublishCommandText);
         _main.ShowToast("Copied the publish command.");
     }
 
-    [RelayCommand]
-    private void MarkPublished()
+    [RelayCommand(CanExecute = nameof(CanPublish))]
+    private async Task MarkPublished()
     {
-        var fingerprint = ProjectFingerprint.Compute(Project);
+        if (!await VerifyBuildAsync() || !CanPublish)
+        {
+            return;
+        }
+
         _main.RecordStatus(_session, st =>
         {
             st.Published = DateTimeOffset.Now;
-            st.PublishedFingerprint = fingerprint;
+            st.PublishedFingerprint = st.LastBuildFingerprint;
         });
         RaiseWorkflow();
         _main.ShowToast("Marked as published.");
@@ -285,7 +345,17 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsPublished));
         OnPropertyChanged(nameof(PublishState));
         OnPropertyChanged(nameof(IsBuiltForCurrentVersion));
-        OnPropertyChanged(nameof(NeedsRebuildForTests));
+        OnPropertyChanged(nameof(IsLegacyBuild));
+        OnPropertyChanged(nameof(CanPublish));
+        OnPropertyChanged(nameof(MissingPublishFiles));
+        OnPropertyChanged(nameof(MissingSandboxFiles));
+        OnPropertyChanged(nameof(ResultHeadline));
+        OnPropertyChanged(nameof(CanUseBuild));
+        OnPropertyChanged(nameof(IsHistoricalReport));
+        RunTestCommand.NotifyCanExecuteChanged();
+        RunHereCommand.NotifyCanExecuteChanged();
+        CopyPublishCommandCommand.NotifyCanExecuteChanged();
+        MarkPublishedCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasSandboxFiles));
         OnPropertyChanged(nameof(SandboxPath));
         OnPropertyChanged(nameof(IntuneFolder));
@@ -382,7 +452,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool CanRunHere => Shell.IsWindows && HasResult;
 
-    public bool CanUseSandbox => Shell.IsSandboxAvailable && HasSandboxFiles;
+    public bool CanUseSandbox => CanUseBuild && HasSandboxFiles && Shell.IsSandboxAvailable;
 
     public bool IsWindows => Shell.IsWindows;
 
@@ -393,6 +463,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             : "Windows Sandbox isn't turned on. Turn on the Windows Sandbox feature in Windows Features, then restart.";
 
     public string ResultHeadline => Result is null ? string.Empty
+        : !IsBuiltForCurrentVersion ? "Previous build"
         : $"Built in {Result.Duration.TotalSeconds:0.0} seconds";
 
     public string IntuneWinName => Result?.IntuneWinFile is { } f ? Path.GetFileName(f) : string.Empty;
@@ -410,7 +481,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
         BuildCommand.NotifyCanExecuteChanged();
     }
 
-    partial void OnIsBuildingChanged(bool value) => BuildCommand.NotifyCanExecuteChanged();
+    partial void OnIsBuildingChanged(bool value)
+    {
+        BuildCommand.NotifyCanExecuteChanged();
+        RaiseWorkflow();
+    }
 
     partial void OnResultChanged(BuildResult? value)
     {
@@ -419,10 +494,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasResultWarnings));
         OnPropertyChanged(nameof(CanRunHere));
         OnPropertyChanged(nameof(CanUseSandbox));
-        OnPropertyChanged(nameof(ResultHeadline));
         OnPropertyChanged(nameof(IntuneWinName));
         OnPropertyChanged(nameof(IntuneWinSize));
-        RaiseWorkflow();
+        RefreshOutputs();
         RefreshReports();
     }
 
@@ -436,6 +510,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         RefreshToolkits();
         RefreshChecks();
+        RefreshOutputs();
         RefreshReports();
         _resultsTimer.Start();
     }
@@ -446,6 +521,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         RefreshChecks();
         RaiseWorkflow();
+        RecordLatestTest();
     }
 
     private void RefreshChecks()
@@ -514,7 +590,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
         // The user can keep editing or save a copy while the build runs.
         var snapshot = ProjectSerializer.Snapshot(Project);
-        var fingerprint = ProjectFingerprint.Compute(snapshot);
         IsBuilding = true;
         BuildError = null;
         Result = null;
@@ -540,11 +615,15 @@ public sealed partial class BuildPageViewModel : PageViewModel
             _main.RecordStatus(_session, st =>
             {
                 st.LastBuilt = DateTimeOffset.Now;
-                st.LastBuildFingerprint = fingerprint;
+                st.LastBuildId = result.BuildId;
+                st.LastBuildFingerprint = result.Fingerprint;
                 st.LastBuildOutput = output;
             });
             Result = result;
-            _main.ShowToast(result.IntuneWinFile is null ? "Package built." : $"Built {Path.GetFileName(result.IntuneWinFile)}.");
+            if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion)
+            {
+                _main.ShowToast(result.IntuneWinFile is null ? "Package built." : $"Built {Path.GetFileName(result.IntuneWinFile)}.");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -645,7 +724,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         Shell.OpenFolder(path);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanUseBuild))]
     private async Task RunHere(string deploymentType)
     {
         if (Result is null || !Shell.IsWindows)
@@ -659,7 +738,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             $"This runs the package's {verb} as an administrator on this computer, showing every dialog. Changes it makes are real.",
             deploymentType,
             "Cancel");
-        if (answer != 0)
+        if (answer != 0 || !await VerifyBuildAsync() || Result is null)
         {
             return;
         }

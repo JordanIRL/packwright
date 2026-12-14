@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Packwright.Core.Models;
 
 namespace Packwright.Core.Packaging;
 
@@ -40,6 +41,7 @@ public sealed class TestReport
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
+    public Guid? BuildId { get; set; }
     public string Scenario { get; set; } = string.Empty;
     public string AppName { get; set; } = string.Empty;
     public DateTimeOffset? Started { get; set; }
@@ -87,7 +89,16 @@ public sealed class TestReport
     [JsonIgnore] public int PassedCount => Checks.Count(c => c.IsPassed);
     [JsonIgnore] public int WarningCount => Checks.Count(c => c.IsWarning);
     [JsonIgnore] public int FailedCount => Checks.Count(c => c.IsFailed);
-    [JsonIgnore] public bool Succeeded => IsFinished && FailedCount == 0;
+    [JsonIgnore] public bool Succeeded => IsFinished && FailedCount == 0 && PassedCount > 0;
+
+    /// <summary>Old reports have no build ID. Only accept those for an older build they postdate.</summary>
+    public bool MatchesBuild(ProjectStatus status) => status.LastBuilt is { } built
+        && BuildId == status.LastBuildId
+        && (BuildId is not null || (Started ?? Finished) >= built);
+
+    public static TestReport? LatestForBuild(IEnumerable<TestReport> reports, ProjectStatus status) =>
+        reports.Where(r => r.IsFinished && r.MatchesBuild(status) && (r.PassedCount > 0 || r.FailedCount > 0))
+            .MaxBy(r => r.Finished);
 
     [JsonIgnore]
     public TestScenario? ScenarioValue => Enum.TryParse<TestScenario>(Scenario, out var s) ? s : null;
@@ -97,12 +108,13 @@ public sealed class TestReport
 
     [JsonIgnore]
     public string Summary => !IsFinished
-        ? StoppedEarly ? $"Stopped before finishing, {Checks.Count} {(Checks.Count == 1 ? "check" : "checks")} done" : $"Running: {Checks.Count} checks so far"
+        ? StoppedEarly ? $"Stopped before finishing, {Checks.Count} {(Checks.Count == 1 ? "check" : "checks")} done" : $"Running: {Checks.Count} {(Checks.Count == 1 ? "check" : "checks")} so far"
         : FailedCount > 0
             ? $"{FailedCount} failed, {WarningCount} {(WarningCount == 1 ? "warning" : "warnings")}, {PassedCount} passed"
-            : WarningCount > 0
-                ? $"Passed with {WarningCount} {(WarningCount == 1 ? "warning" : "warnings")}"
-                : $"All {PassedCount} checks passed";
+            : PassedCount == 0 ? "No checks passed or failed. Run the test again."
+            : WarningCount > 0 ? $"Passed with {WarningCount} {(WarningCount == 1 ? "warning" : "warnings")}"
+            : PassedCount == 1 ? "1 check passed"
+            : $"All {PassedCount} checks passed";
 
     /// <summary>"Full lifecycle, 3 Dec 14:05", for picking an earlier test.</summary>
     [JsonIgnore]
@@ -114,12 +126,14 @@ public sealed class TestReport
         {
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var report = JsonSerializer.Deserialize<TestReport>(stream, JsonOptions);
-            if (report is not null)
+            if (report?.Checks is null || report.Checks.Any(c => c is null)
+                || report.Runs is null || report.Runs.Any(r => r is null) || report.Leftovers is null)
             {
-                report.Folder = Path.GetDirectoryName(file) ?? string.Empty;
-                report.WrittenUtc = File.GetLastWriteTimeUtc(file);
+                return null;
             }
 
+            report.Folder = Path.GetDirectoryName(file) ?? string.Empty;
+            report.WrittenUtc = File.GetLastWriteTimeUtc(file);
             return report;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)

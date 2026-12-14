@@ -53,7 +53,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
-        _timer.Tick += (_, _) => RefreshSession();
+        var ticks = 0;
+        _timer.Tick += (_, _) =>
+        {
+            RefreshSession();
+            if (++ticks % 6 == 0 && Session is { } session)
+            {
+                _ = VerifySourcesAsync(session, full: false);
+            }
+        };
         _timer.Start();
     }
 
@@ -126,18 +134,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(NextTitle));
         OnPropertyChanged(nameof(ShowsAdvancedToggle));
         RefreshVisibility();
-        if (newValue?.Page is FilesPageViewModel or OverviewPageViewModel or BuildPageViewModel)
+        if (Session is { } session && newValue?.Page is FilesPageViewModel or OverviewPageViewModel or BuildPageViewModel)
         {
             // Files can move outside Packwright without changing the project snapshot.
             RefreshSession(force: true);
+            if (ProjectFingerprint.TracksSources(session.Project.Status.LastBuildFingerprint))
+            {
+                _ = VerifySourcesAsync(session);
+            }
         }
 
         var value = newValue;
         value?.Page.OnShown();
     }
 
-    partial void OnSessionChanged(ProjectSession? value)
+    partial void OnSessionChanged(ProjectSession? oldValue, ProjectSession? newValue)
     {
+        oldValue?.CancelSourceCheck();
         OnPropertyChanged(nameof(HasProject));
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(ProjectState));
@@ -357,6 +370,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     // ------------------------------------------------------------------ session
+
+    public async Task<bool> VerifySourcesAsync(ProjectSession session, bool full = true)
+    {
+        if (Session != session)
+        {
+            return false;
+        }
+
+        if (ProjectFingerprint.TracksSources(session.Project.Status.LastBuildFingerprint))
+        {
+            if (!await session.CheckSourcesAsync(full) || Session != session)
+            {
+                return false;
+            }
+        }
+        else if (!full)
+        {
+            return false;
+        }
+
+        RefreshSession(force: true);
+        return true;
+    }
 
     public void RefreshSession(bool force = false)
     {

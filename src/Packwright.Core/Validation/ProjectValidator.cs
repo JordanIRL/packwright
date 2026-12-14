@@ -319,6 +319,12 @@ public static class ProjectValidator
 
         foreach (var r in rules)
         {
+            if (r.Kind == DetectionKind.Registry && r.RegistryMarkerId.HasValue && RegistryTarget.CheckMarker(project, r) is { } problem)
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Detection, problem, Target: r));
+                continue;
+            }
+
             switch (r.Kind)
             {
                 case DetectionKind.Msi when !Guid.TryParse(r.ProductCode.Trim(), out _):
@@ -346,8 +352,8 @@ public static class ProjectValidator
                 case DetectionKind.Registry when string.IsNullOrWhiteSpace(r.Path):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Registry rules need a key path.", Target: r));
                     break;
-                case DetectionKind.Registry when !IntuneArtifacts.IntuneRegistryPath(r.Path).StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase):
-                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Registry key '{r.Path}' must start with a hive such as HKEY_LOCAL_MACHINE or HKLM.", Target: r));
+                case DetectionKind.Registry when !RegistryTarget.For(r).IsValid:
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, @"Enter a key under HKLM, HKCU, HKCR or HKU, such as HKLM\Software\Contoso\Agent.", Target: r));
                     break;
                 case DetectionKind.Registry when r.RegistryType is not (RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist) && string.IsNullOrWhiteSpace(r.Value):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Enter the value to compare the registry value with.", Target: r));
@@ -368,9 +374,9 @@ public static class ProjectValidator
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "The detection script is empty.", Target: r));
                     break;
                 case DetectionKind.Script:
-                    foreach (var problem in ScriptAnalyzer.SyntaxErrors(r.Script))
+                    foreach (var error in ScriptAnalyzer.SyntaxErrors(r.Script))
                     {
-                        issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Detection script line {problem.Line}: {problem.Message}", Target: r));
+                        issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Detection script line {error.Line}: {error.Message}", Target: r));
                     }
 
                     break;

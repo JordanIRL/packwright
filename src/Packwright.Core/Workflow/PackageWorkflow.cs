@@ -28,6 +28,7 @@ public sealed class WorkflowState
 {
     public WorkflowStage Stage { get; init; }
     public bool ChangedSinceBuild { get; init; }
+    public string RebuildReason { get; init; } = string.Empty;
     public int ErrorCount { get; init; }
     public int WarningCount { get; init; }
     public IReadOnlyList<GuideStep> Steps { get; init; } = [];
@@ -62,15 +63,29 @@ public static class PackageWorkflow
         _ => "Uploaded to Intune.",
     };
 
-    public static WorkflowState Evaluate(PackageProject project, IReadOnlyList<ValidationIssue> issues)
+    public static WorkflowState Evaluate(PackageProject project, IReadOnlyList<ValidationIssue> issues, string? sourceHash = null,
+        CancellationToken ct = default)
     {
-        var matches = ProjectFingerprint.Matcher(project);
         var status = project.Status;
+        var tracked = ProjectFingerprint.TracksSources(status.LastBuildFingerprint);
+        if (tracked)
+        {
+            sourceHash ??= PackageSources.TryCompute(PackageSources.Capture(project), ct: ct);
+        }
+
+        var matches = ProjectFingerprint.Matcher(project, sourceHash);
         var errors = issues.Where(i => i.Severity == IssueSeverity.Error).ToList();
         var built = status.LastBuilt is not null && matches(status.LastBuildFingerprint);
         var changedSinceBuild = status.LastBuilt is not null && !built;
-        var test = built && status.LastTest is { } t && t.Fingerprint == status.LastBuildFingerprint ? status.LastTest : null;
-        var published = status.Published is not null && matches(status.PublishedFingerprint);
+        var reason = !changedSinceBuild ? string.Empty
+            : tracked && sourceHash == string.Empty ? "Packwright couldn't read all the source files. Check their locations and permissions before building again."
+            : tracked && !status.LastBuildFingerprint.EndsWith(":" + sourceHash, StringComparison.Ordinal)
+                ? "Source files have changed since the last build. Review the installer and package files, then rebuild before testing or publishing."
+                : "The package settings have changed since the last build. Rebuild before testing or publishing.";
+        var test = built && status.LastTest is { } t && t.Fingerprint == status.LastBuildFingerprint
+            && t.BuildId == status.LastBuildId && (t.Passed > 0 || t.Failed > 0) ? t : null;
+        var published = built && status.Published is not null && matches(status.PublishedFingerprint)
+            && (!tracked || ProjectFingerprint.TracksSources(status.PublishedFingerprint));
 
         List<GuideStep> steps =
         [
@@ -99,6 +114,7 @@ public static class PackageWorkflow
         {
             Stage = stage,
             ChangedSinceBuild = changedSinceBuild,
+            RebuildReason = reason,
             ErrorCount = errors.Count,
             WarningCount = issues.Count(i => i.Severity == IssueSeverity.Warning),
             Steps = steps,
@@ -212,7 +228,7 @@ public static class PackageWorkflow
         }
 
         return changed
-            ? new("build", "Build", $"Changed since the last build {When(project.Status.LastBuilt)}. Build again to include the changes.", GuideState.Todo, "Build")
+            ? new("build", "Rebuild the package", $"Last built {When(project.Status.LastBuilt)}. Build again to include your changes.", GuideState.Todo, "Build")
             : new("build", "Build the package", "Choose an output folder and create the .intunewin file for Intune.", GuideState.Todo, "Open Build & test");
     }
 

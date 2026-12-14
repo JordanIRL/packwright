@@ -149,6 +149,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CanUseRecommended));
         if (_quiet == 0)
         {
+            _previous.Clear();
             RefreshMethods();
             RefreshMsiCandidates();
         }
@@ -475,6 +476,16 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     }
 
     [RelayCommand]
+    private async Task CopyRegistryPath()
+    {
+        if (SelectedRule is { IsRegistry: true } rule && rule.HasRegistryLocation)
+        {
+            await _main.Dialogs.CopyTextAsync(rule.RegistryLocation);
+            _main.ShowToast("Copied the Registry Editor path.");
+        }
+    }
+
+    [RelayCommand]
     private async Task CopyScript()
     {
         var script = SelectedRule?.Rule.Kind == DetectionKind.Script ? SelectedRule.Rule.Script : ScriptPreview;
@@ -493,7 +504,7 @@ public sealed record RuleKindOption(DetectionKind Kind, string Title, string Des
         new(DetectionKind.Msi, "MSI product code", "Best for MSI installers. Intune asks Windows Installer whether the product is installed.", "disc"),
         new(DetectionKind.UninstallEntry, "Installed apps entry", "Finds the app by its name in Installed apps. Works for most EXE installers.", "list-checks"),
         new(DetectionKind.File, "File or folder", "Checks that a file or folder exists, or compares a file's version.", "file"),
-        new(DetectionKind.Registry, "Registry", "Checks that a registry key or value exists, or compares a value.", "list-tree", IsAdvanced: true),
+        new(DetectionKind.Registry, "Registry", "Check an existing key or value, or have the package create one.", "list-tree", IsAdvanced: true),
         new(DetectionKind.Script, "Custom script", "Your own PowerShell. It writes output and exits with 0 when the app is installed.", "code", IsAdvanced: true),
     ];
 
@@ -531,6 +542,8 @@ public sealed class MsiCandidateViewModel(MsiProductCandidate candidate)
 /// <summary>A detection rule with choice lists for its form.</summary>
 public sealed partial class DetectionRuleViewModel : ObservableObject
 {
+    private Guid? _markerId;
+
     public DetectionRuleViewModel(DetectionFill fill)
         : this(fill.Rule)
     {
@@ -542,6 +555,7 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
     public DetectionRuleViewModel(DetectionRule rule)
     {
         Rule = rule;
+        _markerId = rule.RegistryMarkerId;
         rule.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is not (nameof(DetectionRule.Summary) or nameof(DetectionRule.IsScriptBased)))
@@ -556,6 +570,21 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
             if (e.PropertyName == nameof(DetectionRule.Summary))
             {
                 OnPropertyChanged(nameof(Detail));
+                if (IsRegistry)
+                {
+                    OnPropertyChanged(nameof(RegistryLocation));
+                    OnPropertyChanged(nameof(HasRegistryLocation));
+                    OnPropertyChanged(nameof(Use32BitRegistry));
+                    OnPropertyChanged(nameof(CreateRegistryEntry));
+                    OnPropertyChanged(nameof(CanToggleRegistryEntry));
+                    OnPropertyChanged(nameof(RegistryHelp));
+                    OnPropertyChanged(nameof(RegistryValuePlaceholder));
+                }
+            }
+
+            if (IsRegistry && e.PropertyName is nameof(DetectionRule.Path) or nameof(DetectionRule.Item) or nameof(DetectionRule.Check32BitOn64System))
+            {
+                Source = Caution = string.Empty;
             }
 
             if (e.PropertyName is nameof(DetectionRule.FileType) or nameof(DetectionRule.RegistryType) or nameof(DetectionRule.Kind) or nameof(DetectionRule.CheckProductVersion))
@@ -621,6 +650,67 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
     public bool IsFile => Rule.Kind == DetectionKind.File;
 
     public bool IsRegistry => Rule.Kind == DetectionKind.Registry;
+
+    public string RegistryLocation => RegistryTarget.For(Rule).EditorPath;
+
+    public bool HasRegistryLocation => IsRegistry && RegistryTarget.For(Rule).IsValid;
+
+    public string RegistryValuePlaceholder => NeedsComparison ? "Leave empty to compare the default value" : "Leave empty to check the key itself";
+
+    public bool Use32BitRegistry
+    {
+        get => IsRegistry && RegistryTarget.For(Rule).Is32Bit;
+        set
+        {
+            if (!IsRegistry || value == Use32BitRegistry)
+            {
+                return;
+            }
+
+            if (!value && RegistryTarget.Parse(Rule.Path).Is32Bit)
+            {
+                Rule.Path = RegistryTarget.For(Rule).Path;
+            }
+
+            Rule.Check32BitOn64System = value;
+        }
+    }
+
+    public bool CreateRegistryEntry
+    {
+        get => Rule.RegistryMarkerId.HasValue;
+        set
+        {
+            if (IsRegistry && value != CreateRegistryEntry && CanToggleRegistryEntry)
+            {
+                Rule.RegistryMarkerId = value ? (_markerId ??= Guid.NewGuid()) : null;
+            }
+        }
+    }
+
+    public bool CanToggleRegistryEntry => IsRegistry && (CreateRegistryEntry || RegistryTarget.For(Rule).MarkerProblem(Rule) is null);
+
+    public string RegistryHelp
+    {
+        get
+        {
+            if (RegistryTarget.For(Rule).MarkerProblem(Rule) is { } problem)
+            {
+                return problem;
+            }
+
+            if (!CreateRegistryEntry)
+            {
+                return "This rule only checks the registry. Turn this on for a custom entry your installer doesn't create.";
+            }
+
+            var write = RegistryTarget.KeyOnly(Rule) ? "Creates a dedicated key."
+                : Rule.RegistryType == RegistryDetectionType.Exists ? "Writes the named value as the string 1."
+                : Rule.RegistryType == RegistryDetectionType.Integer ? "Writes the value as a DWORD."
+                : "Writes the comparison value as a string.";
+            return $"{write} The package adds a Packwright ownership value and removes its own entry on uninstall. Existing entries are protected.";
+        }
+    }
 
     public bool IsUninstallEntry => Rule.Kind == DetectionKind.UninstallEntry;
 

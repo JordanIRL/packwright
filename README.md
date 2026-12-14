@@ -55,6 +55,10 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Results of a full lifecycle test in Windows Sandbox](docs/images/test-results.png)
 
+**Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test, copy the publish command or mark the package as published. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
+
+Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a report for the current build moves the package to **Tested**. Packwright also checks the Intune app definition and archive metadata before offering the publish command. If you skip creating the `.intunewin` file, any older archive stays in the folder and the publish controls stay disabled.
+
 **Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. While a run goes, Packwright shows what's running and the last line written to the installer's log; afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
 
 ![The Sandbox check while it runs: the test package installed, what's running now and the last line of the installer's log](docs/images/sandbox-check.png)

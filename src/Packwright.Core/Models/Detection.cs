@@ -66,6 +66,8 @@ public partial class DetectionRule : ObservableObject
     [ObservableProperty] public partial bool Check32BitOn64System { get; set; }
     [ObservableProperty] public partial FileDetectionType FileType { get; set; } = FileDetectionType.Exists;
     [ObservableProperty] public partial RegistryDetectionType RegistryType { get; set; } = RegistryDetectionType.Exists;
+    /// <summary>Present only when the package owns this custom registry entry. Stable across package upgrades.</summary>
+    [ObservableProperty] public partial Guid? RegistryMarkerId { get; set; }
     [ObservableProperty] public partial ComparisonOperator Operator { get; set; } = ComparisonOperator.GreaterThanOrEqual;
     [ObservableProperty] public partial string Value { get; set; } = string.Empty;
 

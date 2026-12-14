@@ -1,3 +1,4 @@
+using Packwright.Core.Models;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 
@@ -69,11 +70,14 @@ public static class Workspace
         }
     }
 
-    public static WorkspaceApp Load(string path)
+    public static WorkspaceApp Load(string path) => Load(path, CancellationToken.None);
+
+    public static WorkspaceApp Load(string path, CancellationToken ct, PackageProject? snapshot = null)
     {
+        ct.ThrowIfCancellationRequested();
         try
         {
-            var project = ProjectSerializer.Load(path);
+            var project = snapshot ?? ProjectSerializer.Load(path);
             var issues = ProjectValidator.Validate(project, checkFilesOnDisk: true, checkGeneratedScript: false);
             return new WorkspaceApp
             {
@@ -83,7 +87,7 @@ public static class Workspace
                 Version = project.App.Version,
                 IconPath = string.IsNullOrWhiteSpace(project.Intune.IconPath) ? string.Empty : project.ResolvePath(project.Intune.IconPath),
                 Modified = File.GetLastWriteTime(path),
-                State = PackageWorkflow.Evaluate(project, issues),
+                State = PackageWorkflow.Evaluate(project, issues, ct: ct),
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)

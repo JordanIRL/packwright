@@ -42,8 +42,6 @@ public static partial class V3CommandMap
 
     public static Mapping? Find(string v3Name) => Map.TryGetValue(v3Name, out var m) ? m : null;
 
-    public static bool IsV3Command(string name) => Map.ContainsKey(name);
-
     /// <summary>Replaces 3.x variables inside a string or expression with their 4.x equivalent, as $($adtSession.X).</summary>
     public static string RenameVariablesInText(string text) =>
         V3Variable().Replace(text, m =>

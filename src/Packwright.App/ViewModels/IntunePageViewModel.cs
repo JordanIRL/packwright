@@ -107,8 +107,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
-    public IReadOnlyList<string> ReturnCodeTypes => ReturnCodeEntry.Types;
-
     public decimal? MaxRuntime
     {
         get => Intune.MaxRuntimeMinutes;
@@ -149,7 +147,17 @@ public sealed partial class IntunePageViewModel : PageViewModel
     };
 
     [RelayCommand]
-    private void AddReturnCode() => ReturnCodes.Add(new ReturnCodeEntry { Code = 0, Type = "success" });
+    private void AddReturnCode()
+    {
+        // A code that isn't listed yet, so the new row doesn't start as a duplicate that stops the build.
+        var code = 1;
+        while (ReturnCodes.Any(r => r.Code == code))
+        {
+            code++;
+        }
+
+        ReturnCodes.Add(new ReturnCodeEntry { Code = code, Type = "success" });
+    }
 
     [RelayCommand]
     private void RemoveReturnCode(ReturnCodeEntry entry) => ReturnCodes.Remove(entry);

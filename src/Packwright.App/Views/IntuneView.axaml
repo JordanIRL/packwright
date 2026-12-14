@@ -25,9 +25,9 @@
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="h3" Text="Company Portal" />
-                        <TextBlock Classes="help" Margin="0" Text="What people see when they browse for apps. Empty fields use the application details." />
+                        <TextBlock Classes="help" Margin="0" Text="What people see when they browse for apps. The name, publisher and description come from the app's details unless you change them." />
                     </StackPanel>
-                    <Grid ColumnDefinitions="*,16,*">
+                    <Grid ColumnDefinitions="*,16,*" Classes="advanced">
                         <StackPanel>
                             <TextBlock Classes="label" Text="Name" />
                             <TextBox Text="{Binding Intune.DisplayName}" PlaceholderText="{Binding DisplayNamePlaceholder}" />
@@ -37,17 +37,17 @@
                             <TextBox Text="{Binding Intune.Publisher}" PlaceholderText="{Binding PublisherPlaceholder}" />
                         </StackPanel>
                     </Grid>
-                    <StackPanel>
+                    <StackPanel Classes="advanced">
                         <TextBlock Classes="label" Text="Description" />
                         <TextBox Classes="multiline" Text="{Binding Intune.Description}" PlaceholderText="{Binding DescriptionPlaceholder}" />
                     </StackPanel>
                     <Grid ColumnDefinitions="*,16,*">
-                        <StackPanel>
+                        <StackPanel Grid.Column="2" Classes="advanced">
                             <TextBlock Classes="label" Text="Categories" />
                             <TextBox Text="{Binding Intune.Categories}" PlaceholderText="Productivity, Business" />
                             <TextBlock Classes="help" Text="Separate with commas. Categories must already exist in Intune." />
                         </StackPanel>
-                        <StackPanel Grid.Column="2">
+                        <StackPanel>
                             <TextBlock Classes="label" Text="Icon" />
                             <Grid ColumnDefinitions="*,Auto,Auto">
                                 <TextBox Classes="code" Text="{Binding Intune.IconPath}" PlaceholderText="PNG or JPG" />

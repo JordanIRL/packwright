@@ -85,7 +85,9 @@ public static class SandboxConfig
             maxRuntimeMinutes = project.Intune.MaxRuntimeMinutes <= 0 ? 60 : project.Intune.MaxRuntimeMinutes,
             hasRepair = project.Repair.Main.Count + project.Repair.Pre.Count + project.Repair.Post.Count > 0,
             returnCodes = project.Intune.ReturnCodes.Select(r => new { code = r.Code, type = r.Type }).ToList(),
+            logPath = project.Toolkit.LogPath.Trim(),
             sandboxCheck = new { msi = SandboxPrep.CheckMsiFileName, productCode = SandboxPrep.CheckProductCode },
+            hostWindows = WindowsBuild.ThisPc()?.ToString() ?? string.Empty,
         };
         return JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
     }
@@ -158,6 +160,7 @@ public static class SandboxConfig
             appName = $config.appName
             started = (Get-Date).ToString('o')
             finished = $null
+            heartbeat = $null
             computer = $env:COMPUTERNAME
             windows = "$($os.Caption) $($os.Version)"
             runs = [System.Collections.Generic.List[System.Object]]::new()
@@ -167,9 +170,17 @@ public static class SandboxConfig
             sandbox = $null
         }
 
+        # The heartbeat tells Packwright the test is still going; a report that stops changing was cut short.
         function Save-Report
         {
-            $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path -Path $resultsDir -ChildPath 'results.json') -Encoding UTF8
+            $report.heartbeat = (Get-Date).ToString('o')
+            $script:lastSave = Get-Date
+            try { $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path -Path $resultsDir -ChildPath 'results.json') -Encoding UTF8 } catch { }
+        }
+
+        function Update-Heartbeat
+        {
+            if (((Get-Date) - $script:lastSave).TotalSeconds -ge 30) { Save-Report }
         }
 
         function Add-Check([System.String]$Id, [System.String]$Title, [System.String]$Status, [System.String]$Detail, [System.String]$Run)
@@ -237,7 +248,7 @@ public static class SandboxConfig
             [pscustomobject]@{
                 files = $files
                 registry = $registry
-                services = @(Get-Service | ForEach-Object { "Service: $($_.Name)" })
+                services = @(Get-Service -ErrorAction SilentlyContinue | ForEach-Object { "Service: $($_.Name)" })
                 tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { "Scheduled task: $($_.TaskPath)$($_.TaskName)" })
             }
         }
@@ -268,7 +279,12 @@ public static class SandboxConfig
             $process = Start-Process -FilePath $package -ArgumentList "-DeploymentType $DeploymentType -DeployMode $DeployMode" -PassThru
             $null = $process.Handle
             $limitMinutes = [System.Int32]$config.maxRuntimeMinutes + 15
-            $done = $process.WaitForExit($limitMinutes * 60000)
+            $done = $false
+            while (-not $done -and ((Get-Date) - $start).TotalMinutes -lt $limitMinutes)
+            {
+                $done = $process.WaitForExit(15000)
+                Update-Heartbeat
+            }
             $seconds = [System.Math]::Round(((Get-Date) - $start).TotalSeconds)
             Save-InstallerLogs -Since $runStart -Destination $installerLogs -Copied $copiedLogs
             if (-not $done)
@@ -297,9 +313,29 @@ public static class SandboxConfig
             return $type
         }
 
+        # The toolkit's log folders, with the package's own log folder when it sets one.
+        function Get-ToolkitLogFolders
+        {
+            $folders = [System.Collections.Generic.List[System.String]]::new()
+            $folders.Add("$env:WinDir\Logs\Software")
+            $folders.Add("$env:ProgramData\Logs\Software")
+            if ($config.logPath)
+            {
+                try
+                {
+                    $envWinDir = $env:WinDir; $envSystemRoot = $env:SystemRoot; $envSystemDrive = $env:SystemDrive; $envProgramData = $env:ProgramData
+                    $envAllUsersProfile = $env:ALLUSERSPROFILE; $envProgramFiles = $env:ProgramFiles; $envTemp = $env:TEMP
+                    $custom = [System.Environment]::ExpandEnvironmentVariables($ExecutionContext.InvokeCommand.ExpandString([System.String]$config.logPath)).TrimEnd('\')
+                    if ($custom -and -not ($folders -contains $custom)) { $folders.Add($custom) }
+                }
+                catch { }
+            }
+            return $folders.ToArray()
+        }
+
         function Test-ToolkitLog([System.String]$Run, [System.DateTime]$Since)
         {
-            $log = Get-ChildItem -Path "$env:WinDir\Logs\Software", "$env:ProgramData\Logs\Software" -Filter '*.log' -Recurse -ErrorAction SilentlyContinue |
+            $log = Get-ChildItem -Path (Get-ToolkitLogFolders) -Filter '*.log' -Recurse -ErrorAction SilentlyContinue |
                 Where-Object { $_.LastWriteTime -ge $Since.AddSeconds(-5) -and $_.Name -match 'PSAppDeployToolkit' } |
                 Sort-Object -Property LastWriteTime -Descending | Select-Object -First 1
             if (-not $log)
@@ -316,7 +352,8 @@ public static class SandboxConfig
 
         function Test-Detected([System.String]$Run, [System.Boolean]$Expected)
         {
-            $detection = Test-PackwrightDetection
+            try { $detection = Test-PackwrightDetection }
+            catch { $detection = [pscustomobject]@{ detected = $false; rules = @([pscustomobject]@{ rule = 'Detection'; passed = $false; detail = "The check stopped with an error: $($_.Exception.Message)" }) } }
             $detail = (@($detection.rules) | ForEach-Object { "$(if ($_.passed) { 'Met' } else { 'Not met' }): $($_.rule). $($_.detail)" }) -join ' '
             if (-not $detail) { $detail = 'The package has no detection rules.' }
             if ($Expected)
@@ -338,118 +375,128 @@ public static class SandboxConfig
         $runStart = Get-Date
         $copiedLogs = @{}
 
-        Write-Host 'Getting Windows Sandbox ready to install apps' -ForegroundColor Cyan
-        . (Join-Path -Path $PSScriptRoot -ChildPath 'Prepare-Sandbox.ps1')
-        $report.sandbox = Initialize-Sandbox
-        Save-Report
-        $sandboxReady = $true
-        if ($config.sandboxCheck)
+        $script:lastSave = Get-Date
+        try
         {
-            $check = Test-SandboxInstall -MsiPath (Join-Path -Path $PSScriptRoot -ChildPath $config.sandboxCheck.msi) -ProductCode $config.sandboxCheck.productCode
-            $report.sandbox.selfTest = $check
-            switch ($check.outcome)
+            Write-Host 'Getting Windows Sandbox ready to install apps' -ForegroundColor Cyan
+            . (Join-Path -Path $PSScriptRoot -ChildPath 'Prepare-Sandbox.ps1')
+            $report.sandbox = Initialize-Sandbox -HostWindows ([System.String]$config.hostWindows)
+            Save-Report
+            $sandboxReady = $true
+            if ($config.sandboxCheck)
             {
-                'Passed' { Add-Check -Id 'sandbox-check' -Title 'Windows Sandbox can install apps' -Status 'passed' -Detail "A small test package installed in $($check.installSeconds) s and was removed in $($check.uninstallSeconds) s." -Run 'Sandbox' }
-                'Slow' { Add-Check -Id 'sandbox-check' -Title 'Windows Sandbox can install apps' -Status 'warning' -Detail "A small test package took $($check.installSeconds) s to install, so run times here are longer than on a normal PC." -Run 'Sandbox' }
-                'Missing' { }
-                default
+                $check = Test-SandboxInstall -MsiPath (Join-Path -Path $PSScriptRoot -ChildPath $config.sandboxCheck.msi) -ProductCode $config.sandboxCheck.productCode -OnWait { Update-Heartbeat }
+                $report.sandbox.selfTest = $check
+                switch ($check.outcome)
                 {
-                    $sandboxReady = $false
-                    $why = switch ($check.outcome) { 'TimedOut' { 'It didn''t finish installing in 10 minutes.' } 'NotRegistered' { 'It installed but didn''t appear in Installed apps.' } default { if ($check.detail) { $check.detail } else { "Exit code $($check.exitCode)." } } }
-                    Add-Check -Id 'sandbox-check' -Title 'Windows Sandbox can install apps' -Status 'failed' -Detail "A small test package couldn't be installed, so the package wasn't tried. $why The logs show what Windows Installer reported." -Run 'Sandbox'
+                    'Passed' { Add-Check -Id 'sandbox-check' -Title 'Windows Sandbox can install apps' -Status 'passed' -Detail "A small test package installed in $($check.installSeconds) s and was removed in $($check.uninstallSeconds) s." -Run 'Sandbox' }
+                    'Slow' { Add-Check -Id 'sandbox-check' -Title 'Windows Sandbox can install apps' -Status 'warning' -Detail "A small test package took $($check.installSeconds) s to install, so run times here are longer than on a normal PC." -Run 'Sandbox' }
+                    'Missing' { }
+                    default
+                    {
+                        $sandboxReady = $false
+                        $why = switch ($check.outcome) { 'TimedOut' { 'It didn''t finish installing in 10 minutes.' } 'NotRegistered' { 'It installed but didn''t appear in Installed apps.' } default { if ($check.detail) { $check.detail } else { "Exit code $($check.exitCode)." } } }
+                        Add-Check -Id 'sandbox-check' -Title 'Windows Sandbox can install apps' -Status 'failed' -Detail "A small test package couldn't be installed, so the package wasn't tried. $why The logs show what Windows Installer reported." -Run 'Sandbox'
+                    }
                 }
             }
-        }
-        if ([string]$report.sandbox.smartAppControl -like 'Failed*')
-        {
-            Add-Check -Id 'sandbox-slow-check' -Title 'Smart App Control check' -Status 'warning' -Detail 'Packwright couldn''t turn off the check that makes each Windows Installer package wait for minutes in Windows Sandbox, so run times here are longer than on a normal PC.' -Run 'Sandbox'
-        }
-        if ([string]$report.sandbox.internet -ne 'Reachable')
-        {
-            Add-Check -Id 'sandbox-internet' -Title 'Internet in Windows Sandbox' -Status 'warning' -Detail 'The sandbox couldn''t reach the internet. Installers that download prerequisites, such as WebView2 or .NET, fail or wait.' -Run 'Sandbox'
-        }
-
-        if ($sandboxReady)
-        {
-            $before = Get-Snapshot
-            $appsBefore = @(Get-InstalledApps | ForEach-Object { $_.key })
-            $mode = if ($Scenario -eq 'Interactive') { 'Interactive' } else { 'Silent' }
-
-            $installType = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
-            Test-Detected -Run 'Install' -Expected $true
-            $added = @(Get-InstalledApps | Where-Object { $appsBefore -notcontains $_.key })
-            if ($added.Count -gt 0)
+            if ([string]$report.sandbox.smartAppControl -like 'Failed*')
             {
-                Add-Check -Id 'install-apps' -Title 'Shows in Installed apps' -Status 'passed' -Detail ("Added: {0}." -f (($added | ForEach-Object { $_.name }) -join ', ')) -Run 'Install'
+                Add-Check -Id 'sandbox-slow-check' -Title 'Smart App Control check' -Status 'warning' -Detail 'Packwright couldn''t turn off the check that makes each Windows Installer package wait for minutes in Windows Sandbox, so run times here are longer than on a normal PC.' -Run 'Sandbox'
             }
-            else
+            if ([string]$report.sandbox.internet -ne 'Reachable')
             {
-                Add-Check -Id 'install-apps' -Title 'Shows in Installed apps' -Status 'warning' -Detail 'Nothing new appeared in Installed apps, so people can''t see or remove it there.' -Run 'Install'
+                Add-Check -Id 'sandbox-internet' -Title 'Internet in Windows Sandbox' -Status 'warning' -Detail 'The sandbox couldn''t reach the internet. Installers that download prerequisites, such as WebView2 or .NET, fail or wait.' -Run 'Sandbox'
             }
 
-            $afterInstall = Get-Snapshot
-            $shortcuts = @(Compare-Snapshot -Before $before -After $afterInstall | Where-Object { $_ -like '*.lnk' })
-            if ($shortcuts.Count -gt 0)
+            if ($sandboxReady)
             {
-                Add-Check -Id 'install-shortcuts' -Title 'Shortcuts created' -Status 'info' -Detail (($shortcuts | ForEach-Object { Split-Path -Path $_ -Leaf }) -join ', ') -Run 'Install'
-            }
-            if (Test-RestartPending)
-            {
-                Add-Check -Id 'install-restart' -Title 'Restart needed' -Status 'info' -Detail 'Windows reports a pending restart after the install.' -Run 'Install'
-            }
+                $before = Get-Snapshot
+                $appsBefore = @(Get-InstalledApps | ForEach-Object { $_.key })
+                $mode = if ($Scenario -eq 'Interactive') { 'Interactive' } else { 'Silent' }
 
-            if ($Scenario -eq 'Lifecycle')
-            {
-                $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode 'Silent' -Run 'Reinstall'
-                Test-Detected -Run 'Reinstall' -Expected $true
-                if ($config.hasRepair)
+                $installType = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
+                Test-Detected -Run 'Install' -Expected $true
+                $added = @(Get-InstalledApps | Where-Object { $appsBefore -notcontains $_.key })
+                if ($added.Count -gt 0)
                 {
-                    $null = Invoke-Deployment -DeploymentType 'Repair' -DeployMode 'Silent' -Run 'Repair'
-                    Test-Detected -Run 'Repair' -Expected $true
+                    Add-Check -Id 'install-apps' -Title 'Shows in Installed apps' -Status 'passed' -Detail ("Added: {0}." -f (($added | ForEach-Object { $_.name }) -join ', ')) -Run 'Install'
                 }
                 else
                 {
-                    Add-Check -Id 'repair-exit' -Title 'Repair' -Status 'skipped' -Detail 'The package has no repair steps.' -Run 'Repair'
-                }
-            }
-
-            if ($Scenario -in 'InstallUninstall', 'Lifecycle')
-            {
-                $null = Invoke-Deployment -DeploymentType 'Uninstall' -DeployMode 'Silent' -Run 'Uninstall'
-                Test-Detected -Run 'Uninstall' -Expected $false
-                $remaining = @($added | Where-Object { $key = $_.key; @(Get-InstalledApps | Where-Object { $_.key -eq $key }).Count -gt 0 })
-                if ($remaining.Count -eq 0)
-                {
-                    Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'passed' -Detail 'Every entry the install added is gone.' -Run 'Uninstall'
-                }
-                else
-                {
-                    Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'failed' -Detail ("Still listed: {0}." -f (($remaining | ForEach-Object { $_.name }) -join ', ')) -Run 'Uninstall'
+                    Add-Check -Id 'install-apps' -Title 'Shows in Installed apps' -Status 'warning' -Detail 'Nothing new appeared in Installed apps, so people can''t see or remove it there.' -Run 'Install'
                 }
 
-                $leftovers = @(Compare-Snapshot -Before $before -After (Get-Snapshot))
-                $leftovers | Select-Object -First 200 | ForEach-Object { $report.leftovers.Add($_) }
-                if ($leftovers.Count -eq 0)
+                $afterInstall = Get-Snapshot
+                $shortcuts = @(Compare-Snapshot -Before $before -After $afterInstall | Where-Object { $_ -like '*.lnk' })
+                if ($shortcuts.Count -gt 0)
                 {
-                    Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'passed' -Detail 'No new files, folders, registry keys, services or scheduled tasks remain.' -Run 'Uninstall'
+                    Add-Check -Id 'install-shortcuts' -Title 'Shortcuts created' -Status 'info' -Detail (($shortcuts | ForEach-Object { Split-Path -Path $_ -Leaf }) -join ', ') -Run 'Install'
                 }
-                else
+                if (Test-RestartPending)
                 {
-                    Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'warning' -Detail "$($leftovers.Count) items remain, for example $($leftovers[0])." -Run 'Uninstall'
+                    Add-Check -Id 'install-restart' -Title 'Restart needed' -Status 'info' -Detail 'Windows reports a pending restart after the install.' -Run 'Install'
+                }
+
+                if ($Scenario -eq 'Lifecycle')
+                {
+                    $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode 'Silent' -Run 'Reinstall'
+                    Test-Detected -Run 'Reinstall' -Expected $true
+                    if ($config.hasRepair)
+                    {
+                        $null = Invoke-Deployment -DeploymentType 'Repair' -DeployMode 'Silent' -Run 'Repair'
+                        Test-Detected -Run 'Repair' -Expected $true
+                    }
+                    else
+                    {
+                        Add-Check -Id 'repair-exit' -Title 'Repair' -Status 'skipped' -Detail 'The package has no repair steps.' -Run 'Repair'
+                    }
+                }
+
+                if ($Scenario -in 'InstallUninstall', 'Lifecycle')
+                {
+                    $null = Invoke-Deployment -DeploymentType 'Uninstall' -DeployMode 'Silent' -Run 'Uninstall'
+                    Test-Detected -Run 'Uninstall' -Expected $false
+                    $remaining = @($added | Where-Object { $key = $_.key; @(Get-InstalledApps | Where-Object { $_.key -eq $key }).Count -gt 0 })
+                    if ($remaining.Count -eq 0)
+                    {
+                        Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'passed' -Detail 'Every entry the install added is gone.' -Run 'Uninstall'
+                    }
+                    else
+                    {
+                        Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'failed' -Detail ("Still listed: {0}." -f (($remaining | ForEach-Object { $_.name }) -join ', ')) -Run 'Uninstall'
+                    }
+
+                    $leftovers = @(Compare-Snapshot -Before $before -After (Get-Snapshot))
+                    $leftovers | Select-Object -First 200 | ForEach-Object { $report.leftovers.Add($_) }
+                    if ($leftovers.Count -eq 0)
+                    {
+                        Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'passed' -Detail 'No new files, folders, registry keys, services or scheduled tasks remain.' -Run 'Uninstall'
+                    }
+                    else
+                    {
+                        Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'warning' -Detail "$($leftovers.Count) items remain, for example $($leftovers[0])." -Run 'Uninstall'
+                    }
                 }
             }
         }
+        catch
+        {
+            $where = if ($_.InvocationInfo) { " (Run-Test.ps1 line $($_.InvocationInfo.ScriptLineNumber))" } else { '' }
+            Add-Check -Id 'test-error' -Title 'Test finished' -Status 'failed' -Detail "The test stopped early with an error$($where): $($_.Exception.Message)" -Run 'Sandbox'
+        }
 
-        Save-InstallerLogs -Since $runStart -Destination $installerLogs -Copied $copiedLogs
-        Save-InstallerEvents -Since $runStart -Destination $installerLogs
-        foreach ($folder in "$env:WinDir\Logs\Software", "$env:ProgramData\Logs\Software")
+        $ErrorActionPreference = 'Continue'
+        try { Save-InstallerLogs -Since $runStart -Destination $installerLogs -Copied $copiedLogs } catch { }
+        try { Save-InstallerEvents -Since $runStart -Destination $installerLogs } catch { }
+        foreach ($folder in Get-ToolkitLogFolders)
         {
             if (Test-Path -LiteralPath $folder)
             {
-                Copy-Item -Path "$folder\*" -Destination $logTarget -Recurse -Force
+                Copy-Item -Path "$folder\*" -Destination $logTarget -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
-        Get-ChildItem -LiteralPath $logTarget -File -Recurse | ForEach-Object { $report.logs.Add($_.FullName.Substring($resultsDir.Length + 1)) }
+        Get-ChildItem -LiteralPath $logTarget -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $report.logs.Add($_.FullName.Substring($resultsDir.Length + 1)) }
 
         $report.finished = (Get-Date).ToString('o')
         Save-Report

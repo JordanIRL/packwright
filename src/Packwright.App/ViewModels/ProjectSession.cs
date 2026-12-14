@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Packwright.Core;
 using Packwright.Core.Models;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
@@ -19,7 +20,33 @@ public sealed partial class ProjectSession : ObservableObject
         Project.FilePath = path;
         _savedSnapshot = path is null ? string.Empty : ProjectSerializer.Serialize(project);
         _lastSnapshot = string.Empty;
+
+        // Values filled in from the app's details follow them when they change.
+        var before = new Dictionary<string, string>();
+        project.App.PropertyChanging += (_, e) =>
+        {
+            if (LinkedValue(e.PropertyName) is { } value)
+            {
+                before[e.PropertyName!] = value;
+            }
+        };
+        project.App.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is { } name && before.Remove(name, out var old))
+            {
+                ProjectLinks.Follow(project, name, old, LinkedValue(name));
+            }
+        };
     }
+
+    private string? LinkedValue(string? property) => property switch
+    {
+        nameof(AppInfo.Version) => Project.App.Version,
+        nameof(AppInfo.Name) => Project.App.Name,
+        nameof(AppInfo.Vendor) => Project.App.Vendor,
+        nameof(AppInfo.Architecture) => Project.App.Architecture,
+        _ => null,
+    };
 
     public PackageProject Project { get; }
 

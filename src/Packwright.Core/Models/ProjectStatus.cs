@@ -39,13 +39,48 @@ public sealed class TestSummary
 
 public static class ProjectFingerprint
 {
-    /// <summary>A hash of everything that changes the built package. The workflow status itself is left out.</summary>
+    /// <summary>
+    /// A hash of everything that changes the built package. The workflow status, notes and what Packwright read from
+    /// installers are left out, and file paths count as full paths, so saving the project or reading an installer
+    /// again doesn't make a build look out of date.
+    /// </summary>
     public static string Compute(PackageProject project)
+    {
+        var node = Parse(project);
+        if (node["files"] is JsonArray files)
+        {
+            for (var i = 0; i < files.Count && i < project.Files.Count; i++)
+            {
+                if (files[i] is JsonObject file)
+                {
+                    file.Remove("analysis");
+                    file["sourcePath"] = project.ResolvePath(project.Files[i].SourcePath).Replace('\\', '/');
+                }
+            }
+        }
+
+        return Hash(node);
+    }
+
+    /// <summary>The fingerprint as Packwright 0.9 worked it out, so packages built with it still count as built.</summary>
+    public static string ComputeLegacy(PackageProject project) => Hash(Parse(project));
+
+    /// <summary>Tells whether stored fingerprints match the project, working each fingerprint out once.</summary>
+    public static Func<string?, bool> Matcher(PackageProject project)
+    {
+        var current = Compute(project);
+        string? legacy = null;
+        return stored => !string.IsNullOrEmpty(stored) && (stored == current || stored == (legacy ??= ComputeLegacy(project)));
+    }
+
+    private static JsonObject Parse(PackageProject project)
     {
         var node = JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
         node.Remove("status");
         node.Remove("notes");
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(node.ToJsonString()));
-        return Convert.ToHexString(bytes, 0, 12);
+        return node;
     }
+
+    private static string Hash(JsonObject node) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(node.ToJsonString())), 0, 12);
 }

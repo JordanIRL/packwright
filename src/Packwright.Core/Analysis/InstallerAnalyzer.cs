@@ -94,11 +94,11 @@ public static class InstallerAnalyzer
 
         if (result.AllUsers is "2" && msi.Get("MSIINSTALLPERUSER") == "1")
         {
-            result.Notes.Add("This MSI defaults to a per-user install. Add ALLUSERS=1 to install it for the whole device.");
+            result.Notes.Add("This MSI defaults to a per-user install. The install step adds ALLUSERS=1 so it installs for the whole device.");
         }
         else if (string.IsNullOrEmpty(result.AllUsers))
         {
-            result.Notes.Add("ALLUSERS isn't set, so msiexec may install per user. Consider adding ALLUSERS=1.");
+            result.Notes.Add("The MSI doesn't set ALLUSERS, so it could install for one user only. The install step adds ALLUSERS=1 so it installs for the whole device.");
         }
 
         if (msi.Get("ARPSYSTEMCOMPONENT") == "1")

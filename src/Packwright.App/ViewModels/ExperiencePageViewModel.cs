@@ -82,8 +82,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     [ObservableProperty] public partial string NewProcessName { get; set; } = string.Empty;
 
-    public IReadOnlyList<DeploymentType> DeploymentTypes { get; } = [DeploymentType.Install, DeploymentType.Uninstall, DeploymentType.Repair];
-
     [ObservableProperty] public partial DeploymentType SelectedType { get; set; } = DeploymentType.Install;
 
     [ObservableProperty] public partial WelcomeEditorViewModel Welcome { get; set; }

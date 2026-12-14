@@ -94,7 +94,7 @@
                         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KnownApp}" FontWeight="Medium" VerticalAlignment="Center" IsVisible="{Binding HasKnownApp}" />
                     </Grid>
 
-                    <StackPanel Spacing="8" IsVisible="{Binding HasEvidence}">
+                    <StackPanel Spacing="8" IsVisible="{Binding ShowsEvidence}">
                         <TextBlock Classes="label" Margin="0" Text="How Packwright can tell" />
                         <ItemsControl ItemsSource="{Binding Evidence}">
                             <ItemsControl.ItemTemplate>
@@ -169,7 +169,25 @@
                     </StackPanel>
                     <TextBlock Classes="help" Margin="0" Text="{Binding UninstallHelp}" IsVisible="{Binding UninstallUsesMsi}" />
 
-                    <StackPanel Spacing="0">
+                    <Border Classes="notice success" IsVisible="{Binding CanFoldHowFound}">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <c:LucideIcon NameKey="circle-check" Classes="success" Margin="0,1,10,0" VerticalAlignment="Top" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Packwright is sure of these switches" FontWeight="Medium" TextWrapping="Wrap" />
+                                <TextBlock Classes="caption" Text="{Binding HowFoundSummary}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Classes="ghost" VerticalAlignment="Top" Margin="12,0,0,0" Command="{Binding ToggleHowFoundCommand}"
+                                    ToolTip.Tip="Where Packwright looked, and the other switches it found">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:LucideIcon NameKey="chevron-down" IsVisible="{Binding !IsHowFoundOpen}" />
+                                    <c:LucideIcon NameKey="chevron-up" IsVisible="{Binding IsHowFoundOpen}" />
+                                    <TextBlock Text="{Binding HowFoundToggleText}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Spacing="0" IsVisible="{Binding ShowsHowFound}">
                         <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,6">
                             <TextBlock Classes="label" Margin="0" VerticalAlignment="Center" Text="Where Packwright looked" />
                             <Button Grid.Column="1" Classes="ghost" Command="{Binding ReadInstallerAgainCommand}"
@@ -204,7 +222,13 @@
                         </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel Spacing="0" IsVisible="{Binding HasCandidates}">
+                    <StackPanel Spacing="0">
+                        <StackPanel.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding Path="HasCandidates" />
+                                <Binding Path="ShowsHowFound" />
+                            </MultiBinding>
+                        </StackPanel.IsVisible>
                         <TextBlock Classes="label" Margin="0,4,0,10" Text="Suggestions, most likely first" />
                         <ItemsControl ItemsSource="{Binding Candidates}">
                             <ItemsControl.ItemTemplate>

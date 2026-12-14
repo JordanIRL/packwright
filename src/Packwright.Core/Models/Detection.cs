@@ -158,3 +158,21 @@ public partial class RequirementSettings : ObservableObject
         "W10_20H2", "W10_21H1", "W10_21H2", "W10_22H2", "W11_21H2", "W11_22H2",
     ];
 }
+
+/// <summary>What Intune accepts in a detection rule.</summary>
+public static class DetectionRules
+{
+    /// <summary>The rule compares a registry string, which Intune can only test for equal or not equal.</summary>
+    public static bool ComparesText(DetectionRule rule) => rule.Kind == DetectionKind.Registry && rule.RegistryType == RegistryDetectionType.String;
+
+    public static bool IsTextOperator(ComparisonOperator op) => op is ComparisonOperator.Equal or ComparisonOperator.NotEqual;
+
+    /// <summary>Changes a comparison Intune doesn't offer for the rule to "equals".</summary>
+    public static void FitOperator(DetectionRule rule)
+    {
+        if (ComparesText(rule) && !IsTextOperator(rule.Operator))
+        {
+            rule.Operator = ComparisonOperator.Equal;
+        }
+    }
+}

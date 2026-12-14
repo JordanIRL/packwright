@@ -149,11 +149,4 @@ public sealed class GuideStepViewModel(OverviewPageViewModel owner, GuideStep st
     public bool NeedsAttention => Step.State == GuideState.Attention;
 
     public bool IsTodo => Step.State == GuideState.Todo;
-
-    public string StateText => Step.State switch
-    {
-        GuideState.Done => "Done",
-        GuideState.Attention => "Needs attention",
-        _ => "To do",
-    };
 }

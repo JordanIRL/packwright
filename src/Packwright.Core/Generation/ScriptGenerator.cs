@@ -105,15 +105,8 @@ public static class ScriptGenerator
         w.Line("- 60000 - 68999: Reserved for built-in exit codes in Invoke-AppDeployToolkit.ps1, and Invoke-AppDeployToolkit.exe");
         w.Line("- 69000 - 69999: Recommended for user customized exit codes in Invoke-AppDeployToolkit.ps1");
         w.Line("- 70000 - 79999: Recommended for user customized exit codes in PSAppDeployToolkit.Extensions module.");
-        if (!string.IsNullOrWhiteSpace(project.Notes))
-        {
-            w.Line();
-            foreach (var line in project.Notes.Replace("\r\n", "\n").Split('\n'))
-            {
-                w.Line(HelpText(line));
-            }
-        }
 
+        // The project's notes are for the people who work on the package and stay out of the script every device runs.
         w.Line();
         w.Line(".LINK");
         w.Line("https://psappdeploytoolkit.com");
@@ -348,16 +341,21 @@ public static class ScriptGenerator
         }
         else
         {
+            // The deferral options only go with a Defer button, and the dialog shows one countdown at most: the toolkit
+            // has no parameter set for any other combination, so the call would fail when the package runs.
+            var defers = false;
             if (o.AllowDeferOnlyWhenAppsOpen && hasProcesses)
             {
                 p.Add(("AllowDeferCloseProcesses", string.Empty));
+                defers = true;
             }
             else if (o.AllowDefer)
             {
                 p.Add(("AllowDefer", string.Empty));
+                defers = true;
             }
 
-            if (o.AllowDefer || o.AllowDeferOnlyWhenAppsOpen)
+            if (defers)
             {
                 if (o.DeferTimes is > 0)
                 {
@@ -378,24 +376,15 @@ public static class ScriptGenerator
                 {
                     p.Add(("DeferRunInterval", Ps.TimeSpanFromMinutes(o.DeferRunIntervalMinutes.Value)));
                 }
+            }
 
-                if (o.ForceCountdown is > 0)
-                {
-                    p.Add(("ForceCountdown", o.ForceCountdown.Value.ToString(inv)));
-                }
+            if (WelcomeCountdown(o, hasProcesses) is { } countdown)
+            {
+                p.Add((countdown.Parameter, countdown.Seconds.ToString(inv)));
             }
 
             if (hasProcesses)
             {
-                if (o.ForceCloseProcessesCountdown is > 0)
-                {
-                    p.Add(("ForceCloseProcessesCountdown", o.ForceCloseProcessesCountdown.Value.ToString(inv)));
-                }
-                else if (o.CloseProcessesCountdown is > 0)
-                {
-                    p.Add(("CloseProcessesCountdown", o.CloseProcessesCountdown.Value.ToString(inv)));
-                }
-
                 if (o.PromptToSave)
                 {
                     p.Add(("PromptToSave", string.Empty));
@@ -455,6 +444,31 @@ public static class ScriptGenerator
         return p;
     }
 
+    /// <summary>
+    /// The one countdown the welcome dialog shows, as the parameter that sets it and its seconds. The dialog can show
+    /// only one: closing apps without deferrals wins over closing apps, which wins over continuing on its own.
+    /// </summary>
+    public static (string Parameter, int Seconds)? WelcomeCountdown(WelcomeOptions o, bool hasProcesses)
+    {
+        if (o.Silent)
+        {
+            return null;
+        }
+
+        if (hasProcesses && o.ForceCloseProcessesCountdown is > 0)
+        {
+            return ("ForceCloseProcessesCountdown", o.ForceCloseProcessesCountdown.Value);
+        }
+
+        if (hasProcesses && o.CloseProcessesCountdown is > 0)
+        {
+            return ("CloseProcessesCountdown", o.CloseProcessesCountdown.Value);
+        }
+
+        var defers = (o.AllowDeferOnlyWhenAppsOpen && hasProcesses) || o.AllowDefer;
+        return defers && o.ForceCountdown is > 0 ? ("ForceCountdown", o.ForceCountdown.Value) : null;
+    }
+
     private static string DescribeWelcome(WelcomeOptions o, bool hasProcesses)
     {
         var parts = new List<string> { "Show Welcome Message" };
@@ -463,7 +477,7 @@ public static class ScriptGenerator
             parts.Add(o.Silent ? "close processes without prompting" : "close processes if specified");
         }
 
-        if (!o.Silent && (o.AllowDefer || o.AllowDeferOnlyWhenAppsOpen))
+        if (!o.Silent && (o.AllowDefer || (o.AllowDeferOnlyWhenAppsOpen && hasProcesses)))
         {
             parts.Add(o.DeferTimes is > 0 ? $"allow up to {o.DeferTimes} deferrals" : "allow deferral");
         }
@@ -541,42 +555,73 @@ public static class ScriptGenerator
 
         if (ux.RestartPrompt.Enabled)
         {
-            var r = ux.RestartPrompt;
-            var inv = CultureInfo.InvariantCulture;
-            var p = new List<(string, string)>();
-            if (r.NoCountdown)
-            {
-                p.Add(("NoCountdown", string.Empty));
-            }
-            else
-            {
-                if (r.CountdownSeconds is > 0)
-                {
-                    p.Add(("CountdownSeconds", r.CountdownSeconds.Value.ToString(inv)));
-                }
-
-                if (r.CountdownNoHideSeconds is > 0)
-                {
-                    p.Add(("CountdownNoHideSeconds", r.CountdownNoHideSeconds.Value.ToString(inv)));
-                }
-            }
-
-            if (r.SilentRestart)
-            {
-                p.Add(("SilentRestart", string.Empty));
-                if (r.SilentCountdownSeconds is > 0)
-                {
-                    p.Add(("SilentCountdownSeconds", r.SilentCountdownSeconds.Value.ToString(inv)));
-                }
-            }
-
             w.Line("    ## Prompt the user to restart the device.");
-            w.Line("    " + Catalog.StepCatalog.CommandLine("Show-ADTInstallationRestartPrompt", p));
+            foreach (var line in RestartPromptLines(ux.RestartPrompt))
+            {
+                w.Line("    " + line);
+            }
+
             w.Line();
             wrote = true;
         }
 
         return wrote;
+    }
+
+    /// <summary>
+    /// The restart prompt call. A silent restart is a parameter set of its own, without the dialog's countdown, so a
+    /// package that restarts silently and shows a countdown otherwise needs one call for each case.
+    /// </summary>
+    public static IReadOnlyList<string> RestartPromptLines(RestartPromptOptions r)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var dialog = new List<(string, string)>();
+        if (r.NoCountdown)
+        {
+            dialog.Add(("NoCountdown", string.Empty));
+        }
+        else
+        {
+            if (r.CountdownSeconds is > 0)
+            {
+                dialog.Add(("CountdownSeconds", r.CountdownSeconds.Value.ToString(inv)));
+            }
+
+            if (r.CountdownNoHideSeconds is > 0)
+            {
+                dialog.Add(("CountdownNoHideSeconds", r.CountdownNoHideSeconds.Value.ToString(inv)));
+            }
+        }
+
+        var shown = Catalog.StepCatalog.CommandLine("Show-ADTInstallationRestartPrompt", dialog);
+        if (!r.SilentRestart)
+        {
+            return [shown];
+        }
+
+        var silent = new List<(string, string)> { ("SilentRestart", string.Empty) };
+        if (r.SilentCountdownSeconds is > 0)
+        {
+            silent.Add(("SilentCountdownSeconds", r.SilentCountdownSeconds.Value.ToString(inv)));
+        }
+
+        var restart = Catalog.StepCatalog.CommandLine("Show-ADTInstallationRestartPrompt", silent);
+        if (dialog.Count == 0)
+        {
+            return [restart];
+        }
+
+        return
+        [
+            "if ($adtSession.IsSilent())",
+            "{",
+            "    " + restart,
+            "}",
+            "else",
+            "{",
+            "    " + shown,
+            "}",
+        ];
     }
 
     private static void WriteInitialization(ScriptWriter w, ScriptGeneratorOptions options)

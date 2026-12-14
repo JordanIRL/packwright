@@ -22,10 +22,10 @@ public static class ExperiencePresets
     public const int CloseCountdownSeconds = 600;
 
     public static readonly IReadOnlyList<ExperiencePreset> All =
-        [Recommended, ExperiencePreset.AskToClose, ExperiencePreset.AlwaysAsk, ExperiencePreset.Quiet];
+        [Default, ExperiencePreset.AskToClose, ExperiencePreset.AllowDefer, ExperiencePreset.AlwaysAsk];
 
-    /// <summary>The preset new packages start with.</summary>
-    public const ExperiencePreset Recommended = ExperiencePreset.AllowDefer;
+    /// <summary>The preset new packages start with: no dialog, and listed apps are closed without asking.</summary>
+    public const ExperiencePreset Default = ExperiencePreset.Quiet;
 
     public static string Title(ExperiencePreset preset) => preset switch
     {
@@ -61,6 +61,13 @@ public static class ExperiencePresets
     /// <summary>The preset the options match, or null when they've been set up some other way.</summary>
     public static ExperiencePreset? Match(WelcomeOptions options)
     {
+        // Closing apps without asking ignores the deferral and countdown settings, which stay for when the dialog
+        // is turned back on.
+        if (options.Silent)
+        {
+            return options.Mode == WelcomeMode.WhenAppsToClose ? ExperiencePreset.Quiet : null;
+        }
+
         foreach (var preset in All)
         {
             var expected = new WelcomeOptions();

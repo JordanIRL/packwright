@@ -102,7 +102,7 @@ void Shoot(string name)
 Shoot("start-empty");
 
 // A realistic package.
-var project = ProjectFactory.CreateFromInstaller(msi, settings.Author, settings.Company, showProgress: true);
+var project = ProjectFactory.CreateFromInstaller(msi, settings.Author, settings.Company);
 project.Toolkit.CompanyName = "Contoso IT";
 project.App.Description = "Endpoint agent that reports device health to the Contoso service desk.";
 project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "contosoagent", Description = "Contoso Agent" });
@@ -291,7 +291,7 @@ Pump();
 
 Wait(vm.SaveAsync());
 
-// An EXE installer, with switch finder results from Windows Sandbox.
+// An EXE installer, with silent switches from the winget catalogue.
 var exeDir = Path.Combine(work, "Packages", "Fabrikam Notes");
 Directory.CreateDirectory(exeDir);
 var exe = Path.Combine(exeDir, "FabrikamNotes-5.2.0-setup.exe");
@@ -311,31 +311,11 @@ WingetCatalog.Apply(exeProject.Files[0].Analysis!, new WingetFinding
 });
 var exePath = Path.Combine(exeDir, "Fabrikam Notes.pwproj");
 ProjectSerializer.Save(exeProject, exePath);
-var finder = Path.Combine(exeDir, "Output", "Switch finder");
-SampleResults.WriteSwitches(finder, exeProject.Files[0].Analysis!);
-SampleResults.WriteSwitchesRunning(Path.Combine(work, "Running finder"));
 vm.OpenSession(ProjectSerializer.Load(exePath), exePath);
 ShowPage<InstallerPageViewModel>();
 vm.Toast = null;
-Tall(2300, () => Shoot("installer-exe"));
+Shoot("installer-exe");
 
-// The same page while the switch finder is still running.
-Directory.Move(Path.Combine(finder, "Results"), Path.Combine(work, "Finished results"));
-Directory.Move(Path.Combine(work, "Running finder", "Results"), Path.Combine(finder, "Results"));
-ShowPage<OverviewPageViewModel>();
-ShowPage<InstallerPageViewModel>();
-Tall(2300, () => Shoot("installer-exe-running"));
-Directory.Delete(Path.Combine(finder, "Results"), true);
-
-// The same page when Windows Sandbox itself couldn't install anything.
-SampleResults.WriteSwitchesSandboxFailed(finder);
-ShowPage<OverviewPageViewModel>();
-ShowPage<InstallerPageViewModel>();
-Tall(2100, () => Shoot("installer-exe-sandbox-failed"));
-Directory.Delete(Path.Combine(finder, "Results"), true);
-Directory.Move(Path.Combine(work, "Finished results"), Path.Combine(finder, "Results"));
-ShowPage<OverviewPageViewModel>();
-ShowPage<InstallerPageViewModel>();
 ShowPage<OverviewPageViewModel>();
 Shoot("overview-new");
 
@@ -459,11 +439,15 @@ Check(overview.App.RequireAdmin, "Switching back to System must restore the admi
 ShowPage<OverviewPageViewModel>();
 overview.OpenCommand.Execute("experience");
 var experience = (ExperiencePageViewModel)vm.CurrentPage!;
-Check(experience.SelectedPreset?.Preset == ExperiencePresets.Recommended, "Expected the recommended preset.");
+Check(experience.SelectedPreset?.Preset == ExperiencePresets.Default, "Expected the default preset.");
+Check(experience.Welcome.IsNever, "New packages must not show the welcome dialog.");
+experience.SelectedPreset = experience.Presets.Single(p => p.Preset == ExperiencePreset.AllowDefer);
 experience.Welcome.DeferralsEnabled = false;
 Check(!experience.Welcome.CanDefer, "Both deferral flags must clear together.");
 experience.Welcome.DeferralsEnabled = true;
-Check(experience.SelectedPreset?.Preset == ExperiencePresets.Recommended, "Turning deferrals back on should restore the conditional preset.");
+Check(experience.SelectedPreset?.Preset == ExperiencePreset.AllowDefer, "Turning deferrals back on should restore the conditional preset.");
+experience.Welcome.IsNever = true;
+Check(experience.SelectedPreset?.Preset == ExperiencePresets.Default, "Never showing the dialog should match the default preset.");
 ShowPage<OverviewPageViewModel>();
 Wait(overview.ContinueCommand.ExecuteAsync(null));
 Check(vm.CurrentPage == overview && overview.Session.FilePath is null && overview.Build.Result is null, "Cancelling Save must leave Overview open without building.");
@@ -672,84 +656,5 @@ internal static class SampleResults
         }
         """;
         File.WriteAllText(Path.Combine(folder, "results.json"), json);
-    }
-
-    /// <summary>A switch finder run that found the right switches on the second try.</summary>
-    public static void WriteSwitches(string finderDir, InstallerAnalysis analysis)
-    {
-        var folder = Path.Combine(finderDir, "Results", "20261213-101500");
-        Directory.CreateDirectory(folder);
-        var first = analysis.SwitchCandidates.FirstOrDefault()?.Install ?? "/S";
-        var json = $$"""
-        {
-          "installer": "{{analysis.FileName}}",
-          "started": "{{DateTime.Now.AddMinutes(-6):o}}",
-          "finished": true,
-          "stopReason": "",
-          "current": null,
-          "sandbox": { "windows": "24H2, build 26100.4652", "host": "26H2, build 26300.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
-                       "msiLogging": true, "internet": "Reachable", "webView2": "",
-                       "selfTest": { "outcome": "Passed", "installSeconds": 7.4, "uninstallSeconds": 4.1, "exitCode": 0, "detail": "" } },
-          "attempts": [
-            { "label": "Without switches", "install": "", "uninstall": "", "outcome": "WaitingForInput", "exitCode": null, "seconds": 32, "window": "Fabrikam Notes Setup", "screenshot": "", "newApps": [], "uninstallOutcome": "NotTried" },
-            { "label": "NSIS", "install": "{{first}}", "uninstall": "/S", "outcome": "Installed", "exitCode": 0, "seconds": 74, "window": "", "screenshot": "",
-              "newApps": [
-                { "key": "Fabrikam Notes", "displayName": "Fabrikam Notes 5.2.0", "displayVersion": "5.2.0", "publisher": "Fabrikam", "uninstallString": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\"", "quietUninstallString": "", "installLocation": "C:\\Program Files\\Fabrikam Notes", "windowsInstaller": false, "productCode": "", "prerequisite": false },
-                { "key": "VC", "displayName": "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.51.36231", "displayVersion": "14.51.36231.0", "publisher": "Microsoft Corporation", "uninstallString": "", "quietUninstallString": "", "installLocation": "", "windowsInstaller": false, "productCode": "", "prerequisite": true }
-              ],
-              "uninstallCommand": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\" /S", "uninstallOutcome": "Removed", "uninstallExitCode": 0 }
-          ]
-        }
-        """;
-        File.WriteAllText(Path.Combine(folder, "switches.json"), json);
-        Directory.CreateDirectory(Path.Combine(folder, "Logs"));
-    }
-
-    /// <summary>A switch finder run that is still going.</summary>
-    public static void WriteSwitchesRunning(string finderDir)
-    {
-        var folder = Path.Combine(finderDir, "Results", "20261213-131718");
-        Directory.CreateDirectory(folder);
-        var json = $$"""
-        {
-          "installer": "FabrikamNotes-5.2.0-setup.exe",
-          "started": "{{DateTime.Now.AddMinutes(-9):o}}",
-          "finished": false,
-          "stopReason": "",
-          "sandbox": { "windows": "24H2, build 26100.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
-                       "msiLogging": true, "internet": "Reachable", "webView2": "",
-                       "selfTest": { "outcome": "Passed", "installSeconds": 7.4, "uninstallSeconds": 4.1, "exitCode": 0, "detail": "" } },
-          "current": { "label": "NSIS", "install": "/S", "phase": "Installing", "seconds": 372, "busy": true, "busyWith": "msiexec.exe, writing MSI3f2a1.LOG",
-                       "quietSeconds": 0, "windowsInstaller": true,
-                       "running": [ { "name": "VC_redist.x64.exe", "commandLine": "\"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\{3B1C}\\.be\\VC_redist.x64.exe\" /install /quiet /norestart", "quietSeconds": 2 } ],
-                       "lastLog": { "file": "MSI3f2a1.LOG", "line": "MSI (s) (8C:44) [13:23:51:027]: Executing op: FileCopy(SourceName=vcruntime140.dll,DestName=vcruntime140.dll)", "at": "{{DateTime.Now:o}}" } },
-          "attempts": [
-            { "label": "Without switches", "install": "", "uninstall": "", "outcome": "WaitingForInput", "exitCode": null, "seconds": 32, "window": "Fabrikam Notes Setup", "screenshot": "", "newApps": [], "uninstallOutcome": "NotTried" }
-          ]
-        }
-        """;
-        File.WriteAllText(Path.Combine(folder, "switches.json"), json);
-        Directory.CreateDirectory(Path.Combine(folder, "Logs"));
-    }
-
-    /// <summary>A switch finder run in a sandbox that couldn't install its small test package.</summary>
-    public static void WriteSwitchesSandboxFailed(string finderDir)
-    {
-        var folder = Path.Combine(finderDir, "Results", "20261213-150006");
-        Directory.CreateDirectory(Path.Combine(folder, "Logs"));
-        var json = $$"""
-        {
-          "installer": "FabrikamNotes-5.2.0-setup.exe",
-          "started": "{{DateTime.Now.AddMinutes(-12):o}}",
-          "finished": true,
-          "stopReason": "Windows Sandbox couldn't install a small test package, so the installer wasn't tried.",
-          "current": null,
-          "sandbox": { "windows": "24H2, build 26100.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "Failed: Requested registry access is not allowed.",
-                       "msiLogging": true, "internet": "NotReachable: The remote name could not be resolved: 'www.msftconnecttest.com'", "webView2": "",
-                       "selfTest": { "outcome": "TimedOut", "installSeconds": 600, "uninstallSeconds": null, "exitCode": null, "detail": "" } },
-          "attempts": []
-        }
-        """;
-        File.WriteAllText(Path.Combine(folder, "switches.json"), json);
     }
 }

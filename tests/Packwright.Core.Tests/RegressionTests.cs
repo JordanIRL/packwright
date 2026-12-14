@@ -63,6 +63,7 @@ public class RegressionTests
         var project = new PackageProject();
         project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "winword" });
         var o = project.Experience.InstallWelcome;
+        o.Silent = false;
         o.AllowDefer = true;
         o.ForceCountdown = 600;
         o.CloseProcessesCountdown = 300;
@@ -78,6 +79,7 @@ public class RegressionTests
     {
         var project = new PackageProject();
         var o = project.Experience.InstallWelcome;
+        o.Silent = false;
         o.AllowDefer = false;
         o.AllowDeferOnlyWhenAppsOpen = true;
         o.DeferTimes = 3;

@@ -315,7 +315,7 @@ public static partial class PackageBuilder
         }
 
         sb.AppendLine();
-        sb.AppendLine($"Requirements: {project.Detection.Requirements.Architecture}, {project.Detection.Requirements.MinimumWindowsRelease} or later");
+        sb.AppendLine($"Requirements: {project.Detection.Requirements.Architecture}, {RequirementSettings.WindowsReleaseTitle(project.Detection.Requirements.MinimumWindowsRelease)} or later");
         sb.AppendLine();
         sb.AppendLine("Publish with: .\\Publish-IntuneApp.ps1 -TenantId <tenant> -ClientId <app registration id>");
         return sb.ToString();

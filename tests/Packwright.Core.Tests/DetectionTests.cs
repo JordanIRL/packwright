@@ -66,6 +66,8 @@ public class DetectionTests
 
         var script = DetectionSuggestions.Create(project, DetectionKind.Script).Rule;
         Assert.Contains("'Contoso Agent*'", script.Script);
+        Assert.Contains("$requiredVersion = [System.Version]'2.4.1'", script.Script);
+        Assert.Contains("-ge $requiredVersion", script.Script);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(script.Script));
 
         foreach (var rule in new[] { entry, registry, file.Rule, script })
@@ -114,7 +116,9 @@ public class DetectionTests
         var fill = DetectionSuggestions.Create(project, DetectionKind.Msi);
         Assert.True(fill.IsFilled);
         Assert.Equal("{3B6E2F41-8C2D-4A7B-9E15-6D0C4F2A8B91}", fill.Rule.ProductCode);
-        Assert.False(fill.Rule.CheckProductVersion);
+        Assert.True(fill.Rule.CheckProductVersion);
+        Assert.Equal(packed.ProductVersion, fill.Rule.ProductVersion);
+        Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
         Assert.Contains("packed inside ContosoWorkspace-4.2.0-setup.exe", fill.Source);
         Assert.Contains("one part of the app", fill.Caution);
         Assert.True(Assert.Single(DetectionSuggestions.MsiCandidates(project)).IsPacked);
@@ -284,5 +288,43 @@ public class DetectionTests
 
         Assert.Equal("setup.exe", Assert.Single(project.Install.Main).Get("FilePath"));
         Assert.Single(project.Uninstall.Main);
+    }
+
+    [Fact]
+    public void EveryFilledInVersionCheckFindsThisVersionOrLater()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var msi = DetectionSuggestions.Create(project, DetectionKind.Msi).Rule;
+        Assert.True(msi.CheckProductVersion);
+        Assert.Equal(ComparisonOperator.GreaterThanOrEqual, msi.Operator);
+
+        var entry = DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule;
+        Assert.Equal(ComparisonOperator.GreaterThanOrEqual, entry.Operator);
+        Assert.NotEmpty(entry.MinimumVersion);
+
+        var registry = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
+        Assert.Equal(RegistryDetectionType.Version, registry.RegistryType);
+        Assert.Equal(ComparisonOperator.GreaterThanOrEqual, registry.Operator);
+    }
+
+    [Fact]
+    public void ProductCodesFromTheWingetCatalogueCheckItsVersionWithACaution()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        WingetCatalog.Apply(project.Files[0].Analysis!, new WingetFinding
+        {
+            CheckedUtc = DateTime.UtcNow,
+            Found = true,
+            Id = "Fabrikam.Notes",
+            Version = "5.2.0",
+            InstallerType = "msi",
+            ProductCode = "{0E5B7F14-2D2B-4F55-9C2A-3B7D2E6A1C08}",
+        });
+
+        var fill = DetectionSuggestions.Create(project, DetectionKind.Msi);
+        Assert.True(fill.Rule.CheckProductVersion);
+        Assert.Equal("5.2.0", fill.Rule.ProductVersion);
+        Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
+        Assert.Contains("winget catalogue", fill.Caution);
     }
 }

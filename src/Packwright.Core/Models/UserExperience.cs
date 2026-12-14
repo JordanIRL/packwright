@@ -55,7 +55,7 @@ public enum WelcomeMode
     /// <summary>Only show the dialog when there are processes to close.</summary>
     WhenAppsToClose,
 
-    /// <summary>Never show the welcome dialog.</summary>
+    /// <summary>Never call the welcome dialog, so listed apps aren't closed either. Imported packages without one use this.</summary>
     Never,
 }
 
@@ -92,21 +92,23 @@ public partial class WelcomeOptions : ObservableObject
     [ObservableProperty] public partial int? RequiredDiskSpaceMB { get; set; }
 
     /// <summary>
-    /// Ask only when an app needs closing, allow three deferrals, then close the apps after a ten-minute countdown.
-    /// With no apps to close, the install runs without any dialog.
+    /// The welcome dialog never appears: listed apps are closed without asking, and with no apps to close the install
+    /// runs straight away.
     /// </summary>
     public static WelcomeOptions InstallDefaults()
     {
         var options = new WelcomeOptions { CheckDiskSpace = true, PersistPrompt = true };
-        ExperiencePresets.Apply(options, ExperiencePresets.Recommended);
+        ExperiencePresets.Apply(options, ExperiencePresets.Default);
         return options;
     }
 
-    public static WelcomeOptions MaintenanceDefaults() => new()
+    /// <summary>Like the install: no dialog, and listed apps are closed without asking.</summary>
+    public static WelcomeOptions MaintenanceDefaults()
     {
-        Mode = WelcomeMode.WhenAppsToClose,
-        CloseProcessesCountdown = ExperiencePresets.CloseCountdownSeconds,
-    };
+        var options = new WelcomeOptions();
+        ExperiencePresets.Apply(options, ExperiencePresets.Default);
+        return options;
+    }
 }
 
 public partial class ProgressOptions : ObservableObject

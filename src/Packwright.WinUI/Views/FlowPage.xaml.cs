@@ -95,6 +95,16 @@ public sealed partial class FlowPage : UserControl
         }
     }
 
+    private void OnConditionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox { SelectedItem: ConditionOption chosen } &&
+            Vm.SelectedStep is { } step &&
+            step.SelectedCondition.Kind != chosen.Kind)
+        {
+            step.SelectedCondition = chosen;
+        }
+    }
+
     private void OnFileSuggestGotFocus(object sender, RoutedEventArgs e)
     {
         if (sender is AutoSuggestBox box && box.Tag is FieldViewModel field)

@@ -22,4 +22,13 @@ public sealed partial class InstallerPage : UserControl
             Vm.UseCandidateCommand.Execute(candidate);
         }
     }
+
+    private void OnOptionChoiceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox { Tag: InstallerOptionRowViewModel row, SelectedItem: OptionChoiceItem chosen } &&
+            !string.Equals(row.Selected?.Value, chosen.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            row.Selected = chosen;
+        }
+    }
 }

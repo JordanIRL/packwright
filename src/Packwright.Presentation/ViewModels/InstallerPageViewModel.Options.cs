@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -275,6 +276,7 @@ public sealed class OptionChoiceItem(string? value, string label)
 public sealed partial class InstallerOptionRowViewModel : ObservableObject
 {
     private readonly InstallerPageViewModel _owner;
+    private readonly ObservableCollection<OptionChoiceItem> _items;
     private OptionChoiceItem? _customItem;
 
     public InstallerOptionRowViewModel(InstallerPageViewModel owner, InstallerOption option)
@@ -282,7 +284,8 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
         _owner = owner;
         Option = option;
         var decides = option.Default.Length > 0 ? $"Installer decides ({option.Default})" : "Installer decides";
-        Items = [new OptionChoiceItem(null, decides), .. option.Choices.Select(c => new OptionChoiceItem(c.Value, c.Label))];
+        _items = [new OptionChoiceItem(null, decides), .. option.Choices.Select(c => new OptionChoiceItem(c.Value, c.Label))];
+        EnsureChoice(Current);
     }
 
     public InstallerOption Option { get; }
@@ -308,7 +311,7 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
 
     public bool IsText => Option.Kind == OptionKind.Value && Option.Choices.Count == 0;
 
-    public IReadOnlyList<OptionChoiceItem> Items { get; }
+    public IReadOnlyList<OptionChoiceItem> Items => _items;
 
     private string? Current => InstallerOptions.CurrentValue(_owner.InstallArguments, Option);
 
@@ -381,8 +384,17 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
 
     public bool IsSet => Current is not null;
 
+    private void EnsureChoice(string? value)
+    {
+        if (IsChoice && value is not null && !_items.Any(i => i.Value is not null && string.Equals(i.Value, value, StringComparison.OrdinalIgnoreCase)))
+        {
+            _items.Add(new OptionChoiceItem(value, value));
+        }
+    }
+
     public void Refresh()
     {
+        EnsureChoice(Current);
         foreach (var name in new[] { nameof(Selected), nameof(IsOn), nameof(Text), nameof(AddsText), nameof(IsSet) })
         {
             OnPropertyChanged(new PropertyChangedEventArgs(name));

@@ -37,20 +37,15 @@ public static class StepIcons
 public sealed partial class FieldViewModel : ObservableObject
 {
     private readonly StepViewModel _owner;
+    private readonly ObservableCollection<ChoiceItem> _choices;
     private ChoiceItem? _customChoice;
 
     public FieldViewModel(StepViewModel owner, FieldDefinition definition)
     {
         _owner = owner;
         Definition = definition;
-        var choices = definition.Choices.Select(c => new ChoiceItem(c, c.Length == 0 ? "Toolkit default" : c)).ToList();
-        var initial = owner.Step.Get(definition.Name);
-        if (definition.Kind == FieldKind.Choice && initial.Length > 0 && !choices.Any(c => c.Value.Equals(initial, StringComparison.OrdinalIgnoreCase)))
-        {
-            choices.Add(new ChoiceItem(initial, initial));
-        }
-
-        Choices = choices;
+        _choices = new ObservableCollection<ChoiceItem>(definition.Choices.Select(c => new ChoiceItem(c, c.Length == 0 ? "Toolkit default" : c)));
+        EnsureChoice(owner.Step.Get(definition.Name));
     }
 
     public FieldDefinition Definition { get; }
@@ -126,7 +121,7 @@ public sealed partial class FieldViewModel : ObservableObject
         }
     }
 
-    public IReadOnlyList<ChoiceItem> Choices { get; }
+    public IReadOnlyList<ChoiceItem> Choices => _choices;
 
     public ChoiceItem? SelectedChoice
     {
@@ -166,8 +161,17 @@ public sealed partial class FieldViewModel : ObservableObject
 
     [ObservableProperty] public partial bool IsVisible { get; set; } = true;
 
+    private void EnsureChoice(string value)
+    {
+        if (Definition.Kind == FieldKind.Choice && value.Length > 0 && !_choices.Any(c => c.Value.Equals(value, StringComparison.OrdinalIgnoreCase)))
+        {
+            _choices.Add(new ChoiceItem(value, value));
+        }
+    }
+
     internal void Refresh(bool showAdvanced)
     {
+        EnsureChoice(Value);
         IsVisible = Definition.IsVisible(_owner.Step.Get) && (showAdvanced || !Definition.Advanced || _owner.Step.Has(Definition.Name) || Definition.Required);
         OnPropertyChanged(nameof(Value));
         OnPropertyChanged(nameof(IsOn));

@@ -211,7 +211,8 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=TwoWay, FallbackValue={x:Null}}"
+                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
+                                              SelectionChanged="OnOperatorChanged"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="Version comparison" />
                                     <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
                                              Text="{x:Bind Vm.SelectedRule.Rule.ProductVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
@@ -266,7 +267,8 @@
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Version check" />
                                         <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=TwoWay, FallbackValue={x:Null}}"
+                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
+                                                  SelectionChanged="OnOperatorChanged"
                                                   HorizontalAlignment="Stretch" AutomationProperties.Name="Version check" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
@@ -307,7 +309,8 @@
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Check" />
                                     <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.FileTypes, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedFileType, Mode=TwoWay, FallbackValue={x:Null}}"
+                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedFileType, Mode=OneWay, FallbackValue={x:Null}}"
+                                              SelectionChanged="OnFileTypeChanged"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="File check" />
                                 </StackPanel>
                                 <Grid ColumnSpacing="16"
@@ -319,7 +322,8 @@
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Comparison" />
                                         <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=TwoWay, FallbackValue={x:Null}}"
+                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
+                                                  SelectionChanged="OnOperatorChanged"
                                                   HorizontalAlignment="Stretch" AutomationProperties.Name="Comparison" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
@@ -353,7 +357,8 @@
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Check" />
                                     <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.RegistryTypes, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedRegistryType, Mode=TwoWay, FallbackValue={x:Null}}"
+                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedRegistryType, Mode=OneWay, FallbackValue={x:Null}}"
+                                              SelectionChanged="OnRegistryTypeChanged"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="Registry check" />
                                 </StackPanel>
                                 <Grid ColumnSpacing="16"
@@ -365,7 +370,8 @@
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Comparison" />
                                         <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=TwoWay, FallbackValue={x:Null}}"
+                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
+                                                  SelectionChanged="OnOperatorChanged"
                                                   HorizontalAlignment="Stretch" AutomationProperties.Name="Registry comparison" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">

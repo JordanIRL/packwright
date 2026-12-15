@@ -62,9 +62,10 @@ public partial class ReturnCodeEntry : ObservableObject
 
     partial void OnTypeChanged(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        var match = Array.Find(Types, t => string.Equals(t, value?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "success";
+        if (!string.Equals(value, match, StringComparison.Ordinal))
         {
-            Type = "success";
+            Type = match;
         }
     }
 

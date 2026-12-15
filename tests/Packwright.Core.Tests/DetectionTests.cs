@@ -1,5 +1,7 @@
+using System.Text.Json.Nodes;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
+using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 using Xunit;
 
@@ -212,6 +214,42 @@ public class DetectionTests
         Assert.Equal("Fabrikam, Inc.", entry.PublisherFilter);
 
         Assert.Equal(DetectionSuggestions.UninstallKey + "Fabrikam Notes", DetectionSuggestions.Create(project, DetectionKind.Registry).Rule.Path);
+    }
+
+    [Fact]
+    public void AProjectSavedWithWhatASandboxCheckSawStillOpensAndUsesIt()
+    {
+        // Earlier versions of Packwright could check switches in Windows Sandbox and saved what the check saw.
+        var json = JsonNode.Parse(ProjectSerializer.Serialize(ProjectFactory.CreateFromInstaller(TestPaths.NsisExe)))!;
+        var analysis = json["files"]![0]!["analysis"]!.AsObject();
+        analysis["switchCandidates"]!.AsArray().Insert(0, JsonNode.Parse(
+            """
+            { "label": "Tested in Windows Sandbox", "install": "/S", "uninstall": "/S", "confidence": "high", "source": "tested",
+              "reason": "Installed and uninstalled without asking anything." }
+            """));
+        analysis["installedApp"] = JsonNode.Parse(
+            """
+            { "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Fabrikam Notes",
+              "displayName": "Fabrikam Notes 5.2.0", "displayVersion": "5.2.0", "publisher": "Fabrikam, Inc.",
+              "installLocation": "C:\\Program Files (x86)\\Fabrikam\\Notes", "windowsInstaller": false, "productCode": "" }
+            """);
+        var file = Path.Combine(TestPaths.NewTempDirectory(), "Fabrikam Notes" + ProjectSerializer.Extension);
+        File.WriteAllText(file, json.ToJsonString());
+
+        var project = ProjectSerializer.Load(file);
+
+        var tested = project.Files[0].Analysis!.SwitchCandidates[0];
+        Assert.Equal(SwitchSource.Tested, tested.Source);
+        Assert.Equal("/S", tested.Install);
+        Assert.Equal("Fabrikam Notes*", DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule.DisplayName);
+        Assert.Equal(@"%ProgramFiles%\Fabrikam", DetectionSuggestions.Create(project, DetectionKind.File).Rule.Path);
+        var registry = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
+        Assert.Equal(DetectionSuggestions.UninstallKey + "Fabrikam Notes", registry.Path);
+        Assert.True(registry.Check32BitOn64System);
+
+        var saved = ProjectSerializer.Serialize(project);
+        Assert.Contains("\"installedApp\"", saved);
+        Assert.Contains("\"source\": \"tested\"", saved);
     }
 
     [Fact]

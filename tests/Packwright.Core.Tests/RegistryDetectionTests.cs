@@ -37,10 +37,7 @@ public class RegistryDetectionTests
         project.App.Architecture = redirected ? "x64" : "x86";
         const string suffix = @"Microsoft\Windows\CurrentVersion\Uninstall\Example";
         var path = prefix + suffix;
-        SwitchProbe.Apply(project, project.Files[0], new SwitchAttempt
-        {
-            NewApps = [new InstalledAppEntry { Key = path, DisplayName = "Example", DisplayVersion = "1.2.0" }],
-        });
+        project.Files[0].Analysis!.InstalledApp = new InstalledAppRecord { Key = path, DisplayName = "Example", DisplayVersion = "1.2.0" };
         var rule = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
         Assert.Equal((user ? @"HKEY_CURRENT_USER\Software\" : @"HKEY_LOCAL_MACHINE\SOFTWARE\") + suffix, rule.Path);
         Assert.Equal(redirected, rule.Check32BitOn64System);

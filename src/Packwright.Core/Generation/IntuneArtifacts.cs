@@ -11,6 +11,15 @@ public static class IntuneArtifacts
 {
     public const string SetupFile = "Invoke-AppDeployToolkit.exe";
 
+    /// <summary>The name in Intune of the requirement script that checks the Windows build.</summary>
+    public const string WindowsBuildScriptName = "WindowsBuild.ps1";
+
+    /// <summary>
+    /// Writes the Windows build number, such as 26200 for Windows 11 25H2, for a requirement rule. It reads CurrentBuild
+    /// because the release that an enablement package turns on, such as 25H2, changes it but not the file versions.
+    /// </summary>
+    public const string WindowsBuildScript = @"(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuild).CurrentBuild";
+
     public static string InstallCommand(PackageProject project) =>
         !string.IsNullOrWhiteSpace(project.Intune.InstallCommandOverride)
             ? project.Intune.InstallCommandOverride.Trim()
@@ -371,6 +380,17 @@ public static class IntuneArtifacts
                 """);
         }
 
+        var requiredBuild = RequirementSettings.RequiredWindowsBuild(project.Detection.Requirements.MinimumWindowsRelease);
+        if (requiredBuild is not null)
+        {
+            var release = RequirementSettings.WindowsReleaseTitle(project.Detection.Requirements.MinimumWindowsRelease);
+            var newest = RequirementSettings.WindowsReleaseTitle(RequirementSettings.NewestIntuneWindowsRelease);
+            L();
+            L($"# Intune takes {newest} at most as the minimum Windows release, so a requirement script checks for {release}");
+            L($"# (build {requiredBuild.Value.ToString(CultureInfo.InvariantCulture)}) or later.");
+            L($"$windowsBuildScript = {Ps.SingleQuote(WindowsBuildScript)}");
+        }
+
         L();
         L("$app = [ordered]@{");
         L("    '@odata.type' = '#microsoft.graph.win32LobApp'");
@@ -409,6 +429,23 @@ public static class IntuneArtifacts
         L($"    allowedArchitectures = {Ps.SingleQuote(GraphArchitectures(r.Architecture))}");
         L("    applicableArchitectures = 'none'");
         L($"    minimumSupportedWindowsRelease = {Ps.SingleQuote(RequirementSettings.GraphWindowsRelease(r.MinimumWindowsRelease))}");
+        if (requiredBuild is not null)
+        {
+            L("    requirementRules = @(");
+            L("        [ordered]@{");
+            L("            '@odata.type' = '#microsoft.graph.win32LobAppPowerShellScriptRequirement'");
+            L($"            displayName = {Ps.SingleQuote(WindowsBuildScriptName)}");
+            L("            scriptContent = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($windowsBuildScript))");
+            L("            enforceSignatureCheck = $false");
+            L("            runAs32Bit = $false");
+            L("            runAsAccount = 'system'");
+            L("            detectionType = 'integer'");
+            L("            operator = 'greaterThanOrEqual'");
+            L($"            detectionValue = '{requiredBuild.Value.ToString(CultureInfo.InvariantCulture)}'");
+            L("        }");
+            L("    )");
+        }
+
         void Minimum(string key, int? value)
         {
             if (value is > 0)

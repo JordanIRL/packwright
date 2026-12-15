@@ -42,7 +42,16 @@ public class PublishScriptTests
         Assert.Equal(PackageFile, app.GetProperty("fileName").GetString());
         Assert.Equal("Invoke-AppDeployToolkit.exe", app.GetProperty("setupFilePath").GetString());
         Assert.Equal(IntuneArtifacts.InstallCommand(project), app.GetProperty("installCommandLine").GetString());
-        Assert.Equal("Windows11_25H2", app.GetProperty("minimumSupportedWindowsRelease").GetString());
+        Assert.Equal("Windows11_23H2", app.GetProperty("minimumSupportedWindowsRelease").GetString());
+        var requirement = Assert.Single(app.GetProperty("requirementRules").EnumerateArray());
+        Assert.Equal("#microsoft.graph.win32LobAppPowerShellScriptRequirement", requirement.GetProperty("@odata.type").GetString());
+        Assert.Equal(IntuneArtifacts.WindowsBuildScriptName, requirement.GetProperty("displayName").GetString());
+        Assert.Equal(IntuneArtifacts.WindowsBuildScript, Encoding.UTF8.GetString(Convert.FromBase64String(requirement.GetProperty("scriptContent").GetString()!)));
+        Assert.Equal("system", requirement.GetProperty("runAsAccount").GetString());
+        Assert.False(requirement.GetProperty("runAs32Bit").GetBoolean());
+        Assert.Equal("integer", requirement.GetProperty("detectionType").GetString());
+        Assert.Equal("greaterThanOrEqual", requirement.GetProperty("operator").GetString());
+        Assert.Equal("26200", requirement.GetProperty("detectionValue").GetString());
         Assert.Equal("x64", app.GetProperty("allowedArchitectures").GetString());
         Assert.Equal(["7"], app.GetProperty("roleScopeTagIds").EnumerateArray().Select(t => t.GetString()));
         Assert.Equal(Convert.ToBase64String(FakeIcon), app.GetProperty("largeIcon").GetProperty("value").GetString());
@@ -165,8 +174,7 @@ public class PublishScriptTests
     }
 
     [Theory]
-    [InlineData("W11_24H2", "Windows11_24H2")]
-    [InlineData("W11_26H2", "Windows11_26H2")]
+    [InlineData("W11_23H2", "Windows11_23H2")]
     [InlineData("W11_22H2", "Windows11_22H2")]
     [InlineData("W10_22H2", "Windows10_22H2")]
     [InlineData("W10_21H2", "Windows10_21H2")]
@@ -181,6 +189,40 @@ public class PublishScriptTests
         var script = IntuneArtifacts.PublishScript(project, PackageFile, null, null);
 
         Assert.Contains($"    minimumSupportedWindowsRelease = '{intuneValue}'", script);
+        Assert.DoesNotContain("requirementRules", script);
+    }
+
+    [Theory]
+    [InlineData("W11_24H2", 26100)]
+    [InlineData("W11_25H2", 26200)]
+    [InlineData("W11_26H2", 26300)]
+    public void ReleasesIntuneRefusesAsAMinimumAreSentAs23H2WithARequirementOnTheWindowsBuild(string release, int build)
+    {
+        var project = GeneratorTests.RichProject();
+        project.Detection.Requirements.MinimumWindowsRelease = release;
+
+        var script = IntuneArtifacts.PublishScript(project, PackageFile, null, null);
+
+        Assert.Contains("    minimumSupportedWindowsRelease = 'Windows11_23H2'", script);
+        Assert.Contains("'#microsoft.graph.win32LobAppPowerShellScriptRequirement'", script);
+        Assert.Contains($"            detectionValue = '{build}'", script);
+        Assert.Contains($"so a requirement script checks for {RequirementSettings.WindowsReleaseTitle(release)}", script);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+    }
+
+    [Fact]
+    public void TheWindowsBuildScriptWritesTheBuildWindowsReports()
+    {
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")!;
+        using var ps = PowerShell.Create(InitialSessionState.CreateDefault2());
+        ps.AddScript(IntuneArtifacts.WindowsBuildScript);
+
+        var output = ps.Invoke().Select(o => o.ToString()).ToList();
+
+        Assert.Empty(ps.Streams.Error);
+        var build = Assert.Single(output);
+        Assert.Equal(key.GetValue("CurrentBuild"), build);
+        Assert.True(int.TryParse(build, out _));
     }
 
     [Fact]

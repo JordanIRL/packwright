@@ -9,11 +9,11 @@ dotnet build
 dotnet test
 ```
 
-Packwright is for Windows only. Core, Presentation and Tests target `net10.0-windows`, and the WinUI app targets `net10.0-windows10.0.26100.0`, so build and test on Windows. One test runs generated PowerShell in Windows PowerShell.
+Packwright is for 64-bit Windows (x64) only. Core, Presentation and Tests target `net10.0-windows`, and the WinUI app targets `net10.0-windows10.0.26100.0`, so build and test on Windows. One test runs generated PowerShell in Windows PowerShell.
 
-`.github/workflows/build.yml` runs the tests on Windows and builds `Packwright-win-x64.zip` and `Packwright-win-arm64.zip` for every pull request and every push to `main`. A push to `main` also replaces the `latest` release with the new build.
+`.github/workflows/build.yml` runs the tests on Windows and builds `Packwright-win-x64.zip` for every pull request and every push to `main`. A push to `main` also replaces the `latest` release with the new build.
 
-The WinUI app builds for this machine's architecture and runs from `src/Packwright.WinUI/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/Packwright.exe` (or `dotnet run --project src/Packwright.WinUI`). Check UI changes by running the app.
+The WinUI app targets `win-x64` and runs from `src/Packwright.WinUI/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/Packwright.exe` (or `dotnet run --project src/Packwright.WinUI`). Check UI changes by running the app.
 
 ## Committing
 

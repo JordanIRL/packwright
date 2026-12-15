@@ -4,7 +4,7 @@ Packwright turns a Windows installer into a PSAppDeployToolkit package and an `.
 
 ## Download
 
-Download **Packwright-win-x64.zip** from the [latest release](https://github.com/JordanIRL/packwright/releases/latest), or **Packwright-win-arm64.zip** for a PC with an Arm processor. Extract it and run `Packwright.exe`. It runs without installing .NET. A new build replaces the release each time `main` changes.
+Download **Packwright-win-x64.zip** from the [latest release](https://github.com/JordanIRL/packwright/releases/latest). Extract it and run `Packwright.exe`. It runs without installing .NET. A new build replaces the release each time `main` changes.
 
 ## What it does
 
@@ -97,7 +97,7 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 
 | To | You need |
 | --- | --- |
-| Create and build packages | Windows 10 or 11 |
+| Create and build packages | 64-bit Windows 10 or 11 (x64) |
 | Test in Windows Sandbox | Windows 10 or 11 Pro, Enterprise or Education with Windows Sandbox turned on |
 | Publish to Intune | The Microsoft.Graph.Authentication PowerShell module 2.34.0 or later and an Intune administrator account. No app registration or tenant ID |
 | Publish the removal remediation | The same module and account |
@@ -156,7 +156,7 @@ To create a build that runs without .NET installed:
 dotnet publish src/Packwright.WinUI -c Release -r win-x64 -o publish/win-x64
 ```
 
-Use `win-arm64` for Arm PCs. Each build is the single Packwright program with its licences beside it.
+The build is the single Packwright program with its licences beside it.
 
 ## Project layout
 

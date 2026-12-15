@@ -75,7 +75,7 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 
 | To | You need |
 | --- | --- |
-| Create and build packages | Windows 10 or 11, or macOS |
+| Create and build packages | Windows 10 or 11 |
 | Test in Windows Sandbox | Windows 10 or 11 Pro, Enterprise or Education with Windows Sandbox turned on |
 | Publish to Intune | The [IntuneWin32App](https://github.com/MSEndpointMgr/IntuneWin32App) PowerShell module and an Entra ID app registration with the `DeviceManagementApps.ReadWrite.All` delegated permission |
 | Publish the removal remediation | The Microsoft.Graph.Authentication PowerShell module and the `DeviceManagementScripts.ReadWrite.All` delegated permission on the same app registration |
@@ -128,10 +128,9 @@ To create a build that runs without .NET installed:
 
 ```shell
 dotnet publish src/Packwright.App -c Release -r win-x64 -o publish/win-x64
-dotnet publish src/Packwright.App -c Release -r osx-arm64 -o publish/osx-arm64
 ```
 
-Use `win-arm64` or `osx-x64` for those platforms. Each build is the single Packwright program with its licences beside it.
+Use `win-arm64` for Arm PCs. Each build is the single Packwright program with its licences beside it.
 
 ## Project layout
 

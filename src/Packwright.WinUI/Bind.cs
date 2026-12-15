@@ -30,6 +30,8 @@ public static class Bind
 
     public static double StepOpacity(bool isDisabled) => isDisabled ? 0.55 : 1.0;
 
+    public static double MutedOpacity(bool isMuted) => isMuted ? 0.65 : 1.0;
+
     public static Thickness StepBorderThickness(bool isSelected) => isSelected ? new Thickness(2) : new Thickness(1);
 
     public static FontFamily CodeFont(bool isCode) =>

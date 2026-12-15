@@ -96,8 +96,21 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public bool HasEvidence => Evidence.Count > 0;
 
-    /// <summary>The installer-type evidence is detail for people who chose to see more.</summary>
-    public bool ShowsEvidence => HasEvidence && UiPreferences.Current.ShowAdvanced;
+    [ObservableProperty] public partial bool IsEvidenceOpen { get; set; }
+
+    /// <summary>The installer-type evidence is tucked away until asked for.</summary>
+    public bool ShowsEvidence => HasEvidence && IsEvidenceOpen;
+
+    public string EvidenceToggleText => IsEvidenceOpen ? "Hide details" : "How Packwright can tell";
+
+    partial void OnIsEvidenceOpenChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowsEvidence));
+        OnPropertyChanged(nameof(EvidenceToggleText));
+    }
+
+    [RelayCommand]
+    private void ToggleEvidence() => IsEvidenceOpen = !IsEvidenceOpen;
 
     public IReadOnlyList<string> Notes => Analysis?.Notes ?? [];
 
@@ -484,10 +497,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
             OnPropertyChanged();
             RefreshCandidates();
-            foreach (var row in MainOptions.Concat(MsiOptions))
-            {
-                row.Refresh();
-            }
+            SyncOptionStates();
         }
     }
 
@@ -539,13 +549,13 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     private SwitchCandidateViewModel? InUse => Candidates.FirstOrDefault(c => c.IsInUse);
 
-    public bool ShowSuggestions => HasCandidates && (ShowsHowFound || Candidates.Count > 1 || !HasInstallStep || SwitchesUnverified);
+    public bool ShowSuggestions => HasCandidates && (Candidates.Count > 1 || !HasInstallStep || SwitchesUnverified);
 
     public bool SwitchesUnverified => InUse?.Candidate.Confidence is null or Confidence.Low or Confidence.None;
 
-    public bool ShowsHowFound => IsHowFoundOpen || UiPreferences.Current.ShowAdvanced;
+    public bool ShowsHowFound => IsHowFoundOpen;
 
-    public bool CanFoldHowFound => !UiPreferences.Current.ShowAdvanced;
+    public bool CanFoldHowFound => true;
 
     public string HowFoundToggleText => IsHowFoundOpen ? "Hide checks" : "Show checks";
 
@@ -703,9 +713,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public override void OnAdvancedChanged()
     {
-        RaiseHowFound();
         OnPropertyChanged(nameof(ShowsOptionsCard));
-        OnPropertyChanged(nameof(ShowsEvidence));
     }
 
     /// <summary>Starts the look-ups the page makes on its own, without showing it, so they're done by the time anyone looks.</summary>
@@ -769,6 +777,37 @@ public sealed class SwitchCandidateViewModel(SwitchCandidate candidate, bool isI
         _ => "Commonly used",
     };
 
+    public string ShortSourceText => Candidate.Source switch
+    {
+        SwitchSource.Tested => "Tested",
+        SwitchSource.KnownApp => "Known app",
+        SwitchSource.Framework => "Installer type",
+        SwitchSource.Winget => "winget",
+        SwitchSource.InstallerHelp => "Installer's help",
+        SwitchSource.PackedHelp => "Usage text",
+        SwitchSource.InstallerText => "Installer text",
+        _ => "Common",
+    };
+
+    public string ToolTipText
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (HasReason)
+            {
+                parts.Add(Reason);
+            }
+
+            if (HasUninstall)
+            {
+                parts.Add(UninstallText);
+            }
+
+            return parts.Count > 0 ? string.Join(Environment.NewLine, parts) : SourceText;
+        }
+    }
+
     public bool IsTested => Candidate.Source == SwitchSource.Tested;
 }
 
@@ -795,6 +834,8 @@ public sealed class SwitchSourceRowViewModel(string title, string detail, Source
     public ICommand? Command { get; } = command;
 
     public bool HasAction => Command is not null && ActionText.Length > 0;
+
+    public bool IsNothing => State == SourceState.Nothing;
 
     public string Icon => State switch
     {

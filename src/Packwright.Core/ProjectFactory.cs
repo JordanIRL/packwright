@@ -24,8 +24,14 @@ public static partial class ProjectFactory
         var analysis = InstallerAnalyzer.Analyze(installerPath);
         // Only apply deployment preferences to a new package. Adding a file to an
         // existing or imported project must not change its prompts or run context.
-        // New packages show the progress window for install, uninstall and repair.
+        // New packages show the progress window in the bottom-right corner and let people move it.
         project.Toolkit.BalloonNotifications = false;
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            var progress = project.Experience.GetProgress(type);
+            progress.WindowLocation = "BottomRight";
+            progress.AllowMove = true;
+        }
         if (analysis.Framework == InstallerFramework.Squirrel)
         {
             project.Intune.InstallExperience = "user";

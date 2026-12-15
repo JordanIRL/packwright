@@ -117,6 +117,8 @@ public partial class ProgressOptions : ObservableObject
     [ObservableProperty] public partial string StatusMessage { get; set; } = string.Empty;
     [ObservableProperty] public partial string StatusMessageDetail { get; set; } = string.Empty;
     [ObservableProperty] public partial string WindowLocation { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool NotTopMost { get; set; }
+    [ObservableProperty] public partial bool AllowMove { get; set; }
 }
 
 public partial class CompletionPromptOptions : ObservableObject

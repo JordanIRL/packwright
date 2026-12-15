@@ -153,12 +153,29 @@ public static partial class PackageBuilder
         }
 
         var stringsFile = FindFile(packageDir, "Strings", "strings.psd1");
-        var stringPatches = Psd1Patcher.StringsPatches(project.Experience);
+        var stringPatches = Psd1Patcher.StringsPatches(project);
         if (stringsFile is not null && stringPatches.Count > 0)
         {
             foreach (var missing in Psd1Patcher.PatchFile(stringsFile, stringPatches))
             {
                 result.Warnings.Add($"strings.psd1 has no entry {missing}; it wasn't changed.");
+            }
+
+            var stringsDir = Path.Combine(packageDir, "Strings");
+            foreach (var localeDir in Directory.EnumerateDirectories(stringsDir))
+            {
+                var localized = Directory.EnumerateFiles(localeDir, "*.psd1")
+                    .FirstOrDefault(f => string.Equals(Path.GetFileName(f), "strings.psd1", StringComparison.OrdinalIgnoreCase));
+                if (localized is null)
+                {
+                    continue;
+                }
+
+                var localizedPatches = Psd1Patcher.LocalizedSubtitlePatches(File.ReadAllText(localized), project);
+                if (localizedPatches.Count > 0)
+                {
+                    Psd1Patcher.PatchFile(localized, localizedPatches);
+                }
             }
 
             Report("Updated strings.psd1");

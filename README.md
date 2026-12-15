@@ -45,7 +45,7 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
 
-**Choose when to show a prompt.** New packages never show the welcome dialog and show a progress window while they install, uninstall and repair. Add process names on **User experience** and any of those apps that are running are closed without asking. To give people time to save their work instead, choose **Ask to close apps**, **Allow deferrals** or **Always ask first**. Use **Advanced settings** to customise the prompts for install, uninstall and repair separately.
+**Choose when to show a prompt.** New packages never show the welcome dialog and show a movable progress window in the bottom-right corner while they install, uninstall and repair. Dialogs show the app's own name as the title with the version underneath, and use short default messages. Add process names on **User experience** and any of those apps that are running are closed without asking. To give people time to save their work instead, choose **Ask to close apps**, **Allow deferrals** or **Always ask first**. Use **Advanced settings** to customise the prompts, position and behaviour for install, uninstall and repair separately.
 
 ![Apps to close, the install prompt choices with Close without asking as the default, and the progress window](docs/images/user-experience.png)
 

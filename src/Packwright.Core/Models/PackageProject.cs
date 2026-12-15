@@ -141,9 +141,31 @@ public partial class AppInfo : ObservableObject
     [JsonIgnore]
     public string DisplayTitle => string.Join(' ', new[] { Vendor, Name, Version }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
-    partial void OnVendorChanged(string value) => OnPropertyChanged(nameof(DisplayTitle));
-    partial void OnNameChanged(string value) => OnPropertyChanged(nameof(DisplayTitle));
+    /// <summary>The app's own name, such as "Citrix Workspace", used in Intune and as the default dialog title.</summary>
+    [JsonIgnore]
+    public string DefaultInstallTitle => !string.IsNullOrWhiteSpace(Name) ? Name.Trim() : Vendor.Trim();
+
+    /// <summary>The title shown in deployment dialogs: the custom title when set, otherwise <see cref="DefaultInstallTitle"/>.</summary>
+    [JsonIgnore]
+    public string EffectiveInstallTitle => !string.IsNullOrWhiteSpace(InstallTitle) ? InstallTitle.Trim() : DefaultInstallTitle;
+
+    partial void OnVendorChanged(string value)
+    {
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(DefaultInstallTitle));
+        OnPropertyChanged(nameof(EffectiveInstallTitle));
+    }
+
+    partial void OnNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(DefaultInstallTitle));
+        OnPropertyChanged(nameof(EffectiveInstallTitle));
+    }
+
     partial void OnVersionChanged(string value) => OnPropertyChanged(nameof(DisplayTitle));
+
+    partial void OnInstallTitleChanged(string value) => OnPropertyChanged(nameof(EffectiveInstallTitle));
 }
 
 public enum PackageFolder

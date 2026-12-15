@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
-using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Analysis;
 
@@ -418,7 +417,7 @@ public static partial class DetectionSuggestions
 
     /// <summary>The name with its version replaced by a wildcard, so the rule keeps working after updates.</summary>
     private static string WildcardName(string displayName, string version) =>
-        SwitchProbe.DetectionName(new InstalledAppEntry { DisplayName = displayName, DisplayVersion = version }) is var name && name.EndsWith('*')
+        InstalledAppNames.DetectionName(displayName, version) is var name && name.EndsWith('*')
             ? name
             : name + "*";
 

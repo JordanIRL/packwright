@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
@@ -90,319 +89,24 @@ public class SwitchDiscoveryTests
     }
 }
 
-public class SwitchProbeTests
+public class InstalledAppNamesTests
 {
-    private const string SampleReport =
-        """
-        {
-          "installer": "FabrikamNotes-5.2.0-setup.exe",
-          "started": "2026-12-13T10:00:00+00:00",
-          "attempts": [
-            { "label": "Common", "install": "/silent", "uninstall": "/silent", "outcome": "WaitingForInput", "exitCode": null, "seconds": 48, "window": "Fabrikam Notes Setup", "screenshot": "attempt-1.png", "newApps": [], "uninstallOutcome": "NotTried" },
-            { "label": "NSIS", "install": "/S", "uninstall": "/S", "outcome": "Installed", "exitCode": 0, "seconds": 12, "window": "", "screenshot": "",
-              "newApps": [ { "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FabrikamNotes", "displayName": "Fabrikam Notes 5.2.0", "displayVersion": "5.2.0", "publisher": "Fabrikam", "uninstallString": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\"", "quietUninstallString": "", "installLocation": "C:\\Program Files\\Fabrikam Notes", "windowsInstaller": false, "productCode": "" } ],
-              "uninstallCommand": "\"C:\\Program Files\\Fabrikam Notes\\uninstall.exe\" /S", "uninstallOutcome": "Removed", "uninstallExitCode": 0 }
-          ]
-        }
-        """;
-
-    [Fact]
-    public void FinderFilesAreWrittenAndTheScriptParses()
-    {
-        var output = TestPaths.NewTempDirectory();
-        var analysis = InstallerAnalyzer.Analyze(TestPaths.NsisExe);
-
-        var wsb = SwitchProbe.Write(TestPaths.NsisExe, analysis.SwitchCandidates, output, "Fabrikam Notes");
-
-        Assert.True(File.Exists(wsb));
-        Assert.True(File.Exists(Path.Combine(output, "candidates.json")));
-        Assert.Contains("/S", File.ReadAllText(Path.Combine(output, "candidates.json")));
-        Assert.Empty(ScriptAnalyzer.SyntaxErrors(File.ReadAllText(Path.Combine(output, "Find-Switches.ps1"))));
-        Assert.Contains("C:\\Installer", File.ReadAllText(wsb));
-        Assert.Contains("<MemoryInMB>", File.ReadAllText(wsb));
-
-        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "candidates.json")));
-        Assert.Equal(3600, config.RootElement.GetProperty("timeoutSeconds").GetInt32());
-        Assert.Equal(300, config.RootElement.GetProperty("quietSeconds").GetInt32());
-        Assert.Equal(SwitchProbe.PrerequisitePattern, config.RootElement.GetProperty("prerequisitePattern").GetString());
-        var check = config.RootElement.GetProperty("sandboxCheck");
-        Assert.Equal(SandboxPrep.CheckMsiFileName, check.GetProperty("msi").GetString());
-        Assert.Equal(SandboxPrep.CheckProductCode, check.GetProperty("productCode").GetString());
-    }
-
-    [Fact]
-    public void TheSandboxIsPreparedCheckedAndItsLogsCollected()
-    {
-        var output = TestPaths.NewTempDirectory();
-        SwitchProbe.Write(TestPaths.NsisExe, InstallerAnalyzer.Analyze(TestPaths.NsisExe).SwitchCandidates, output, "Fabrikam Notes");
-
-        var prep = File.ReadAllText(Path.Combine(output, SandboxPrep.ScriptFileName));
-        Assert.Empty(ScriptAnalyzer.SyntaxErrors(prep));
-        Assert.Contains("VerifiedAndReputablePolicyState", prep);
-        Assert.Contains("CiTool.exe", prep);
-        Assert.Contains("'voicewarmup'", prep);
-
-        var finder = File.ReadAllText(Path.Combine(output, "Find-Switches.ps1"));
-        Assert.Contains(SandboxPrep.ScriptFileName, finder);
-        Assert.Contains("Initialize-Sandbox", finder);
-        Assert.Contains("Test-SandboxInstall", finder);
-        Assert.Contains("Save-InstallerLogs", finder);
-
-        // Windows Installer merely being in the middle of an install isn't progress: a stalled package holds it too.
-        Assert.DoesNotContain("$busyWith.Add('Windows Installer')", finder);
-
-        // Stopping a process that already ended must not end the run: Windows PowerShell turns taskkill's
-        // complaint into an error that stops the script, which left an installed app never uninstalled.
-        Assert.DoesNotContain("2>&1", finder);
-        Assert.Contains("if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { continue }", finder);
-        Assert.Contains("The switch check stopped on an error while trying", finder);
-
-        // Once the installer has ended, the app it started doesn't keep the attempt going, and nor does Task Manager.
-        Assert.Contains("$settled = ($now - $lastInstalling).TotalSeconds -ge 20 -and (Test-Goal -Goal $Goal -Keys $Keys)", finder);
-        Assert.Contains("'Taskmgr.exe'", finder);
-
-        var msi = MsiReader.Open(Path.Combine(output, SandboxPrep.CheckMsiFileName));
-        Assert.Equal(SandboxPrep.CheckProductCode, msi.Get("ProductCode"));
-        Assert.Equal("Packwright Sandbox Check", msi.Get("ProductName"));
-    }
-
-    [Fact]
-    public void AStuckRunShowsWhatWasRunningAndHowTheSandboxDid()
-    {
-        var output = TestPaths.NewTempDirectory();
-        var folder = Path.Combine(output, "Results", "20261213-181342");
-        Directory.CreateDirectory(Path.Combine(folder, "Logs"));
-        File.WriteAllText(Path.Combine(folder, "switches.json"),
-            """
-            {
-              "installer": "CitrixWorkspaceApp.exe",
-              "started": "2026-12-13T18:13:42+00:00",
-              "finished": false,
-              "sandbox": { "windows": "24H2, build 26100.4652", "user": "WDAGUtilityAccount", "isSandbox": true, "isAdmin": true, "smartAppControl": "TurnedOff",
-                           "msiLogging": true, "internet": "NotReachable: The remote name could not be resolved", "webView2": "",
-                           "selfTest": { "outcome": "Passed", "installSeconds": 6.2, "uninstallSeconds": 3.9, "exitCode": 0, "detail": "" } },
-              "current": { "label": "Your switches", "install": "/silent /noreboot", "phase": "Installing", "seconds": 1000, "busy": false, "busyWith": "",
-                           "quietSeconds": 420, "windowsInstaller": true,
-                           "running": [ { "name": "windowsdesktop-runtime-10.0.9-win-x64.exe", "commandLine": "\"C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\dotnet.exe\" /install /quiet /norestart", "quietSeconds": 420 } ],
-                           "lastLog": { "file": "MSI4a1b2.LOG", "line": "MSI (s) (A4:2C) [18:20:11:250]: SOFTWARE RESTRICTION POLICY: Verifying package", "at": "2026-12-13T18:20:11+00:00" } },
-              "attempts": [
-                { "label": "Common", "install": "/S", "outcome": "Stalled", "exitCode": null, "seconds": 600, "stuckOn": "vc_redist.x64.exe \"C:\\Temp\\vc_redist.x64.exe\" /install /quiet", "lastLog": { "file": "dd_vcredist_amd64.log", "line": "Applying execute package" }, "newApps": [] }
-              ]
-            }
-            """);
-
-        var report = SwitchProbe.ReadLatest(output)!;
-
-        Assert.Equal("Installing for 17 min. Nothing has happened for 7 min.", report.Current!.Text);
-        Assert.Equal("Running now: windowsdesktop-runtime-10.0.9-win-x64.exe /install /quiet /norestart, which has done nothing for 7 min", report.Current.RunningText);
-        Assert.Equal("MSI4a1b2.LOG", report.Current.LastLog!.File);
-        Assert.True(report.Current.WindowsInstaller);
-
-        var sandbox = report.Sandbox!;
-        Assert.True(sandbox.SelfTest!.Works);
-        Assert.Equal("A test package installed in 6 s and was removed in 4 s.", sandbox.SelfTest.Text);
-        Assert.False(sandbox.InternetReachable);
-        Assert.Contains(sandbox.Warnings, w => w.Contains("internet", StringComparison.Ordinal));
-
-        var attempt = report.Attempts[0];
-        Assert.Equal("vc_redist.x64.exe", attempt.StuckOnName);
-        Assert.Equal("Stopped after 10 min: vc_redist.x64.exe did nothing for several minutes", attempt.OutcomeText);
-        Assert.Equal("Applying execute package", attempt.LastLog!.Line);
-    }
-
-    [Theory]
-    [InlineData("Missing", true)]
-    [InlineData("Failed", false)]
-    [InlineData("TimedOut", false)]
-    public void ASandboxThatCannotInstallIsToldApart(string outcome, bool missing)
-    {
-        var test = new SandboxSelfTest { Outcome = outcome, InstallSeconds = 600, ExitCode = 1603 };
-
-        Assert.False(test.Works);
-        Assert.Equal(missing, test.Text.Length == 0);
-    }
-
-    [Theory]
-    [InlineData("msiexec.exe /i \"C:\\Temp\\a b.msi\" /qn", "msiexec.exe", "/i \"C:\\Temp\\a b.msi\" /qn")]
-    [InlineData("\"C:\\Program Files\\Setup\\setup.exe\" /quiet", "C:\\Program Files\\Setup\\setup.exe", "/quiet")]
-    [InlineData("C:\\Windows\\system32\\msiexec.exe /V", "C:\\Windows\\system32\\msiexec.exe", "/V")]
-    public void CommandLinesAreSplitIntoProgramAndArguments(string line, string program, string arguments)
-    {
-        Assert.Equal(program, SwitchProbe.ProgramName(line));
-        Assert.Equal(arguments, SwitchProbe.Arguments(line));
-    }
-
-    [Fact]
-    public void ARunInProgressShowsWhatItIsDoing()
-    {
-        var output = TestPaths.NewTempDirectory();
-        var folder = Path.Combine(output, "Results", "20261213-131718");
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "switches.json"),
-            """
-            {
-              "installer": "CitrixWorkspaceFullInstaller_x64.exe",
-              "started": "2026-12-13T13:17:18+00:00",
-              "finished": false,
-              "stopReason": "",
-              "current": { "label": "Citrix Workspace", "install": "/silent", "phase": "Installing", "seconds": 372, "busy": true, "busyWith": "Windows Installer, TrolleyExpress.exe" },
-              "attempts": []
-            }
-            """);
-
-        var report = SwitchProbe.ReadLatest(output)!;
-
-        Assert.False(report.Finished);
-        Assert.Equal("/silent", report.Current!.Install);
-        Assert.Equal("Installing for 6 min. Still busy: Windows Installer, TrolleyExpress.exe.", report.Current.Text);
-
-        SwitchProbe.RequestSkip(output);
-        Assert.True(File.Exists(Path.Combine(output, SwitchProbe.SkipFileName)));
-    }
-
-    [Fact]
-    public void AnInstallerInAPersonalFolderIsCopiedSoTheSandboxSeesOnlyIt()
-    {
-        var output = TestPaths.NewTempDirectory();
-        var own = TestPaths.NewTempDirectory();
-        var installer = Path.Combine(own, "setup.exe");
-        File.WriteAllText(installer, "x");
-        Assert.Equal(Path.GetFullPath(own), SwitchProbe.InstallerFolder(installer, output));
-
-        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        Directory.CreateDirectory(downloads);
-        var personal = Path.Combine(downloads, $"packwright-test-{Guid.NewGuid():N}.exe");
-        File.WriteAllText(personal, "installer");
-        try
-        {
-            var folder = SwitchProbe.InstallerFolder(personal, output);
-            Assert.Equal(Path.Combine(output, "Installer"), folder);
-            Assert.Equal("installer", File.ReadAllText(Path.Combine(folder, Path.GetFileName(personal))));
-            Assert.Single(Directory.GetFiles(folder));
-        }
-        finally
-        {
-            File.Delete(personal);
-        }
-    }
-
-    [Fact]
-    public void PrerequisitesAreNotTakenForTheAppAndCrashesAreNamed()
-    {
-        var attempt = new SwitchAttempt
-        {
-            Install = "/quiet /norestart",
-            Outcome = "Failed",
-            ExitCode = -532462766,
-            Seconds = 203,
-            NewApps =
-            [
-                new InstalledAppEntry { Key = "a", DisplayName = "Microsoft Windows Desktop Runtime 10.0.9 (x64)", DisplayVersion = "10.0.9.50000" },
-                new InstalledAppEntry { Key = "b", DisplayName = "Microsoft Visual C++ 2015-2022 Redistributable (x86) - 14.51.36231", DisplayVersion = "14.51.36231.0" },
-            ],
-        };
-
-        Assert.True(attempt.Crashed);
-        Assert.Equal("The installer crashed after 3 min (exit code 0xE0434352, a .NET error)", attempt.OutcomeText);
-        Assert.Empty(attempt.Apps);
-        Assert.Equal(2, attempt.Prerequisites.Count());
-        Assert.Null(SwitchProbe.MainEntry(attempt, "Citrix Workspace"));
-    }
-
-    [Fact]
-    public void BundleEntriesAreUninstalledAsExeNotMsi()
-    {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
-        var attempt = new SwitchAttempt
-        {
-            Install = "/silent",
-            Outcome = "Installed",
-            UninstallOutcome = "Removed",
-            UninstallCommand = "\"C:\\ProgramData\\Package Cache\\{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}\\setup.exe\" /uninstall /quiet",
-            NewApps =
-            [
-                new InstalledAppEntry
-                {
-                    Key = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}",
-                    DisplayName = "Fabrikam Notes",
-                    DisplayVersion = "5.2.0",
-                    ProductCode = "{0B1257AA-9D34-46E7-B27B-07DF8CD5B92C}",
-                    WindowsInstaller = false,
-                },
-            ],
-        };
-
-        SwitchProbe.Apply(project, project.Files[0], attempt);
-
-        var uninstall = project.Uninstall.Main.Single(s => s.Type == "uninstall-app");
-        Assert.Equal("EXE", uninstall.Get("ApplicationType"));
-        Assert.Equal("/uninstall /quiet", uninstall.Get("ArgumentList"));
-        Assert.DoesNotContain(project.Detection.Rules, r => r.Kind == DetectionKind.Msi);
-    }
-
-    [Theory]
-    [InlineData(0, "0")]
-    [InlineData(1618, "1618, another installation was in progress")]
-    [InlineData(-1073741819, "0xC0000005, an access violation")]
-    [InlineData(-2147024894, "0x80070002")]
-    public void ExitCodesAreExplained(int code, string expected) => Assert.Equal(expected, SwitchProbe.ExitCodeText(code));
-
-    [Theory]
-    [InlineData(2L, 4096)]
-    [InlineData(12L, 6144)]
-    [InlineData(64L, 8192)]
-    public void SandboxMemoryIsHalfThisComputersBetweenFourAndEightGb(long gigabytes, int expected) =>
-        Assert.Equal(expected, SandboxConfig.MemoryInMB(gigabytes * 1024 * 1024 * 1024));
-
-    [Fact]
-    public void ReportIsReadAndTheBestAttemptIsApplied()
-    {
-        var output = TestPaths.NewTempDirectory();
-        var folder = Path.Combine(output, "Results", "20261213-100000");
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "switches.json"), SampleReport);
-
-        var report = SwitchProbe.ReadLatest(output);
-
-        Assert.NotNull(report);
-        Assert.Equal(2, report!.Attempts.Count);
-        Assert.Contains("Fabrikam Notes Setup", report.Attempts[0].OutcomeText);
-        var best = Assert.IsType<SwitchAttempt>(report.Best);
-        Assert.Equal("/S", best.Install);
-
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
-        project.Install.Main[0].Set("ArgumentList", "/guess");
-        SwitchProbe.Apply(project, project.Files[0], best);
-
-        Assert.Equal("/S", project.Install.Main[0].Get("ArgumentList"));
-        var uninstall = project.Uninstall.Main.Single(s => s.Type == "uninstall-app");
-        Assert.Equal("Fabrikam Notes", uninstall.Get("Name"));
-        Assert.Equal("EXE", uninstall.Get("ApplicationType"));
-        Assert.Equal("/S", uninstall.Get("ArgumentList"));
-        var rule = project.Detection.Rules.Single(r => r.Kind == DetectionKind.UninstallEntry);
-        Assert.Equal("Fabrikam Notes*", rule.DisplayName);
-        Assert.Equal("5.2.0", rule.MinimumVersion);
-        Assert.Equal(SwitchSource.Tested, project.Files[0].Analysis!.SwitchCandidates[0].Source);
-    }
-
-    [Theory]
-    [InlineData("\"C:\\Program Files\\App\\unins000.exe\" /SILENT", "C:\\Program Files\\App\\unins000.exe", "/SILENT")]
-    [InlineData("C:\\Program Files\\App\\uninstall.exe /S", "C:\\Program Files\\App\\uninstall.exe", "/S")]
-    [InlineData("MsiExec.exe /X{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}", "MsiExec.exe", "/X{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}")]
-    public void UninstallCommandsAreSplit(string command, string file, string args)
-    {
-        var (f, a) = SwitchProbe.SplitCommand(command);
-        Assert.Equal(file, f);
-        Assert.Equal(args, a);
-    }
-
     [Theory]
     [InlineData("7-Zip 24.08 (x64)", "24.08", "7-Zip*")]
     [InlineData("Contoso Agent", "2.4.1", "Contoso Agent")]
     [InlineData("Notepad++ (64-bit x64)", "8.7", "Notepad++ (64-bit x64)")]
     [InlineData("Mozilla Firefox (x64 en-GB)", "133.0.3", "Mozilla Firefox (x64 en-GB)")]
     public void DetectionNamesDropTheVersion(string displayName, string version, string expected) =>
-        Assert.Equal(expected, SwitchProbe.DetectionName(new InstalledAppEntry { DisplayName = displayName, DisplayVersion = version }));
+        Assert.Equal(expected, InstalledAppNames.DetectionName(displayName, version));
+
+    [Theory]
+    [InlineData("Microsoft Windows Desktop Runtime 10.0.9 (x64)", true)]
+    [InlineData("Microsoft Visual C++ 2015-2022 Redistributable (x86) - 14.51.36231", true)]
+    [InlineData("Microsoft Edge WebView2 Runtime", true)]
+    [InlineData("Fabrikam Notes 5.2.0", false)]
+    [InlineData("Microsoft Teams", false)]
+    public void SharedRuntimesAreToldApartFromApps(string displayName, bool prerequisite) =>
+        Assert.Equal(prerequisite, InstalledAppNames.IsPrerequisite(displayName));
 }
 
 public class PackageTestTests
@@ -434,7 +138,7 @@ public class PackageTestTests
         Assert.Contains("'It''s managed'", detection);
         Assert.Contains("\"maxRuntimeMinutes\": 60", File.ReadAllText(Path.Combine(sandbox, "test-config.json")));
 
-        // The same preparation as the switch finder: the slow check off, a test package first, the logs collected.
+        // The shared preparation: the slow check off, a test package first, the logs collected.
         Assert.True(File.Exists(Path.Combine(sandbox, SandboxPrep.ScriptFileName)));
         Assert.True(File.Exists(Path.Combine(sandbox, SandboxPrep.CheckMsiFileName)));
         Assert.Contains(SandboxPrep.CheckProductCode, File.ReadAllText(Path.Combine(sandbox, "test-config.json")));
@@ -538,6 +242,39 @@ public class PackageTestTests
         Assert.Equal("1 failed, 1 warning, 1 passed", latest.Summary);
         Assert.True(reports[1].Succeeded);
     }
+
+    [Fact]
+    public void TheSharedPreparationParsesAndShipsARealCheckPackage()
+    {
+        var output = TestPaths.NewTempDirectory();
+        SandboxPrep.WriteTo(output);
+
+        var prep = File.ReadAllText(Path.Combine(output, SandboxPrep.ScriptFileName));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(prep));
+        Assert.Contains("VerifiedAndReputablePolicyState", prep);
+        Assert.Contains("CiTool.exe", prep);
+        Assert.Contains("'voicewarmup'", prep);
+
+        var msi = MsiReader.Open(Path.Combine(output, SandboxPrep.CheckMsiFileName));
+        Assert.Equal(SandboxPrep.CheckProductCode, msi.Get("ProductCode"));
+        Assert.Equal("Packwright Sandbox Check", msi.Get("ProductName"));
+    }
+
+    [Theory]
+    [InlineData("Passed", true)]
+    [InlineData("Slow", true)]
+    [InlineData("Missing", false)]
+    [InlineData("Failed", false)]
+    [InlineData("TimedOut", false)]
+    public void ASandboxThatCannotInstallIsToldApart(string outcome, bool works) =>
+        Assert.Equal(works, new SandboxSelfTest { Outcome = outcome, InstallSeconds = 600, ExitCode = 1603 }.Works);
+
+    [Theory]
+    [InlineData(2L, 4096)]
+    [InlineData(12L, 6144)]
+    [InlineData(64L, 8192)]
+    public void SandboxMemoryIsHalfThisComputersBetweenFourAndEightGb(long gigabytes, int expected) =>
+        Assert.Equal(expected, SandboxConfig.MemoryInMB(gigabytes * 1024 * 1024 * 1024));
 }
 
 public class WorkflowTests

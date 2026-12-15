@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 
@@ -707,7 +708,7 @@ public sealed partial class LeftoverAnalysis
             return "Java";
         }
 
-        return OtherRuntime().IsMatch(name) || SwitchProbe.IsPrerequisite(name) ? "Other" : string.Empty;
+        return OtherRuntime().IsMatch(name) || InstalledAppNames.IsPrerequisite(name) ? "Other" : string.Empty;
     }
 
     private static readonly HashSet<string> GenericWords = new(StringComparer.OrdinalIgnoreCase)

@@ -280,7 +280,7 @@ public static partial class PackageBuilder
         }
     }
 
-    /// <summary>Package targets are relative Windows paths, including when building on macOS.</summary>
+    /// <summary>Package targets are relative Windows paths, separated by either slash.</summary>
     public static bool IsValidTarget(PackageFile file)
     {
         var target = file.RelativeTarget;

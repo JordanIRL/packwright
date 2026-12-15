@@ -503,11 +503,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool CanUseSandbox => CanUseBuild && HasSandboxFiles && Shell.IsSandboxAvailable;
 
-    public string SandboxHint => !Shell.IsWindows
-        ? "Windows Sandbox runs on Windows. Copy the output folder to a Windows PC with Windows Sandbox turned on and open a .wsb file in the Sandbox folder. Results appear here when the folder is back."
-        : Shell.IsSandboxAvailable
-            ? "Each test starts a clean, disposable copy of Windows, runs the package and checks the result. Nothing changes on this computer."
-            : "Windows Sandbox isn't turned on. Turn on the Windows Sandbox feature in Windows Features, then restart.";
+    public string SandboxHint => Shell.IsSandboxAvailable
+        ? "Each test starts a clean, disposable copy of Windows, runs the package and checks the result. Nothing changes on this computer."
+        : "Windows Sandbox isn't turned on. Turn on the Windows Sandbox feature in Windows Features, then restart.";
 
     public string ResultHeadline => !IsBuiltForCurrentVersion ? "Previous build"
         : Result is { } result ? $"Built in {result.Duration.TotalSeconds:0.0} seconds"

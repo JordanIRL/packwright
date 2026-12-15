@@ -9,7 +9,11 @@ public static class StepEmitter
     /// <summary>Lines longer than this are written with a splatted hashtable instead.</summary>
     public const int MaxInlineLength = 150;
 
-    public static IReadOnlyList<string> Emit(Step step, bool includeComment = true)
+    public static IReadOnlyList<string> Emit(
+        Step step,
+        bool includeComment = true,
+        string? commandOverride = null,
+        IReadOnlyList<(string Name, string Value)>? extraParameters = null)
     {
         var def = StepCatalog.Find(step.Type);
         var lines = new List<string>();
@@ -32,7 +36,7 @@ public static class StepEmitter
             }
         }
 
-        var body = Body(def, step).ToList();
+        var body = Body(def, step, commandOverride, extraParameters).ToList();
         if (step.ContinueOnError)
         {
             // The summary goes inside a double-quoted message, so it's escaped to stay exactly as written.
@@ -78,8 +82,23 @@ public static class StepEmitter
         return (def.Command, StepCatalog.DefaultParameters(def, step));
     }
 
-    private static IEnumerable<string> Body(StepDefinition def, Step step)
+    private static IEnumerable<string> Body(
+        StepDefinition def,
+        Step step,
+        string? commandOverride,
+        IReadOnlyList<(string Name, string Value)>? extraParameters)
     {
+        if (commandOverride is not null)
+        {
+            var parameters = StepCatalog.DefaultParameters(def, step);
+            if (extraParameters is not null)
+            {
+                parameters.AddRange(extraParameters);
+            }
+
+            return FormatCall(commandOverride, parameters);
+        }
+
         if (def.Emit is not null)
         {
             return def.Emit(step);

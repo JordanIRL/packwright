@@ -3,6 +3,7 @@ using System.Management.Automation.Language;
 using System.Text;
 using System.Text.RegularExpressions;
 using Packwright.Core.Catalog;
+using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Validation;
 
@@ -24,7 +25,7 @@ internal sealed partial class Importer
 
     private static readonly string[] TemplateComments =
     [
-        "<Perform ", "Show Welcome Message", "Show Progress Message", "Handle Zero-Config MSI", "Display a message at the end of the install",
+        "<Perform ", "Show Welcome Message", "Show Progress Message", "Update progress", "Handle Zero-Config MSI", "Display a message at the end of the install",
         "If there are processes to close", "MARK:", "Prompt the user to restart the device", "Repair-ADTDeployment", "Install-ADTDeployment",
     ];
 
@@ -229,7 +230,14 @@ internal sealed partial class Importer
 
     private void ReportUnknownTopLevelFunctions()
     {
-        var standard = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Install-ADTDeployment", "Uninstall-ADTDeployment", "Repair-ADTDeployment" };
+        var standard = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Install-ADTDeployment",
+            "Uninstall-ADTDeployment",
+            "Repair-ADTDeployment",
+            "Update-PackwrightRegistryEntry",
+        };
+        standard.UnionWith(LiveProgress.HelperFunctionNames);
         foreach (var fn in _ast.EndBlock.Statements.OfType<FunctionDefinitionAst>().Where(f => !standard.Contains(f.Name)))
         {
             _result.Add(IssueSeverity.Warning, $"The script defines its own function {fn.Name}. Move it into PSAppDeployToolkit.Extensions or a script step so the steps that use it keep working.", fn.Extent.StartLineNumber);
@@ -784,6 +792,14 @@ internal sealed partial class Importer
     private static bool IsWelcome(string command) =>
         command.Equals("Show-ADTInstallationWelcome", StringComparison.OrdinalIgnoreCase) || command.Equals("Show-InstallationWelcome", StringComparison.OrdinalIgnoreCase);
 
+    private static void StripWrapperParameters(ParsedCall call)
+    {
+        foreach (var name in LiveProgress.WrapperParameterNames)
+        {
+            call.Remove(name);
+        }
+    }
+
     private Outcome? ImportCall(DeploymentType type, Phase phase, ParsedCall call, List<StatementAst> remaining, bool whenAppsToClose)
     {
         if (call.UnresolvedSplat)
@@ -800,6 +816,28 @@ internal sealed partial class Importer
         }
 
         var command = call.Command;
+
+        if (command.Equals("Update-PackwrightProgress", StringComparison.OrdinalIgnoreCase))
+        {
+            _project.Experience.GetProgress(type).LiveProgress = true;
+            return new Outcome();
+        }
+
+        if (command.Equals("Invoke-PackwrightMsi", StringComparison.OrdinalIgnoreCase))
+        {
+            _project.Experience.GetProgress(type).LiveProgress = true;
+            StripWrapperParameters(call);
+            command = "Start-ADTMsiProcess";
+            call.Command = command;
+        }
+        else if (command.Equals("Invoke-PackwrightProcess", StringComparison.OrdinalIgnoreCase))
+        {
+            _project.Experience.GetProgress(type).LiveProgress = true;
+            StripWrapperParameters(call);
+            command = "Start-ADTProcess";
+            call.Command = command;
+        }
+
         var catalogCommand = PsadtCommandCatalog.Default.Get(command);
 
         // Built-in experience settings, recognised in their usual places.
@@ -815,7 +853,8 @@ internal sealed partial class Importer
         }
 
         if (command.Equals("Show-ADTInstallationProgress", StringComparison.OrdinalIgnoreCase) && phase == Phase.Pre && !_project.Experience.GetProgress(type).Enabled
-            && call.Positional.Count == 0 && OnlyArgs(call, "StatusMessage", "StatusMessageDetail", "WindowLocation", "NotTopMost", "AllowMove"))
+            && call.Positional.Count == 0 && OnlyArgs(call, "StatusMessage", "StatusMessageDetail", "StatusBarPercentage", "WindowLocation", "NotTopMost", "AllowMove")
+            && (call.Arg("StatusBarPercentage") is null || ArgInt(call, "StatusBarPercentage") == 0))
         {
             var progress = _project.Experience.GetProgress(type);
             progress.Enabled = true;
@@ -824,6 +863,11 @@ internal sealed partial class Importer
             progress.WindowLocation = ArgText(call, "WindowLocation") ?? string.Empty;
             progress.NotTopMost = SwitchOn(call, "NotTopMost");
             progress.AllowMove = SwitchOn(call, "AllowMove");
+            if (ArgInt(call, "StatusBarPercentage") == 0)
+            {
+                progress.LiveProgress = true;
+            }
+
             return new Outcome();
         }
 

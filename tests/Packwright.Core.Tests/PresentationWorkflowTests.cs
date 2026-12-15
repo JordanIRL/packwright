@@ -1247,8 +1247,16 @@ public sealed class PresentationWorkflowTests
             Assert.Equal("Version 26.10.0 · Installation", experiencePage.Preview.Subtitle);
             Assert.True(experiencePage.Preview.ShowProgress);
             Assert.Equal("Progress window · Bottom right", experiencePage.Preview.ProgressHeading);
+            Assert.False(experiencePage.Preview.ProgressIsIndeterminate);
+            Assert.Equal(64, experiencePage.Preview.ProgressPercent);
+            Assert.Equal("Installing… 64%", experiencePage.Preview.ProgressMessage);
+            Assert.Equal("Copying new files", experiencePage.Preview.ProgressDetail);
+
+            project.Experience.InstallProgress.LiveProgress = false;
+            Assert.True(experiencePage.Preview.ProgressIsIndeterminate);
             Assert.Equal("Installing…", experiencePage.Preview.ProgressMessage);
             Assert.Equal("This window closes automatically when finished.", experiencePage.Preview.ProgressDetail);
+            project.Experience.InstallProgress.LiveProgress = true;
 
             experiencePage.SelectedProgressLocation = experiencePage.ProgressLocations.First(l => l.Value == "TopRight");
             Assert.Equal("TopRight", project.Experience.InstallProgress.WindowLocation);

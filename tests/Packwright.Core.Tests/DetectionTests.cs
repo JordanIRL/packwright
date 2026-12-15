@@ -1,7 +1,6 @@
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 using Packwright.Core.Validation;
-using Xunit;
 
 namespace Packwright.Core.Tests;
 
@@ -327,4 +326,13 @@ public class DetectionTests
         Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
         Assert.Contains("winget catalogue", fill.Caution);
     }
+
+    [Theory]
+    [InlineData("7-Zip 24.08 (x64)", "24.08", "7-Zip*")]
+    [InlineData("Contoso Agent", "2.4.1", "Contoso Agent*")]
+    [InlineData("Notepad++ (64-bit x64)", "8.7", "Notepad++ (64-bit x64)*")]
+    [InlineData("Mozilla Firefox (x64 en-GB)", "133.0.3", "Mozilla Firefox (x64 en-GB)*")]
+    [InlineData("Fabrikam Notes 5.2", "5.2.0", "Fabrikam Notes*")]
+    public void DetectionNamesDropTheVersion(string displayName, string version, string expected) =>
+        Assert.Equal(expected, DetectionSuggestions.WildcardName(displayName, version));
 }

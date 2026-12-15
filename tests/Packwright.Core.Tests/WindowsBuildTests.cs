@@ -1,5 +1,4 @@
 using Packwright.Core.Packaging;
-using Xunit;
 
 namespace Packwright.Core.Tests;
 
@@ -25,14 +24,10 @@ public class WindowsBuildTests
     public void IgnoresTextWithoutABuild(string text) => Assert.Null(WindowsBuild.Parse(text));
 
     [Fact]
-    public void ExplainsWhyTheSandboxReportsTheBaseRelease()
+    public void NamesThePcReleaseTheSandboxCannotReport()
     {
         var sandbox = new SandboxInfo { Windows = "24H2, build 26100.10253", Host = "26H2, build 26300.10253" };
 
-        var text = sandbox.WindowsText(thisPc: null);
-
-        Assert.StartsWith("This PC runs Windows 11 26H2 (build 26300.10253).", text);
-        Assert.Contains("enablement package that turns 24H2 into 26H2, so it reports 24H2 (build 26100.10253)", text);
         Assert.Equal("Windows 11 26H2 (the sandbox reports 24H2, build 26100.10253)", sandbox.WindowsShortText(thisPc: null));
     }
 
@@ -40,32 +35,17 @@ public class WindowsBuildTests
     public void UsesThisPcWhenTheRunDidNotRecordIt()
     {
         var sandbox = new SandboxInfo { Windows = "24H2, build 26100.10253" };
-        var pc = new WindowsBuild("25H2", 26200, 10253);
 
-        Assert.StartsWith("This PC runs Windows 11 25H2", sandbox.WindowsText(pc));
-        Assert.Equal("Windows Sandbox reports Windows 11 24H2, build 26100.10253.", sandbox.WindowsText(null));
+        Assert.Equal("Windows 11 25H2 (the sandbox reports 24H2, build 26100.10253)", sandbox.WindowsShortText(new WindowsBuild("25H2", 26200, 10253)));
         Assert.Equal("Windows 11 24H2, build 26100.10253", sandbox.WindowsShortText(null));
-    }
-
-    [Fact]
-    public void SaysWhenTheSandboxMatchesThePc()
-    {
-        var sandbox = new SandboxInfo { Windows = "24H2, build 26100.10253", Host = "24H2, build 26100.10253" };
-
-        Assert.Equal("Windows 11 24H2, build 26100.10253, the same as this PC.", sandbox.WindowsText(null));
     }
 
     [Fact]
     public void DoesNotBlameTheEnablementPackageWhenTheUpdatesDiffer()
     {
         var sandbox = new SandboxInfo { Windows = "24H2, build 26100.10253" };
-        var updatedSince = new WindowsBuild("26H2", 26300, 10400);
 
-        var text = sandbox.WindowsText(updatedSince);
-
-        Assert.DoesNotContain("enablement", text);
-        Assert.Equal("Windows Sandbox reports Windows 11 24H2, build 26100.10253. This PC runs Windows 11 26H2, build 26300.10400.", text);
-        Assert.Equal("Windows 11 24H2, build 26100.10253", sandbox.WindowsShortText(updatedSince));
+        Assert.Equal("Windows 11 24H2, build 26100.10253", sandbox.WindowsShortText(new WindowsBuild("26H2", 26300, 10400)));
     }
 
     [Fact]
@@ -74,7 +54,7 @@ public class WindowsBuildTests
         var report = new TestReport { Windows = "Microsoft Windows 11 Enterprise 10.0.26100" };
 
         Assert.Equal("Microsoft Windows 11 Enterprise 10.0.26100", report.WindowsText);
-        Assert.Equal("Windows Microsoft Windows 11 Enterprise 10.0.26100.", new SandboxInfo { Windows = "Microsoft Windows 11 Enterprise 10.0.26100" }.WindowsText(null));
+        Assert.Equal("Microsoft Windows 11 Enterprise 10.0.26100", new SandboxInfo { Windows = "Microsoft Windows 11 Enterprise 10.0.26100" }.WindowsShortText(null));
     }
 
     [Fact]
@@ -82,7 +62,6 @@ public class WindowsBuildTests
     {
         Assert.Contains("[System.String]$HostWindows = ''", SandboxPrep.Script);
         Assert.Contains("host = [System.String]$HostWindows", SandboxPrep.Script);
-        Assert.Contains("Initialize-Sandbox -HostWindows ([System.String]$config.hostWindows)", SwitchProbe.Script);
         Assert.Contains("Initialize-Sandbox -HostWindows ([System.String]$config.hostWindows)", SandboxConfig.RunnerScript);
         Assert.Contains("\"hostWindows\"", SandboxConfig.TestConfigJson(new Models.PackageProject()));
     }

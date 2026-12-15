@@ -5,7 +5,6 @@ using Packwright.App.Services;
 using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
-using Packwright.Core.Packaging;
 
 namespace Packwright.App.ViewModels;
 

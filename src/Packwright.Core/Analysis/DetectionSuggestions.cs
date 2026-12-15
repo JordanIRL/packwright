@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
-using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Analysis;
 
@@ -417,10 +416,26 @@ public static partial class DetectionSuggestions
     private static int Score(string name, HashSet<string> words) => Words(name).Count(words.Contains) * 10 - Words(name).Count(w => !words.Contains(w));
 
     /// <summary>The name with its version replaced by a wildcard, so the rule keeps working after updates.</summary>
-    private static string WildcardName(string displayName, string version) =>
-        SwitchProbe.DetectionName(new InstalledAppEntry { DisplayName = displayName, DisplayVersion = version }) is var name && name.EndsWith('*')
-            ? name
-            : name + "*";
+    internal static string WildcardName(string displayName, string version)
+    {
+        var name = displayName.Trim();
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            var index = name.IndexOf(version.Trim(), StringComparison.OrdinalIgnoreCase);
+            if (index < 0)
+            {
+                var shortVersion = string.Join('.', version.Split('.').Take(2));
+                index = shortVersion.Contains('.') ? name.IndexOf(shortVersion, StringComparison.OrdinalIgnoreCase) : -1;
+            }
+
+            if (index > 0)
+            {
+                name = name[..index].TrimEnd(' ', '-', 'v', 'V', '(');
+            }
+        }
+
+        return name.EndsWith('*') ? name : name + "*";
+    }
 
     /// <summary>Splits an install folder into the folder above it, with environment variables, and its own name.</summary>
     private static (string Folder, string Item, bool Is32Bit) SplitFolder(string location)

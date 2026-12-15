@@ -3,8 +3,8 @@ using System.Text;
 namespace Packwright.Core.Packaging;
 
 /// <summary>
-/// The part every Windows Sandbox run shares: it makes the sandbox fit for installing apps, checks that it can, and
-/// copies out the logs installers write. Written next to the run's own script and dot-sourced by it.
+/// Makes Windows Sandbox fit for installing apps, checks that it can, and copies out the logs installers write.
+/// Written next to the package test's script and dot-sourced by it.
 /// </summary>
 public static class SandboxPrep
 {
@@ -298,58 +298,6 @@ public static class SandboxPrep
                     Set-Content -LiteralPath (Join-Path -Path $Destination -ChildPath 'Windows Installer events.txt') -Encoding UTF8
             }
             catch { }
-        }
-
-        # Total size of the *.log files written since a time, and the newest of them, to see whether installers are still writing.
-        function Get-LogState([System.DateTime]$Since)
-        {
-            $bytes = 0
-            $newest = $null
-            foreach ($root in $script:LogRoots)
-            {
-                foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.log' -Force -ErrorAction SilentlyContinue))
-                {
-                    if ($file.LastWriteTime -lt $Since -or $file.Name -like 'packwright-*') { continue }
-                    $bytes += $file.Length
-                    if ($null -eq $newest -or $file.LastWriteTime -gt $newest.LastWriteTime) { $newest = $file }
-                }
-            }
-            return [pscustomobject]@{ bytes = $bytes; newest = $newest }
-        }
-
-        # The last line written to a log file, read without disturbing the installer writing it.
-        function Get-LastLogLine([System.IO.FileInfo]$File)
-        {
-            if ($null -eq $File) { return $null }
-            try
-            {
-                $stream = [System.IO.File]::Open($File.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
-                try
-                {
-                    $head = New-Object -TypeName byte[] -ArgumentList 2
-                    $null = $stream.Read($head, 0, 2)
-                    $unicode = $head[0] -eq 0xFF -and $head[1] -eq 0xFE
-                    $length = [System.Math]::Min($stream.Length, 8192)
-                    $null = $stream.Seek(-$length, [System.IO.SeekOrigin]::End)
-                    $buffer = New-Object -TypeName byte[] -ArgumentList $length
-                    $read = $stream.Read($buffer, 0, $length)
-                }
-                finally
-                {
-                    $stream.Dispose()
-                }
-
-                $encoding = if ($unicode) { [System.Text.Encoding]::Unicode } else { [System.Text.Encoding]::UTF8 }
-                $text = $encoding.GetString($buffer, 0, $read)
-                $line = @($text -split "`r?`n" | ForEach-Object { $_.Trim([char[]]@([char]0, [char]32, [char]9)) } | Where-Object { $_ }) | Select-Object -Last 1
-                if (-not $line) { return $null }
-                if ($line.Length -gt 300) { $line = $line.Substring(0, 300) }
-                return [ordered]@{ file = $File.Name; line = $line; at = $File.LastWriteTime.ToString('o') }
-            }
-            catch
-            {
-                return $null
-            }
         }
         """;
 }

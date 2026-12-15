@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
-using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
 namespace Packwright.Core;

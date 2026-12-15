@@ -103,8 +103,6 @@ public sealed partial class LeftoverAnalysis
     /// <summary>True when something needs fixing: the app left things behind, or apps it added are still installed.</summary>
     public bool NeedsCleanup => LeftBehindCount > 0 || StillInstalledApps.Count > 0;
 
-    public IEnumerable<LeftoverGroup> Fixable => Groups.Where(g => g.HasFix);
-
     /// <summary>One or two sentences that say what's left and whether that's a problem.</summary>
     public string Summary
     {
@@ -707,7 +705,7 @@ public sealed partial class LeftoverAnalysis
             return "Java";
         }
 
-        return OtherRuntime().IsMatch(name) || SwitchProbe.IsPrerequisite(name) ? "Other" : string.Empty;
+        return OtherRuntime().IsMatch(name) ? "Other" : string.Empty;
     }
 
     private static readonly HashSet<string> GenericWords = new(StringComparer.OrdinalIgnoreCase)
@@ -1161,7 +1159,7 @@ public sealed partial class LeftoverAnalysis
     [GeneratedRegex(@"^(Java( \d+)?( Update \d+)?( \(64-bit\))?|Java\(TM\)|Eclipse Temurin|Microsoft Build of OpenJDK|Amazon Corretto|Azul Zulu)", RegexOptions.IgnoreCase)]
     private static partial Regex JavaRuntime();
 
-    [GeneratedRegex(@"^(Microsoft Windows App Runtime|Windows App Runtime|Microsoft Access database engine|Microsoft ODBC Driver|Microsoft OLE DB Driver|Microsoft System CLR Types|Microsoft Report Viewer|Microsoft Visual Studio Tools for Applications|Microsoft Visual Studio 2010 Tools for Office Runtime)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(Microsoft Visual C\+\+ |Microsoft \.NET|Microsoft Windows Desktop Runtime|Microsoft ASP\.NET|Microsoft Edge WebView2|Microsoft Windows App Runtime|Windows App Runtime|Microsoft Access database engine|Microsoft ODBC Driver|Microsoft OLE DB Driver|Microsoft System CLR Types|Microsoft Report Viewer|Microsoft Visual Studio Tools for Applications|Microsoft Visual Studio 20\d\d Tools for Office Runtime)", RegexOptions.IgnoreCase)]
     private static partial Regex OtherRuntime();
 
     [GeneratedRegex(@"^(Microsoft Update Health Tools|Microsoft Edge|Microsoft Edge Update|Packwright Sandbox Check)", RegexOptions.IgnoreCase)]

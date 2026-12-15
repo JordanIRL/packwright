@@ -18,7 +18,12 @@ public sealed partial class FilesPage : UserControl
         InitializeComponent();
         SyncFolderSelection();
 
-        Loaded += (_, _) => Vm.PropertyChanged += OnViewModelChanged;
+        Loaded += (_, _) =>
+        {
+            Vm.PropertyChanged -= OnViewModelChanged;
+            Vm.PropertyChanged += OnViewModelChanged;
+            SyncFolderSelection();
+        };
         Unloaded += (_, _) => Vm.PropertyChanged -= OnViewModelChanged;
     }
 
@@ -35,8 +40,14 @@ public sealed partial class FilesPage : UserControl
     private void SyncFolderSelection()
     {
         _syncingFolder = true;
-        FolderCombo.SelectedItem = Vm.SelectedFile?.Folder;
-        _syncingFolder = false;
+        try
+        {
+            FolderCombo.SelectedItem = Vm.SelectedFile?.Folder;
+        }
+        finally
+        {
+            _syncingFolder = false;
+        }
     }
 
     private void OnFolderSelected(object sender, SelectionChangedEventArgs e)
@@ -69,11 +80,18 @@ public sealed partial class FilesPage : UserControl
             return;
         }
 
-        var items = await e.DataView.GetStorageItemsAsync();
-        var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
-        if (paths.Count > 0)
+        try
         {
-            await Vm.AddPathsAsync(paths);
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+            if (paths.Count > 0)
+            {
+                await Vm.AddPathsAsync(paths);
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore unreadable or virtual shell items dragged from other apps.
         }
     }
 }

@@ -15,8 +15,9 @@ namespace Packwright.WinUI;
 public sealed partial class MainWindow : Window
 {
     private readonly List<(NavItem Item, NavigationViewItem Container, PropertyChangedEventHandler Handler)> _navItems = [];
-    private bool _syncingNav;
+    private int _syncingNav;
     private bool _navRebuildQueued;
+    private bool _closing;
     private bool _closeConfirmed;
 
     public MainWindow(MainWindowViewModel vm)
@@ -34,6 +35,7 @@ public sealed partial class MainWindow : Window
         Root.ActualThemeChanged += (_, _) => UpdateCaptionButtons();
         UpdateCaptionButtons();
         AppWindow.Closing += OnClosing;
+        Closed += OnClosed;
         Vm.PropertyChanged += OnViewModelChanged;
         RebuildNavigation();
         ShowPage();
@@ -92,27 +94,33 @@ public sealed partial class MainWindow : Window
 
     private void RebuildNavigation()
     {
-        _syncingNav = true;
-        foreach (var (item, _, handler) in _navItems)
+        _syncingNav++;
+        try
         {
-            item.PropertyChanged -= handler;
-        }
+            foreach (var (item, _, handler) in _navItems)
+            {
+                item.PropertyChanged -= handler;
+            }
 
-        _navItems.Clear();
-        Nav.MenuItems.Clear();
-        Nav.FooterMenuItems.Clear();
-        AddItems(Nav.MenuItems, Vm.StartItems);
-        if (Vm.HasPackageItems)
+            _navItems.Clear();
+            Nav.MenuItems.Clear();
+            Nav.FooterMenuItems.Clear();
+            AddItems(Nav.MenuItems, Vm.StartItems);
+            if (Vm.HasPackageItems)
+            {
+                Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Package" });
+                AddItems(Nav.MenuItems, Vm.PackageItems);
+                Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Output" });
+                AddItems(Nav.MenuItems, Vm.OutputItems);
+            }
+
+            AddItems(Nav.FooterMenuItems, Vm.ToolItems);
+            SelectCurrentItem();
+        }
+        finally
         {
-            Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Package" });
-            AddItems(Nav.MenuItems, Vm.PackageItems);
-            Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Output" });
-            AddItems(Nav.MenuItems, Vm.OutputItems);
+            _syncingNav--;
         }
-
-        AddItems(Nav.FooterMenuItems, Vm.ToolItems);
-        SelectCurrentItem();
-        _syncingNav = false;
     }
 
     private void AddItems(IList<object> target, IEnumerable<NavItem> items)
@@ -153,15 +161,21 @@ public sealed partial class MainWindow : Window
         var container = _navItems.FirstOrDefault(n => n.Item == Vm.SelectedNav).Container;
         if (!ReferenceEquals(Nav.SelectedItem, container))
         {
-            _syncingNav = true;
-            Nav.SelectedItem = container;
-            _syncingNav = false;
+            _syncingNav++;
+            try
+            {
+                Nav.SelectedItem = container;
+            }
+            finally
+            {
+                _syncingNav--;
+            }
         }
     }
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (!_syncingNav && args.SelectedItemContainer?.Tag is NavItem item && item != Vm.SelectedNav)
+        if (_syncingNav == 0 && args.SelectedItemContainer?.Tag is NavItem item && item != Vm.SelectedNav)
         {
             Vm.SelectCommand.Execute(item);
         }
@@ -221,11 +235,36 @@ public sealed partial class MainWindow : Window
         }
 
         args.Cancel = true;
-        if (await Vm.ConfirmDiscardAsync())
+        if (_closing)
         {
-            _closeConfirmed = true;
-            Close();
+            return;
         }
+
+        _closing = true;
+        try
+        {
+            if (await Vm.ConfirmDiscardAsync())
+            {
+                _closeConfirmed = true;
+                Close();
+            }
+        }
+        finally
+        {
+            _closing = false;
+        }
+    }
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        Vm.PropertyChanged -= OnViewModelChanged;
+        foreach (var (item, _, handler) in _navItems)
+        {
+            item.PropertyChanged -= handler;
+        }
+
+        _navItems.Clear();
+        ((object)Vm as IDisposable)?.Dispose();
     }
 
     // ------------------------------------------------------------------ window

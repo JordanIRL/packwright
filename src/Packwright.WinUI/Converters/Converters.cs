@@ -17,23 +17,33 @@ public sealed partial class NullableBoolConverter : IValueConverter
         value is bool b && b;
 }
 
+/// <summary>Shows an element when a reference value is not null.</summary>
+public sealed partial class NotNullToVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, string language) =>
+        value is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, string language) =>
+        DependencyProperty.UnsetValue;
+}
+
 /// <summary>Converts between TextBox strings and nullable whole numbers.</summary>
 public sealed partial class NullableIntConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, string language) =>
         value is int i ? i.ToString(CultureInfo.CurrentCulture) : string.Empty;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, string language)
+    public object? ConvertBack(object? value, Type targetType, object? parameter, string language)
     {
         var text = value as string;
         if (string.IsNullOrWhiteSpace(text))
         {
-            return null!;
+            return null;
         }
 
         return int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var i)
             ? i
-            : DependencyProperty.UnsetValue;
+            : null;
     }
 }
 
@@ -43,17 +53,17 @@ public sealed partial class NullableDoubleConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, string language) =>
         value is double d ? d.ToString("0.##", CultureInfo.CurrentCulture) : string.Empty;
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, string language)
+    public object? ConvertBack(object? value, Type targetType, object? parameter, string language)
     {
         var text = value as string;
         if (string.IsNullOrWhiteSpace(text))
         {
-            return null!;
+            return null;
         }
 
         return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var d)
             ? d
-            : DependencyProperty.UnsetValue;
+            : null;
     }
 }
 
@@ -66,7 +76,7 @@ public sealed partial class IntConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, string language) =>
         value is string text && int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var i)
             ? i
-            : DependencyProperty.UnsetValue;
+            : 0;
 }
 
 /// <summary>Turns a #RRGGBB colour string from a view model into a SolidColorBrush.</summary>

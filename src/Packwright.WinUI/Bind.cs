@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Packwright.App.ViewModels;
 using Packwright.Core.Models;
-using Packwright.WinUI.Services;
 
 namespace Packwright.WinUI;
 
@@ -22,8 +21,6 @@ public static class Bind
 
     public static Visibility VisibleAny(bool a, bool b, bool c) => a || b || c ? Visibility.Visible : Visibility.Collapsed;
 
-    public static Visibility NotNull(object? value) => value is not null ? Visibility.Visible : Visibility.Collapsed;
-
     public static Style ButtonStyle(bool primary) =>
         (Style)Application.Current.Resources[primary ? "AccentButtonStyle" : "DefaultButtonStyle"];
 
@@ -41,8 +38,6 @@ public static class Bind
     public static string FormatToolkit(string? display) =>
         string.IsNullOrEmpty(display) ? string.Empty : $"PSAppDeployToolkit {display}";
 
-    public static string Glyph(string name) => Icons.Glyph(name);
-
     public static string AccentOrWarning(bool attention) => attention ? "Warning" : "Accent";
 
     public static string AccentOrDefault(bool accent) => accent ? "Accent" : "Default";
@@ -52,8 +47,6 @@ public static class Bind
     public static string SoftAccentOrWarning(bool attention) => attention ? "WarningSoft" : "AccentSoft";
 
     public static string ToneOf(bool isError, bool isWarning) => isError ? "Error" : isWarning ? "Warning" : "Default";
-
-    public static string SoftToneOf(bool isError, bool isWarning) => isError ? "ErrorSoft" : isWarning ? "WarningSoft" : "Default";
 
     public static string SourceTone(SourceState state) => state switch
     {

@@ -18,7 +18,11 @@ public sealed partial class ScriptPage : UserControl
             FileBar.Items.Add(item);
         }
 
-        Loaded += (_, _) => Vm.LineRequested += OnLineRequested;
+        Loaded += (_, _) =>
+        {
+            Vm.LineRequested -= OnLineRequested;
+            Vm.LineRequested += OnLineRequested;
+        };
         Unloaded += (_, _) => Vm.LineRequested -= OnLineRequested;
     }
 

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -54,6 +55,11 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         foreach (var (name, extensions) in Choices(types).Where(c => !c.Extensions.Contains("*")))
         {
             picker.FileTypeChoices.Add(name, extensions);
+        }
+
+        if (picker.FileTypeChoices.Count == 0 && dotExtension.Length > 1)
+        {
+            picker.FileTypeChoices.Add($"{dotExtension.TrimStart('.').ToUpperInvariant()} files", [dotExtension]);
         }
 
         var result = await picker.PickSaveFileAsync();
@@ -219,7 +225,15 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
     {
         var package = new DataPackage();
         package.SetText(text);
-        Clipboard.SetContent(package);
+        try
+        {
+            Clipboard.SetContent(package);
+        }
+        catch (COMException)
+        {
+            // Another process briefly held the Windows clipboard lock.
+        }
+
         return Task.CompletedTask;
     }
 
@@ -262,9 +276,10 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
 
     /// <summary>Picker choices, each a list of extensions. Patterns that name a whole file, such as Deploy-Application.ps1, become their extension.</summary>
     private static IEnumerable<(string Name, List<string> Extensions)> Choices(FileType[] types) =>
-        types.Select(t => (t.Name, t.Patterns
+        types.Select(t => (t.Name, Extensions: t.Patterns
             .Select(p => p == "*" ? "*" : Path.GetExtension(p).ToLowerInvariant())
             .Where(e => e.Length > 0)
             .Distinct()
-            .ToList()));
+            .ToList()))
+            .Where(c => c.Extensions.Count > 0);
 }

@@ -27,7 +27,20 @@ public partial class App : Application
         var path = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => File.Exists(a) || Directory.Exists(a));
         if (path is not null)
         {
-            _window.RootElement.Loaded += async (_, _) => await vm.Home.OpenDroppedAsync(path);
+            RoutedEventHandler? onLoaded = null;
+            onLoaded = async (_, _) =>
+            {
+                _window.RootElement.Loaded -= onLoaded;
+                try
+                {
+                    await vm.Home.OpenDroppedAsync(path);
+                }
+                catch (Exception)
+                {
+                    // OpenDroppedAsync shows its own error dialogs; guard async void against unexpected failures.
+                }
+            };
+            _window.RootElement.Loaded += onLoaded;
         }
 
         _window.Activate();

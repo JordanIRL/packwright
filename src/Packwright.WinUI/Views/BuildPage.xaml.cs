@@ -12,7 +12,11 @@ public sealed partial class BuildPage : UserControl
         Vm = vm;
         InitializeComponent();
 
-        Loaded += (_, _) => Vm.FocusRequested += OnFocusRequested;
+        Loaded += (_, _) =>
+        {
+            Vm.FocusRequested -= OnFocusRequested;
+            Vm.FocusRequested += OnFocusRequested;
+        };
         Unloaded += (_, _) => Vm.FocusRequested -= OnFocusRequested;
     }
 

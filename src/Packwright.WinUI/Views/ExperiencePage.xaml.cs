@@ -23,8 +23,12 @@ public sealed partial class ExperiencePage : UserControl
 
         Loaded += (_, _) =>
         {
+            Vm.PropertyChanged -= OnViewModelChanged;
             Vm.PropertyChanged += OnViewModelChanged;
+            Vm.Toolkit.PropertyChanged -= OnToolkitChanged;
             Vm.Toolkit.PropertyChanged += OnToolkitChanged;
+            SyncTypeBar();
+            SyncDialogStyleBar();
         };
         Unloaded += (_, _) =>
         {
@@ -54,25 +58,37 @@ public sealed partial class ExperiencePage : UserControl
     private void SyncTypeBar()
     {
         _syncingType = true;
-        var target = Vm.SelectedType.ToString();
-        var item = TypeBar.Items.FirstOrDefault(i => string.Equals(i.Tag as string, target, StringComparison.OrdinalIgnoreCase));
-        if (item is not null && !ReferenceEquals(TypeBar.SelectedItem, item))
+        try
         {
-            TypeBar.SelectedItem = item;
+            var target = Vm.SelectedType.ToString();
+            var item = TypeBar.Items.FirstOrDefault(i => string.Equals(i.Tag as string, target, StringComparison.OrdinalIgnoreCase));
+            if (item is not null && !ReferenceEquals(TypeBar.SelectedItem, item))
+            {
+                TypeBar.SelectedItem = item;
+            }
         }
-        _syncingType = false;
+        finally
+        {
+            _syncingType = false;
+        }
     }
 
     private void SyncDialogStyleBar()
     {
         _syncingStyle = true;
-        var target = string.Equals(Vm.Toolkit.DialogStyle, "Classic", StringComparison.OrdinalIgnoreCase) ? "Classic" : "Fluent";
-        var item = DialogStyleBar.Items.FirstOrDefault(i => string.Equals(i.Tag as string, target, StringComparison.OrdinalIgnoreCase));
-        if (item is not null && !ReferenceEquals(DialogStyleBar.SelectedItem, item))
+        try
         {
-            DialogStyleBar.SelectedItem = item;
+            var target = string.Equals(Vm.Toolkit.DialogStyle, "Classic", StringComparison.OrdinalIgnoreCase) ? "Classic" : "Fluent";
+            var item = DialogStyleBar.Items.FirstOrDefault(i => string.Equals(i.Tag as string, target, StringComparison.OrdinalIgnoreCase));
+            if (item is not null && !ReferenceEquals(DialogStyleBar.SelectedItem, item))
+            {
+                DialogStyleBar.SelectedItem = item;
+            }
         }
-        _syncingStyle = false;
+        finally
+        {
+            _syncingStyle = false;
+        }
     }
 
     private void OnTypeSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)

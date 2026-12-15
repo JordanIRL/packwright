@@ -48,6 +48,7 @@
     <FontFamily x:Key="CodeFontFamily">Cascadia Mono, Consolas</FontFamily>
 
     <!-- Converters -->
+    <cv:NotNullToVisibilityConverter x:Key="NotNullToVisibility" />
     <cv:NullableBoolConverter x:Key="NullableBool" />
     <cv:NullableIntConverter x:Key="NullableInt" />
     <cv:NullableDoubleConverter x:Key="NullableDouble" />

@@ -72,7 +72,7 @@
                                                 <c:StatusBadge Text="Default" Tone="Accent" Visibility="{x:Bind local:Bind.Visible(IsDefault), Mode=OneWay}" />
                                             </StackPanel>
                                             <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Folder}"
-                                                       TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Folder}" />
+                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Folder}" />
                                         </StackPanel>
                                         <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind MakeDefaultCommand}"
                                                 Visibility="{x:Bind local:Bind.Collapsed(IsDefault), Mode=OneWay}" Content="Make default" />

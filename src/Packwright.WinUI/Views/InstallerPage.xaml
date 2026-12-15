@@ -33,6 +33,7 @@
                     <Grid Grid.Column="1" VerticalAlignment="Top">
                         <ComboBox ItemsSource="{x:Bind Items}" SelectedItem="{x:Bind Selected, Mode=TwoWay}"
                                   HorizontalAlignment="Stretch"
+                                  AutomationProperties.Name="{x:Bind Label}"
                                   Visibility="{x:Bind local:Bind.Visible(IsChoice)}" />
                         <CheckBox IsChecked="{x:Bind IsOn, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                   Content="{x:Bind FlagText}"
@@ -40,6 +41,7 @@
                         <TextBox Style="{StaticResource CodeTextBoxStyle}"
                                  Text="{x:Bind Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                  PlaceholderText="{x:Bind Placeholder}"
+                                 AutomationProperties.Name="{x:Bind Label}"
                                  Visibility="{x:Bind local:Bind.Visible(IsText)}" />
                     </Grid>
                 </Grid>

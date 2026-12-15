@@ -213,6 +213,17 @@ foreach (var item in vm.NavItems.ToList())
             {
                 SampleResults.Write(result.SandboxPath, result.BuildId);
                 build.OnShown();
+
+                // The finished test's leftovers go into the uninstall's cleanup and the package is built again.
+                var waited = DateTime.UtcNow.AddSeconds(60);
+                do
+                {
+                    Pump();
+                    Thread.Sleep(15);
+                }
+                while (build.IsBuilding && DateTime.UtcNow < waited);
+                Check(project.Uninstall.Post.Any(st => st.Type == "remove-leftovers"), "The test's leftovers should be added to the uninstall.");
+                Check(build.IsCleanupRebuild, "The results should say the package was built again with the cleanup.");
                 vm.Toast = null;
                 Tall(3300, () =>
                 {
@@ -226,11 +237,6 @@ foreach (var item in vm.NavItems.ToList())
                         bitmap.Save(Path.Combine(output, $"build-results-card-{theme.ToLowerInvariant()}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
                     }
                 });
-                var cleanup = build.LeftoverGroups.First(g => g.CanApply && g.Group.Kind == LeftoverGroupKind.LeftBehind);
-                build.ApplyLeftoverFixCommand.Execute(cleanup);
-                vm.Toast = null;
-                Tall(3300, () => Shoot("build-test-results-fixed"));
-
                 // The cleanup step the fix added, open in the Uninstall page.
                 var uninstallPage = vm.NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().First(f => f.Type == DeploymentType.Uninstall);
                 vm.SelectedNav = vm.NavItems.First(n => n.Page == uninstallPage);

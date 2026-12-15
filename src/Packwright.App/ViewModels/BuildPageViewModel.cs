@@ -119,6 +119,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasIgnoredLeftovers));
         OnPropertyChanged(nameof(IgnoredLeftoversHeader));
         OnPropertyChanged(nameof(AllLeftoversHeader));
+        OnPropertyChanged(nameof(IsCleanupRebuild));
+        OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
     }
 
     [RelayCommand]
@@ -154,10 +156,23 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         null => string.Empty,
         { Finished: { } f } => $"Finished {PackageWorkflow.When(f)} in Windows Sandbox"
-            + (SelectedReport.WindowsText is { Length: > 0 } windows ? $" on {windows}" : string.Empty),
+            + (SelectedReport.WindowsText is { Length: > 0 } windows ? $" on {windows}" : string.Empty)
+            + (SelectedReport.Started is { } s && f > s ? $". Took {Duration((f - s).TotalSeconds)}." : string.Empty),
         { StoppedEarly: true } => $"Stopped {PackageWorkflow.When(new DateTimeOffset(SelectedReport.LastSignUtc, TimeSpan.Zero))} without finishing. Windows Sandbox was closed, or Windows stopped it. Run the test again to get full results.",
         _ => "Still running in Windows Sandbox",
     };
+
+    /// <summary>"40 s" or "9 min", for a run or a whole test.</summary>
+    public static string Duration(double seconds) => seconds >= 90 ? $"{seconds / 60:0.#} min" : $"{seconds:0} s";
+
+    /// <summary>
+    /// The report is from an earlier build, and the uninstall now cleans up what it found: Packwright added the cleanup
+    /// and built the package again when the test finished.
+    /// </summary>
+    public bool IsCleanupRebuild => IsHistoricalReport && _leftovers?.Group(LeftoverGroupKind.LeftBehind) is { HasFix: true } group
+        && LeftoverAnalysis.IsApplied(group, Project);
+
+    public bool ShowsEarlierBuildWarning => IsHistoricalReport && !IsCleanupRebuild;
 
     public bool SelectedReportFailed => SelectedReport is { IsFinished: true, FailedCount: > 0 };
 
@@ -234,6 +249,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     partial void OnSelectedReportChanged(TestReport? value)
     {
         OnPropertyChanged(nameof(IsHistoricalReport));
+        OnPropertyChanged(nameof(IsCleanupRebuild));
+        OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
         OnPropertyChanged(nameof(SelectedChecks));
         OnPropertyChanged(nameof(SelectedRuns));
         OnPropertyChanged(nameof(SelectedHasLeftovers));
@@ -460,6 +477,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ResultHeadline));
         OnPropertyChanged(nameof(CanUseBuild));
         OnPropertyChanged(nameof(IsHistoricalReport));
+        OnPropertyChanged(nameof(IsCleanupRebuild));
+        OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
         RunTestCommand.NotifyCanExecuteChanged();
         CopyPublishCommandCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasSandboxFiles));
@@ -936,7 +955,7 @@ public sealed class TestRunView(TestRun run)
     {
         get
         {
-            var seconds = Run.Seconds >= 90 ? $"{Run.Seconds / 60:0.#} min" : $"{Run.Seconds:0} s";
+            var seconds = BuildPageViewModel.Duration(Run.Seconds);
             return Run.ExitCode is { } code ? $"Exit code {code}, {seconds}" : $"Stopped after {seconds}";
         }
     }

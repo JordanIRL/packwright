@@ -238,8 +238,21 @@
             <!-- Test results -->
             <Border x:Name="ResultsCard" Classes="card" IsVisible="{Binding HasReports}">
                 <StackPanel Spacing="16">
-                    <Border Classes="notice warning" IsVisible="{Binding IsHistoricalReport}">
+                    <Border Classes="notice warning" IsVisible="{Binding ShowsEarlierBuildWarning}">
                         <TextBlock Classes="body" Text="This report is from an earlier build. It doesn't count toward the current package." />
+                    </Border>
+                    <Border Classes="notice accent" IsVisible="{Binding IsCleanupRebuild}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Classes="body" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Text="Packwright added what this test found to the uninstall's cleanup and built the package again. Test the new build to check it." />
+                            <Button Grid.Column="1" Classes="primary" Margin="12,0,0,0" VerticalAlignment="Center" Command="{Binding RunTestCommand}"
+                                    IsVisible="{Binding CanUseSandbox}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:LucideIcon NameKey="refresh-cw" />
+                                    <TextBlock Text="Run the test again" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
                     </Border>
                     <Grid ColumnDefinitions="Auto,*,Auto">
                         <Panel Margin="0,0,12,0" VerticalAlignment="Top">

@@ -32,6 +32,13 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public ObservableCollection<ReturnCodeEntry> ReturnCodes => Intune.ReturnCodes;
 
+    /// <summary>The app's name in Intune and the Company Portal: its name alone, as the publisher has its own field.</summary>
+    public string IntuneName => IntuneArtifacts.DisplayName(Project) is { Length: > 0 } name ? name : "Not set";
+
+    public string IntunePublisher => IntuneArtifacts.Publisher(Project) is { Length: > 0 } publisher ? publisher : "Not set";
+
+    public string IntuneVersion => Project.App.Version.Trim() is { Length: > 0 } version ? version : "Not set";
+
     public string InstallCommand => IntuneArtifacts.InstallCommand(Project);
 
     public string UninstallCommand => IntuneArtifacts.UninstallCommand(Project);
@@ -220,6 +227,9 @@ public sealed partial class IntunePageViewModel : PageViewModel
     private void RefreshCommands()
     {
         Issues = ValidationIssueView.From(_session.Issues.Where(i => i.Area == IssueArea.Intune));
+        OnPropertyChanged(nameof(IntuneName));
+        OnPropertyChanged(nameof(IntunePublisher));
+        OnPropertyChanged(nameof(IntuneVersion));
         OnPropertyChanged(nameof(InstallCommand));
         OnPropertyChanged(nameof(UninstallCommand));
         OnPropertyChanged(nameof(DefaultInstallCommand));

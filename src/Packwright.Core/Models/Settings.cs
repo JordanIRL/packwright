@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Packwright.Core.Models;
@@ -35,9 +36,30 @@ public partial class IntuneSettings : ObservableObject
     /// <summary>Folder (absolute or relative to the project) that receives build output.</summary>
     [ObservableProperty] public partial string OutputFolder { get; set; } = "Output";
 
+    /// <summary>
+    /// Whether each build also writes an Intune remediation that finds copies of the app on PCs and removes them.
+    /// Left out of the project file while off, so projects saved before it existed keep their build fingerprint.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [ObservableProperty] public partial bool BuildRemovalRemediation { get; set; }
+
+    /// <summary>Which copies the removal remediation removes.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [ObservableProperty] public partial RemovalScope RemovalScope { get; set; }
+
     public static readonly string[] InstallExperiences = ["system", "user"];
     public static readonly string[] RestartBehaviors = ["basedOnReturnCode", "allow", "suppress", "force"];
     public static readonly string[] DeployModes = ["", "Auto", "Interactive", "NonInteractive", "Silent"];
+}
+
+/// <summary>Which copies of an app the removal remediation removes.</summary>
+public enum RemovalScope
+{
+    /// <summary>Copies people installed for themselves, in their own profile. Copies installed for the whole PC stay.</summary>
+    InstalledByUsers,
+
+    /// <summary>Every copy, including ones installed for the whole PC.</summary>
+    Everywhere,
 }
 
 public partial class ReturnCodeEntry : ObservableObject

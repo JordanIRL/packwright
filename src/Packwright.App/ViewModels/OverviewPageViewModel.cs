@@ -97,7 +97,8 @@ public sealed partial class OverviewPageViewModel : PageViewModel
             new("uninstall", "trash", "Uninstall", Steps(project.Uninstall)),
             new("experience", "app-window", "User experience", Summary("experience")),
             new("detection", "search", "Detection", detection),
-            new("intune", "cloud-upload", "Intune", $"{project.Intune.MaxRuntimeMinutes} min limit  ·  {Intune.SelectedRestartBehavior.Display}"),
+            new("intune", "cloud-upload", "Intune", $"{project.Intune.MaxRuntimeMinutes} min limit  ·  {Intune.SelectedRestartBehavior.Display}"
+                + (project.Intune.BuildRemovalRemediation ? "  ·  Removal remediation" : string.Empty)),
         ];
     }
 

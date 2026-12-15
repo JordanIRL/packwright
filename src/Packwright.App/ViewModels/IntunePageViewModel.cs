@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
 
 namespace Packwright.App.ViewModels;
@@ -55,6 +56,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
                 Intune.InstallExperience = value.Value;
                 Project.App.RequireAdmin = value.Value == "system";
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(HasRemovalConflict));
             }
         }
     }
@@ -112,15 +114,124 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
+    // ------------------------------------------------------------------ removal remediation
+
+    private TestReport? _latestTest;
+    private RemovalPlan? _removal;
+
+    private RemovalPlan Removal => _removal ??= RemovalPlan.For(Project, _latestTest);
+
+    public bool BuildRemovalRemediation
+    {
+        get => Intune.BuildRemovalRemediation;
+        set
+        {
+            if (Intune.BuildRemovalRemediation != value)
+            {
+                Intune.BuildRemovalRemediation = value;
+                OnPropertyChanged();
+                RefreshRemoval(readTest: true);
+            }
+        }
+    }
+
+    public bool RemovesUserCopies
+    {
+        get => Intune.RemovalScope == RemovalScope.InstalledByUsers;
+        set
+        {
+            if (value)
+            {
+                SetRemovalScope(RemovalScope.InstalledByUsers);
+            }
+        }
+    }
+
+    public bool RemovesEveryCopy
+    {
+        get => Intune.RemovalScope == RemovalScope.Everywhere;
+        set
+        {
+            if (value)
+            {
+                SetRemovalScope(RemovalScope.Everywhere);
+            }
+        }
+    }
+
+    public bool RemovalCanFind => Removal.CanFind;
+
+    public string RemovalCantFindText => RemovalPlan.CantFindMessage.Replace("The removal remediation wasn't built because Packwright", "Packwright", StringComparison.Ordinal);
+
+    public IReadOnlyList<string> RemovalSummary => Removal.Summary();
+
+    /// <summary>Where the cleanup comes from: the latest full lifecycle test, or a nudge to run one.</summary>
+    public string RemovalTestText
+    {
+        get
+        {
+            var text = Removal.Test is { } test && (test.Finished ?? test.Started) is { } when
+                ? $"The cleanup includes what the full lifecycle test on {when.ToLocalTime():d MMM} found."
+                : "Run the full lifecycle test on Build & test, then build again, to add what the uninstall leaves behind.";
+            var leftOut = Removal.LeftOut.Count;
+            return leftOut == 0
+                ? text
+                : text + (leftOut == 1
+                    ? " 1 cleanup item uses a toolkit variable a remediation can't, so it's left out."
+                    : $" {leftOut} cleanup items use toolkit variables a remediation can't, so they're left out.");
+        }
+    }
+
+    /// <summary>The remediation would also remove what this package installs.</summary>
+    public bool HasRemovalConflict => Intune.RemovalScope == RemovalScope.InstalledByUsers
+        && string.Equals(Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase);
+
+    private void SetRemovalScope(RemovalScope scope)
+    {
+        if (Intune.RemovalScope != scope)
+        {
+            Intune.RemovalScope = scope;
+            RefreshRemoval(readTest: false);
+        }
+    }
+
+    private void RefreshRemoval(bool readTest)
+    {
+        if (readTest)
+        {
+            var output = Project.Status.LastBuildOutput;
+            _latestTest = Intune.BuildRemovalRemediation && !string.IsNullOrWhiteSpace(output)
+                ? RemovalPlan.LatestTest(Path.Combine(output, "Sandbox"))
+                : null;
+        }
+
+        _removal = null;
+        OnPropertyChanged(nameof(BuildRemovalRemediation));
+        OnPropertyChanged(nameof(RemovesUserCopies));
+        OnPropertyChanged(nameof(RemovesEveryCopy));
+        OnPropertyChanged(nameof(RemovalCanFind));
+        OnPropertyChanged(nameof(RemovalSummary));
+        OnPropertyChanged(nameof(RemovalTestText));
+        OnPropertyChanged(nameof(HasRemovalConflict));
+    }
+
     [ObservableProperty] public partial IReadOnlyList<ValidationIssueView> Issues { get; set; } = [];
 
     public bool HasIssues => Issues.Count > 0;
 
     partial void OnIssuesChanged(IReadOnlyList<ValidationIssueView> value) => OnPropertyChanged(nameof(HasIssues));
 
-    public override void OnShown() => RefreshCommands();
+    public override void OnShown()
+    {
+        RefreshCommands();
+        RefreshRemoval(readTest: true);
+    }
 
-    public override void OnProjectChanged() => RefreshCommands();
+    public override void OnProjectChanged()
+    {
+        RefreshCommands();
+        RefreshRemoval(readTest: false);
+    }
 
     private void RefreshCommands()
     {

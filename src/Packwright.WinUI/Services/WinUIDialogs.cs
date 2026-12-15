@@ -1,0 +1,270 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.Windows.Storage.Pickers;
+using Packwright.App.Services;
+using Packwright.Core;
+using Packwright.Core.Workflow;
+using Packwright.WinUI.Controls;
+using Windows.ApplicationModel.DataTransfer;
+
+namespace Packwright.WinUI.Services;
+
+/// <summary>File pickers and questions from WinUI, shown over the main window.</summary>
+public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
+{
+    private bool _dialogOpen;
+
+    public async Task<string?> OpenFileAsync(string title, params FileType[] types)
+    {
+        if (window() is not { } owner)
+        {
+            return null;
+        }
+
+        var picker = new FileOpenPicker(owner.AppWindow.Id) { Title = title };
+        foreach (var (name, extensions) in Choices(types))
+        {
+            picker.FileTypeChoices.Add(name, extensions);
+        }
+
+        var result = await picker.PickSingleFileAsync();
+        return result?.Path;
+    }
+
+    public async Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types)
+    {
+        if (window() is not { } owner)
+        {
+            return null;
+        }
+
+        var dotExtension = "." + extension.TrimStart('.');
+        var picker = new FileSavePicker(owner.AppWindow.Id)
+        {
+            Title = title,
+            SuggestedFileName = string.Equals(Path.GetExtension(suggestedName), dotExtension, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileNameWithoutExtension(suggestedName)
+                : suggestedName,
+            DefaultFileExtension = dotExtension,
+            ShowOverwritePrompt = true,
+        };
+
+        // A save picker lists real extensions only, so "All files" is left out.
+        foreach (var (name, extensions) in Choices(types).Where(c => !c.Extensions.Contains("*")))
+        {
+            picker.FileTypeChoices.Add(name, extensions);
+        }
+
+        var result = await picker.PickSaveFileAsync();
+        return result?.Path;
+    }
+
+    public async Task<string?> PickFolderAsync(string title)
+    {
+        if (window() is not { } owner)
+        {
+            return null;
+        }
+
+        var result = await new FolderPicker(owner.AppWindow.Id) { Title = title }.PickSingleFolderAsync();
+        return result?.Path;
+    }
+
+    /// <summary>The first button is the default. With two or more, the last one cancels.</summary>
+    public async Task<int> AskAsync(string title, string message, params string[] buttons)
+    {
+        var dialog = CreateDialog(title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        if (dialog is null || buttons.Length == 0)
+        {
+            return -1;
+        }
+
+        dialog.PrimaryButtonText = buttons[0];
+        if (buttons.Length == 2)
+        {
+            dialog.CloseButtonText = buttons[1];
+        }
+        else if (buttons.Length >= 3)
+        {
+            dialog.SecondaryButtonText = buttons[1];
+            dialog.CloseButtonText = buttons[^1];
+        }
+
+        return await ShowAsync(dialog) switch
+        {
+            ContentDialogResult.Primary => 0,
+            ContentDialogResult.Secondary => 1,
+            _ when buttons.Length >= 2 && dialog.CloseButtonText.Length > 0 => buttons.Length - 1,
+            _ => -1,
+        };
+    }
+
+    public async Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update)
+    {
+        var content = new StackPanel { Spacing = 14 };
+        if (!string.IsNullOrWhiteSpace(update.Updated.App.DisplayTitle))
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = update.Updated.App.DisplayTitle,
+                Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        var tableStack = new StackPanel();
+        var header = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 0, 0, 6) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var currentHeader = new TextBlock { Text = "Current installer", Style = (Style)Application.Current.Resources["CaptionStyle"], FontWeight = FontWeights.SemiBold };
+        Grid.SetColumn(currentHeader, 1);
+        header.Children.Add(currentHeader);
+
+        var selectedHeader = new TextBlock { Text = "Selected installer", Style = (Style)Application.Current.Resources["AccentCaptionStyle"] };
+        Grid.SetColumn(selectedHeader, 3);
+        header.Children.Add(selectedHeader);
+        tableStack.Children.Add(header);
+
+        foreach (var change in update.Changes)
+        {
+            tableStack.Children.Add(new Border { Style = (Style)Application.Current.Resources["HorizontalDividerStyle"] });
+
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var label = new TextBlock { Text = change.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            row.Children.Add(label);
+
+            var current = new TextBlock { Text = change.Current, Style = (Style)Application.Current.Resources["CaptionStyle"], FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            Grid.SetColumn(current, 1);
+            row.Children.Add(current);
+
+            var arrow = new GlyphIcon { IconKey = "arrow-right", GlyphSize = 14, Tone = "Muted", VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+            Grid.SetColumn(arrow, 2);
+            row.Children.Add(arrow);
+
+            var selected = new TextBlock { Text = change.Selected, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            Grid.SetColumn(selected, 3);
+            row.Children.Add(selected);
+
+            tableStack.Children.Add(row);
+        }
+
+        content.Children.Add(new Border
+        {
+            Style = (Style)Application.Current.Resources["SunkenCardStyle"],
+            Padding = new Thickness(14, 12, 14, 4),
+            Child = tableStack,
+        });
+
+        var changes = new List<string>();
+        if (update.StepsChanged > 0)
+        {
+            changes.Add(PackageWorkflow.Plural(update.StepsChanged, "deployment step"));
+        }
+
+        if (update.RulesChanged > 0)
+        {
+            changes.Add(PackageWorkflow.Plural(update.RulesChanged, "detection rule"));
+        }
+
+        var summaryPanel = new StackPanel { Spacing = 4 };
+        summaryPanel.Children.Add(new TextBlock
+        {
+            Text = changes.Count == 0 ? "Deployment steps and detection stay the same." : $"Packwright will update {string.Join(" and ", changes)}.",
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        summaryPanel.Children.Add(new TextBlock
+        {
+            Text = "Your switches, prompts and supporting files stay in place.",
+            Style = (Style)Application.Current.Resources["CaptionStyle"],
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        content.Children.Add(summaryPanel);
+
+        foreach (var warning in update.Warnings)
+        {
+            content.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = warning });
+        }
+
+        content.Children.Add(new TextBlock
+        {
+            Text = "Changes stay in the open project until you save.",
+            TextWrapping = TextWrapping.Wrap,
+            Style = (Style)Application.Current.Resources["CaptionStyle"],
+        });
+
+        var dialog = CreateDialog("Review installer update", new ScrollViewer { Content = content, MaxHeight = 420 });
+        if (dialog is null)
+        {
+            return false;
+        }
+
+        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        dialog.PrimaryButtonText = "Apply update";
+        dialog.CloseButtonText = "Cancel";
+        return await ShowAsync(dialog) == ContentDialogResult.Primary;
+    }
+
+    public Task CopyTextAsync(string text)
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+        return Task.CompletedTask;
+    }
+
+    private ContentDialog? CreateDialog(string title, UIElement content)
+    {
+        if (window()?.Content is not FrameworkElement root || root.XamlRoot is null)
+        {
+            return null;
+        }
+
+        return new ContentDialog
+        {
+            XamlRoot = root.XamlRoot,
+            RequestedTheme = root.ActualTheme,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = title,
+            Content = content,
+            DefaultButton = ContentDialogButton.Primary,
+        };
+    }
+
+    /// <summary>WinUI shows one dialog at a time, so a second question while one is open counts as closed.</summary>
+    private async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+    {
+        if (_dialogOpen)
+        {
+            return ContentDialogResult.None;
+        }
+
+        _dialogOpen = true;
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+    }
+
+    /// <summary>Picker choices, each a list of extensions. Patterns that name a whole file, such as Deploy-Application.ps1, become their extension.</summary>
+    private static IEnumerable<(string Name, List<string> Extensions)> Choices(FileType[] types) =>
+        types.Select(t => (t.Name, t.Patterns
+            .Select(p => p == "*" ? "*" : Path.GetExtension(p).ToLowerInvariant())
+            .Where(e => e.Length > 0)
+            .Distinct()
+            .ToList()));
+}

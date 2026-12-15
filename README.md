@@ -147,13 +147,13 @@ git clone https://github.com/JordanIRL/packwright.git
 cd packwright
 dotnet build
 dotnet test
-dotnet run --project src/Packwright.App
+dotnet run --project src/Packwright.WinUI
 ```
 
 To create a build that runs without .NET installed:
 
 ```shell
-dotnet publish src/Packwright.App -c Release -r win-x64 -o publish/win-x64
+dotnet publish src/Packwright.WinUI -c Release -r win-x64 -o publish/win-x64
 ```
 
 Use `win-arm64` for Arm PCs. Each build is the single Packwright program with its licences beside it.
@@ -163,20 +163,13 @@ Use `win-arm64` for Arm PCs. Each build is the single Packwright program with it
 | Folder | Contents |
 | --- | --- |
 | `src/Packwright.Core` | Project model, installer analysis, script generation, import, validation, packaging and Sandbox reports |
-| `src/Packwright.App` | The desktop app, built with Avalonia |
-| `tests/Packwright.Core.Tests` | Tests that run against real toolkit files and test installers |
-| `tools/Packwright.Screenshots` | Renders every screen in the light and dark themes |
+| `src/Packwright.Presentation` | View models and app services |
+| `src/Packwright.WinUI` | The desktop app, built with WinUI 3 and the Windows App SDK |
+| `tests/Packwright.Core.Tests` | Tests that run against real toolkit files, test installers and presentation workflows |
 | `tools/SandboxCheck` | Source of the small package that checks Windows Sandbox can install apps |
-
-To render the screens:
-
-```shell
-dotnet build tools/Packwright.Screenshots
-dotnet tools/Packwright.Screenshots/bin/Debug/net10.0-windows/Packwright.Screenshots.dll tests/Packwright.Core.Tests/Fixtures screenshots Light
-```
 
 ## Third-party software
 
-Packwright uses IBM Plex, Lucide icons, Avalonia and other open-source components. Packages it builds contain PSAppDeployToolkit, licensed under the GNU Lesser General Public License 3.0. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Packwright uses the Windows App SDK (WinUI 3), TextMateSharp and other open-source components. Packages it builds contain PSAppDeployToolkit, licensed under the GNU Lesser General Public License 3.0. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team.

@@ -254,11 +254,6 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return new SwitchSourceRowViewModel(title, reason, SourceState.Nothing);
         }
 
-        if (!Shell.IsWindows)
-        {
-            return new SwitchSourceRowViewModel(title, $"Packwright can start the installer with {argument} and read the switches it lists, on a Windows PC.", SourceState.NotChecked);
-        }
-
         return new SwitchSourceRowViewModel(title,
             $"This runs the installer with {argument} under your account for a few seconds. Only use it with an installer you trust.",
             SourceState.NotChecked, "Read its help", ReadHelpCommand);

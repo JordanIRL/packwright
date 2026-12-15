@@ -13,13 +13,9 @@
 
     <Window.KeyBindings>
         <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
-        <KeyBinding Gesture="Meta+S" Command="{Binding SaveCommand}" />
         <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveAsCommand}" />
-        <KeyBinding Gesture="Meta+Shift+S" Command="{Binding SaveAsCommand}" />
         <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenProjectCommand}" />
-        <KeyBinding Gesture="Meta+O" Command="{Binding OpenProjectCommand}" />
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewFromInstallerCommand}" />
-        <KeyBinding Gesture="Meta+N" Command="{Binding NewFromInstallerCommand}" />
     </Window.KeyBindings>
 
     <Window.DataTemplates>

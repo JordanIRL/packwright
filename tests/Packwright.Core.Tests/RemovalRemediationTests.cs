@@ -40,13 +40,14 @@ public class RemovalRemediationTests
         Assert.Equal("Fabrikam Notes", plan.AppName);
         Assert.Equal(RemovalScope.Everywhere, plan.Scope);
         Assert.Equal("Remove Fabrikam Notes", plan.DisplayName);
-        Assert.All(plan.Names, rule =>
-        {
-            Assert.Equal("Fabrikam", rule.Publisher);
-            Assert.Equal(uninstall.Get("ArgumentList"), rule.Arguments);
-        });
-        Assert.Contains(plan.Names, rule => rule.Pattern == "Fabrikam Notes" && rule.Type == "EXE");
-        Assert.Contains(plan.Names, rule => rule.Pattern == "^Fabrikam Notes.*$" && rule.Label == "named like Fabrikam Notes*");
+        var rule = Assert.Single(plan.Names);
+        Assert.Equal("EXE", rule.Type);
+        Assert.Equal(uninstall.Get("ArgumentList"), rule.Arguments);
+        Assert.Matches(rule.Publisher, "Fabrikam Inc.");
+        Assert.DoesNotMatch(rule.Publisher, "Fabrikam Partner Corp.");
+        Assert.Matches(rule.Pattern, "Fabrikam Notes");
+        Assert.Matches(rule.Pattern, "Fabrikam Notes 2.0 (x64)");
+        Assert.DoesNotMatch(rule.Pattern, "Fabrikam Notes Helper");
         Assert.Empty(plan.ProductCodes);
         Assert.Equal(["FabrikamNotes"], plan.Processes);
     }
@@ -64,7 +65,8 @@ public class RemovalRemediationTests
         Assert.Matches(name.Pattern, "Contoso Agent 1.0 (x86)");
         Assert.Matches(name.Pattern, "Contoso Agent 5.3 (x64)");
         Assert.DoesNotMatch(name.Pattern, "Contoso Agent Viewer");
-        Assert.Equal("Contoso", name.Publisher);
+        Assert.Matches(name.Publisher, "Contoso Ltd.");
+        Assert.DoesNotMatch(name.Publisher, "Other Contoso");
         Assert.Equal("MSI", name.Type);
         Assert.Null(name.Arguments);
 
@@ -142,6 +144,35 @@ public class RemovalRemediationTests
         Assert.Equal(["Software\\Fabrikam", "Software\\Fabrikam Notes"], plan.Cleanup.UserKeys);
         Assert.Equal(["AppData\\Roaming\\Fabrikam"], plan.Cleanup.ProfilePaths);
         Assert.Equal(["\\Fabrikam\\Update"], plan.Cleanup.Tasks);
+    }
+
+    [Fact]
+    public void BundleCacheCleanupUsesOnlyTheInstalledBundlesOwnDirectory()
+    {
+        const string tested = "{1f7e69ba-caec-435a-aa8b-c3b008e0aacf}";
+        const string installed = "{AAAABBBB-1111-2222-3333-444455556666}";
+        var project = Exe();
+        project.Uninstall.Post.Add(new Step("remove-leftovers", new Dictionary<string, string>
+        {
+            ["Folders"] = $"$envProgramData\\Package Cache\\{tested}\n$envProgramFiles\\Fabrikam",
+            ["Files"] = $@"C:\ProgramData\Package Cache\{tested}\bootstrapper.exe",
+            ["EmptyFolders"] = $@"%ProgramData%\Package Cache\{tested}",
+        }));
+
+        var plan = RemovalPlan.For(project);
+        Assert.Equal(["$envProgramFiles\\Fabrikam"], plan.Cleanup.Folders);
+        Assert.Empty(plan.Cleanup.Files);
+        Assert.Empty(plan.Cleanup.EmptyFolders);
+        var script = RemovalRemediation.RemediationScript(project, plan);
+        Assert.DoesNotContain(tested, script, StringComparison.OrdinalIgnoreCase);
+        using var ps = Shell(script);
+        var folders = Run(ps, $$"""
+            Get-BundleFolder ([pscustomobject]@{ Code = '{{installed}}'; Msi = $false; Hive = $null })
+            Get-BundleFolder ([pscustomobject]@{ Code = '{{installed}}'; Msi = $true; Hive = $null })
+            Get-BundleFolder ([pscustomobject]@{ Code = '{{installed}}'; Msi = $false; Hive = $hive })
+            Get-BundleFolder ([pscustomobject]@{ Code = '..\Other'; Msi = $false; Hive = $null })
+            """);
+        Assert.EndsWith($@"\Package Cache\{installed}", Assert.Single(folders));
     }
 
     [Fact]
@@ -224,13 +255,13 @@ public class RemovalRemediationTests
             Key(MachineUninstall, "Fabrikam Notes", "Fabrikam Notes 5.2.0", "Fabrikam Inc."),
             Key(UserUninstall, "FabrikamNotesUser", "Fabrikam Notes", "Fabrikam Inc.", uninstall: ProfilePath + @"\AppData\Local\Programs\Fabrikam Notes\Uninstall Fabrikam Notes.exe"),
             Key(UserUninstall, "OtherNotes", "Fabrikam Notes Viewer", "Someone Else"),
-            Key(UserUninstall, "NoPublisher", "Fabrikam Notes Beta", string.Empty),
+            Key(UserUninstall, "NoPublisher", "Fabrikam Notes", string.Empty),
             Key(UserUninstall32, "User32", "Fabrikam Notes 3.0", "Fabrikam Inc."),
             Key(UserUninstall, "Unrelated", "Contoso Notes", "Contoso"));
 
         var found = Run(ps, "Get-InstalledCopy -Hives @($hive) | ForEach-Object { $_.Code }");
 
-        Assert.Equal(["FabrikamNotesUser", "NoPublisher", "User32"], found);
+        Assert.Equal(["FabrikamNotesUser", "User32"], found);
         Assert.Equal(["/S"], Run(ps, "@(Get-InstalledCopy -Hives @($hive))[0].Rule.Arguments"));
     }
 
@@ -243,7 +274,7 @@ public class RemovalRemediationTests
         Registry(ps,
             Key(MachineUninstall, "{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}", "Something Renamed", "Nobody", msi: true),
             Key(MachineUninstall, "{11111111-2222-3333-4444-555555555555}", "Contoso Agent 2.3.0 (x64)", "Contoso Ltd.", msi: true),
-            Key(MachineUninstall, "ContosoAgentExe", "Contoso Agent Portable", "Contoso Ltd."),
+            Key(MachineUninstall, "ContosoAgentExe", "Contoso Agent 2.3.0 (x64)", "Contoso Ltd."),
             Key(UserUninstall, "{22222222-2222-3333-4444-555555555555}", "Contoso Agent 2.5.0 (x64)", "Contoso Ltd.", msi: true));
 
         var found = Run(ps, "Get-InstalledCopy -Hives @($hive) | ForEach-Object { '{0} {1}' -f $_.Code, [bool]$_.Hive }");
@@ -252,6 +283,80 @@ public class RemovalRemediationTests
         Assert.Equal(
             ["{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B} False", "{11111111-2222-3333-4444-555555555555} False", "{22222222-2222-3333-4444-555555555555} True"],
             found);
+    }
+
+    [Fact]
+    public void GlobalSecureAccessMatchesItsBundleAndShortNameAcrossVersionsWithoutMatchingSiblingProducts()
+    {
+        const string product = "Global Secure Access Client Installer";
+        const string publisher = "Microsoft Corporation";
+        const string switches = "/uninstall /quiet /norestart";
+        var project = new PackageProject();
+        var installer = new InstallerAnalysis
+        {
+            FileName = "GlobalSecureAccessInstaller.exe", Kind = InstallerKind.Exe, Framework = InstallerFramework.WixBurn,
+            ProductName = product, ProductVersion = "2.35.136", Manufacturer = publisher, SilentUninstallArgs = switches,
+        };
+        ProjectFactory.AddInstaller(project, installer.FileName, installer, populateMetadata: true);
+        var report = new TestReport
+        {
+            Checks = [new() { Id = "uninstall-apps" }],
+            Apps = [new() { Name = product + " 2.35.136 (x64)", Version = "2.35.136", Publisher = publisher, Msi = false, Removed = true }],
+        };
+        var plan = RemovalPlan.For(project, report);
+        foreach (var script in new[] { RemovalRemediation.DetectionScript(project, plan), RemovalRemediation.RemediationScript(project, plan) })
+        {
+            using var ps = Shell(script);
+            Registry(ps,
+                Key(MachineUninstall, "tested", report.Apps[0].Name, publisher),
+                Key(MachineUninstall, "older", product + " 1.0.0 (x64)", publisher),
+                Key(MachineUninstall32, "newer", product + " 3.0.0 (x86)", publisher),
+                Key(UserUninstall, "prefixed", "Microsoft " + product + " 2.35.136 (ARM64)", "Microsoft"),
+                Key(UserUninstall32, "short", "Global Secure Access Client", publisher),
+                Key(UserUninstall, "helper", "Global Secure Access Client Helper", publisher),
+                Key(MachineUninstall, "installerHelper", product + " Helper", publisher),
+                Key(MachineUninstall, "missingPublisher", report.Apps[0].Name, ""),
+                Key(MachineUninstall, "otherPublisher", report.Apps[0].Name, "Microsoft Partner Corp."),
+                Key(MachineUninstall, "msi", "Global Secure Access Client", publisher, msi: true),
+                Key(MachineUninstall, "runtime", "Microsoft Windows Desktop Runtime 10.0.9 (x64)", publisher));
+
+            var matches = Run(ps, "Get-InstalledCopy @($hive) | ForEach-Object { $_.Code + '|' + $_.Rule.Arguments }");
+            Assert.Equal([$"tested|{switches}", $"older|{switches}", $"newer|{switches}", $"prefixed|{switches}", $"short|{switches}"], matches);
+            Assert.Empty(Run(ps, "$scanProblems"));
+        }
+    }
+
+    [Fact]
+    public void ARegistrationMissingItsPublisherNeedsASignedInstallerForTheSameProductAndPublisher()
+    {
+        var project = Exe();
+        using var ps = Shell(RemovalRemediation.DetectionScript(project, RemovalPlan.For(project)));
+        Registry(ps,
+            Key(MachineUninstall, "matching", "Fabrikam Notes", "", uninstall: @"C:\Tools\matching.exe"),
+            Key(MachineUninstall, "unsigned", "Fabrikam Notes", "", uninstall: @"C:\Tools\unsigned.exe"),
+            Key(MachineUninstall, "differentPublisher", "Fabrikam Notes", "", uninstall: @"C:\Tools\other.exe"),
+            Key(MachineUninstall, "differentProduct", "Fabrikam Notes", "", uninstall: @"C:\Tools\viewer.exe"),
+            Key(MachineUninstall, "conflictingPublisher", "Fabrikam Notes", "Contoso", uninstall: @"C:\Tools\matching.exe"),
+            Key(UserUninstall, "user", "Fabrikam Notes", "", uninstall: @"%LOCALAPPDATA%\Notes\setup.exe"),
+            Key(UserUninstall, "wrongProfile", "Fabrikam Notes", "", uninstall: @"C:\Users\blake\AppData\Local\Notes\setup.exe"));
+        var matches = Run(ps, """
+            function Get-Item([string]$LiteralPath, $ErrorAction) {
+                $name = if ($LiteralPath -like '*viewer.exe') { 'Fabrikam Notes Viewer' }
+                    elseif ($LiteralPath -like '*setup.exe') { 'Fabrikam Notes Installer' }
+                    else { 'Fabrikam Notes' }
+                [pscustomobject]@{ VersionInfo = @{ ProductName = $name } }
+            }
+            function Get-AuthenticodeSignature([string]$LiteralPath, $ErrorAction) {
+                $status = if ($LiteralPath -like '*unsigned.exe') { 'NotSigned' } else { 'Valid' }
+                $name = if ($LiteralPath -like '*other.exe') { 'Contoso' } else { 'Fabrikam Corp.' }
+                $signer = [pscustomobject]@{ Name = $name }
+                $signer.PSObject.Methods.Add([System.Management.Automation.PSScriptMethod]::new('GetNameInfo', { $this.Name }))
+                [pscustomobject]@{ Status = $status; SignerCertificate = $signer }
+            }
+            Get-InstalledCopy @($hive) | ForEach-Object { $_.Code }
+            """);
+        Assert.Equal(["matching", "user"], matches);
+        Assert.Empty(Run(ps, "$scanProblems"));
     }
 
     [Fact]
@@ -310,6 +415,8 @@ public class RemovalRemediationTests
             new FakeKey(UserRoot + @"\Software\Microsoft\Installer\UpgradeCodes", upgrade,
                 new() { [RemovalPlan.PackGuid(Guid.Parse(newer))] = "" }),
             Key(MachineUninstall, older, "Old branding", "Contoso", msi: true),
+            Key(MachineUninstall, newer, "Registered only by a user", "Contoso", msi: true),
+            Key(UserUninstall, older, "Registered only on the machine", "Contoso", msi: true),
             Key(MachineUninstall, "{00000000-1111-2222-3333-444455556666}", "Unrelated app", "Contoso", msi: true),
             Key(UserUninstall, newer, "New branding", "Contoso", msi: true));
 
@@ -410,12 +517,20 @@ public class RemovalRemediationTests
         var project = Exe();
         using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
         Run(ps, """
-            function Start-Uninstaller([System.String]$FilePath, [System.String]$Arguments) { "$FilePath|$Arguments" }
+            function Start-Uninstaller([string]$FilePath, [string]$Arguments) { $calls.Add("$FilePath|$Arguments"); 0 }
             function Test-Path { $true }
+            function Test-MachineExecutable { $true }
             """);
 
         string? Uninstall(string msi, string code, string quiet, string command, string rule) => Run(ps,
-            $"Invoke-Uninstall -Copy ([pscustomobject]@{{ Msi = {msi}; Code = '{code}'; QuietUninstallString = {RemovalRemediation.Lit(quiet)}; UninstallString = {RemovalRemediation.Lit(command)}; Rule = {rule}; Hive = $null }})").SingleOrDefault();
+            $$"""
+            $calls = [System.Collections.Generic.List[string]]::new()
+            $null = Invoke-Uninstall -Copy ([pscustomobject]@{
+                Msi = {{msi}}; Code = '{{code}}'; QuietUninstallString = {{RemovalRemediation.Lit(quiet)}}
+                UninstallString = {{RemovalRemediation.Lit(command)}}; Rule = {{rule}}; Hive = $null
+            })
+            $calls
+            """).SingleOrDefault();
 
         // The package's switches replace the uninstaller's own, as the toolkit's uninstall does.
         Assert.Equal(@"C:\Program Files\Fabrikam Notes\uninst.exe|/S",
@@ -579,7 +694,7 @@ public class RemovalRemediationTests
     // ------------------------------------------------------------------ running the scripts' own functions
 
     /// <summary>A PowerShell session with the script's functions and settings, a signed-in user and a stand-in registry.</summary>
-    private static PowerShell Shell(string script)
+    internal static PowerShell Shell(string script)
     {
         var ps = PowerShell.Create(InitialSessionState.CreateDefault2());
         var ast = Parser.ParseInput(script, out _, out var errors);
@@ -601,8 +716,8 @@ public class RemovalRemediationTests
 
         definitions.AppendLine("""
             function Join-Path([System.String]$Path, [System.String]$ChildPath) { $Path.TrimEnd('\') + '\' + $ChildPath.TrimStart('\') }
-            function Get-ChildItem([System.String]$LiteralPath) { if ($registry.Contains($LiteralPath)) { $registry[$LiteralPath] } }
-            function Get-Item([System.String]$LiteralPath) {
+            function Get-ChildItem([string]$LiteralPath, $ErrorAction) { if ($registry.Contains($LiteralPath)) { $registry[$LiteralPath] } }
+            function Get-Item([string]$LiteralPath, $ErrorAction, [switch]$Force) {
                 if ($LiteralPath -match '\\UpgradeCodes\\') {
                     $parent = Split-Path $LiteralPath -Parent
                     $registry[$parent] | Where-Object { $_.PSPath -eq $LiteralPath }
@@ -610,6 +725,10 @@ public class RemovalRemediationTests
             }
             function Write-Log([System.String]$Message) { }
             function Split-Path([System.String]$Path, [System.Management.Automation.SwitchParameter]$Parent) { $Path.Substring(0, $Path.LastIndexOf('\')) }
+            function Start-Process { throw 'Unexpected process launch' }
+            function Stop-Process { throw 'Unexpected process termination' }
+            function Remove-Item { throw 'Unexpected deletion' }
+            function Invoke-ProfileRemoval { throw 'Unexpected profile task' }
             """);
         definitions.AppendLine($"$hive = [pscustomobject]@{{ Sid = 'S-1-5-21-1000'; ProfilePath = '{ProfilePath}'; Root = '{UserRoot}'; Loaded = $false }}");
         definitions.AppendLine("$registry = @{}");
@@ -623,25 +742,57 @@ public class RemovalRemediationTests
         var body = Parser.ParseInput(script, out _, out _).EndBlock.Statements.OfType<TryStatementAst>().Single();
         return Run(ps, $$"""
             $hives = @($hive)
-            $removed = $failed = 0
+            $removed = $failed = $machineRemoved = $machineFailed = 0
+            $ProfileOwner = $null
+            $CleanupOnly = $false
+            $elevated = $true
             $calls = [System.Collections.Generic.List[string]]::new()
             function Stop-AppProcess { }
-            function Test-Path([string]$LiteralPath, [string]$PathType) { $PathType -eq 'Leaf' }
-            function Start-Uninstaller([string]$FilePath, [string]$Arguments) { $calls.Add("$FilePath|$Arguments"); 0 }
+            function Start-Sleep { }
+            function Test-MachineExecutable { $true }
+            function Test-Path([string]$LiteralPath, [string]$PathType, $ErrorAction) {
+                if ($PathType -eq 'Leaf') { return $true }
+                foreach ($keys in $registry.Values) {
+                    if ($keys.PSPath -contains $LiteralPath) { return $true }
+                }
+                return $false
+            }
+            function Start-Uninstaller([string]$FilePath, [string]$Arguments) {
+                if ($Copy.Hive -and ($elevated -or $ProfileOwner -ne $Copy.Hive.Sid)) { throw 'Wrong account' }
+                $calls.Add("$FilePath|$Arguments")
+                foreach ($parent in @($registry.Keys)) {
+                    $registry[$parent] = @($registry[$parent] | Where-Object { $_.PSPath -ne $Copy.Key })
+                }
+                return 0
+            }
+            function Invoke-ProfileRemoval($Hive, [switch]$CleanupOnly) {
+                if ($CleanupOnly) { return $true }
+                $scope = 'User'
+                $ProfileOwner = $Hive.Sid
+                $elevated = $false
+                foreach ($profileCopy in @(Get-InstalledCopy -Hives @($Hive))) {
+                    if (!(Remove-Copy -Copy $profileCopy)) { return $false }
+                }
+                return @(Get-InstalledCopy -Hives @($Hive)).Count -eq 0
+            }
             function Remove-Leftover { }
+            function Remove-EmptyDirectory { }
             function Remove-Shortcut { }
             function Remove-StartupEntry { }
             function Remove-MachineLeftover { }
             function Remove-ProfileLeftover { }
+            function Test-ProfileLeftover { $false }
             function Remove-EmptyLeftover { }
             function Dismount-UserHive { }
             {{body.Extent.Text}}
+            if ($scanProblems.Count -or $cleanupProblems.Count) { throw "$scanProblems $cleanupProblems" }
+            if ($remaining.Count) { throw "Still installed: $($remaining.Name)" }
             $calls
             "$removed removed, $failed failed"
             """);
     }
 
-    private static List<string> Run(PowerShell ps, string script)
+    internal static List<string> Run(PowerShell ps, string script)
     {
         ps.Commands.Clear();
         ps.Streams.Error.Clear();

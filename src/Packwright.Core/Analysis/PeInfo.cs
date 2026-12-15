@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Reflection.PortableExecutable;
 using System.Text;
 
@@ -6,6 +8,12 @@ namespace Packwright.Core.Analysis;
 /// <summary>Version resource and header information read from a Windows executable on any OS.</summary>
 public sealed class PeInfo
 {
+    private const uint VersionResourceType = 16;
+    private const uint ManifestResourceType = 24;
+    private const uint MaxResourceBytes = 4 * 1024 * 1024;
+    private const int MaxDirectoryEntries = 4096;
+    private const int MaxResourceLeaves = 64;
+
     public string Machine { get; private set; } = string.Empty;
 
     public IReadOnlyList<string> SectionNames { get; private set; } = [];
@@ -39,8 +47,18 @@ public sealed class PeInfo
     {
         try
         {
-            using var fs = File.OpenRead(path);
-            return Read(fs);
+            PeInfo? info;
+            using (var fs = File.OpenRead(path))
+            {
+                info = Read(fs);
+            }
+
+            if (info is not null && info.VersionStrings.Count == 0 && info.FileVersion is null && info.ProductVersion is null)
+            {
+                info.PopulateFromFileVersionInfo(path);
+            }
+
+            return info;
         }
         catch (Exception)
         {
@@ -62,119 +80,38 @@ public sealed class PeInfo
             Machine = headers.CoffHeader.Machine.ToString(),
             SectionNames = headers.SectionHeaders.Select(s => s.Name).ToList(),
             IsDotNet = headers.CorHeader is not null,
+            OverlayOffset = headers.SectionHeaders.Length == 0
+                ? 0
+                : headers.SectionHeaders.Max(s => (long)(uint)s.PointerToRawData + (uint)s.SizeOfRawData),
         };
 
-        info.OverlayOffset = headers.SectionHeaders.Length == 0 ? 0 : headers.SectionHeaders.Max(s => (long)s.PointerToRawData + s.SizeOfRawData);
-
         var resDir = headers.PEHeader.ResourceTableDirectory;
-        if (resDir.RelativeVirtualAddress == 0 || resDir.Size == 0)
+        if (resDir.RelativeVirtualAddress == 0 || resDir.Size == 0 || !stream.CanSeek)
         {
             return info;
         }
 
-        var section = headers.SectionHeaders.FirstOrDefault(s => resDir.RelativeVirtualAddress >= s.VirtualAddress && resDir.RelativeVirtualAddress < s.VirtualAddress + Math.Max(s.VirtualSize, s.SizeOfRawData));
-        if (section.SizeOfRawData <= 0 || section.PointerToRawData < 0
-            || (long)section.PointerToRawData + section.SizeOfRawData > stream.Length
-            || section.SizeOfRawData > 64 * 1024 * 1024)
-        {
-            return info;
-        }
-
-        var raw = new byte[section.SizeOfRawData];
-        stream.Position = section.PointerToRawData;
-        stream.ReadExactly(raw);
-        var resBase = resDir.RelativeVirtualAddress - section.VirtualAddress;
-        if (resBase < 0 || resBase >= raw.Length)
-        {
-            return info;
-        }
-
-        byte[]? ReadData(int dataEntryOffset)
-        {
-            var p = resBase + (long)dataEntryOffset;
-            if (p < 0 || p + 8 > raw.Length)
-            {
-                return null;
-            }
-
-            var rva = BitConverter.ToInt32(raw, (int)p);
-            var size = BitConverter.ToInt32(raw, (int)p + 4);
-            var fileOffset = rva - (long)section.VirtualAddress;
-            if (fileOffset < 0 || size <= 0 || fileOffset + size > raw.Length)
-            {
-                return null;
-            }
-
-            return raw.AsSpan((int)fileOffset, size).ToArray();
-        }
-
-        byte[]? FirstLeaf(int dirOffset, int depth)
-        {
-            var p = resBase + (long)dirOffset;
-            if (p < 0 || p + 16 > raw.Length || depth > 3)
-            {
-                return null;
-            }
-
-            var entries = BitConverter.ToUInt16(raw, (int)p + 12) + BitConverter.ToUInt16(raw, (int)p + 14);
-            for (var i = 0; i < entries; i++)
-            {
-                var e = p + 16 + (i * 8L);
-                if (e + 8 > raw.Length)
-                {
-                    return null;
-                }
-
-                var target = BitConverter.ToUInt32(raw, (int)e + 4);
-                var result = (target & 0x80000000) != 0 ? FirstLeaf((int)(target & 0x7FFFFFFF), depth + 1) : ReadData((int)target);
-                if (result is not null)
-                {
-                    return result;
-                }
-            }
-
-            return null;
-        }
-
-        byte[]? ResourceOfType(int typeId)
-        {
-            var p = resBase;
-            if (p + 16 > raw.Length)
-            {
-                return null;
-            }
-
-            var named = BitConverter.ToUInt16(raw, p + 12);
-            var ids = BitConverter.ToUInt16(raw, p + 14);
-            for (var i = named; i < named + ids; i++)
-            {
-                var e = p + 16 + (i * 8);
-                if (e + 8 > raw.Length)
-                {
-                    break;
-                }
-
-                var id = BitConverter.ToUInt32(raw, e);
-                var target = BitConverter.ToUInt32(raw, e + 4);
-                if (id == typeId && (target & 0x80000000) != 0)
-                {
-                    return FirstLeaf((int)(target & 0x7FFFFFFF), 1);
-                }
-            }
-
-            return null;
-        }
+        var resBaseRva = (uint)resDir.RelativeVirtualAddress;
 
         try
         {
-            if (ResourceOfType(16) is { } version)
+            // Walk only the resource directory nodes and leaf payloads for RT_VERSION and RT_MANIFEST,
+            // so installers with multi-hundred-MB payloads in .rsrc never read the whole section into RAM.
+            foreach (var leaf in FindResourceLeaves(stream, headers, resBaseRva, VersionResourceType))
             {
-                info.ParseVersionInfo(version);
+                if (ReadResourceData(stream, headers, resBaseRva, leaf.DataEntryOffset) is { } version)
+                {
+                    info.ParseVersionInfo(version);
+                }
             }
 
-            if (ResourceOfType(24) is { } manifest)
+            foreach (var leaf in FindResourceLeaves(stream, headers, resBaseRva, ManifestResourceType))
             {
-                info.Manifest = Encoding.UTF8.GetString(manifest).Trim('\0', '﻿', ' ', '\r', '\n');
+                if (ReadResourceData(stream, headers, resBaseRva, leaf.DataEntryOffset) is { } manifest)
+                {
+                    info.Manifest = Encoding.UTF8.GetString(manifest).Trim('\0', '\uFEFF', ' ', '\r', '\n');
+                    break;
+                }
             }
         }
         catch (Exception)
@@ -183,6 +120,216 @@ public sealed class PeInfo
         }
 
         return info;
+    }
+
+    private static bool TryRvaToOffset(PEHeaders headers, long streamLength, ulong rva, out long fileOffset, out long available)
+    {
+        foreach (var s in headers.SectionHeaders)
+        {
+            var va = (ulong)(uint)s.VirtualAddress;
+            var rawSize = (ulong)(uint)s.SizeOfRawData;
+            var virtSize = (ulong)(uint)s.VirtualSize;
+            var span = Math.Max(virtSize, rawSize);
+            if (rva >= va && rva < va + span)
+            {
+                var delta = rva - va;
+                if (delta >= rawSize)
+                {
+                    break;
+                }
+
+                var rawStart = (long)(uint)s.PointerToRawData;
+                var pos = rawStart + (long)delta;
+                if (pos < 0 || pos >= streamLength)
+                {
+                    break;
+                }
+
+                var sectionEnd = Math.Min(rawStart + (long)rawSize, streamLength);
+                fileOffset = pos;
+                available = sectionEnd - pos;
+                return available > 0;
+            }
+        }
+
+        fileOffset = 0;
+        available = 0;
+        return false;
+    }
+
+    private static byte[]? ReadExact(Stream stream, long offset, int count)
+    {
+        if (offset < 0 || count <= 0 || offset > stream.Length - count)
+        {
+            return null;
+        }
+
+        var buffer = new byte[count];
+        stream.Position = offset;
+        var read = stream.ReadAtLeast(buffer, count, throwOnEndOfStream: false);
+        return read == count ? buffer : null;
+    }
+
+    private static List<(uint LangId, uint DataEntryOffset)> FindResourceLeaves(Stream stream, PEHeaders headers, uint resBaseRva, uint typeId)
+    {
+        if (!TryRvaToOffset(headers, stream.Length, resBaseRva, out var rootOffset, out var rootAvail) || rootAvail < 16)
+        {
+            return [];
+        }
+
+        var header = ReadExact(stream, rootOffset, 16);
+        if (header is null)
+        {
+            return [];
+        }
+
+        var named = BitConverter.ToUInt16(header, 12);
+        var ids = BitConverter.ToUInt16(header, 14);
+        var idsByteOffset = 16L + (named * 8L);
+        if (ids == 0 || idsByteOffset >= rootAvail)
+        {
+            return [];
+        }
+
+        var count = (int)Math.Min(ids, Math.Min(MaxDirectoryEntries, (rootAvail - idsByteOffset) / 8));
+        if (count <= 0)
+        {
+            return [];
+        }
+
+        var entries = ReadExact(stream, rootOffset + idsByteOffset, count * 8);
+        if (entries is null)
+        {
+            return [];
+        }
+
+        var leaves = new List<(uint LangId, uint DataEntryOffset)>();
+        var visited = new HashSet<uint> { 0 };
+        for (var i = 0; i < count; i++)
+        {
+            var id = BitConverter.ToUInt32(entries, i * 8);
+            var target = BitConverter.ToUInt32(entries, (i * 8) + 4);
+            if (id == typeId && (target & 0x80000000u) != 0)
+            {
+                CollectLeaves(stream, headers, resBaseRva, target & 0x7FFFFFFFu, 1, leaves, visited);
+                break;
+            }
+        }
+
+        return leaves.OrderBy(l => LanguagePriority(l.LangId)).ToList();
+    }
+
+    private static void CollectLeaves(Stream stream, PEHeaders headers, uint resBaseRva, uint dirOffset, int depth,
+        List<(uint LangId, uint DataEntryOffset)> leaves, HashSet<uint> visited)
+    {
+        if (depth > 3 || leaves.Count >= MaxResourceLeaves || !visited.Add(dirOffset))
+        {
+            return;
+        }
+
+        if (!TryRvaToOffset(headers, stream.Length, (ulong)resBaseRva + dirOffset, out var offset, out var avail) || avail < 16)
+        {
+            return;
+        }
+
+        var header = ReadExact(stream, offset, 16);
+        if (header is null)
+        {
+            return;
+        }
+
+        var total = BitConverter.ToUInt16(header, 12) + BitConverter.ToUInt16(header, 14);
+        var count = (int)Math.Min(total, Math.Min(MaxDirectoryEntries, (avail - 16) / 8));
+        if (count <= 0)
+        {
+            return;
+        }
+
+        var entries = ReadExact(stream, offset + 16, count * 8);
+        if (entries is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < count && leaves.Count < MaxResourceLeaves; i++)
+        {
+            var nameOrId = BitConverter.ToUInt32(entries, i * 8);
+            var target = BitConverter.ToUInt32(entries, (i * 8) + 4);
+            if ((target & 0x80000000u) != 0)
+            {
+                CollectLeaves(stream, headers, resBaseRva, target & 0x7FFFFFFFu, depth + 1, leaves, visited);
+            }
+            else
+            {
+                var langId = (nameOrId & 0x80000000u) == 0 ? nameOrId : uint.MaxValue;
+                leaves.Add((langId, target));
+            }
+        }
+    }
+
+    private static byte[]? ReadResourceData(Stream stream, PEHeaders headers, uint resBaseRva, uint dataEntryOffset)
+    {
+        if (!TryRvaToOffset(headers, stream.Length, (ulong)resBaseRva + dataEntryOffset, out var entryOffset, out var entryAvail) || entryAvail < 8)
+        {
+            return null;
+        }
+
+        var entry = ReadExact(stream, entryOffset, 8);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        var dataRva = BitConverter.ToUInt32(entry, 0);
+        var size = BitConverter.ToUInt32(entry, 4);
+        if (size == 0 || size > MaxResourceBytes)
+        {
+            return null;
+        }
+
+        if (!TryRvaToOffset(headers, stream.Length, dataRva, out var dataOffset, out var dataAvail) || size > (ulong)dataAvail)
+        {
+            return null;
+        }
+
+        return ReadExact(stream, dataOffset, (int)size);
+    }
+
+    private void PopulateFromFileVersionInfo(string path)
+    {
+        try
+        {
+            var fvi = FileVersionInfo.GetVersionInfo(path);
+            void Set(string key, string? value)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    VersionStrings[key] = value.Trim();
+                }
+            }
+
+            Set("ProductName", fvi.ProductName);
+            Set("FileDescription", fvi.FileDescription);
+            Set("CompanyName", fvi.CompanyName);
+            Set("FileVersion", fvi.FileVersion);
+            Set("ProductVersion", fvi.ProductVersion);
+            Set("OriginalFilename", fvi.OriginalFilename);
+            Set("InternalName", fvi.InternalName);
+            Set("Comments", fvi.Comments);
+            if (fvi.FileMajorPart != 0 || fvi.FileMinorPart != 0 || fvi.FileBuildPart != 0 || fvi.FilePrivatePart != 0)
+            {
+                FileVersion = new Version(fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart, fvi.FilePrivatePart);
+            }
+
+            if (fvi.ProductMajorPart != 0 || fvi.ProductMinorPart != 0 || fvi.ProductBuildPart != 0 || fvi.ProductPrivatePart != 0)
+            {
+                ProductVersion = new Version(fvi.ProductMajorPart, fvi.ProductMinorPart, fvi.ProductBuildPart, fvi.ProductPrivatePart);
+            }
+        }
+        catch (Exception)
+        {
+            // Damaged or inaccessible file only means less metadata.
+        }
     }
 
     private void ParseVersionInfo(byte[] data)
@@ -196,8 +343,17 @@ public sealed class PeInfo
 
         if (valueLength >= 52 && valueStart + 52 <= data.Length && BitConverter.ToUInt32(data, valueStart) == 0xFEEF04BD)
         {
-            FileVersion = ToVersion(BitConverter.ToUInt32(data, valueStart + 8), BitConverter.ToUInt32(data, valueStart + 12));
-            ProductVersion = ToVersion(BitConverter.ToUInt32(data, valueStart + 16), BitConverter.ToUInt32(data, valueStart + 20));
+            var fileVersion = ToVersion(BitConverter.ToUInt32(data, valueStart + 8), BitConverter.ToUInt32(data, valueStart + 12));
+            var productVersion = ToVersion(BitConverter.ToUInt32(data, valueStart + 16), BitConverter.ToUInt32(data, valueStart + 20));
+            if (FileVersion is null || (IsZeroVersion(FileVersion) && !IsZeroVersion(fileVersion)))
+            {
+                FileVersion = fileVersion;
+            }
+
+            if (ProductVersion is null || (IsZeroVersion(ProductVersion) && !IsZeroVersion(productVersion)))
+            {
+                ProductVersion = productVersion;
+            }
         }
 
         var pos = childrenStart;
@@ -206,19 +362,35 @@ public sealed class PeInfo
             var child = ReadHeader(data, pos, isText: false);
             if (child.Key == "StringFileInfo")
             {
+                var tables = new List<(string Key, int ChildrenStart, int End)>();
                 var tablePos = child.ChildrenStart;
                 while (tablePos < child.End)
                 {
                     var table = ReadHeader(data, tablePos, isText: false);
+                    tables.Add((table.Key, table.ChildrenStart, table.End));
+                    if (table.End <= tablePos)
+                    {
+                        break;
+                    }
+
+                    tablePos = Align(table.End);
+                }
+
+                foreach (var table in tables.OrderBy(t => StringTablePriority(t.Key)))
+                {
                     var strPos = table.ChildrenStart;
                     while (strPos < table.End)
                     {
                         var str = ReadHeader(data, strPos, isText: true);
-                        if (str.ValueLength > 0 && str.ValueStart < data.Length && !VersionStrings.ContainsKey(str.Key))
+                        var maxBytes = Math.Min(str.ValueLength * 2, Math.Max(0, str.End - str.ValueStart)) & ~1;
+                        if (maxBytes > 0 && str.Key.Length > 0)
                         {
-                            var chars = Math.Min(str.ValueLength * 2, data.Length - str.ValueStart);
-                            var text = Encoding.Unicode.GetString(data, str.ValueStart, Math.Max(0, chars)).Split('\0')[0];
-                            VersionStrings[str.Key] = text;
+                            var text = Encoding.Unicode.GetString(data, str.ValueStart, maxBytes).Split('\0')[0];
+                            if (!string.IsNullOrWhiteSpace(text)
+                                && (!VersionStrings.TryGetValue(str.Key, out var existing) || string.IsNullOrWhiteSpace(existing)))
+                            {
+                                VersionStrings[str.Key] = text;
+                            }
                         }
 
                         if (str.End <= strPos)
@@ -228,13 +400,6 @@ public sealed class PeInfo
 
                         strPos = Align(str.End);
                     }
-
-                    if (table.End <= tablePos)
-                    {
-                        break;
-                    }
-
-                    tablePos = Align(table.End);
                 }
             }
 
@@ -246,6 +411,29 @@ public sealed class PeInfo
             pos = Align(child.End);
         }
     }
+
+    private static int LanguagePriority(uint langId)
+    {
+        if (langId == 0x0409)
+        {
+            return 0;
+        }
+
+        if (langId != uint.MaxValue && (langId & 0x3FFu) == 0x09u)
+        {
+            return 1;
+        }
+
+        return langId == 0 ? 2 : 3;
+    }
+
+    private static int StringTablePriority(string key) =>
+        key.Length >= 4 && uint.TryParse(key.AsSpan(0, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var langId)
+            ? LanguagePriority(langId)
+            : 3;
+
+    private static bool IsZeroVersion(Version version) =>
+        version.Major == 0 && version.Minor == 0 && version.Build <= 0 && version.Revision <= 0;
 
     private static (string Key, int ValueStart, int ValueLength, int ChildrenStart, int End) ReadHeader(byte[] data, int pos, bool isText)
     {

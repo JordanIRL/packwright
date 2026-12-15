@@ -258,8 +258,8 @@ public static class InstallerAnalyzer
             result.FileDescription = Clean(pe.Get("FileDescription"));
             result.CompanyName = Clean(pe.Get("CompanyName"));
             result.Manufacturer = result.CompanyName;
-            result.FileVersion = CleanVersion(pe.Get("FileVersion")) is { Length: > 0 } fv ? fv : pe.FileVersion?.ToString() ?? string.Empty;
-            result.ProductVersion = CleanVersion(pe.Get("ProductVersion")) is { Length: > 0 } pv ? pv : pe.ProductVersion?.ToString() ?? string.Empty;
+            result.FileVersion = CleanVersion(pe.Get("FileVersion")) is { Length: > 0 } fv ? fv : FixedVersion(pe.FileVersion);
+            result.ProductVersion = CleanVersion(pe.Get("ProductVersion")) is { Length: > 0 } pv ? pv : FixedVersion(pe.ProductVersion);
             result.Architecture = pe.Architecture;
         }
 
@@ -274,16 +274,27 @@ public static class InstallerAnalyzer
 
     private static string Clean(string value) => value.Replace("\0", string.Empty).Trim();
 
+    private static string FixedVersion(Version? version) =>
+        version is null || (version.Major == 0 && version.Minor == 0 && version.Build <= 0 && version.Revision <= 0)
+            ? string.Empty
+            : version.ToString();
+
     private static string CleanVersion(string value)
     {
         var v = Clean(value).Replace(", ", ".").Replace(',', '.');
+        if (v.Length >= 2 && (v[0] is 'v' or 'V') && char.IsDigit(v[1]))
+        {
+            v = v[1..];
+        }
+
         var end = 0;
         while (end < v.Length && (char.IsDigit(v[end]) || v[end] == '.'))
         {
             end++;
         }
 
-        return end == 0 ? v : v[..end].TrimEnd('.');
+        var cleaned = end == 0 ? v : v[..end].TrimEnd('.');
+        return cleaned.Length > 0 && cleaned.All(c => c is '0' or '.') ? string.Empty : cleaned;
     }
 
     /// <summary>Text pulled from the start and end of the file, in ASCII and UTF-16 form.</summary>

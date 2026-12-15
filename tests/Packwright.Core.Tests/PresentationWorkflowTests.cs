@@ -156,21 +156,28 @@ public sealed class PresentationWorkflowTests
             vm.Navigate<OverviewPageViewModel>();
 
             var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
-            Assert.Equal(4, vm.PackageItems.Count());
+            Assert.Equal(5, vm.PackageItems.Count());
+            Assert.Single(vm.OutputItems);
+            Assert.Equal(2, vm.ToolItems.Count());
             Assert.Equal("build", overview.Next.Key);
             Assert.Null(overview.Build.OutputPath);
 
+            // Fixed 6-hub navigation never mutates sidebar item counts when toggling Advanced.
             vm.Ui.ShowAdvanced = true;
-            Assert.Equal(10, vm.PackageItems.Count());
-            Assert.Equal(2, vm.OutputItems.Count());
+            Assert.Equal(5, vm.PackageItems.Count());
+            Assert.Single(vm.OutputItems);
             vm.Ui.ShowAdvanced = false;
+            Assert.Equal(5, vm.PackageItems.Count());
+            Assert.Single(vm.OutputItems);
 
             overview.Intune.SelectedInstallExperience = overview.Intune.InstallExperiences.Single(x => x.Value == "user");
             Assert.Equal("user", overview.Session.Project.Intune.InstallExperience);
             Assert.False(overview.App.RequireAdmin);
 
             overview.OpenCommand.Execute("intune");
-            var intune = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            var intuneHub = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage);
+            Assert.Equal(IntuneHubTab.CompanyPortal, intuneHub.SelectedTab);
+            var intune = intuneHub.Intune;
             Assert.Equal("user", intune.SelectedInstallExperience.Value);
             intune.SelectedInstallExperience = intune.InstallExperiences.Single(x => x.Value == "system");
             Assert.True(overview.App.RequireAdmin);
@@ -373,7 +380,9 @@ public sealed class PresentationWorkflowTests
             Assert.True(overview.Next.Attention);
 
             vm.Navigate<InstallerPageViewModel>();
-            var installerPage = Assert.IsType<InstallerPageViewModel>(vm.CurrentPage);
+            var installerHub = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage);
+            Assert.Equal(InstallerHubTab.Installer, installerHub.SelectedTab);
+            var installerPage = installerHub.Installer;
             Assert.False(installerPage.ShowsHowFound);
             Assert.True(installerPage.CanFoldHowFound);
             installerPage.ToggleHowFoundCommand.Execute(null);
@@ -507,7 +516,9 @@ public sealed class PresentationWorkflowTests
             Assert.Contains("Took 8 min.", overview.Build.SelectedReportWhen, StringComparison.Ordinal);
 
             vm.Navigate<IntunePageViewModel>();
-            var intunePage = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            var intuneHub = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage);
+            Assert.Equal(IntuneHubTab.CompanyPortal, intuneHub.SelectedTab);
+            var intunePage = intuneHub.Intune;
             Assert.Equal("Agent", intunePage.IntuneName);
             Assert.Equal("Contoso", intunePage.IntunePublisher);
             Assert.Equal("2.4.1", intunePage.IntuneVersion);
@@ -521,7 +532,9 @@ public sealed class PresentationWorkflowTests
             intunePage.RemovesEveryCopy = true;
 
             vm.Navigate<DetectionPageViewModel>();
-            var detectionPage = Assert.IsType<DetectionPageViewModel>(vm.CurrentPage);
+            var detectionHub = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage);
+            Assert.Equal(IntuneHubTab.Detection, detectionHub.SelectedTab);
+            var detectionPage = detectionHub.Detection;
             Assert.Equal(["x64", "arm64"], detectionPage.Architectures.Select(a => a.Value).ToArray());
             Assert.Equal("Windows 11 24H2 or later", detectionPage.MinimumWindows);
         }
@@ -571,7 +584,9 @@ public sealed class PresentationWorkflowTests
             vm.OpenSession(exeProject, null);
 
             vm.GoToSection("uninstall");
-            var uninstall = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var deployHub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);
+            Assert.Equal(DeploymentHubTab.Uninstall, deployHub.SelectedTab);
+            var uninstall = deployHub.Uninstall;
             Assert.Equal(DeploymentType.Uninstall, uninstall.Type);
             Assert.NotNull(uninstall.SelectedStep);
 
@@ -618,7 +633,9 @@ public sealed class PresentationWorkflowTests
 
             // Also verify Install page (exe) and MSI Uninstall/Install pages.
             vm.GoToSection("install");
-            var install = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            deployHub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);
+            Assert.Equal(DeploymentHubTab.Install, deployHub.SelectedTab);
+            var install = deployHub.Install;
             Assert.Equal(DeploymentType.Install, install.Type);
             foreach (var choiceField in install.SelectedStep!.Fields.Where(f => f.Definition.Kind == FieldKind.Choice))
             {
@@ -629,7 +646,7 @@ public sealed class PresentationWorkflowTests
             File.Copy(TestPaths.Msi, msi);
             vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
             vm.GoToSection("uninstall");
-            var msiUninstall = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var msiUninstall = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage).Uninstall;
             var actionField = msiUninstall.SelectedStep!.Fields.Single(f => f.Definition.Name == "Action");
             Assert.Equal("Uninstall", actionField.SelectedChoice?.Value);
             Assert.Contains(actionField.Choices, item => ReferenceEquals(item, actionField.SelectedChoice));
@@ -652,7 +669,7 @@ public sealed class PresentationWorkflowTests
             vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
 
             vm.Navigate<DetectionPageViewModel>();
-            var detection = Assert.IsType<DetectionPageViewModel>(vm.CurrentPage);
+            var detection = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
             var detectionEvents = 0;
             detection.PropertyChanged += (_, _) => detectionEvents++;
             detection.SelectedArchitecture = detection.SelectedArchitecture;
@@ -678,7 +695,7 @@ public sealed class PresentationWorkflowTests
             Assert.Equal(0, regEvents);
 
             vm.Navigate<IntunePageViewModel>();
-            var intune = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            var intune = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Intune;
             var intuneEvents = 0;
             intune.PropertyChanged += (_, _) => intuneEvents++;
             intune.SelectedRestartBehavior = intune.SelectedRestartBehavior;
@@ -742,7 +759,7 @@ public sealed class PresentationWorkflowTests
             vm.OpenSession(project, null);
 
             vm.GoToSection("install");
-            var install = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var install = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage).Install;
             var step = Assert.IsType<StepViewModel>(install.SelectedStep);
             Assert.True(step.ShowAdvanced);
 
@@ -777,7 +794,7 @@ public sealed class PresentationWorkflowTests
 
             // Sibling InstallerOptionRowViewModel keeps initial and post-edit custom values inside Items.
             vm.GoToSection("installer");
-            var installer = Assert.IsType<InstallerPageViewModel>(vm.CurrentPage);
+            var installer = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage).Installer;
             var optionRow = Assert.Single(installer.MsiOptions);
             Assert.Equal("CustomChannel", optionRow.Selected?.Value);
             Assert.Contains(optionRow.Items, item => ReferenceEquals(item, optionRow.Selected));
@@ -829,7 +846,7 @@ public sealed class PresentationWorkflowTests
             vm.OpenSession(project, null);
 
             vm.GoToSection("uninstall");
-            var flow = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var flow = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage).Uninstall;
 
             // Whitespace-only process entries are ignored in toolkit action summaries.
             Assert.DoesNotContain(", ,", flow.Phases[0].ToolkitBefore[0].Detail, StringComparison.Ordinal);
@@ -896,21 +913,22 @@ public sealed class PresentationWorkflowTests
             experience.Experience.InstallWelcome.Mode = WelcomeMode.Always;
             Assert.Equal(0, oldWelcomeEvents);
 
-            // Reloading the currently selected Uninstall page updates selection and detaches old StepViewModels.
+            // Reloading the currently selected Uninstall flow inside DeploymentHub updates it and detaches old StepViewModels.
             vm.GoToSection("uninstall");
-            var oldFlow = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var deployHub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);
+            var oldFlow = deployHub.Uninstall;
             var oldStepVm = oldFlow.SelectedStep!;
             var oldStepEvents = 0;
             oldStepVm.PropertyChanged += (_, _) => oldStepEvents++;
             vm.ReloadFlowPage(DeploymentType.Uninstall);
-            var newFlow = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var newFlow = deployHub.Uninstall;
             Assert.NotSame(oldFlow, newFlow);
             oldStepVm.Step.Condition.Kind = ConditionKind.OperatingSystem64Bit;
             Assert.Equal(0, oldStepEvents);
 
             // Removing a detection rule detaches it from model PropertyChanged notifications.
             vm.Navigate<DetectionPageViewModel>();
-            var detection = Assert.IsType<DetectionPageViewModel>(vm.CurrentPage);
+            var detection = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
             var removedRuleVm = detection.SelectedRule!;
             var removedRuleEvents = 0;
             removedRuleVm.PropertyChanged += (_, _) => removedRuleEvents++;
@@ -969,7 +987,9 @@ public sealed class PresentationWorkflowTests
 
             // Script export reports IO errors via dialog instead of throwing.
             vm.Navigate<ScriptPageViewModel>();
-            var script = Assert.IsType<ScriptPageViewModel>(vm.CurrentPage);
+            var scriptHub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);
+            Assert.Equal(DeploymentHubTab.Script, scriptHub.SelectedTab);
+            var script = scriptHub.Script;
             dialogs.SavePath = work; // Existing directory cannot be overwritten as a file.
             await script.ExportCommand.ExecuteAsync(null);
             Assert.Contains(dialogs.Asked, a => a.Title == "Couldn't save the file");
@@ -1081,7 +1101,7 @@ public sealed class PresentationWorkflowTests
             UiPreferences.Current.ShowAdvanced = true;
             vm.OpenSession(project, null);
             vm.Navigate<InstallerPageViewModel>();
-            var page = Assert.IsType<InstallerPageViewModel>(vm.CurrentPage);
+            var page = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage).Installer;
 
             // Advanced mode no longer forces switch checks or evidence open.
             Assert.False(page.ShowsHowFound);
@@ -1233,7 +1253,9 @@ public sealed class PresentationWorkflowTests
             vm.OpenSession(project, null);
 
             vm.Navigate<ApplicationPageViewModel>();
-            var appPage = Assert.IsType<ApplicationPageViewModel>(vm.CurrentPage);
+            var detailsOverview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            Assert.Equal(OverviewTab.Details, detailsOverview.SelectedTab);
+            var appPage = detailsOverview.Application;
             Assert.Equal("64-bit (x64)", appPage.ArchitectureDisplay);
             Assert.Equal("Citrix Workspace", appPage.DefaultTitle);
 
@@ -1265,6 +1287,168 @@ public sealed class PresentationWorkflowTests
             project.Toolkit.CompanyName = "Contoso IT";
             vm.RefreshSession(force: true);
             Assert.Equal("Contoso IT · Version 26.10.0 · Installation", experiencePage.Preview.Subtitle);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task CentralAppIconSyncsAcrossPagesPreviewAndToolkitSettings()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness(withToolkit: true);
+        try
+        {
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            var png = Path.Combine(work, "contoso.png");
+            var txt = Path.Combine(work, "readme.txt");
+            File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), png);
+            File.WriteAllText(txt, "not an image");
+            vm.OpenSession(project, null);
+
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            Assert.False(overview.AppIcon.HasIcon);
+            Assert.False(overview.AppIcon.HasPreview);
+
+            // Dropping an unsupported file is rejected with a helpful toast.
+            Assert.False(overview.AppIcon.TrySetPath(txt));
+            Assert.Equal("Choose a PNG or JPG image.", vm.Toast);
+            Assert.False(overview.AppIcon.HasIcon);
+
+            // Choosing a PNG via Browse updates Overview, Application, Experience, Intune and Script together.
+            dialogs.InstallerPath = png;
+            await overview.AppIcon.BrowseCommand.ExecuteAsync(null);
+            Assert.Equal(png, project.App.IconPath);
+            Assert.True(overview.AppIcon.HasIcon);
+            Assert.True(overview.AppIcon.HasPreview);
+            Assert.Equal(png, overview.AppIcon.PreviewPath);
+            Assert.Equal("contoso.png", overview.AppIcon.FileName);
+
+            vm.Navigate<ApplicationPageViewModel>();
+            var appPage = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage).Application;
+            Assert.Same(overview.AppIcon, appPage.AppIcon);
+
+            vm.Navigate<ExperiencePageViewModel>();
+            var expPage = Assert.IsType<ExperiencePageViewModel>(vm.CurrentPage);
+            Assert.Same(overview.AppIcon, expPage.AppIcon);
+            Assert.Equal("contoso.png", expPage.AppIcon.DialogTitleText);
+            Assert.Equal("Shared with Company Portal", expPage.AppIcon.DialogSummaryText);
+
+            vm.Navigate<IntunePageViewModel>();
+            var intunePage = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Intune;
+            Assert.Same(overview.AppIcon, intunePage.AppIcon);
+            intunePage.EditDetailsCommand.Execute(null);
+            var editedOverview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            Assert.Equal(OverviewTab.Details, editedOverview.SelectedTab);
+
+            vm.Navigate<ScriptPageViewModel>();
+            var scriptPage = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage).Script;
+            scriptPage.SelectedFile = scriptPage.Files.Single(f => f.Kind == GeneratedFileKind.Settings);
+            Assert.Contains(@"Assets.Logo = '..\Assets\Logo.png'", scriptPage.Text);
+            Assert.Contains(@"Assets.LogoDark = '..\Assets\Logo.png'", scriptPage.Text);
+
+            // Deleting the file on disk surfaces a problem state on refresh.
+            File.Delete(png);
+            overview.AppIcon.Refresh();
+            Assert.True(overview.AppIcon.IsMissing);
+            Assert.True(overview.AppIcon.HasProblem);
+            Assert.False(overview.AppIcon.HasPreview);
+
+            // Clearing removes the icon everywhere.
+            overview.AppIcon.ClearCommand.Execute(null);
+            Assert.Equal(string.Empty, project.App.IconPath);
+            Assert.False(overview.AppIcon.HasIcon);
+            Assert.False(overview.AppIcon.HasProblem);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void SixHubNavigationRoutesDeepLinksAggregatesBadgesAndCoordinatesWorkspaceHeaderAndBusyLock()
+    {
+        var (work, _, _, _, vm) = CreateHarness(withToolkit: true);
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            var project = ProjectFactory.CreateFromInstaller(msi);
+            vm.OpenSession(project, null);
+            vm.Navigate<OverviewPageViewModel>();
+
+            // Stable 6-hub model: 5 Package + 1 Deliver + 2 Footer (Start, Settings).
+            Assert.Equal(["Overview", "Installer & files", "Deployment", "User experience", "Intune & detection"],
+                vm.PackageItems.Select(i => i.Title).ToArray());
+            Assert.Equal(["Build & test"], vm.OutputItems.Select(i => i.Title).ToArray());
+            Assert.Equal(["Start", "Settings"], vm.ToolItems.Select(i => i.Title).ToArray());
+
+            // Overview keeps stable PackageRow instances updated in-place across refreshes.
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            var rowsBefore = overview.Rows.ToArray();
+            project.App.Version = "2.4.2";
+            vm.RefreshSession(force: true);
+            for (var i = 0; i < rowsBefore.Length; i++)
+            {
+                Assert.Same(rowsBefore[i], overview.Rows[i]);
+            }
+
+            // Deep-link section routing opens the exact hub and sub-tab.
+            vm.GoToSection("files");
+            var installerHub = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage);
+            Assert.Equal(InstallerHubTab.Files, installerHub.SelectedTab);
+
+            vm.GoToSection("repair");
+            var deploymentHub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);
+            Assert.Equal(DeploymentHubTab.Repair, deploymentHub.SelectedTab);
+
+            vm.GoToSection("script");
+            Assert.Same(deploymentHub, vm.CurrentPage);
+            Assert.Equal(DeploymentHubTab.Script, deploymentHub.SelectedTab);
+
+            vm.GoToSection("remediation");
+            var intuneHub = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage);
+            Assert.Equal(IntuneHubTab.Remediation, intuneHub.SelectedTab);
+
+            vm.GoToSection("publish");
+            var buildPage = Assert.IsType<BuildPageViewModel>(vm.CurrentPage);
+            Assert.Equal(BuildTab.Publish, buildPage.SelectedTab);
+
+            // Multi-area badge aggregation sums errors across child deployment areas and updates workspace header.
+            project.Install.Main[0].Set("FilePath", string.Empty);
+            project.Uninstall.Main[0].Set("ProductCode", "not-a-guid");
+            vm.RefreshSession(force: true);
+
+            var deploymentNav = vm.PackageItems.Single(n => n.Page == deploymentHub);
+            Assert.True(deploymentNav.ErrorCount >= 2);
+            Assert.Equal("Error", vm.StagePillTone);
+            Assert.Contains("problem", vm.StagePillText, StringComparison.Ordinal);
+
+            // GoTo(ValidationIssue) drills into the exact hub, sub-tab and offending step/rule/file.
+            var uninstallError = vm.Session!.Issues.First(i => i.Area == IssueArea.Uninstall && i.Severity == IssueSeverity.Error);
+            vm.GoTo(uninstallError);
+            Assert.Same(deploymentHub, vm.CurrentPage);
+            Assert.Equal(DeploymentHubTab.Uninstall, deploymentHub.SelectedTab);
+            Assert.Same(uninstallError.Step, deploymentHub.Uninstall.SelectedStep?.Step);
+
+            // Shared toolkit busy lock prevents concurrent toolkit mutations.
+            Assert.True(vm.SettingsPage.TryEnterBusy());
+            Assert.False(vm.SettingsPage.TryEnterBusy());
+            Assert.True(vm.SettingsPage.IsBusy);
+            vm.SettingsPage.ExitBusy();
+            Assert.False(vm.SettingsPage.IsBusy);
+
+            // Stale AppIconViewModel ignores path mutations after switching sessions.
+            var oldIcon = overview.AppIcon;
+            var png = Path.Combine(work, "icon.png");
+            File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), png);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            Assert.False(oldIcon.TrySetPath(png));
         }
         finally
         {

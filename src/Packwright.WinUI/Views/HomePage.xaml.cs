@@ -5,8 +5,8 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace Packwright.WinUI.Views;
 
-/// <summary>The start page: new package, open, import and recent packages.</summary>
-public sealed partial class HomePage : UserControl
+/// <summary>The start workspace: create from installer, open, import, toolkit status and recent packages.</summary>
+public sealed partial class HomePage : UserControl, IStoppableView
 {
     public HomePage(HomeViewModel vm)
     {
@@ -15,6 +15,8 @@ public sealed partial class HomePage : UserControl
     }
 
     public HomeViewModel Vm { get; }
+
+    public void StopTracking() => Bindings.StopTracking();
 
     private void OnDragOver(object sender, DragEventArgs e)
     {

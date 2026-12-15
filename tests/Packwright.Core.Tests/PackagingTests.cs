@@ -130,12 +130,18 @@ public class PackagingTests
         node["intune"]!["displayName"] = "Legacy name";
         node["intune"]!["publisher"] = "Legacy publisher";
         node["intune"]!["description"] = "Legacy description";
+        node["intune"]!["iconPath"] = "";
+        node["toolkit"]!["logoPath"] = "";
+        node["toolkit"]!["logoDarkPath"] = "";
 
         var loaded = ProjectSerializer.Deserialize(node.ToJsonString());
 
         Assert.Equal(project.App.Name, loaded.App.Name);
         Assert.Equal(project.Toolkit.Version, loaded.Toolkit.Version);
         Assert.DoesNotContain("published", ProjectSerializer.Serialize(loaded));
+        Assert.DoesNotContain("logoPath", ProjectSerializer.Serialize(loaded));
+        Assert.DoesNotContain("logoDarkPath", ProjectSerializer.Serialize(loaded));
+        Assert.Equal(string.Empty, loaded.App.IconPath);
         Assert.Equal(Generation.IntuneArtifacts.DisplayName(project), Generation.IntuneArtifacts.DisplayName(loaded));
         Assert.Equal(Generation.IntuneArtifacts.Publisher(project), Generation.IntuneArtifacts.Publisher(loaded));
         Assert.Equal(Generation.IntuneArtifacts.Description(project), Generation.IntuneArtifacts.Description(loaded));
@@ -317,5 +323,149 @@ public class PackagingTests
         Assert.Empty(notFound);
         var data = Psd1Reader.Read(patched);
         Assert.Equal(@"{Toolkit\CompanyName} · Version 26.10.0 · Installation", Psd1Reader.GetString(data, "ProgressPrompt.Subtitle.Install"));
+    }
+
+    [Fact]
+    public void LegacyProjectsMigrateIconPathsIntoApplication()
+    {
+        string WithLegacy(string appIcon, string intuneIcon, string toolkitLogo, string toolkitDark)
+        {
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            project.App.IconPath = appIcon;
+            var node = System.Text.Json.Nodes.JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
+            node["intune"]!["iconPath"] = intuneIcon;
+            node["toolkit"]!["logoPath"] = toolkitLogo;
+            node["toolkit"]!["logoDarkPath"] = toolkitDark;
+            return node.ToJsonString();
+        }
+
+        Assert.Equal("portal.png", ProjectSerializer.Deserialize(WithLegacy("", "portal.png", "logo.png", "dark.png")).App.IconPath);
+        Assert.Equal("logo.png", ProjectSerializer.Deserialize(WithLegacy("", "", "logo.png", "dark.png")).App.IconPath);
+        Assert.Equal("dark.png", ProjectSerializer.Deserialize(WithLegacy("", "", "", "dark.png")).App.IconPath);
+        Assert.Equal("current.png", ProjectSerializer.Deserialize(WithLegacy("current.png", "portal.png", "logo.png", "dark.png")).App.IconPath);
+
+        var migrated = ProjectSerializer.Deserialize(WithLegacy("", "portal.png", "logo.png", "dark.png"));
+        var savedJson = ProjectSerializer.Serialize(migrated);
+        Assert.DoesNotContain("logoPath", savedJson);
+        Assert.DoesNotContain("logoDarkPath", savedJson);
+        var parsed = System.Text.Json.Nodes.JsonNode.Parse(savedJson)!.AsObject();
+        Assert.Equal("portal.png", parsed["app"]!["iconPath"]!.GetValue<string>());
+        Assert.Null(parsed["intune"]!["iconPath"]);
+    }
+
+    [Fact]
+    public async Task SingleAppIconPopulatesToolkitLightDarkDialogsAndIntune()
+    {
+        var work = TestPaths.NewTempDirectory();
+        var png = Path.Combine(work, "contoso.png");
+        var jpg = Path.Combine(work, "contoso.jpg");
+        var sampleBytes = File.ReadAllBytes(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"));
+        File.WriteAllBytes(png, sampleBytes);
+        File.WriteAllBytes(jpg, sampleBytes);
+
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.App.IconPath = png;
+
+        var result = await PackageBuilder.BuildAsync(project, new BuildOptions
+        {
+            ToolkitPath = TestPaths.CreateToolkit(),
+            OutputPath = Path.Combine(work, "OutputPng"),
+        });
+
+        Assert.Empty(result.Warnings);
+        var stagedLogo = Path.Combine(result.PackagePath, "Assets", "Logo.png");
+        var intuneIcon = Path.Combine(result.IntunePath, "Icon.png");
+        Assert.True(File.Exists(stagedLogo));
+        Assert.True(File.Exists(intuneIcon));
+        Assert.Equal(sampleBytes, File.ReadAllBytes(stagedLogo));
+        Assert.Equal(sampleBytes, File.ReadAllBytes(intuneIcon));
+
+        var config = Psd1Reader.Read(File.ReadAllText(Path.Combine(result.PackagePath, "Config", "config.psd1")));
+        Assert.Equal(@"..\Assets\Logo.png", Psd1Reader.GetString(config, "Assets.Logo"));
+        Assert.Equal(@"..\Assets\Logo.png", Psd1Reader.GetString(config, "Assets.LogoDark"));
+
+        var appJson = File.ReadAllText(Path.Combine(result.IntunePath, "IntuneApp.json"));
+        Assert.Contains("\"iconFile\": \"Icon.png\"", appJson);
+        var publish = File.ReadAllText(Path.Combine(result.IntunePath, "Publish-IntuneApp.ps1"));
+        Assert.Contains("type = 'image/png'; value = Get-FileContent 'Icon.png'", publish);
+
+        // JPG icons use image/jpeg in Intune and Logo.jpg for both light and dark toolkit dialogs.
+        project.App.IconPath = jpg;
+        var jpgResult = await PackageBuilder.BuildAsync(project, new BuildOptions
+        {
+            ToolkitPath = TestPaths.CreateToolkit(),
+            OutputPath = Path.Combine(work, "OutputJpg"),
+        });
+
+        var jpgConfig = Psd1Reader.Read(File.ReadAllText(Path.Combine(jpgResult.PackagePath, "Config", "config.psd1")));
+        Assert.Equal(@"..\Assets\Logo.jpg", Psd1Reader.GetString(jpgConfig, "Assets.Logo"));
+        Assert.Equal(@"..\Assets\Logo.jpg", Psd1Reader.GetString(jpgConfig, "Assets.LogoDark"));
+        Assert.True(File.Exists(Path.Combine(jpgResult.IntunePath, "Icon.jpg")));
+        var jpgPublish = File.ReadAllText(Path.Combine(jpgResult.IntunePath, "Publish-IntuneApp.ps1"));
+        Assert.Contains("type = 'image/jpeg'; value = Get-FileContent 'Icon.jpg'", jpgPublish);
+    }
+
+    [Fact]
+    public void ProjectValidatorFlagsUnsupportedOrMissingAppIcon()
+    {
+        var work = TestPaths.NewTempDirectory();
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var png = Path.Combine(work, "app.png");
+        File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), png);
+
+        project.App.IconPath = png;
+        Assert.DoesNotContain(ProjectValidator.Validate(project), i => i.Area == IssueArea.Application && i.Message.Contains("icon", StringComparison.OrdinalIgnoreCase));
+
+        project.App.IconPath = Path.Combine(work, "missing.png");
+        var missing = Assert.Single(ProjectValidator.Validate(project), i => i.Area == IssueArea.Application && i.Message.Contains("missing.png"));
+        Assert.Equal(IssueSeverity.Warning, missing.Severity);
+        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Message.Contains("missing.png"));
+
+        project.App.IconPath = Path.Combine(work, "app.ico");
+        var invalid = Assert.Single(ProjectValidator.Validate(project), i => i.Area == IssueArea.Application && i.Message.Contains("PNG or JPG"));
+        Assert.Equal(IssueSeverity.Error, invalid.Severity);
+    }
+
+    [Fact]
+    public void LegacyProjectsPreferSupportedIconFormatOverUnsupportedLegacyLogo()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
+        node["intune"]!["iconPath"] = "";
+        node["toolkit"]!["logoPath"] = "legacy.ico";
+        node["toolkit"]!["logoDarkPath"] = "dark.png";
+
+        var migrated = ProjectSerializer.Deserialize(node.ToJsonString());
+        Assert.Equal("dark.png", migrated.App.IconPath);
+    }
+
+    [Fact]
+    public async Task WhitespaceAroundAppIconPathIsTrimmedAcrossValidationBuildAndReadme()
+    {
+        var work = TestPaths.NewTempDirectory();
+        var jpg = Path.Combine(work, "contoso.jpg");
+        File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), jpg);
+
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.App.IconPath = $"  {jpg}  ";
+
+        Assert.Equal("image/jpeg", AppIcon.MimeType("Icon.jpg "));
+        Assert.DoesNotContain(ProjectValidator.Validate(project), i => i.Area == IssueArea.Application && i.Message.Contains("icon", StringComparison.OrdinalIgnoreCase));
+
+        var result = await PackageBuilder.BuildAsync(project, new BuildOptions
+        {
+            ToolkitPath = TestPaths.CreateToolkit(),
+            OutputPath = Path.Combine(work, "Output"),
+        });
+
+        Assert.Empty(result.Warnings);
+        var config = Psd1Reader.Read(File.ReadAllText(Path.Combine(result.PackagePath, "Config", "config.psd1")));
+        Assert.Equal(@"..\Assets\Logo.jpg", Psd1Reader.GetString(config, "Assets.Logo"));
+        Assert.Equal(@"..\Assets\Logo.jpg", Psd1Reader.GetString(config, "Assets.LogoDark"));
+        var publish = File.ReadAllText(Path.Combine(result.IntunePath, "Publish-IntuneApp.ps1"));
+        Assert.Contains("type = 'image/jpeg'; value = Get-FileContent 'Icon.jpg'", publish);
+        var readme = File.ReadAllText(Path.Combine(result.IntunePath, "README.txt"));
+        Assert.Contains("Install behaviour:", readme);
+        Assert.Contains("Restart behaviour:", readme);
     }
 }

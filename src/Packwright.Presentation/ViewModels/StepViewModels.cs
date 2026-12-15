@@ -103,7 +103,7 @@ public sealed partial class FieldViewModel : ObservableObject
 
             _owner.Step.Set(Definition.Name, value);
             OnPropertyChanged();
-            _owner.OnValuesChanged();
+            _owner.OnValuesChanged(this);
         }
     }
 
@@ -163,17 +163,45 @@ public sealed partial class FieldViewModel : ObservableObject
 
     private void EnsureChoice(string value)
     {
-        if (Definition.Kind == FieldKind.Choice && value.Length > 0 && !_choices.Any(c => c.Value.Equals(value, StringComparison.OrdinalIgnoreCase)))
+        if (Definition.Kind != FieldKind.Choice)
         {
-            _choices.Add(new ChoiceItem(value, value));
+            return;
         }
+
+        if (value.Length == 0 || _choices.Any(c => !ReferenceEquals(c, _customChoice) && c.Value.Equals(value, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (_customChoice is not null)
+            {
+                _choices.Remove(_customChoice);
+                _customChoice = null;
+            }
+
+            return;
+        }
+
+        if (_customChoice is not null && string.Equals(_customChoice.Value, value, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (_customChoice is not null)
+        {
+            _choices.Remove(_customChoice);
+        }
+
+        _customChoice = new ChoiceItem(value, value);
+        _choices.Add(_customChoice);
     }
 
-    internal void Refresh(bool showAdvanced)
+    internal void Refresh(bool showAdvanced, bool notifyValue = true)
     {
         EnsureChoice(Value);
         IsVisible = Definition.IsVisible(_owner.Step.Get) && (showAdvanced || !Definition.Advanced || _owner.Step.Has(Definition.Name) || Definition.Required);
-        OnPropertyChanged(nameof(Value));
+        if (notifyValue)
+        {
+            OnPropertyChanged(nameof(Value));
+        }
+
         OnPropertyChanged(nameof(IsOn));
         OnPropertyChanged(nameof(SelectedChoice));
     }
@@ -357,14 +385,14 @@ public sealed partial class StepViewModel : ObservableObject
 
     public string Preview => string.Join(Environment.NewLine, StepEmitter.Emit(Step));
 
-    internal void OnValuesChanged()
+    internal void OnValuesChanged(FieldViewModel? source = null)
     {
         if (_refreshing)
         {
             return;
         }
 
-        RefreshFields();
+        RefreshFields(source);
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(Preview));
     }
@@ -390,14 +418,14 @@ public sealed partial class StepViewModel : ObservableObject
         OnPropertyChanged(nameof(ProblemText));
     }
 
-    private void RefreshFields()
+    private void RefreshFields(FieldViewModel? source = null)
     {
         _refreshing = true;
         try
         {
             foreach (var field in Fields)
             {
-                field.Refresh(ShowAdvanced);
+                field.Refresh(ShowAdvanced, notifyValue: !ReferenceEquals(field, source));
             }
         }
         finally

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
@@ -317,6 +318,63 @@ public class AnalysisTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void MsixBundleWithBackslashInnerPathReadsDisplayName()
+    {
+        var dir = TestPaths.NewTempDirectory();
+        var bundle = Path.Combine(dir, "Contoso.msixbundle");
+
+        byte[] innerMsix;
+        using (var innerStream = new MemoryStream())
+        {
+            using (var innerZip = new ZipArchive(innerStream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var manifest = innerZip.CreateEntry("AppxManifest.xml");
+                using var writer = new StreamWriter(manifest.Open(), Encoding.UTF8);
+                writer.Write("""
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+                      <Identity Name="Contoso.Workspace" Publisher="CN=Contoso" Version="3.1.0.0" ProcessorArchitecture="x64" />
+                      <Properties>
+                        <DisplayName>Contoso Workspace</DisplayName>
+                        <PublisherDisplayName>Contoso Ltd</PublisherDisplayName>
+                      </Properties>
+                    </Package>
+                    """);
+            }
+
+            innerMsix = innerStream.ToArray();
+        }
+
+        using (var fs = File.Create(bundle))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
+            var bundleManifest = zip.CreateEntry("AppxMetadata/AppxBundleManifest.xml");
+            using (var writer = new StreamWriter(bundleManifest.Open(), Encoding.UTF8))
+            {
+                writer.Write("""
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <Bundle xmlns="http://schemas.microsoft.com/appx/2013/bundle">
+                      <Identity Name="Contoso.Workspace" Publisher="CN=Contoso" Version="3.1.0.0" />
+                      <Packages>
+                        <Package Type="application" Architecture="x64" FileName="Packages\Contoso_x64.msix" />
+                      </Packages>
+                    </Bundle>
+                    """);
+            }
+
+            var innerEntry = zip.CreateEntry("Packages/Contoso_x64.msix");
+            using var s = innerEntry.Open();
+            s.Write(innerMsix);
+        }
+
+        var analysis = InstallerAnalyzer.Analyze(bundle);
+        Assert.Equal(InstallerKind.Msix, analysis.Kind);
+        Assert.Equal("Contoso Workspace", analysis.ProductName);
+        Assert.Equal("Contoso Ltd", analysis.Manufacturer);
+        Assert.Equal("3.1.0.0", analysis.ProductVersion);
     }
 
     // ------------------------------------------------------------------ PE test helpers

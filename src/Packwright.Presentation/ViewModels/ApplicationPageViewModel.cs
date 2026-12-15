@@ -5,9 +5,10 @@ namespace Packwright.App.ViewModels;
 
 public sealed partial class ApplicationPageViewModel : PageViewModel
 {
-    public ApplicationPageViewModel(ProjectSession session)
+    public ApplicationPageViewModel(ProjectSession session, AppIconViewModel appIcon)
     {
         Session = session;
+        AppIcon = appIcon;
         App.PropertyChanged += OnAppPropertyChanged;
     }
 
@@ -33,6 +34,8 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
     public ProjectSession Session { get; }
 
+    public AppIconViewModel AppIcon { get; }
+
     public AppInfo App => Session.Project.App;
 
     public ToolkitOptions Toolkit => Session.Project.Toolkit;
@@ -48,8 +51,11 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
     public string DefaultTitle => string.IsNullOrWhiteSpace(App.DefaultInstallTitle) ? "App name" : App.DefaultInstallTitle;
 
+    public override void OnShown() => AppIcon.Refresh();
+
     public override void OnProjectChanged()
     {
+        AppIcon.Refresh();
         OnPropertyChanged(nameof(DefaultTitle));
         OnPropertyChanged(nameof(ArchitectureDisplay));
     }

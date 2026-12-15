@@ -66,11 +66,9 @@ public class BuildFreshnessTests
         File.WriteAllText(config, "abc");
         File.WriteAllText(Path.Combine(data, "other.txt"), "xyz");
         project.Files.Add(new PackageFile { SourcePath = data, IsDirectory = true, Folder = PackageFolder.SupportFiles, SubFolder = "extra" });
-        project.Toolkit.LogoPath = Path.Combine(root, "company.png");
-        project.Toolkit.LogoDarkPath = Path.Combine(root, "night.png");
+        project.App.IconPath = Path.Combine(root, "app.png");
         project.Toolkit.BannerPath = Path.Combine(root, "header.png");
-        project.Intune.IconPath = Path.Combine(root, "portal.png");
-        foreach (var image in new[] { project.Toolkit.LogoPath, project.Toolkit.LogoDarkPath, project.Toolkit.BannerPath, project.Intune.IconPath })
+        foreach (var image in new[] { project.App.IconPath, project.Toolkit.BannerPath })
         {
             File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), image);
         }
@@ -93,7 +91,7 @@ public class BuildFreshnessTests
         Directory.CreateDirectory(Path.Combine(data, "Empty"));
         Assert.True(PackageWorkflow.Evaluate(project, []).ChangedSinceBuild);
         Directory.Delete(Path.Combine(data, "Empty"));
-        File.AppendAllText(project.ResolvePath(project.Intune.IconPath), "different");
+        File.AppendAllText(project.ResolvePath(project.App.IconPath), "different");
         Assert.True(PackageWorkflow.Evaluate(project, []).ChangedSinceBuild);
     }
 

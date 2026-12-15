@@ -360,7 +360,9 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     /// <summary>Looks inside an EXE for the MSI it carries, then fills in the MSI rule from it.</summary>
     private async Task LookInsideAsync()
     {
-        if (IsLookingInside || _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault() is not { } installer)
+        var installer = _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()
+            ?? _main.NavItems.Select(n => n.Page).OfType<InstallerHubViewModel>().FirstOrDefault()?.Installer;
+        if (IsLookingInside || installer is null)
         {
             return;
         }
@@ -517,17 +519,32 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
 
         var wasSelected = rule == SelectedRule;
-        Detection.Rules.Remove(rule.Rule);
-        Rules.RemoveAt(index);
-        if (_previous.TryGetValue(rule.Rule.Kind, out var cached) && cached == rule)
+        _quiet++;
+        try
         {
-            _previous.Remove(rule.Rule.Kind);
+            Detection.Rules.Remove(rule.Rule);
+            Rules.RemoveAt(index);
+            if (_previous.TryGetValue(rule.Rule.Kind, out var cached) && cached == rule)
+            {
+                _previous.Remove(rule.Rule.Kind);
+            }
+
+            rule.Detach();
+            if (wasSelected)
+            {
+                SelectedRule = Rules.Count == 0 ? null : Rules[Math.Clamp(index, 0, Rules.Count - 1)];
+            }
+        }
+        finally
+        {
+            _quiet--;
         }
 
-        rule.Detach();
         if (wasSelected)
         {
-            SelectedRule = Rules.Count == 0 ? null : Rules[Math.Clamp(index, 0, Rules.Count - 1)];
+            ClearPrevious();
+            RefreshMethods();
+            RefreshMsiCandidates();
         }
 
         Refresh();
@@ -654,6 +671,21 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
             OnPropertyChanged(nameof(NeedsComparison));
             OnPropertyChanged(nameof(ValueLabel));
             OnPropertyChanged(nameof(ValuePlaceholder));
+        }
+
+        if (e.PropertyName == nameof(DetectionRule.Operator))
+        {
+            OnPropertyChanged(nameof(SelectedOperator));
+        }
+        else if (e.PropertyName == nameof(DetectionRule.FileType))
+        {
+            OnPropertyChanged(nameof(SelectedFileType));
+        }
+        else if (e.PropertyName == nameof(DetectionRule.RegistryType))
+        {
+            OnPropertyChanged(nameof(SelectedRegistryType));
+            OnPropertyChanged(nameof(Operators));
+            OnPropertyChanged(nameof(SelectedOperator));
         }
     }
 
@@ -802,12 +834,11 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
             if (value is not null && Rule.Operator != value.Value)
             {
                 Rule.Operator = value.Value;
-                OnPropertyChanged();
             }
         }
     }
 
-    public IReadOnlyList<EnumChoice<FileDetectionType>> FileTypes { get; } =
+    private static readonly IReadOnlyList<EnumChoice<FileDetectionType>> AllFileTypes =
     [
         new(FileDetectionType.Exists, "Exists"),
         new(FileDetectionType.DoesNotExist, "Does not exist"),
@@ -816,6 +847,8 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
         new(FileDetectionType.DateModified, "Date modified"),
         new(FileDetectionType.DateCreated, "Date created"),
     ];
+
+    public IReadOnlyList<EnumChoice<FileDetectionType>> FileTypes => AllFileTypes;
 
     public EnumChoice<FileDetectionType> SelectedFileType
     {
@@ -829,13 +862,11 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
                 {
                     StartVersionComparison();
                 }
-
-                OnPropertyChanged();
             }
         }
     }
 
-    public IReadOnlyList<EnumChoice<RegistryDetectionType>> RegistryTypes { get; } =
+    private static readonly IReadOnlyList<EnumChoice<RegistryDetectionType>> AllRegistryTypes =
     [
         new(RegistryDetectionType.Exists, "Key or value exists"),
         new(RegistryDetectionType.DoesNotExist, "Key or value does not exist"),
@@ -843,6 +874,8 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
         new(RegistryDetectionType.Integer, "Integer comparison"),
         new(RegistryDetectionType.Version, "Version comparison"),
     ];
+
+    public IReadOnlyList<EnumChoice<RegistryDetectionType>> RegistryTypes => AllRegistryTypes;
 
     public EnumChoice<RegistryDetectionType> SelectedRegistryType
     {
@@ -858,9 +891,6 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
                 }
 
                 DetectionRules.FitOperator(Rule);
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(Operators));
-                OnPropertyChanged(nameof(SelectedOperator));
             }
         }
     }

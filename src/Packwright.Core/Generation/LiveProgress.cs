@@ -52,6 +52,7 @@ public static class LiveProgress
     [
         "ProgressStart",
         "ProgressEnd",
+        "ProgressPercent",
         "ProgressMessage",
         "ProgressDetail",
         "ThrowOnFailure",
@@ -207,6 +208,7 @@ public static class LiveProgress
         var plans = Enum.GetValues<DeploymentType>().Select(t => PlanFor(project, t)).ToList();
         var needMsi = plans.Any(p => p.UsesPercentage);
         var needProcess = plans.Any(p => p.UsesProcessTimer);
+        var needStepPercentages = plans.Any(p => p.UsesStepPercentages);
         var needUpdate = plans.Any(p => p.UsesStages || p.UsesStepPercentages);
         if (!needMsi && !needProcess && !needUpdate)
         {
@@ -236,7 +238,7 @@ public static class LiveProgress
 
         if (needProcess)
         {
-            yield return InvokeProcessFunction;
+            yield return needStepPercentages ? InvokeProcessFunction : InvokeProcessElapsedOnlyFunction;
         }
     }
 
@@ -515,7 +517,7 @@ public static class LiveProgress
             foreach ($tr in $Transforms)
             {
                 if ([string]::IsNullOrWhiteSpace($tr)) { continue }
-                $resolved = if ([System.IO.Path]::IsPathRooted($tr)) { $tr } elseif (Test-Path -LiteralPath (Join-Path -Path $msiFolder -ChildPath $tr) -PathType Leaf) { Join-Path -Path $msiFolder -ChildPath $tr } else { Join-Path -Path $adtSession.DirFiles -ChildPath $tr }
+                $resolved = if ($tr.StartsWith(':') -or [System.IO.Path]::IsPathRooted($tr)) { $tr } elseif (Test-Path -LiteralPath (Join-Path -Path $msiFolder -ChildPath $tr) -PathType Leaf) { Join-Path -Path $msiFolder -ChildPath $tr } else { Join-Path -Path $adtSession.DirFiles -ChildPath $tr }
                 $resolvedTransforms.Add($resolved)
             }
             if ($resolvedTransforms.Count -gt 0)
@@ -577,7 +579,7 @@ public static class LiveProgress
                 }
                 catch { }
             }
-            elseif ($Action -eq 'Uninstall')
+            elseif ($Action -in @('Uninstall', 'Repair') -and -not $SkipMSIAlreadyInstalledCheck)
             {
                 try
                 {
@@ -596,7 +598,7 @@ public static class LiveProgress
                         if ($IncludeUpdatesAndHotfixes) { $appCheck.IncludeUpdatesAndHotfixes = $true }
                         if (-not (Get-ADTApplication @appCheck))
                         {
-                            Write-ADTLogEntry -Message "The MSI product [$codeText] is not installed. Skipping action [Uninstall]."
+                            Write-ADTLogEntry -Message "The MSI product [$codeText] is not installed. Skipping action [$Action]."
                             Show-ADTInstallationProgress -StatusMessage (Format-PackwrightProgressMessage -Message $base.Message -Percent $ProgressEnd) -StatusMessageDetail $base.Detail -StatusBarPercentage ([double]$ProgressEnd)
                             return
                         }
@@ -1018,6 +1020,114 @@ public static class LiveProgress
                 [int[]]$SuccessExitCodes = @(),
                 [int[]]$RebootExitCodes = @(),
                 [string[]]$IgnoreExitCodes = @(),
+                [Nullable[int]]$ProgressPercent = $null,
+                [string]$ProgressMessage = '',
+                [string]$ProgressDetail = '',
+                [switch]$ThrowOnFailure
+            )
+
+            $processParams = @{} + $PSBoundParameters
+            foreach ($k in @('ProgressPercent', 'ProgressMessage', 'ProgressDetail', 'ThrowOnFailure'))
+            {
+                $null = $processParams.Remove($k)
+            }
+
+            if ($adtSession.IsSilent() -or $NoWait -or $PSBoundParameters.ContainsKey('Timeout') -or $NoTerminateOnTimeout)
+            {
+                Start-ADTProcess @processParams
+                return
+            }
+
+            $launchParams = @{} + $processParams
+            foreach ($k in @('SuccessExitCodes', 'RebootExitCodes', 'IgnoreExitCodes'))
+            {
+                $null = $launchParams.Remove($k)
+            }
+
+            $base = Get-PackwrightProgressBase -Message $ProgressMessage -Detail $ProgressDetail
+            $hasCustomDetail = ![string]::IsNullOrWhiteSpace($ProgressDetail)
+
+            $handle = Start-ADTProcess @launchParams -NoWait -PassThru
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $lastBucket = 0
+
+            while ($null -ne $handle -and $null -ne $handle.Task -and -not $handle.Task.IsCompleted)
+            {
+                Start-Sleep -Milliseconds 250
+                $elapsedSec = [int][Math]::Floor($sw.Elapsed.TotalSeconds)
+                $bucket = [int][Math]::Floor($elapsedSec / 5)
+                if ($bucket -gt $lastBucket)
+                {
+                    $lastBucket = $bucket
+                    $elapsedText = if ($elapsedSec -ge 3600)
+                    {
+                        '{0}:{1:D2}:{2:D2}' -f [int][Math]::Floor($elapsedSec / 3600), [int][Math]::Floor(($elapsedSec % 3600) / 60), ($elapsedSec % 60)
+                    }
+                    else
+                    {
+                        '{0}:{1:D2}' -f [int][Math]::Floor($elapsedSec / 60), ($elapsedSec % 60)
+                    }
+                    $detail = if ($hasCustomDetail) { "$($base.Detail) · $elapsedText" } else { "Elapsed time: $elapsedText" }
+                    $progressUpdate = @{ StatusMessageDetail = $detail }
+                    if ($null -ne $ProgressPercent)
+                    {
+                        $clamped = [Math]::Max(0, [Math]::Min(100, [int]$ProgressPercent))
+                        $progressUpdate.StatusMessage = Format-PackwrightProgressMessage -Message $base.Message -Percent $clamped
+                        $progressUpdate.StatusBarPercentage = [double]$clamped
+                    }
+                    else
+                    {
+                        $progressUpdate.StatusMessage = $base.Message
+                    }
+                    Show-ADTInstallationProgress @progressUpdate
+                }
+            }
+
+            $result = if ($null -ne $handle -and $null -ne $handle.Task) { $handle.Task.GetAwaiter().GetResult() } else { $null }
+            if ($null -ne $result)
+            {
+                foreach ($streamName in @('StdOut', 'StdErr'))
+                {
+                    $prop = $result.PSObject.Properties[$streamName]
+                    if ($null -ne $prop -and $null -ne $prop.Value)
+                    {
+                        $lines = @($prop.Value | Where-Object { ![string]::IsNullOrWhiteSpace([string]$_) })
+                        if ($lines.Count -gt 0)
+                        {
+                            Write-ADTLogEntry -Message "$streamName Output from Execution:`n$($lines -join "`n")"
+                        }
+                    }
+                }
+            }
+            $exitCode = if ($null -ne $result) { [int]$result.ExitCode } else { 0 }
+            Complete-PackwrightExitCode -ExitCode $exitCode -SuccessExitCodes $SuccessExitCodes -RebootExitCodes $RebootExitCodes -IgnoreExitCodes $IgnoreExitCodes -ThrowOnFailure:$ThrowOnFailure
+        }
+        """;
+
+    private const string InvokeProcessElapsedOnlyFunction = """
+        function Invoke-PackwrightProcess
+        {
+            [CmdletBinding()]
+            param
+            (
+                [string]$FilePath,
+                [string[]]$ArgumentList = @(),
+                [switch]$SecureArgumentList,
+                [string]$WorkingDirectory = '',
+                [string]$WindowStyle = '',
+                [switch]$CreateNoWindow,
+                [switch]$UseShellExecute,
+                [switch]$WaitForMsiExec,
+                [TimeSpan]$MsiExecWaitTime,
+                [TimeSpan]$Timeout,
+                [switch]$NoTerminateOnTimeout,
+                [switch]$WaitForChildProcesses,
+                [switch]$KillChildProcessesWithParent,
+                [switch]$NoWait,
+                [string]$PriorityClass = '',
+                [int[]]$SuccessExitCodes = @(),
+                [int[]]$RebootExitCodes = @(),
+                [string[]]$IgnoreExitCodes = @(),
                 [string]$ProgressMessage = '',
                 [string]$ProgressDetail = '',
                 [switch]$ThrowOnFailure
@@ -1070,6 +1180,21 @@ public static class LiveProgress
             }
 
             $result = if ($null -ne $handle -and $null -ne $handle.Task) { $handle.Task.GetAwaiter().GetResult() } else { $null }
+            if ($null -ne $result)
+            {
+                foreach ($streamName in @('StdOut', 'StdErr'))
+                {
+                    $prop = $result.PSObject.Properties[$streamName]
+                    if ($null -ne $prop -and $null -ne $prop.Value)
+                    {
+                        $lines = @($prop.Value | Where-Object { ![string]::IsNullOrWhiteSpace([string]$_) })
+                        if ($lines.Count -gt 0)
+                        {
+                            Write-ADTLogEntry -Message "$streamName Output from Execution:`n$($lines -join "`n")"
+                        }
+                    }
+                }
+            }
             $exitCode = if ($null -ne $result) { [int]$result.ExitCode } else { 0 }
             Complete-PackwrightExitCode -ExitCode $exitCode -SuccessExitCodes $SuccessExitCodes -RebootExitCodes $RebootExitCodes -IgnoreExitCodes $IgnoreExitCodes -ThrowOnFailure:$ThrowOnFailure
         }

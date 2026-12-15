@@ -354,15 +354,20 @@ public static class SandboxPrep
                     $null = $stream.Read($head, 0, 2)
                     $unicode = $head[0] -eq 0xFF -and $head[1] -eq 0xFE
                     $length = [System.Math]::Min($stream.Length, 8192)
-                    $null = $stream.Seek(-$length, [System.IO.SeekOrigin]::End)
+                    $startPos = $stream.Length - $length
+                    if ($unicode -and ($startPos % 2) -ne 0) { $startPos++; $length-- }
+                    if ($length -le 0) { return $null }
+                    $null = $stream.Seek($startPos, [System.IO.SeekOrigin]::Begin)
                     $buffer = New-Object -TypeName byte[] -ArgumentList $length
                     $read = $stream.Read($buffer, 0, $length)
+                    if ($unicode -and ($read % 2) -ne 0) { $read-- }
                 }
                 finally
                 {
                     $stream.Dispose()
                 }
 
+                if ($read -le 0) { return $null }
                 $encoding = if ($unicode) { [System.Text.Encoding]::Unicode } else { [System.Text.Encoding]::UTF8 }
                 $text = $encoding.GetString($buffer, 0, $read)
                 $line = @($text -split "`r?`n" | ForEach-Object { $_.Trim([char[]]@([char]0, [char]32, [char]9)) } | Where-Object { $_ }) | Select-Object -Last 1

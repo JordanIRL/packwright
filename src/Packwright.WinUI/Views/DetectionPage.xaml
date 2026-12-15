@@ -6,7 +6,7 @@
              xmlns:c="using:Packwright.WinUI.Controls"
              xmlns:vm="using:Packwright.App.ViewModels">
     <ScrollViewer>
-        <StackPanel Margin="40,4,40,48" MaxWidth="980" HorizontalAlignment="Left" Spacing="20">
+        <StackPanel Margin="28,16,28,32" MaxWidth="1220" HorizontalAlignment="Stretch" Spacing="16">
 
             <ItemsRepeater ItemsSource="{x:Bind Vm.Issues, Mode=OneWay}"
                            Visibility="{x:Bind local:Bind.Visible(Vm.HasIssues), Mode=OneWay}">
@@ -22,21 +22,35 @@
                 </ItemsRepeater.ItemTemplate>
             </ItemsRepeater>
 
-            <Grid ColumnSpacing="24">
+            <Grid ColumnSpacing="20">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="320" />
+                    <ColumnDefinition Width="310" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- Left column: Rules + Method choices -->
-                <StackPanel Spacing="12">
-                    <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsRuleList), Mode=OneWay}">
-                        <StackPanel Spacing="2">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Rules" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Intune finds the app only when every rule matches." />
-                        </StackPanel>
-                        <Border Style="{StaticResource CardStyle}" Padding="4">
+                <StackPanel Spacing="14">
+                    <Border Style="{StaticResource CardStyle}" Padding="14,14"
+                            Visibility="{x:Bind local:Bind.Visible(Vm.ShowsRuleList), Mode=OneWay}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Rules" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}"
+                                               Text="Intune matches only when every rule passes." TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Top"
+                                        Command="{x:Bind Vm.AddAnotherRuleCommand}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}"
+                                        ToolTipService.ToolTip="Add another rule"
+                                        AutomationProperties.Name="Add another rule">
+                                    <c:GlyphIcon IconKey="plus" GlyphSize="14" Tone="Accent" />
+                                </Button>
+                            </Grid>
                             <ListView ItemsSource="{x:Bind Vm.Rules}"
                                       SelectedItem="{x:Bind Vm.SelectedRule, Mode=TwoWay}"
                                       ScrollViewer.VerticalScrollMode="Disabled"
@@ -66,55 +80,48 @@
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
                             </ListView>
-                        </Border>
-                        <Button Style="{StaticResource SubtleButtonStyle}" HorizontalAlignment="Left"
-                                Command="{x:Bind Vm.AddAnotherRuleCommand}"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}"
-                                ToolTipService.ToolTip="Add a rule that must also match, such as a file version">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <c:GlyphIcon IconKey="plus" GlyphSize="14" Tone="Accent" />
-                                <TextBlock Text="Add another rule" />
-                            </StackPanel>
-                        </Button>
-                        <Border Style="{StaticResource HorizontalDividerStyle}" Margin="0,6" />
-                    </StackPanel>
+                        </StackPanel>
+                    </Border>
 
-                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Detection method" />
-                    <Border Style="{StaticResource CardStyle}" Padding="4">
-                        <ListView ItemsSource="{x:Bind Vm.VisibleMethods, Mode=OneWay}"
-                                  SelectedItem="{x:Bind Vm.SelectedMethod, Mode=TwoWay}"
-                                  ScrollViewer.VerticalScrollMode="Disabled"
-                                  ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem" BasedOn="{StaticResource ChoiceListItemStyle}" />
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:DetectionMethodViewModel">
-                                    <Grid ColumnSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="17" Tone="Muted"
-                                                     Margin="0,2,0,0" VerticalAlignment="Top" />
-                                        <StackPanel Grid.Column="1" Spacing="3">
-                                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
-                                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                <c:StatusBadge Text="Recommended" Tone="Accent"
-                                                               Visibility="{x:Bind local:Bind.Visible(IsRecommended), Mode=OneWay}" />
-                                            </c:WrapPanel>
-                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                    <Border Style="{StaticResource CardStyle}" Padding="14,14">
+                        <StackPanel Spacing="10">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Detection method" />
+                            <ListView ItemsSource="{x:Bind Vm.VisibleMethods, Mode=OneWay}"
+                                      SelectedItem="{x:Bind Vm.SelectedMethod, Mode=TwoWay}"
+                                      ScrollViewer.VerticalScrollMode="Disabled"
+                                      ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource ChoiceListItemStyle}" />
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:DetectionMethodViewModel">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:ToneBorder Width="30" Height="30" CornerRadius="7" VerticalAlignment="Top">
+                                                <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="15" Tone="Muted" />
+                                            </c:ToneBorder>
+                                            <StackPanel Grid.Column="1" Spacing="3">
+                                                <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
+                                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    <c:StatusBadge Text="Recommended" Tone="Accent"
+                                                                   Visibility="{x:Bind local:Bind.Visible(IsRecommended), Mode=OneWay}" />
+                                                </c:WrapPanel>
+                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
 
-                <!-- Right column: Selected rule + Requirements -->
-                <StackPanel Grid.Column="1" Spacing="20">
-                    <Border Style="{StaticResource CardStyle}" Padding="24,20"
+                <!-- Right column: Selected rule + collapsible script preview + Requirements -->
+                <StackPanel Grid.Column="1" Spacing="16">
+                    <Border Style="{StaticResource CardStyle}" Padding="20,18"
                             Visibility="{x:Bind local:Bind.Collapsed(Vm.HasRules), Mode=OneWay}">
                         <StackPanel Spacing="8" Margin="0,6">
                             <c:GlyphIcon IconKey="scan-search" GlyphSize="28" Tone="Muted" HorizontalAlignment="Left" />
@@ -124,7 +131,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource CardStyle}" Padding="24,20"
+                    <Border Style="{StaticResource CardStyle}" Padding="20,18"
                             Visibility="{x:Bind local:Bind.Visible(Vm.HasSelection), Mode=OneWay}">
                         <StackPanel Spacing="16">
                             <Grid ColumnSpacing="8">
@@ -204,15 +211,13 @@
                                 </StackPanel>
                                 <CheckBox IsChecked="{x:Bind Vm.SelectedRule.Rule.CheckProductVersion, Mode=TwoWay, Converter={StaticResource NullableBool}, FallbackValue=False}"
                                           Content="Also check the version" />
-                                <Grid ColumnSpacing="16"
+                                <Grid ColumnSpacing="14"
                                       Visibility="{x:Bind local:Bind.Visible(Vm.SelectedRule.Rule.CheckProductVersion), Mode=OneWay, FallbackValue=Collapsed}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectionChanged="OnOperatorChanged"
+                                    <ComboBox x:Name="MsiOpCombo" SelectionChanged="OnOperatorChanged"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="Version comparison" />
                                     <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
                                              Text="{x:Bind Vm.SelectedRule.Rule.ProductVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
@@ -259,16 +264,14 @@
                                     <TextBlock Style="{StaticResource HelpTextStyle}"
                                                Text="Use * as a wildcard, for example to ignore the version in the name." />
                                 </StackPanel>
-                                <Grid ColumnSpacing="16">
+                                <Grid ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Version check" />
-                                        <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectionChanged="OnOperatorChanged"
+                                        <ComboBox x:Name="UninstallOpCombo" SelectionChanged="OnOperatorChanged"
                                                   HorizontalAlignment="Stretch" AutomationProperties.Name="Version check" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
@@ -288,7 +291,7 @@
                             <!-- File -->
                             <StackPanel Spacing="14"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.SelectedRule.IsFile), Mode=OneWay, FallbackValue=Collapsed}">
-                                <Grid ColumnSpacing="16">
+                                <Grid ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="200" />
@@ -308,12 +311,10 @@
                                 </Grid>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Check" />
-                                    <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.FileTypes, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedFileType, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectionChanged="OnFileTypeChanged"
+                                    <ComboBox x:Name="FileTypeCombo" SelectionChanged="OnFileTypeChanged"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="File check" />
                                 </StackPanel>
-                                <Grid ColumnSpacing="16"
+                                <Grid ColumnSpacing="14"
                                       Visibility="{x:Bind local:Bind.Visible(Vm.SelectedRule.NeedsComparison), Mode=OneWay, FallbackValue=Collapsed}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -321,9 +322,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Comparison" />
-                                        <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectionChanged="OnOperatorChanged"
+                                        <ComboBox x:Name="FileOpCombo" SelectionChanged="OnOperatorChanged"
                                                   HorizontalAlignment="Stretch" AutomationProperties.Name="Comparison" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
@@ -356,12 +355,10 @@
                                 </StackPanel>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Check" />
-                                    <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.RegistryTypes, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedRule.SelectedRegistryType, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectionChanged="OnRegistryTypeChanged"
+                                    <ComboBox x:Name="RegTypeCombo" SelectionChanged="OnRegistryTypeChanged"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="Registry check" />
                                 </StackPanel>
-                                <Grid ColumnSpacing="16"
+                                <Grid ColumnSpacing="14"
                                       Visibility="{x:Bind local:Bind.Visible(Vm.SelectedRule.NeedsComparison), Mode=OneWay, FallbackValue=Collapsed}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -369,9 +366,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Comparison" />
-                                        <ComboBox ItemsSource="{x:Bind Vm.SelectedRule.Operators, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectedItem="{x:Bind Vm.SelectedRule.SelectedOperator, Mode=OneWay, FallbackValue={x:Null}}"
-                                                  SelectionChanged="OnOperatorChanged"
+                                        <ComboBox x:Name="RegOpCombo" SelectionChanged="OnOperatorChanged"
                                                   HorizontalAlignment="Stretch" AutomationProperties.Name="Registry comparison" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
@@ -437,30 +432,31 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Detection script preview -->
-                    <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsScriptPreview), Mode=OneWay}">
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Detection script Packwright writes" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
+                    <!-- Collapsible detection script preview -->
+                    <Expander Header="Detection script Packwright writes"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              Visibility="{x:Bind local:Bind.Visible(Vm.ShowsScriptPreview), Mode=OneWay}">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0" VerticalAlignment="Center"
                                            Text="Checks every Installed apps entry, including the ones 32-bit installers write." />
-                            </StackPanel>
-                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyScriptCommand}" VerticalAlignment="Top">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="copy" GlyphSize="14" />
-                                    <TextBlock Text="Copy" FontSize="13" />
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-                        <c:CodeView Text="{x:Bind Vm.ScriptPreview, Mode=OneWay}" MaxHeight="320" />
-                    </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyScriptCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                        <TextBlock Text="Copy" FontSize="13" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <c:CodeView Text="{x:Bind Vm.ScriptPreview, Mode=OneWay}" MaxHeight="300" />
+                        </StackPanel>
+                    </Expander>
 
                     <!-- Requirements -->
-                    <Border Style="{StaticResource CardStyle}" Padding="24,20">
+                    <Border Style="{StaticResource CardStyle}" Padding="20,18">
                         <StackPanel Spacing="16">
                             <StackPanel Spacing="3">
                                 <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Requirements" />
@@ -483,7 +479,7 @@
                                     <TextBlock FontSize="13.5" Margin="0,6,0,0" Text="{x:Bind Vm.MinimumWindows}" />
                                 </StackPanel>
                             </Grid>
-                            <Grid ColumnSpacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                            <Grid ColumnSpacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />

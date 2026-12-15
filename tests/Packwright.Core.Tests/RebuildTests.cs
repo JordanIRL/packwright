@@ -156,7 +156,7 @@ public class RebuildTests
     public async Task PublishRequiresReferencedScriptAndIcon()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
-        project.Intune.IconPath = Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png");
+        project.App.IconPath = Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png");
         var built = await PackageBuilder.BuildAsync(project, Options());
         string? Find() => PackageBuilder.FindPublishArchive(built.IntunePath, built.BuildId);
         Assert.Equal(built.IntuneWinFile, Find());
@@ -177,5 +177,51 @@ public class RebuildTests
         File.WriteAllText(Path.Combine(folder, "Publish-IntuneApp.ps1"), "");
         File.WriteAllText(Path.Combine(folder, "IntuneApp.json"), """{"packageFile":"Publish-IntuneApp.ps1"}""");
         Assert.Null(PackageBuilder.FindPublishArchive(folder, null));
+    }
+
+    [Fact]
+    public async Task RebuildRemovesStaleIconAndDetectionScriptFromEarlierBuild()
+    {
+        var work = TestPaths.NewTempDirectory();
+        var png = Path.Combine(work, "app.png");
+        var jpg = Path.Combine(work, "app.jpg");
+        File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), png);
+        File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), jpg);
+
+        var options = Options();
+        var exe = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        exe.App.IconPath = png;
+        var first = await PackageBuilder.BuildAsync(exe, options);
+        Assert.True(File.Exists(Path.Combine(first.IntunePath, "Icon.png")));
+        Assert.True(File.Exists(Path.Combine(first.IntunePath, "Detection.ps1")));
+        Assert.True(File.Exists(Path.Combine(first.SandboxPath, "Detection.ps1")));
+
+        // Switching to MSI detection and a JPG icon removes the stale PNG icon and Detection.ps1.
+        var msi = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        msi.App.IconPath = jpg;
+        var second = await PackageBuilder.BuildAsync(msi, options);
+        Assert.False(File.Exists(Path.Combine(second.IntunePath, "Icon.png")));
+        Assert.False(File.Exists(Path.Combine(second.IntunePath, "Detection.ps1")));
+        Assert.False(File.Exists(Path.Combine(second.SandboxPath, "Detection.ps1")));
+        Assert.True(File.Exists(Path.Combine(second.IntunePath, "Icon.jpg")));
+
+        // Clearing the icon removes Icon.jpg as well.
+        msi.App.IconPath = string.Empty;
+        var third = await PackageBuilder.BuildAsync(msi, options);
+        Assert.False(File.Exists(Path.Combine(third.IntunePath, "Icon.jpg")));
+    }
+
+    [Fact]
+    public async Task RebuildRecoversFromAStaleLockFileLeftByACrash()
+    {
+        var options = Options();
+        Directory.CreateDirectory(options.OutputPath);
+        var lockFile = Path.Combine(options.OutputPath, ".packwright.lock");
+        File.WriteAllText(lockFile, string.Empty);
+
+        var built = await PackageBuilder.BuildAsync(ProjectFactory.CreateFromInstaller(TestPaths.Msi), options);
+
+        Assert.True(File.Exists(built.IntuneWinFile));
+        Assert.False(File.Exists(lockFile));
     }
 }

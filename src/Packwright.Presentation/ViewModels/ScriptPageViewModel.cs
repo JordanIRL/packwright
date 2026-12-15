@@ -82,7 +82,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
             text = $"# The script couldn't be generated: {ex.Message}";
         }
 
-        text = text.Replace("\r\n", "\n");
+        text = text.Replace("\r\n", "\n").Replace('\r', '\n');
         Text = text;
 
         Problems = problems;
@@ -95,7 +95,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
 
     private static string SettingsText(PackageProject project)
     {
-        var config = Psd1Patcher.ConfigPatches(project.Toolkit, AssetNames(project.Toolkit));
+        var config = Psd1Patcher.ConfigPatches(project.Toolkit, AssetNames(project));
         var strings = Psd1Patcher.StringsPatches(project.Experience);
         var sb = new StringBuilder();
         sb.Append("# Config\\config.psd1\n");
@@ -123,20 +123,23 @@ public sealed partial class ScriptPageViewModel : PageViewModel
         return sb.ToString();
     }
 
-    private static Dictionary<string, string> AssetNames(ToolkitOptions t)
+    private static Dictionary<string, string> AssetNames(PackageProject project)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        void Add(string key, string path)
+        var iconPath = project.App.IconPath.Trim();
+        if (AppIcon.IsSupportedPath(iconPath))
         {
-            if (!string.IsNullOrWhiteSpace(path))
-            {
-                names[key] = key + Path.GetExtension(path).ToLowerInvariant();
-            }
+            var logo = "Logo" + Path.GetExtension(iconPath).ToLowerInvariant();
+            names["Logo"] = logo;
+            names["LogoDark"] = logo;
         }
 
-        Add("Logo", t.LogoPath);
-        Add("LogoDark", t.LogoDarkPath);
-        Add("Banner", t.BannerPath);
+        var bannerPath = project.Toolkit.BannerPath.Trim();
+        if (!string.IsNullOrWhiteSpace(bannerPath))
+        {
+            names["Banner"] = "Banner" + Path.GetExtension(bannerPath).ToLowerInvariant();
+        }
+
         return names;
     }
 

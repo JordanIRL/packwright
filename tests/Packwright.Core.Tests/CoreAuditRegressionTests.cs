@@ -913,6 +913,172 @@ public class CoreAuditRegressionTests
         }
     }
 
+    [Fact]
+    public void LzxDecoderRejectsZeroLengthBlocksAndNegativeRepeatOffsetsWithoutHanging()
+    {
+        // Zero-length uncompressed block (header=0, blockType=3, blockLength=0).
+        byte[] zeroBlock = [0x00, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        var i = 0;
+        var zeroDecoder = new LzxDecoder(15, () => i < zeroBlock.Length ? zeroBlock[i++] : -1);
+        Assert.Throws<CompressedDataException>(() => zeroDecoder.DecodeFrame(new byte[32]));
+
+        // Uncompressed block sets _r0 = -100000, followed by verbatim block referencing repeat offset 0.
+        var bytes = new List<byte>();
+        var bitBuf = 0u;
+        var bitCount = 0;
+        void WriteBits(int value, int count)
+        {
+            for (var b = count - 1; b >= 0; b--)
+            {
+                bitBuf = (bitBuf << 1) | (uint)((value >> b) & 1);
+                bitCount++;
+                if (bitCount == 16)
+                {
+                    bytes.Add((byte)(bitBuf & 0xFF));
+                    bytes.Add((byte)((bitBuf >> 8) & 0xFF));
+                    bitBuf = 0;
+                    bitCount = 0;
+                }
+            }
+        }
+
+        void FlushWord()
+        {
+            if (bitCount > 0)
+            {
+                WriteBits(0, 16 - bitCount);
+            }
+        }
+
+        WriteBits(0, 1); // no intel E8
+        WriteBits(3, 3); // uncompressed block
+        WriteBits(2, 24); // block length = 2 (even)
+        FlushWord();
+        bytes.AddRange(BitConverter.GetBytes(-100000)); // _r0
+        bytes.AddRange(BitConverter.GetBytes(1)); // _r1
+        bytes.AddRange(BitConverter.GetBytes(1)); // _r2
+        bytes.Add(0x41);
+        bytes.Add(0x42);
+
+        WriteBits(1, 3); // verbatim block
+        WriteBits(4, 24); // block length = 4
+
+        // Main literals [0..255]: all length 0 using pretree symbols 0 (code 0) and 18 (code 1).
+        for (var s = 0; s < 20; s++)
+        {
+            WriteBits(s is 0 or 18 ? 1 : 0, 4);
+        }
+
+        for (var r = 0; r < 8; r++)
+        {
+            WriteBits(1, 1);
+            WriteBits(12, 5); // 20 + 12 = 32 zeros
+        }
+
+        // Main matches [256..495]: symbols 256 & 257 get length 1 via pretree symbol 16 (code 0); rest 0 via 18 (code 1).
+        for (var s = 0; s < 20; s++)
+        {
+            WriteBits(s is 16 or 18 ? 1 : 0, 4);
+        }
+
+        WriteBits(0, 1); // lens[256] = 1
+        WriteBits(0, 1); // lens[257] = 1
+        for (var r = 0; r < 7; r++)
+        {
+            WriteBits(1, 1);
+            WriteBits(12, 5); // 7 * 32 = 224 zeros
+        }
+
+        WriteBits(1, 1);
+        WriteBits(0, 5); // remaining 14 zeros
+
+        // Secondary length tree [0..248]: all 0.
+        for (var s = 0; s < 20; s++)
+        {
+            WriteBits(s is 0 or 18 ? 1 : 0, 4);
+        }
+
+        for (var r = 0; r < 8; r++)
+        {
+            WriteBits(1, 1);
+            WriteBits(12, 5);
+        }
+
+        WriteBits(0, 1); // mainElement 256 => repeat offset _r0 = -100000
+        FlushWord();
+
+        var p = 0;
+        var badOffsetDecoder = new LzxDecoder(15, () => p < bytes.Count ? bytes[p++] : -1);
+        Assert.Throws<CompressedDataException>(() => badOffsetDecoder.DecodeFrame(new byte[32]));
+    }
+
+    [Fact]
+    public void ScriptAnalyzerTreatsCommonSwitchParametersAsSwitchesForPositionalCalls()
+    {
+        Assert.Empty(ScriptAnalyzer.Analyze("Start-ADTProcess 'setup.exe' -Verbose"));
+        Assert.Empty(ScriptAnalyzer.Analyze("Start-ADTProcess 'setup.exe' -Debug -WhatIf"));
+    }
+
+    [Fact]
+    public void ToolkitLibraryInspectIgnoresCommentedModuleVersionAndSkipsStagingFolders()
+    {
+        var libraryRoot = TestPaths.NewTempDirectory();
+        var template = TestPaths.CreateToolkit();
+        var psd1 = Path.Combine(template, "PSAppDeployToolkit", "PSAppDeployToolkit.psd1");
+        File.WriteAllText(psd1, "# ModuleVersion = '1.0.0'\r\n" + File.ReadAllText(psd1));
+
+        var inspected = ToolkitLibrary.Inspect(template);
+        Assert.NotNull(inspected);
+        Assert.Equal("4.1.8", inspected!.Version);
+
+        var lib = new ToolkitLibrary(libraryRoot);
+        var imported = lib.Import(template);
+        Assert.Equal("4.1.8", imported.Version);
+
+        // A leftover staging directory is ignored by List().
+        ToolkitLibrary.CopyDirectory(template, Path.Combine(libraryRoot, ".packwright-backup-stale"));
+        var listed = lib.List();
+        Assert.Single(listed);
+        Assert.Equal("4.1.8", listed[0].Version);
+    }
+
+    [Fact]
+    public void PackageWorkflowDescribesPackedHelpAndFlagsMissingMainUninstallStep()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.Files[0].Analysis!.SwitchCandidates.Insert(0, new SwitchCandidate
+        {
+            Label = "/silent",
+            Install = "/silent",
+            Uninstall = "/silent /uninstall",
+            Confidence = Confidence.Medium,
+            Source = SwitchSource.PackedHelp,
+        });
+        project.Uninstall.Main.Clear();
+        project.Uninstall.Post.Add(StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = "Cleanup" }));
+
+        var state = PackageWorkflow.Evaluate(project, ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false));
+        Assert.Contains("packed help", state.Steps.Single(s => s.Key == "installer").Summary);
+        Assert.Equal(GuideState.Attention, state.Steps.Single(s => s.Key == "uninstall").State);
+    }
+
+    [Fact]
+    public void ProjectValidatorWarnsWhenBannerImageIsMissingOnDisk()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Toolkit.BannerPath = Path.Combine(TestPaths.NewTempDirectory(), "missing-banner.png");
+
+        var warning = Assert.Single(ProjectValidator.Validate(project), i => i.Area == IssueArea.Experience && i.Message.Contains("missing-banner.png"));
+        Assert.Equal(IssueSeverity.Warning, warning.Severity);
+        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Message.Contains("missing-banner.png"));
+    }
+
+    [Fact]
+    public void SandboxPrepScriptHasNoSyntaxErrors()
+    {
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(SandboxPrep.Script));
+    }
+
     private static void ThrowOnMsiError(uint code)
     {
         if (code != 0)

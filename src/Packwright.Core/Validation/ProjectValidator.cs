@@ -37,9 +37,9 @@ public static class ProjectValidator
     public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true)
     {
         var issues = new List<ValidationIssue>();
-        ValidateApp(project, issues);
+        ValidateApp(project, issues, checkFilesOnDisk);
         ValidateFiles(project, issues, checkFilesOnDisk);
-        ValidateExperience(project, issues);
+        ValidateExperience(project, issues, checkFilesOnDisk);
         ValidateSteps(project, issues);
         ValidateDetection(project, issues);
         ValidateIntune(project, issues);
@@ -59,7 +59,7 @@ public static class ProjectValidator
             .ToList();
     }
 
-    private static void ValidateApp(PackageProject project, List<ValidationIssue> issues)
+    private static void ValidateApp(PackageProject project, List<ValidationIssue> issues, bool onDisk)
     {
         var app = project.App;
         if (string.IsNullOrWhiteSpace(app.Name))
@@ -77,9 +77,22 @@ public static class ProjectValidator
             issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "Add the application version."));
         }
 
+        if (!string.IsNullOrWhiteSpace(app.IconPath))
+        {
+            var iconPath = project.ResolvePath(app.IconPath);
+            if (!AppIcon.IsSupportedPath(iconPath))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Application, "Choose a PNG or JPG image for the app icon."));
+            }
+            else if (onDisk && !File.Exists(iconPath))
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Application, $"App icon {Path.GetFileName(iconPath)} can't be found at {iconPath}."));
+            }
+        }
+
         foreach (var (label, value) in new[] { ("Success exit codes", app.SuccessExitCodes), ("Reboot exit codes", app.RebootExitCodes) })
         {
-            if (Ps.SplitCsv(value).Any(v => !int.TryParse(v, out _)))
+            if (Ps.SplitCsv(value).Any(v => !int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
             {
                 issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Under Advanced settings, enter {label.ToLowerInvariant()} as whole numbers separated by commas."));
             }
@@ -146,9 +159,17 @@ public static class ProjectValidator
         return null;
     }
 
-    private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues)
+    private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues, bool onDisk)
     {
         var ux = project.Experience;
+        if (onDisk && !string.IsNullOrWhiteSpace(project.Toolkit.BannerPath))
+        {
+            var bannerPath = project.ResolvePath(project.Toolkit.BannerPath);
+            if (!File.Exists(bannerPath))
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"Banner image {Path.GetFileName(bannerPath)} can't be found at {bannerPath}."));
+            }
+        }
         foreach (var p in ux.ProcessesToClose)
         {
             if (string.IsNullOrWhiteSpace(p.Name))
@@ -397,6 +418,9 @@ public static class ProjectValidator
                 case DetectionKind.UninstallEntry when string.IsNullOrWhiteSpace(r.DisplayName):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Enter the name the app shows in Installed apps.", Target: r));
                     break;
+                case DetectionKind.UninstallEntry when !string.IsNullOrWhiteSpace(r.MinimumVersion) && !IsDetectionVersion(r.MinimumVersion):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Installed apps version '{r.MinimumVersion}' must look like 1.2.3.", Target: r));
+                    break;
                 case DetectionKind.Script when string.IsNullOrWhiteSpace(r.Script):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "The detection script is empty.", Target: r));
                     break;
@@ -413,7 +437,9 @@ public static class ProjectValidator
 
     private static bool IsWholeNumber(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+$");
 
-    private static bool IsVersion(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+(\.\d+){0,3}$");
+    private static bool IsVersion(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+(\.\d+){1,3}$");
+
+    private static bool IsDetectionVersion(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+(\.\d+){0,3}$");
 
     private static void ValidateIntune(PackageProject project, List<ValidationIssue> issues)
     {

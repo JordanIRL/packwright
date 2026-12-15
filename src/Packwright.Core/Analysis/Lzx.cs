@@ -344,6 +344,10 @@ public sealed class LzxDecoder
                 var i = _bits.Read(16);
                 var j = _bits.Read(8);
                 _blockRemaining = _blockLength = (i << 8) | j;
+                if (_blockLength <= 0)
+                {
+                    throw new CompressedDataException("An LZX block has zero length.");
+                }
                 switch (_blockType)
                 {
                     case 2:
@@ -389,6 +393,11 @@ public sealed class LzxDecoder
 
             if (_blockType == 3)
             {
+                if (_windowPosn + thisRun > _windowSize)
+                {
+                    throw new CompressedDataException("An LZX uncompressed block ran over the end of the window.");
+                }
+
                 for (var k = 0; k < thisRun; k++)
                 {
                     var b = _readByte();
@@ -497,6 +506,11 @@ public sealed class LzxDecoder
             var mainElement = _main.Decode(_bits);
             if (mainElement < NumChars)
             {
+                if (_windowPosn >= _windowSize)
+                {
+                    throw new CompressedDataException("An LZX literal ran over the end of the window.");
+                }
+
                 window[_windowPosn++] = (byte)mainElement;
                 thisRun--;
                 continue;
@@ -555,6 +569,11 @@ public sealed class LzxDecoder
                     _r1 = _r0;
                     _r0 = matchOffset;
                     break;
+            }
+
+            if (matchOffset <= 0 || matchOffset > _windowSize)
+            {
+                throw new CompressedDataException("An LZX match offset is outside the window.");
             }
 
             if (_windowPosn + matchLength > _windowSize)

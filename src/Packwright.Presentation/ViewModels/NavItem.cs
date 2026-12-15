@@ -11,16 +11,18 @@ public enum NavGroup
     Tools,
 }
 
-/// <summary>An entry in the navigation rail.</summary>
-public sealed partial class NavItem(PageViewModel page, NavGroup group, IssueArea? area = null) : ObservableObject
+/// <summary>An entry in the navigation rail, aggregating validation issues across one or more areas.</summary>
+public sealed partial class NavItem(PageViewModel page, NavGroup group, params IssueArea[] areas) : ObservableObject
 {
     public PageViewModel Page { get; } = page;
 
     public NavGroup Group { get; } = group;
 
-    public IssueArea? Area { get; } = area;
+    public IReadOnlyList<IssueArea> Areas { get; } = areas;
 
-    /// <summary>Shown only when advanced settings are on.</summary>
+    public IssueArea? Area => Areas.Count > 0 ? Areas[0] : null;
+
+    /// <summary>Shown only when advanced settings are on (unused by the fixed 6-hub layout).</summary>
     public bool AdvancedOnly { get; init; }
 
     public string Title => Page.Title;
@@ -34,6 +36,8 @@ public sealed partial class NavItem(PageViewModel page, NavGroup group, IssueAre
     public bool HasErrors => ErrorCount > 0;
 
     public bool HasWarningsOnly => ErrorCount == 0 && WarningCount > 0;
+
+    public bool Covers(IssueArea area) => Areas.Contains(area);
 
     partial void OnErrorCountChanged(int value)
     {

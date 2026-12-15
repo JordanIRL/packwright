@@ -31,14 +31,34 @@ public static class ProjectSerializer
         }
 
         // Earlier projects omitted the user-only scope. Keep it when removal was already enabled.
-        if (json.Contains("\"buildRemovalRemediation\"", StringComparison.Ordinal))
+        // Earlier projects also stored separate icon paths on Intune and Toolkit. Carry one into Application.
+        var hasLegacyRemoval = json.Contains("\"buildRemovalRemediation\"", StringComparison.Ordinal);
+        var needsLegacyIcon = string.IsNullOrWhiteSpace(project.App.IconPath)
+            && (json.Contains("\"iconPath\"", StringComparison.OrdinalIgnoreCase)
+                || json.Contains("\"logoPath\"", StringComparison.OrdinalIgnoreCase)
+                || json.Contains("\"logoDarkPath\"", StringComparison.OrdinalIgnoreCase));
+        if (hasLegacyRemoval || needsLegacyIcon)
         {
             var root = JsonSerializer.Deserialize<JsonElement>(json, Options);
-            if (root.TryGetProperty("intune", out var intune) && intune.ValueKind == JsonValueKind.Object
+            if (hasLegacyRemoval
+                && root.TryGetProperty("intune", out var intune) && intune.ValueKind == JsonValueKind.Object
                 && intune.TryGetProperty("buildRemovalRemediation", out var enabled) && enabled.ValueKind == JsonValueKind.True
                 && !intune.TryGetProperty("removalScope", out _))
             {
                 project.Intune.RemovalScope = RemovalScope.InstalledByUsers;
+            }
+
+            if (needsLegacyIcon)
+            {
+                string?[] legacyIcons =
+                [
+                    ReadLegacyString(root, "intune", "iconPath"),
+                    ReadLegacyString(root, "toolkit", "logoPath"),
+                    ReadLegacyString(root, "toolkit", "logoDarkPath"),
+                ];
+                project.App.IconPath = legacyIcons.FirstOrDefault(AppIcon.IsSupportedPath)
+                    ?? legacyIcons.FirstOrDefault(p => p is not null)
+                    ?? string.Empty;
             }
         }
 
@@ -101,9 +121,7 @@ public static class ProjectSerializer
             file.SourcePath = Rebase(file.SourcePath);
         }
 
-        saved.Intune.IconPath = Rebase(saved.Intune.IconPath);
-        saved.Toolkit.LogoPath = Rebase(saved.Toolkit.LogoPath);
-        saved.Toolkit.LogoDarkPath = Rebase(saved.Toolkit.LogoDarkPath);
+        saved.App.IconPath = Rebase(saved.App.IconPath);
         saved.Toolkit.BannerPath = Rebase(saved.Toolkit.BannerPath);
 
         var tmp = Path.Combine(dir, Path.GetRandomFileName());
@@ -137,11 +155,16 @@ public static class ProjectSerializer
             project.Files[i].SourcePath = saved.Files[i].SourcePath;
         }
 
-        project.Intune.IconPath = saved.Intune.IconPath;
-        project.Toolkit.LogoPath = saved.Toolkit.LogoPath;
-        project.Toolkit.LogoDarkPath = saved.Toolkit.LogoDarkPath;
+        project.App.IconPath = saved.App.IconPath;
         project.Toolkit.BannerPath = saved.Toolkit.BannerPath;
     }
+
+    private static string? ReadLegacyString(JsonElement root, string section, string property) =>
+        root.TryGetProperty(section, out var obj) && obj.ValueKind == JsonValueKind.Object
+        && obj.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+        && !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()
+            : null;
 
     public static string MakeRelative(string baseDir, string path)
     {

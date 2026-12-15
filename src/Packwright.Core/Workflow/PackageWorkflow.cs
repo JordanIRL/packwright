@@ -125,6 +125,7 @@ public static class PackageWorkflow
             SwitchSource.KnownApp => ", from Packwright's list of known apps",
             SwitchSource.Winget => ", from the winget catalogue",
             SwitchSource.InstallerHelp => ", from the installer's own help",
+            SwitchSource.PackedHelp => ", from the installer's packed help",
             SwitchSource.InstallerText => ", which the installer's own text mentions",
             _ => string.Empty,
         };
@@ -178,7 +179,7 @@ public static class PackageWorkflow
             return new("install", "Install and uninstall steps", "Add the step that runs the installer.", GuideState.Todo, "Add steps");
         }
 
-        if (uninstall == 0)
+        if (!project.Uninstall.Main.Any(s => s.Enabled))
         {
             return new("uninstall", "Install and uninstall steps", $"{Plural(install, "install step")}, but nothing removes the app. Add uninstall steps so it can be removed.", GuideState.Attention, "Add uninstall steps");
         }

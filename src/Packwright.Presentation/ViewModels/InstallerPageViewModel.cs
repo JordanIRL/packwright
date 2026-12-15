@@ -131,9 +131,42 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly HashSet<string> _autoChecked = new(StringComparer.OrdinalIgnoreCase);
-    private CancellationTokenSource? _checks;
+    private CheckScope? _checkScope;
 
-    internal CancellationToken CheckToken => (_checks ??= new()).Token;
+    private CheckScope CurrentScope => _checkScope ??= new CheckScope();
+
+    internal CancellationToken CheckToken => CurrentScope.Cts.Token;
+
+    private sealed class CheckScope
+    {
+        public CancellationTokenSource Cts { get; } = new();
+        public int Active;
+        public bool Retired;
+
+        public void Retire()
+        {
+            if (Retired)
+            {
+                return;
+            }
+
+            Retired = true;
+            Cts.Cancel();
+            if (Active == 0)
+            {
+                Cts.Dispose();
+            }
+        }
+
+        public void Release()
+        {
+            Active--;
+            if (Retired && Active == 0)
+            {
+                Cts.Dispose();
+            }
+        }
+    }
 
     public bool IsCheckingInstaller => IsCheckingWinget || IsScanningOptions || IsReadingHelp || IsReadingInstaller;
 
@@ -270,10 +303,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     /// <summary>Let a build proceed immediately, even when a pending lookup takes time to stop.</summary>
     public void StopChecks()
     {
-        var checks = _checks;
-        _checks = null;
+        var scope = _checkScope;
+        _checkScope = null;
         _optionScan = null;
-        checks?.Cancel();
+        scope?.Retire();
         IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = false;
     }
 
@@ -284,7 +317,9 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     private async Task RunCheckAsync<T>(PackageFile file, Action<bool> setBusy,
         Func<CancellationToken, Task<T>> read, Action<T> apply, Action<string> failed)
     {
-        var token = CheckToken;
+        var scope = CurrentScope;
+        scope.Active++;
+        var token = scope.Cts.Token;
         var path = Project.ResolvePath(file.SourcePath);
         var analysis = file.Analysis;
         bool IsCurrent() => !token.IsCancellationRequested && _main.Session == _session
@@ -315,12 +350,11 @@ public sealed partial class InstallerPageViewModel : PageViewModel
                 if (_main.Session == _session)
                 {
                     _main.RefreshSession();
-                    if (_main.CurrentPage != this)
-                    {
-                        Refresh();
-                    }
+                    Refresh();
                 }
             }
+
+            scope.Release();
         }
     }
 
@@ -645,7 +679,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             // Hold the selected file open for reading until the user finishes reviewing its details.
             using var source = await Task.Run(() => File.OpenRead(path));
             var fresh = await Task.Run(() => InstallerAnalyzer.Analyze(path));
-            if (!IsCurrent() || _main.CurrentPage is not (InstallerPageViewModel or OverviewPageViewModel))
+            if (!IsCurrent() || _main.CurrentPage is HomeViewModel or SettingsPageViewModel)
             {
                 return;
             }
@@ -668,7 +702,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
         catch (Exception ex)
         {
-            await _main.Dialogs.AskAsync("Couldn't update the installer", ex.Message, "OK");
+            if (_main.Session == _session)
+            {
+                await _main.Dialogs.AskAsync("Couldn't update the installer", ex.Message, "OK");
+            }
         }
     }
 
@@ -691,7 +728,9 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
             var file = ProjectFactory.AddInstaller(Project, path, analysis, populateMetadata: true);
             _main.RefreshPagesAfterBulkChange();
-            _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()?.StartChecks();
+            var nextInstaller = _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()
+                ?? _main.NavItems.Select(n => n.Page).OfType<InstallerHubViewModel>().FirstOrDefault()?.Installer;
+            nextInstaller?.StartChecks();
             _main.ShowToast(analysis.Framework == InstallerFramework.Generic ? $"Added {file.FileName}." : $"Recognised {analysis.FrameworkDisplayName}.");
         }
         catch (Exception ex)
@@ -807,8 +846,6 @@ public sealed class SwitchCandidateViewModel(SwitchCandidate candidate, bool isI
             return parts.Count > 0 ? string.Join(Environment.NewLine, parts) : SourceText;
         }
     }
-
-    public bool IsTested => Candidate.Source == SwitchSource.Tested;
 }
 
 public enum SourceState

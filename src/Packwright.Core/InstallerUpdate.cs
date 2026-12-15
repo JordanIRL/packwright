@@ -149,11 +149,13 @@ public sealed class InstallerUpdate
         if (!Same(old.Architecture, fresh.Architecture))
         {
             Changes.Add(new("Architecture", old.Architecture, fresh.Architecture));
-            if (old.Kind is InstallerKind.Msi or InstallerKind.Msix && app.Architecture == old.Architecture
+            var oldAppArch = Same(old.Architecture, "x86") ? "x64" : old.Architecture;
+            if (old.Kind is InstallerKind.Msi or InstallerKind.Msix && Same(app.Architecture, oldAppArch)
                 && fresh.Architecture is "x86" or "x64" or "arm64")
             {
-                ProjectLinks.Follow(Updated, nameof(AppInfo.Architecture), app.Architecture, fresh.Architecture);
-                app.Architecture = fresh.Architecture;
+                var nextAppArch = Same(fresh.Architecture, "x86") ? "x64" : fresh.Architecture;
+                ProjectLinks.Follow(Updated, nameof(AppInfo.Architecture), app.Architecture, nextAppArch);
+                app.Architecture = nextAppArch;
             }
 
             Warnings.Add("Check the architecture requirement on Detection before building.");

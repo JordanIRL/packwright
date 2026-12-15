@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Packwright.App.Services;
@@ -11,7 +12,11 @@ public partial class App : Application
 {
     private MainWindow? _window;
 
-    public App() => InitializeComponent();
+    public App()
+    {
+        InitializeComponent();
+        UnhandledException += OnUnhandledException;
+    }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
@@ -44,5 +49,21 @@ public partial class App : Application
         }
 
         _window.Activate();
+    }
+
+    private static void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        var details = $"[{DateTimeOffset.Now:o}] Unhandled UI exception: {e.Message}{Environment.NewLine}{e.Exception}{Environment.NewLine}";
+        Trace.WriteLine(details);
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packwright");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "crash.log"), details + Environment.NewLine);
+        }
+        catch (Exception)
+        {
+            // Never throw from the crash logger itself.
+        }
     }
 }

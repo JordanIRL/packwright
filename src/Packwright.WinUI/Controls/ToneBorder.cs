@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Packwright.WinUI.Controls;
 
-/// <summary>Border container whose background and border brush adapt to theme-reactive visual states.</summary>
+/// <summary>Border container whose background, border and optional left accent bar adapt to theme-reactive visual states.</summary>
 public sealed partial class ToneBorder : ContentControl
 {
     public static readonly DependencyProperty ToneProperty =

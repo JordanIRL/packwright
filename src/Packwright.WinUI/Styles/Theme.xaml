@@ -6,10 +6,13 @@
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
             <SolidColorBrush x:Key="AccentSoftBrush" Color="#E1EFEB" />
+            <SolidColorBrush x:Key="SuccessSoftBrush" Color="#E0F2EA" />
+            <SolidColorBrush x:Key="ErrorSoftBrush" Color="#FCE8E8" />
             <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#F9FAFB" />
             <SolidColorBrush x:Key="CodeLineHighlightBrush" Color="#D7EBE5" />
             <SolidColorBrush x:Key="DropTargetBrush" Color="#E1EFEB" />
             <SolidColorBrush x:Key="SunkenBrush" Color="#F5F7F9" />
+            <SolidColorBrush x:Key="WorkspaceBarBrush" Color="#FAFBFC" />
             <SolidColorBrush x:Key="PhaseBeforeBrush" Color="#A86200" />
             <SolidColorBrush x:Key="PhaseDuringBrush" Color="#1E6B5A" />
             <SolidColorBrush x:Key="PhaseAfterBrush" Color="#4A4FB5" />
@@ -19,10 +22,13 @@
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="AccentSoftBrush" Color="#1B3530" />
+            <SolidColorBrush x:Key="SuccessSoftBrush" Color="#163326" />
+            <SolidColorBrush x:Key="ErrorSoftBrush" Color="#3D1C1E" />
             <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#1C1C1C" />
             <SolidColorBrush x:Key="CodeLineHighlightBrush" Color="#21443C" />
             <SolidColorBrush x:Key="DropTargetBrush" Color="#1B3530" />
             <SolidColorBrush x:Key="SunkenBrush" Color="#1F242B" />
+            <SolidColorBrush x:Key="WorkspaceBarBrush" Color="#202327" />
             <SolidColorBrush x:Key="PhaseBeforeBrush" Color="#E0A040" />
             <SolidColorBrush x:Key="PhaseDuringBrush" Color="#46AE95" />
             <SolidColorBrush x:Key="PhaseAfterBrush" Color="#8D91F0" />
@@ -32,10 +38,13 @@
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="AccentSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="SuccessSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ErrorSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="CodeBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="CodeLineHighlightBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="DropTargetBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="SunkenBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="WorkspaceBarBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="PhaseBeforeBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="PhaseDuringBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="PhaseAfterBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -47,6 +56,10 @@
 
     <FontFamily x:Key="CodeFontFamily">Cascadia Mono, Consolas</FontFamily>
 
+    <!-- Standardised spacing tokens -->
+    <Thickness x:Key="PageContentMargin">28,20,28,36</Thickness>
+    <Thickness x:Key="StandardCardPadding">20,18</Thickness>
+
     <!-- Converters -->
     <cv:NotNullToVisibilityConverter x:Key="NotNullToVisibility" />
     <cv:NullableBoolConverter x:Key="NullableBool" />
@@ -55,13 +68,13 @@
     <cv:IntConverter x:Key="IntConverter" />
     <cv:HexToBrushConverter x:Key="HexToBrush" />
 
-    <!-- A white card on the page, as in Windows Settings. -->
+    <!-- Elevated surface card, following Windows 11 Settings. -->
     <Style x:Key="CardStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource OverlayCornerRadius}" />
-        <Setter Property="Padding" Value="16" />
+        <Setter Property="Padding" Value="20,18" />
     </Style>
 
     <Style x:Key="SunkenCardStyle" TargetType="Border">
@@ -99,7 +112,12 @@
     </Style>
 
     <Style x:Key="SectionHeadingStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
-        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontSize" Value="15.5" />
+    </Style>
+
+    <Style x:Key="HubTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}">
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
     <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
@@ -161,6 +179,18 @@
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Padding" Value="12,10" />
+    </Style>
+
+    <Style x:Key="TileButtonStyle" TargetType="Button">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Top" />
+        <Setter Property="Padding" Value="14,12" />
+        <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
     </Style>
 
     <Style x:Key="ChoiceListItemStyle" TargetType="ListViewItem">

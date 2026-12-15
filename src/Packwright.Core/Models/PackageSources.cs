@@ -11,13 +11,12 @@ public static class PackageSources
     /// <summary>Capture paths on the caller's thread before reading files in the background.</summary>
     public static PackageSource[] Capture(PackageProject project)
     {
-        PackageSource Image(string path) => new(string.IsNullOrWhiteSpace(path) ? null : project.ResolvePath(path), Optional: true);
+        PackageSource Image(string path, bool requireSupported = false) =>
+            new(string.IsNullOrWhiteSpace(path) || (requireSupported && !AppIcon.IsSupportedPath(path)) ? null : project.ResolvePath(path), Optional: true);
         return [
             .. project.Files.Select(f => new PackageSource(project.ResolvePath(f.SourcePath), f.IsDirectory)),
-            Image(project.Toolkit.LogoPath),
-            Image(project.Toolkit.LogoDarkPath),
+            Image(project.App.IconPath, requireSupported: true),
             Image(project.Toolkit.BannerPath),
-            Image(project.Intune.IconPath),
         ];
     }
 

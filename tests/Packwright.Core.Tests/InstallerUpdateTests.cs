@@ -256,4 +256,22 @@ public class InstallerUpdateTests
         fresh.PackagePublisher = "CN=Someone else";
         Assert.Throws<InvalidOperationException>(() => InstallerUpdate.Preview(current, "2.msix", fresh));
     }
+
+    [Fact]
+    public void UpdatingAnX86MsiToArm64UpdatesProjectAndRequirementArchitecture()
+    {
+        var old = InstallerAnalyzer.Analyze(TestPaths.Msi);
+        old.Architecture = "x86";
+        var project = ProjectFactory.CreateEmpty();
+        ProjectFactory.AddInstaller(project, TestPaths.Msi, old, populateMetadata: true);
+        Assert.Equal("x64", project.App.Architecture);
+        Assert.Equal("x64", project.Detection.Requirements.Architecture);
+
+        var fresh = InstallerAnalyzer.Analyze(TestPaths.Msi);
+        fresh.Architecture = "arm64";
+        var update = InstallerUpdate.Preview(project, TestPaths.Msi, fresh);
+
+        Assert.Equal("arm64", update.Updated.App.Architecture);
+        Assert.Equal("arm64", update.Updated.Detection.Requirements.Architecture);
+    }
 }

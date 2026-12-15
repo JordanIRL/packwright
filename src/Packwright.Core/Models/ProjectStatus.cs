@@ -64,10 +64,8 @@ public static class ProjectFingerprint
         if (normalizeImages)
         {
             string Resolve(string source) => string.IsNullOrWhiteSpace(source) ? string.Empty : project.ResolvePath(source).Replace('\\', '/');
-            node["toolkit"]!["logoPath"] = Resolve(project.Toolkit.LogoPath);
-            node["toolkit"]!["logoDarkPath"] = Resolve(project.Toolkit.LogoDarkPath);
+            node["app"]!["iconPath"] = Resolve(project.App.IconPath);
             node["toolkit"]!["bannerPath"] = Resolve(project.Toolkit.BannerPath);
-            node["intune"]!["iconPath"] = Resolve(project.Intune.IconPath);
         }
 
         return Hash(node);

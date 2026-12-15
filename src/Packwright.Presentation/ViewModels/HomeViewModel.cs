@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.Core.Import;
@@ -9,11 +10,41 @@ namespace Packwright.App.ViewModels;
 public sealed partial class HomeViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
+    private int _busyDepth;
 
     public HomeViewModel(MainWindowViewModel main)
     {
         _main = main;
+        _main.PropertyChanged += OnMainPropertyChanged;
+        _main.SettingsPage.PropertyChanged += OnSettingsPropertyChanged;
         RefreshRecent();
+    }
+
+    public override void Dispose()
+    {
+        _main.PropertyChanged -= OnMainPropertyChanged;
+        _main.SettingsPage.PropertyChanged -= OnSettingsPropertyChanged;
+    }
+
+    private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainWindowViewModel.HasProject) or nameof(MainWindowViewModel.Session) or nameof(MainWindowViewModel.WindowTitle))
+        {
+            OnPropertyChanged(nameof(HasOpenProject));
+            OnPropertyChanged(nameof(OpenProjectName));
+        }
+    }
+
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SettingsPageViewModel.HasToolkits) or nameof(SettingsPageViewModel.DefaultToolkit) or nameof(SettingsPageViewModel.IsBusy))
+        {
+            OnPropertyChanged(nameof(HasToolkits));
+            OnPropertyChanged(nameof(ToolkitStatusText));
+            OnPropertyChanged(nameof(ToolkitStatusTone));
+            OnPropertyChanged(nameof(IsDownloadingToolkit));
+            DownloadToolkitCommand.NotifyCanExecuteChanged();
+        }
     }
 
     public override string Title => "Start";
@@ -28,12 +59,93 @@ public sealed partial class HomeViewModel : PageViewModel
 
     public bool HasRecent => Recent.Count > 0;
 
+    public bool HasToolkits => _main.SettingsPage.HasToolkits;
+
+    public string ToolkitStatusText => _main.SettingsPage.DefaultToolkit is { } t
+        ? $"PSADT {t.Display} ready"
+        : "Toolkit needed";
+
+    public string ToolkitStatusTone => HasToolkits ? "Success" : "Warning";
+
+    public bool IsDownloadingToolkit => _main.SettingsPage.IsBusy;
+
+    public bool HasOpenProject => _main.HasProject;
+
+    public string OpenProjectName => _main.Session?.DisplayName ?? string.Empty;
+
+    public string AppVersion => _main.SettingsPage.AppVersion;
+
     [ObservableProperty] public partial bool IsDropTarget { get; set; }
 
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
+    [ObservableProperty] public partial string ToolkitMessage { get; set; } = string.Empty;
+
+    public bool HasToolkitMessage => ToolkitMessage.Length > 0;
+
+    partial void OnToolkitMessageChanged(string value) => OnPropertyChanged(nameof(HasToolkitMessage));
+
+    internal IDisposable EnterBusy()
+    {
+        _busyDepth++;
+        IsBusy = true;
+        return new BusyScope(this);
+    }
+
+    private void LeaveBusy()
+    {
+        if (_busyDepth > 0 && --_busyDepth == 0)
+        {
+            IsBusy = false;
+        }
+    }
+
+    private sealed class BusyScope(HomeViewModel owner) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                owner.LeaveBusy();
+            }
+        }
+    }
+
     [RelayCommand]
     private void Settings() => _main.Navigate<SettingsPageViewModel>();
+
+    [RelayCommand]
+    private void ReturnToPackage() => _main.Navigate<OverviewPageViewModel>();
+
+    private bool CanDownloadToolkit() => !HasToolkits && !_main.SettingsPage.IsBusy;
+
+    [RelayCommand(CanExecute = nameof(CanDownloadToolkit))]
+    private async Task DownloadToolkit()
+    {
+        if (!_main.SettingsPage.TryEnterBusy())
+        {
+            return;
+        }
+
+        ToolkitMessage = "Downloading the latest stable PSAppDeployToolkit from GitHub…";
+        try
+        {
+            var info = await _main.SettingsPage.DownloadLatestAsync();
+            ToolkitMessage = string.Empty;
+            _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
+        }
+        catch (Exception ex)
+        {
+            ToolkitMessage = $"Couldn't download the toolkit ({ex.Message}). Open Settings to add a local copy.";
+        }
+        finally
+        {
+            _main.SettingsPage.ExitBusy();
+        }
+    }
 
     public void RefreshRecent()
     {
@@ -54,37 +166,30 @@ public sealed partial class HomeViewModel : PageViewModel
             return;
         }
 
-        IsBusy = true;
-        try
+        using var _ = EnterBusy();
+        if (Directory.Exists(path))
         {
-            if (Directory.Exists(path))
-            {
-                await _main.ImportPackageAsync(path);
-                return;
-            }
-
-            var ext = Path.GetExtension(path).ToLowerInvariant();
-            var name = Path.GetFileName(path);
-            if (ext == ".pwproj")
-            {
-                await _main.OpenProjectAsync(path);
-            }
-            else if (ext == ".ps1" && (name.Equals(ScriptImporter.V4ScriptName, StringComparison.OrdinalIgnoreCase) || name.Equals(ScriptImporter.V3ScriptName, StringComparison.OrdinalIgnoreCase)))
-            {
-                await _main.ImportPackageAsync(path);
-            }
-            else if (ext == ".log")
-            {
-                _main.ShowToast("Open log files in your preferred log viewer.");
-            }
-            else
-            {
-                await _main.CreateFromInstallerAsync(path);
-            }
+            await _main.ImportPackageAsync(path);
+            return;
         }
-        finally
+
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        var name = Path.GetFileName(path);
+        if (ext == ".pwproj")
         {
-            IsBusy = false;
+            await _main.OpenProjectAsync(path);
+        }
+        else if (ext == ".ps1" && (name.Equals(ScriptImporter.V4ScriptName, StringComparison.OrdinalIgnoreCase) || name.Equals(ScriptImporter.V3ScriptName, StringComparison.OrdinalIgnoreCase)))
+        {
+            await _main.ImportPackageAsync(path);
+        }
+        else if (ext == ".log")
+        {
+            _main.ShowToast("Open log files in your preferred log viewer.");
+        }
+        else
+        {
+            await _main.CreateFromInstallerAsync(path);
         }
     }
 
@@ -96,15 +201,8 @@ public sealed partial class HomeViewModel : PageViewModel
             return;
         }
 
-        IsBusy = true;
-        try
-        {
-            await _main.OpenProjectAsync(item.Path);
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        using var _ = EnterBusy();
+        await _main.OpenProjectAsync(item.Path);
     }
 
     [RelayCommand]

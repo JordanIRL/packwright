@@ -193,17 +193,10 @@ public static class InstallerAnalyzer
                 // The display name lives in the inner package manifest.
                 var inner = bdoc.Descendants().Where(e => e.Name.LocalName == "Package" && (string?)e.Attribute("Type") == "application")
                     .Select(e => (string?)e.Attribute("FileName")).FirstOrDefault(n => n is not null);
-                if (inner is not null && zip.GetEntry(inner) is { } innerEntry)
+                var innerEntry = inner is null ? null : zip.GetEntry(inner.Replace('\\', '/')) ?? zip.GetEntry(inner);
+                if (innerEntry is not null)
                 {
-                    using var innerStream = innerEntry.Open();
-                    using var ms = new MemoryStream();
-                    innerStream.CopyTo(ms);
-                    ms.Position = 0;
-                    using var innerZip = new ZipArchive(ms);
-                    if (innerZip.GetEntry("AppxManifest.xml") is { } innerManifest)
-                    {
-                        ReadAppxManifest(innerManifest, result, keepIdentity: true);
-                    }
+                    ReadInnerAppxManifest(innerEntry, result);
                 }
             }
 
@@ -211,6 +204,58 @@ public static class InstallerAnalyzer
         }
 
         ReadAppxManifest(manifest, result, keepIdentity: false);
+    }
+
+    private const long MaxInMemoryInnerMsixBytes = 32L * 1024 * 1024;
+
+    private static void ReadInnerAppxManifest(ZipArchiveEntry innerEntry, InstallerAnalysis result)
+    {
+        if (innerEntry.Length <= MaxInMemoryInnerMsixBytes)
+        {
+            using var innerStream = innerEntry.Open();
+            using var ms = new MemoryStream();
+            innerStream.CopyTo(ms);
+            ms.Position = 0;
+            using var innerZip = new ZipArchive(ms);
+            if (innerZip.GetEntry("AppxManifest.xml") is { } innerManifest)
+            {
+                ReadAppxManifest(innerManifest, result, keepIdentity: true);
+            }
+
+            return;
+        }
+
+        var temp = Path.Combine(Path.GetTempPath(), "packwright-msix-" + Guid.NewGuid().ToString("N") + ".msix");
+        try
+        {
+            using (var innerStream = innerEntry.Open())
+            using (var tempStream = File.Create(temp))
+            {
+                innerStream.CopyTo(tempStream);
+            }
+
+            using var innerZip = ZipFile.OpenRead(temp);
+            if (innerZip.GetEntry("AppxManifest.xml") is { } innerManifest)
+            {
+                ReadAppxManifest(innerManifest, result, keepIdentity: true);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     private static void ReadAppxManifest(ZipArchiveEntry entry, InstallerAnalysis result, bool keepIdentity)

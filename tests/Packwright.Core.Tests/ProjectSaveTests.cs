@@ -40,16 +40,14 @@ public class ProjectSaveTests
         var copy = Path.Combine(destination, "Agent.pwproj");
         var project = ProjectFactory.CreateFromInstaller(msi);
         project.Files.Add(new PackageFile { SourcePath = Path.Combine(source, "Data"), IsDirectory = true, Folder = PackageFolder.SupportFiles });
-        project.Intune.IconPath = Path.Combine(source, "icon.png");
-        project.Toolkit.LogoPath = Path.Combine(source, "logo.png");
-        project.Toolkit.LogoDarkPath = Path.Combine(source, "dark.png");
+        project.App.IconPath = Path.Combine(source, "icon.png");
         project.Toolkit.BannerPath = Path.Combine(source, "banner.png");
         ProjectSerializer.Save(project, original);
         var opened = ProjectSerializer.Load(original);
         Assert.Equal("setup.msi", opened.Files[0].SourcePath);
         Assert.Equal("Data", opened.Files[1].SourcePath);
-        Assert.Equal("icon.png", opened.Intune.IconPath);
-        Assert.Equal("logo.png", opened.Toolkit.LogoPath);
+        Assert.Equal("icon.png", opened.App.IconPath);
+        Assert.Equal("banner.png", opened.Toolkit.BannerPath);
 
         ProjectSerializer.Save(opened, copy);
         var saved = ProjectSerializer.Load(copy);
@@ -57,9 +55,7 @@ public class ProjectSaveTests
         Assert.Equal(ProjectSerializer.Serialize(opened), ProjectSerializer.Serialize(saved));
         Assert.Equal(msi, saved.Files[0].SourcePath);
         Assert.Equal(Path.Combine(source, "Data"), saved.Files[1].SourcePath);
-        Assert.Equal(Path.Combine(source, "icon.png"), saved.Intune.IconPath);
-        Assert.Equal(Path.Combine(source, "logo.png"), saved.Toolkit.LogoPath);
-        Assert.Equal(Path.Combine(source, "dark.png"), saved.Toolkit.LogoDarkPath);
+        Assert.Equal(Path.Combine(source, "icon.png"), saved.App.IconPath);
         Assert.Equal(Path.Combine(source, "banner.png"), saved.Toolkit.BannerPath);
         Assert.Equal("Output", saved.Intune.OutputFolder);
         Assert.Equal("setup.msi", ProjectSerializer.Load(original).Files[0].SourcePath);

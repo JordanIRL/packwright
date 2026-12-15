@@ -13,6 +13,14 @@ using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
+/// <summary>The delivery stages inside the Build &amp; test hub.</summary>
+public enum BuildTab
+{
+    Build,
+    Test,
+    Publish,
+}
+
 /// <summary>Checks the project, builds the package and .intunewin, and tests the result.</summary>
 public sealed partial class BuildPageViewModel : PageViewModel
 {
@@ -20,6 +28,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private readonly ProjectSession _session;
     private readonly IUiTimer _resultsTimer;
     private CancellationTokenSource? _cts;
+    private bool _pollingReports;
+    private bool _disposed;
+    private IReadOnlyList<ValidationIssueView> _errors = [];
+    private IReadOnlyList<ValidationIssueView> _warnings = [];
 
     public BuildPageViewModel(MainWindowViewModel main, ProjectSession session, InstallerPageViewModel installer)
     {
@@ -27,17 +39,22 @@ public sealed partial class BuildPageViewModel : PageViewModel
         _session = session;
         Installer = installer;
         installer.PropertyChanged += OnInstallerPropertyChanged;
+        _session.PropertyChanged += OnSessionPropertyChanged;
         Log.CollectionChanged += OnLogCollectionChanged;
         Scenarios = SandboxConfig.Scenarios.Select(s => new TestScenarioOption(s)).ToList();
         SelectedScenario = Scenarios[0];
-        _resultsTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(3), RefreshReports);
+        SelectedScenario.IsSelected = true;
+        _resultsTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(3), () => _ = RefreshReportsAsync());
+        RefreshChecks();
         RefreshReports();
     }
 
     public override void Dispose()
     {
+        _disposed = true;
         _resultsTimer.Stop();
         Installer.PropertyChanged -= OnInstallerPropertyChanged;
+        _session.PropertyChanged -= OnSessionPropertyChanged;
         Log.CollectionChanged -= OnLogCollectionChanged;
         _cts?.Cancel();
     }
@@ -51,22 +68,76 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
     }
 
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ProjectSession.IsCheckingSources))
+        {
+            RaiseWorkflow();
+        }
+        else if (e.PropertyName == nameof(ProjectSession.Workflow))
+        {
+            RefreshChecks();
+            RaiseWorkflow();
+        }
+    }
+
     private void OnLogCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         OnPropertyChanged(nameof(HasLog));
         OnPropertyChanged(nameof(LatestProgress));
     }
 
-    /// <summary>Raised when another page asks to show the build or test section.</summary>
+    /// <summary>Raised when another page asks to show the build, test or publish section.</summary>
     public event EventHandler<string>? FocusRequested;
 
-    public void Focus(string section) => UiPlatform.Current.Post(() => FocusRequested?.Invoke(this, section));
+    [ObservableProperty] public partial BuildTab SelectedTab { get; set; } = BuildTab.Build;
+
+    partial void OnSelectedTabChanged(BuildTab value)
+    {
+        OnPropertyChanged(nameof(IsBuildTab));
+        OnPropertyChanged(nameof(IsTestTab));
+        OnPropertyChanged(nameof(IsPublishTab));
+    }
+
+    public bool IsBuildTab => SelectedTab == BuildTab.Build;
+
+    public bool IsTestTab => SelectedTab == BuildTab.Test;
+
+    public bool IsPublishTab => SelectedTab == BuildTab.Publish;
+
+    [RelayCommand]
+    private void SelectTab(string tab)
+    {
+        if (Enum.TryParse<BuildTab>(tab, ignoreCase: true, out var parsed))
+        {
+            SelectedTab = parsed;
+        }
+    }
+
+    public void Focus(string section)
+    {
+        SelectedTab = section switch
+        {
+            "test" => BuildTab.Test,
+            "publish" => BuildTab.Publish,
+            _ => BuildTab.Build,
+        };
+        UiPlatform.Current.Post(() => FocusRequested?.Invoke(this, section));
+    }
 
     // ------------------------------------------------------------------ tests
 
     public IReadOnlyList<TestScenarioOption> Scenarios { get; }
 
     [ObservableProperty] public partial TestScenarioOption SelectedScenario { get; set; }
+
+    partial void OnSelectedScenarioChanged(TestScenarioOption value)
+    {
+        foreach (var option in Scenarios)
+        {
+            option.IsSelected = ReferenceEquals(option, value);
+        }
+    }
 
     public ObservableCollection<TestReport> Reports { get; } = [];
 
@@ -219,9 +290,29 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool MissingSandboxFiles => CanUseBuild && !HasSandboxFiles;
 
-    public bool CanPublish => CanUseBuild && HasPublishFiles;
+    public bool CanPublish => CanUseBuild && HasPublishFiles && !_session.IsCheckingSources;
+
+    public bool CanPublishRemediation => CanUseBuild && HasRemediationFiles && !_session.IsCheckingSources;
 
     public bool MissingPublishFiles => CanUseBuild && !HasPublishFiles;
+
+    public bool NeedsBuildBeforeTestOrPublish => !IsBuiltForCurrentVersion && !IsBuilding;
+
+    public string PublishAppSummary
+    {
+        get
+        {
+            var name = IntuneArtifacts.DisplayName(Project);
+            var version = Project.App.Version.Trim();
+            var who = string.Equals(Project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase) ? "Signed-in user" : "System";
+            var title = string.IsNullOrEmpty(name) ? "Package" : string.IsNullOrEmpty(version) ? name : $"{name} {version}";
+            return $"{title}  ·  {who}";
+        }
+    }
+
+    public string RemediationScopeSummary => Project.Intune.RemovalScope == RemovalScope.Everywhere
+        ? "Removes every copy (user and PC-wide installs)."
+        : "Removes copies installed in user profiles only.";
 
     public bool IsBuiltForCurrentVersion => _session.Workflow?.Stage is WorkflowStage.Built or WorkflowStage.Tested;
 
@@ -280,6 +371,50 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         if (SandboxPath is not { } sandbox)
         {
+            ApplyReports(null);
+            return;
+        }
+
+        ApplyReports(TestReport.ReadAll(sandbox));
+    }
+
+    private async Task RefreshReportsAsync()
+    {
+        if (_pollingReports || _disposed || _main.Session != _session)
+        {
+            return;
+        }
+
+        var sandbox = SandboxPath;
+        if (sandbox is null)
+        {
+            ApplyReports(null);
+            return;
+        }
+
+        _pollingReports = true;
+        try
+        {
+            var reports = await Task.Run(() => TestReport.ReadAll(sandbox));
+            if (!_disposed && _main.Session == _session && string.Equals(SandboxPath, sandbox, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyReports(reports);
+            }
+        }
+        catch (Exception)
+        {
+            // Polling test results is best-effort; explicit page navigation refreshes again.
+        }
+        finally
+        {
+            _pollingReports = false;
+        }
+    }
+
+    private void ApplyReports(IReadOnlyList<TestReport>? reports)
+    {
+        if (reports is null)
+        {
             if (Reports.Count > 0)
             {
                 Reports.Clear();
@@ -291,11 +426,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
-        var reports = TestReport.ReadAll(sandbox);
         var selectedFolder = SelectedReport?.Folder;
         var changed = reports.Count != Reports.Count
-            || reports.Zip(Reports).Any(p => p.First.Folder != p.Second.Folder || p.First.BuildId != p.Second.BuildId
-                || p.First.Checks.Count != p.Second.Checks.Count || p.First.Finished != p.Second.Finished);
+            || reports.Zip(Reports).Any(p => ReportsDiffer(p.First, p.Second));
         if (!changed)
         {
             // Keep the time each running test last saved, so one that stops saving shows as stopped.
@@ -332,6 +465,26 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasManyReports));
 
         RecordLatestTest();
+    }
+
+    private static bool ReportsDiffer(TestReport fresh, TestReport shown)
+    {
+        if (fresh.Folder != shown.Folder || fresh.BuildId != shown.BuildId
+            || fresh.Checks.Count != shown.Checks.Count || fresh.Finished != shown.Finished
+            || fresh.Runs.Count != shown.Runs.Count || fresh.Leftovers.Count != shown.Leftovers.Count)
+        {
+            return true;
+        }
+
+        for (var i = 0; i < fresh.Checks.Count; i++)
+        {
+            if (fresh.Checks[i].Status != shown.Checks[i].Status || fresh.Checks[i].Detail != shown.Checks[i].Detail)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void RecordLatestTest()
@@ -373,6 +526,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return false;
         }
 
+        var wasClean = _session.IsSavedAndClean;
         int added;
         try
         {
@@ -391,12 +545,18 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
         _main.ReloadFlowPage(DeploymentType.Uninstall);
         RefreshLeftovers();
-        _main.ShowToast(added == 1
-            ? "The test found 1 leftover. Added it to the uninstall's cleanup and building again."
-            : $"The test found {added} leftovers. Added them to the uninstall's cleanup and building again.");
-        if (BuildCommand.CanExecute(null))
+        if (wasClean && BuildCommand.CanExecute(null))
         {
+            _main.ShowToast(added == 1
+                ? "The test found 1 leftover. Added it to the uninstall's cleanup and building again."
+                : $"The test found {added} leftovers. Added them to the uninstall's cleanup and building again.");
             BuildCommand.Execute(null);
+        }
+        else
+        {
+            _main.ShowToast(added == 1
+                ? "The test found 1 leftover and added it to Post-Uninstall. Save and rebuild when ready."
+                : $"The test found {added} leftovers and added them to Post-Uninstall. Save and rebuild when ready.");
         }
 
         return true;
@@ -467,6 +627,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string PublishCommandText => ".\\Publish-IntuneApp.ps1";
 
+    public string RemediationPublishCommandText => ".\\Publish-Remediation.ps1";
+
     public string? IntuneFolder => Result?.IntunePath ?? (string.IsNullOrWhiteSpace(Project.Status.LastBuildOutput) ? null : Path.Combine(Project.Status.LastBuildOutput, "Intune"));
 
     [RelayCommand]
@@ -490,13 +652,29 @@ public sealed partial class BuildPageViewModel : PageViewModel
         _main.ShowToast("Copied the publish command.");
     }
 
+    [RelayCommand(CanExecute = nameof(CanPublishRemediation))]
+    private async Task CopyRemediationPublish()
+    {
+        if (!await VerifyBuildAsync() || !CanPublishRemediation)
+        {
+            return;
+        }
+
+        await _main.Dialogs.CopyTextAsync(RemediationPublishCommandText);
+        _main.ShowToast("Copied the remediation publish command.");
+    }
+
     private void RaiseWorkflow()
     {
         OnPropertyChanged(nameof(IsBuiltForCurrentVersion));
         OnPropertyChanged(nameof(IsLegacyBuild));
         OnPropertyChanged(nameof(CanPublish));
+        OnPropertyChanged(nameof(CanPublishRemediation));
         OnPropertyChanged(nameof(MissingPublishFiles));
         OnPropertyChanged(nameof(MissingSandboxFiles));
+        OnPropertyChanged(nameof(NeedsBuildBeforeTestOrPublish));
+        OnPropertyChanged(nameof(PublishAppSummary));
+        OnPropertyChanged(nameof(RemediationScopeSummary));
         OnPropertyChanged(nameof(ResultHeadline));
         OnPropertyChanged(nameof(CanUseBuild));
         OnPropertyChanged(nameof(IsHistoricalReport));
@@ -504,6 +682,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
         RunTestCommand.NotifyCanExecuteChanged();
         CopyPublishCommandCommand.NotifyCanExecuteChanged();
+        CopyRemediationPublishCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasSandboxFiles));
         OnPropertyChanged(nameof(SandboxPath));
         OnPropertyChanged(nameof(IntuneFolder));
@@ -541,13 +720,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public ObservableCollection<string> Log { get; } = [];
 
-    public IReadOnlyList<ValidationIssueView> Errors => ValidationIssueView.From(_session.Issues.Where(i => i.Severity == IssueSeverity.Error));
+    public IReadOnlyList<ValidationIssueView> Errors => _errors;
 
-    public IReadOnlyList<ValidationIssueView> Warnings => ValidationIssueView.From(_session.Issues.Where(i => i.Severity == IssueSeverity.Warning));
+    public IReadOnlyList<ValidationIssueView> Warnings => _warnings;
 
-    public bool HasErrors => Errors.Count > 0;
+    public bool HasErrors => _errors.Count > 0;
 
-    public bool HasWarnings => Warnings.Count > 0;
+    public bool HasWarnings => _warnings.Count > 0;
 
     public bool IsClean => !HasErrors && !HasWarnings;
 
@@ -581,7 +760,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
     }
 
-    public string OutputDisplay => OutputPath ?? "A folder named after your project inside Output";
+    public string OutputDisplay => OutputPath ?? "Output folder beside your project";
 
     public string BuildLabel => IsBuilding ? "Building…" : Session.IsDirty || Session.FilePath is null ? "Save and build"
         : Project.Status.LastBuilt is null ? "Build package" : "Rebuild package";
@@ -594,7 +773,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool HasTestResult => TestResult.Length > 0;
 
-    public bool CanUseSandbox => CanUseBuild && HasSandboxFiles && Shell.IsSandboxAvailable;
+    public bool CanUseSandbox => CanUseBuild && HasSandboxFiles && Shell.IsSandboxAvailable && !_session.IsCheckingSources;
 
     public string SandboxHint => Shell.IsSandboxAvailable
         ? "Each test starts a clean, disposable copy of Windows, runs the package and checks the result. Nothing changes on this computer."
@@ -611,6 +790,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     partial void OnIsBuildingChanged(bool value)
     {
         BuildCommand.NotifyCanExecuteChanged();
+        ChooseOutputFolderCommand.NotifyCanExecuteChanged();
         Installer.UpdateInstallerCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(BuildLabel));
         OnPropertyChanged(nameof(HasResult));
@@ -651,6 +831,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     private void RefreshChecks()
     {
+        _errors = ValidationIssueView.From(_session.Issues.Where(i => i.Severity == IssueSeverity.Error));
+        _warnings = ValidationIssueView.From(_session.Issues.Where(i => i.Severity == IssueSeverity.Warning));
         OnPropertyChanged(nameof(Errors));
         OnPropertyChanged(nameof(Warnings));
         OnPropertyChanged(nameof(HasErrors));
@@ -661,6 +843,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(OutputPath));
         OnPropertyChanged(nameof(OutputDisplay));
         OnPropertyChanged(nameof(BuildLabel));
+        OnPropertyChanged(nameof(PublishAppSummary));
+        OnPropertyChanged(nameof(RemediationScopeSummary));
         BuildCommand.NotifyCanExecuteChanged();
     }
 
@@ -745,13 +929,21 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
         catch (OperationCanceledException)
         {
-            _main.ShowToast("Build stopped. Existing output was kept.");
+            if (_main.Session == _session)
+            {
+                _main.ShowToast("Build stopped. Existing output was kept.");
+            }
+
             return;
         }
         catch (Exception ex)
         {
             BuildError = ex.Message;
-            _main.RefreshSession(force: true);
+            if (_main.Session == _session)
+            {
+                _main.RefreshSession(force: true);
+            }
+
             return;
         }
         finally
@@ -781,11 +973,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand]
     private void CancelBuild() => _cts?.Cancel();
 
-    [RelayCommand]
+    private bool CanChooseOutputFolder() => !IsBuilding;
+
+    [RelayCommand(CanExecute = nameof(CanChooseOutputFolder))]
     private async Task ChooseOutputFolder()
     {
         var folder = await _main.Dialogs.PickFolderAsync("Choose where to put the package");
-        if (folder is null)
+        if (folder is null || _main.Session != _session)
         {
             return;
         }
@@ -819,7 +1013,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanGetToolkit))]
     private async Task GetToolkit()
     {
-        if (IsGettingToolkit)
+        if (IsGettingToolkit || !_main.SettingsPage.TryEnterBusy())
         {
             return;
         }
@@ -831,8 +1025,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
             var progress = new Progress<double>(p => ToolkitMessage = $"Downloading PSAppDeployToolkit from GitHub… {p * 100:N0}%");
             var info = await _main.SettingsPage.DownloadLatestAsync(progress);
             ToolkitMessage = string.Empty;
-            RefreshToolkits();
-            _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
+            if (!_disposed && _main.Session == _session)
+            {
+                RefreshToolkits();
+                _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
+            }
         }
         catch (Exception ex)
         {
@@ -841,6 +1038,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         finally
         {
             IsGettingToolkit = false;
+            _main.SettingsPage.ExitBusy();
         }
     }
 
@@ -880,13 +1078,15 @@ public sealed partial class BuildPageViewModel : PageViewModel
 }
 
 /// <summary>A test scenario offered on the Build &amp; test page.</summary>
-public sealed class TestScenarioOption(TestScenario scenario)
+public sealed partial class TestScenarioOption(TestScenario scenario) : ObservableObject
 {
     public TestScenario Scenario { get; } = scenario;
 
     public string Title => SandboxConfig.Title(Scenario);
 
     public string Description => SandboxConfig.Description(Scenario);
+
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 }
 
 /// <summary>Leftovers that share a cause, with the button that adds their fix to the uninstall.</summary>

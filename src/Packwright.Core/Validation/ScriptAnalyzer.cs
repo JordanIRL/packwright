@@ -113,5 +113,11 @@ public static class ScriptAnalyzer
         return null;
     }
 
-    private static bool IsSwitch(CommandInfo info, string parameter) => info.Find(parameter)?.IsSwitch ?? false;
+    private static readonly HashSet<string> CommonSwitchParameters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Verbose", "Debug", "WhatIf", "Confirm",
+    };
+
+    private static bool IsSwitch(CommandInfo info, string parameter) =>
+        CommonSwitchParameters.Contains(parameter) || (info.Find(parameter)?.IsSwitch ?? false);
 }

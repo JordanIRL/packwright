@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Packwright.WinUI.Controls;
 
-/// <summary>Pill badge with theme-reactive semantic tones (Default, Accent, Warning, Error).</summary>
+/// <summary>Pill badge with theme-reactive semantic tones (Default, Accent, Success, Warning, Error).</summary>
 public sealed partial class StatusBadge : Control
 {
     public static readonly DependencyProperty TextProperty =

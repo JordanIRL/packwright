@@ -16,15 +16,25 @@ public sealed partial class CodeView : UserControl
     private const double LineHeight = 19;
 
     public static readonly DependencyProperty TextProperty =
-        DependencyProperty.Register(nameof(Text), typeof(string), typeof(CodeView), new PropertyMetadata(string.Empty, (d, _) => ((CodeView)d).Render()));
+        DependencyProperty.Register(nameof(Text), typeof(string), typeof(CodeView), new PropertyMetadata(string.Empty, (d, _) => ((CodeView)d).RenderIfLoaded()));
 
     private static readonly Highlighter Light = new(ThemeName.LightPlus);
     private static readonly Highlighter Dark = new(ThemeName.DarkPlus);
 
+    private bool _isLoaded;
+    private string? _renderedText;
+    private ElementTheme _renderedTheme = ElementTheme.Default;
+
     public CodeView()
     {
         InitializeComponent();
-        ActualThemeChanged += (_, _) => Render();
+        Loaded += (_, _) =>
+        {
+            _isLoaded = true;
+            RenderIfLoaded();
+        };
+        Unloaded += (_, _) => _isLoaded = false;
+        ActualThemeChanged += (_, _) => RenderIfLoaded();
     }
 
     public string Text
@@ -49,13 +59,32 @@ public sealed partial class CodeView : UserControl
         Scroller.ChangeView(0, Math.Max(0, top - (Scroller.ViewportHeight / 3)), null);
     }
 
-    private void Render()
+    private void RenderIfLoaded()
     {
-        var lines = (Text ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        if (!_isLoaded)
+        {
+            return;
+        }
+
+        var text = Text ?? string.Empty;
+        var theme = ActualTheme;
+        if (string.Equals(text, _renderedText, StringComparison.Ordinal) && theme == _renderedTheme)
+        {
+            return;
+        }
+
+        _renderedText = text;
+        _renderedTheme = theme;
+        Render(text, theme);
+    }
+
+    private void Render(string text, ElementTheme theme)
+    {
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         LineNumbers.Text = string.Join('\n', Enumerable.Range(1, lines.Length));
         LineHighlight.Visibility = Visibility.Collapsed;
 
-        var highlighter = ActualTheme == ElementTheme.Dark ? Dark : Light;
+        var highlighter = theme == ElementTheme.Dark ? Dark : Light;
         var paragraph = new Paragraph();
         IStateStack? state = null;
         for (var i = 0; i < lines.Length; i++)

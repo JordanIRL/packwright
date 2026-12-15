@@ -2,12 +2,13 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace Packwright.WinUI.Services;
 
-/// <summary>Segoe Fluent Icons in place of the Lucide icon names the view models use.</summary>
+/// <summary>Segoe Fluent Icons in place of the semantic icon keys the view models use.</summary>
 public static class Icons
 {
     private static readonly Dictionary<string, int> Codes = new(StringComparer.OrdinalIgnoreCase)
     {
         ["app-window"] = 0xE737,
+        ["archive"] = 0xF012,
         ["arrow-down"] = 0xE74B,
         ["arrow-right"] = 0xE72A,
         ["arrow-up"] = 0xE74A,
@@ -17,13 +18,16 @@ public static class Icons
         ["box"] = 0xE7B8,
         ["braces"] = 0xE943,
         ["check"] = 0xE73E,
+        ["check-circle"] = 0xE930,
         ["chevron-down"] = 0xE70D,
+        ["chevron-right"] = 0xE76C,
         ["chevron-up"] = 0xE70E,
         ["circle-check"] = 0xE930,
         ["circle-dot"] = 0xE915,
         ["circle-minus"] = 0xE738,
         ["circle-x"] = 0xEA39,
         ["clock"] = 0xE823,
+        ["close"] = 0xE711,
         ["cloud-upload"] = 0xE753,
         ["code"] = 0xE943,
         ["cog"] = 0xE713,
@@ -31,6 +35,7 @@ public static class Icons
         ["copy-plus"] = 0xE8C8,
         ["disc"] = 0xE958,
         ["download"] = 0xE896,
+        ["error"] = 0xEA39,
         ["external-link"] = 0xE8A7,
         ["eye"] = 0xE7B3,
         ["file"] = 0xE8A5,
@@ -45,16 +50,19 @@ public static class Icons
         ["folder-plus"] = 0xE8F4,
         ["globe"] = 0xE774,
         ["hammer"] = 0xEC7A,
+        ["home"] = 0xE80F,
         ["house"] = 0xE80F,
+        ["image"] = 0xE91B,
         ["info"] = 0xE946,
         ["layers"] = 0xE81E,
         ["link"] = 0xE71B,
         ["list-checks"] = 0xE762,
         ["list-tree"] = 0xE8FD,
         ["loader-circle"] = 0xE895,
-        ["menu"] = 0xE700,
         ["message-square"] = 0xE8F2,
         ["message-square-text"] = 0xE8BD,
+        ["moon"] = 0xE708,
+        ["more"] = 0xE712,
         ["package"] = 0xE7B8,
         ["play"] = 0xE768,
         ["plus"] = 0xE710,
@@ -62,24 +70,31 @@ public static class Icons
         ["puzzle"] = 0xEA86,
         ["refresh"] = 0xE72C,
         ["refresh-cw"] = 0xE72C,
+        ["rocket"] = 0xE724,
         ["rotate-ccw"] = 0xE777,
         ["save"] = 0xE74E,
-        ["scan-search"] = 0xE8E5,
+        ["scan-search"] = 0xE958,
         ["scroll-text"] = 0xE70B,
         ["search"] = 0xE721,
         ["settings"] = 0xE713,
         ["shield"] = 0xEA18,
         ["shield-check"] = 0xEA18,
         ["sliders-horizontal"] = 0xE9E9,
+        ["sparkles"] = 0xE734,
+        ["stop"] = 0xE71A,
+        ["sun"] = 0xE706,
+        ["terminal"] = 0xE756,
         ["trash"] = 0xE74D,
         ["triangle-alert"] = 0xE7BA,
+        ["upload"] = 0xE898,
         ["user"] = 0xE77B,
         ["users"] = 0xE716,
+        ["warning"] = 0xE7BA,
         ["wrench"] = 0xE90F,
         ["x"] = 0xE711,
     };
 
-    /// <summary>The glyph for an icon name, or a page for names without one.</summary>
+    /// <summary>The glyph for an icon name, or a document glyph for names without one.</summary>
     public static string Glyph(string name) => ((char)(Codes.TryGetValue(name, out var code) ? code : 0xE8A5)).ToString();
 
     public static FontIcon Create(string name, double size = 16) => new() { Glyph = Glyph(name), FontSize = size };

@@ -60,6 +60,8 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     public bool HasSelection => SelectedStep is not null;
 
+    public int StepCount => Phases.Sum(p => p.Steps.Count);
+
     public string Verb => Type switch
     {
         DeploymentType.Install => "install",
@@ -192,7 +194,8 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
         if (Type == DeploymentType.Install && ux.CompletionPrompt.Enabled)
         {
-            after.Add(new ToolkitAction("Completion message", ux.CompletionPrompt.Message.Split('\n')[0], "message-square"));
+            var firstLine = ux.CompletionPrompt.Message.Split(['\r', '\n'])[0];
+            after.Add(new ToolkitAction("Completion message", firstLine, "message-square"));
         }
 
         if (Type == DeploymentType.Install && ux.RestartPrompt.Enabled)
@@ -227,7 +230,9 @@ public sealed partial class FlowPageViewModel : PageViewModel
         if (action.Marker is { } marker)
         {
             _main.Navigate<DetectionPageViewModel>();
-            if (_main.CurrentPage is DetectionPageViewModel detection)
+            var detection = _main.CurrentPage as DetectionPageViewModel
+                ?? (_main.CurrentPage as IntuneHubViewModel)?.Detection;
+            if (detection is not null)
             {
                 detection.SelectedRule = detection.Rules.FirstOrDefault(r => r.Rule == marker);
             }
@@ -251,6 +256,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         var vm = phase.Insert(step, phase.SelectedStep is { } after ? phase.Steps.IndexOf(after) + 1 : phase.Steps.Count);
         SelectedStep = vm;
         Palette.IsOpen = false;
+        OnPropertyChanged(nameof(StepCount));
     }
 
     [RelayCommand]
@@ -302,6 +308,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
         var copy = step.Step.Clone();
         SelectedStep = phase.Insert(copy, phase.Steps.IndexOf(step) + 1);
+        OnPropertyChanged(nameof(StepCount));
     }
 
     [RelayCommand]
@@ -323,6 +330,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
             SelectedStep = phase.Steps.Count == 0 ? null : phase.Steps[Math.Min(index, phase.Steps.Count - 1)];
         }
 
+        OnPropertyChanged(nameof(StepCount));
         _main.ShowToast($"Removed \"{step.Summary}\".");
     }
 

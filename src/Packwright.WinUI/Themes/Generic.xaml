@@ -9,12 +9,16 @@
                 <ControlTemplate TargetType="c:GlyphIcon">
                     <Grid>
                         <VisualStateManager.VisualStateGroups>
-                            <VisualStateGroup x:Name="ToneStates">
-                                <VisualState x:Name="Default">
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="Disabled">
                                     <VisualState.Setters>
-                                        <Setter Target="PART_Icon.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        <Setter Target="PART_Icon.Opacity" Value="0.42" />
                                     </VisualState.Setters>
                                 </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="ToneStates">
+                                <VisualState x:Name="Default" />
                                 <VisualState x:Name="Accent">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Icon.Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
@@ -62,7 +66,8 @@
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <FontIcon x:Name="PART_Icon" Glyph="{TemplateBinding Glyph}" FontSize="{TemplateBinding GlyphSize}" />
+                        <FontIcon x:Name="PART_Icon" Glyph="{TemplateBinding Glyph}" FontSize="{TemplateBinding GlyphSize}"
+                                  Foreground="{TemplateBinding Foreground}" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
@@ -73,7 +78,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="c:StatusBadge">
-                    <Border x:Name="PART_Border" CornerRadius="10" Padding="8,2" BorderThickness="1">
+                    <Border x:Name="PART_Border" CornerRadius="10" Padding="9,3" BorderThickness="1">
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="ToneStates">
                                 <VisualState x:Name="Default">
@@ -90,6 +95,13 @@
                                         <Setter Target="PART_Text.Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
+                                <VisualState x:Name="Success">
+                                    <VisualState.Setters>
+                                        <Setter Target="PART_Border.Background" Value="{ThemeResource SuccessSoftBrush}" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Text.Foreground" Value="{ThemeResource SystemFillColorSuccessBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
                                 <VisualState x:Name="Warning">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
@@ -99,7 +111,7 @@
                                 </VisualState>
                                 <VisualState x:Name="Error">
                                     <VisualState.Setters>
-                                        <Setter Target="PART_Border.Background" Value="{ThemeResource SystemFillColorCriticalBackgroundBrush}" />
+                                        <Setter Target="PART_Border.Background" Value="{ThemeResource ErrorSoftBrush}" />
                                         <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
                                         <Setter Target="PART_Text.Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
                                     </VisualState.Setters>
@@ -119,7 +131,6 @@
                 <ControlTemplate TargetType="c:ToneBorder">
                     <Border x:Name="PART_Border"
                             CornerRadius="{TemplateBinding CornerRadius}"
-                            Padding="{TemplateBinding Padding}"
                             BorderThickness="{TemplateBinding BorderThickness}">
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="ToneStates">
@@ -135,10 +146,29 @@
                                         <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
                                     </VisualState.Setters>
                                 </VisualState>
+                                <VisualState x:Name="SuccessSoft">
+                                    <VisualState.Setters>
+                                        <Setter Target="PART_Border.Background" Value="{ThemeResource SuccessSoftBrush}" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                    </VisualState.Setters>
+                                </VisualState>
                                 <VisualState x:Name="WarningSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
                                         <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="ErrorSoft">
+                                    <VisualState.Setters>
+                                        <Setter Target="PART_Border.Background" Value="{ThemeResource ErrorSoftBrush}" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="SelectedCard">
+                                    <VisualState.Setters>
+                                        <Setter Target="PART_Border.Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                        <Setter Target="PART_AccentBar.Visibility" Value="Visible" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="PhasePre">
@@ -199,6 +229,7 @@
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                                         <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                        <Setter Target="PART_AccentBar.Visibility" Value="Visible" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="UnselectedStep">
@@ -209,8 +240,16 @@
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <Grid>
+                            <Border x:Name="PART_AccentBar" Width="3" CornerRadius="1.5"
+                                    HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                    Margin="1,5,0,5"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    Visibility="Collapsed" IsHitTestVisible="False" />
+                            <ContentPresenter Padding="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Grid>
                     </Border>
                 </ControlTemplate>
             </Setter.Value>

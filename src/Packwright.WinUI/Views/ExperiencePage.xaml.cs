@@ -4,22 +4,28 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Packwright.App.ViewModels;
 using Packwright.Core.Models;
+using Packwright.WinUI.Controls;
 using Windows.System;
 
 namespace Packwright.WinUI.Views;
 
 /// <summary>Closing apps, welcome dialog, progress, completion/restart prompts and branding preview.</summary>
-public sealed partial class ExperiencePage : UserControl
+public sealed partial class ExperiencePage : UserControl, IStoppableView
 {
     private bool _syncingType;
     private bool _syncingStyle;
+    private bool _syncingPreviewTheme;
 
     public ExperiencePage(ExperiencePageViewModel vm)
     {
         Vm = vm;
+        _syncingType = _syncingStyle = _syncingPreviewTheme = true;
         InitializeComponent();
+        _syncingType = _syncingStyle = _syncingPreviewTheme = false;
+
         SyncTypeBar();
         SyncDialogStyleBar();
+        SyncPreviewTheme();
 
         Loaded += (_, _) =>
         {
@@ -29,6 +35,7 @@ public sealed partial class ExperiencePage : UserControl
             Vm.Toolkit.PropertyChanged += OnToolkitChanged;
             SyncTypeBar();
             SyncDialogStyleBar();
+            SyncPreviewTheme();
         };
         Unloaded += (_, _) =>
         {
@@ -39,11 +46,22 @@ public sealed partial class ExperiencePage : UserControl
 
     public ExperiencePageViewModel Vm { get; }
 
+    public void StopTracking()
+    {
+        Vm.PropertyChanged -= OnViewModelChanged;
+        Vm.Toolkit.PropertyChanged -= OnToolkitChanged;
+        Bindings.StopTracking();
+    }
+
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ExperiencePageViewModel.SelectedType))
         {
             SyncTypeBar();
+        }
+        else if (e.PropertyName == nameof(ExperiencePageViewModel.PreviewDarkMode))
+        {
+            SyncPreviewTheme();
         }
     }
 
@@ -55,40 +73,20 @@ public sealed partial class ExperiencePage : UserControl
         }
     }
 
-    private void SyncTypeBar()
-    {
-        _syncingType = true;
-        try
-        {
-            var target = Vm.SelectedType.ToString();
-            var item = TypeBar.Items.FirstOrDefault(i => string.Equals(i.Tag as string, target, StringComparison.OrdinalIgnoreCase));
-            if (item is not null && !ReferenceEquals(TypeBar.SelectedItem, item))
-            {
-                TypeBar.SelectedItem = item;
-            }
-        }
-        finally
-        {
-            _syncingType = false;
-        }
-    }
+    private void SyncTypeBar() =>
+        SelectorBarSync.SelectTag(TypeBar, Vm.SelectedType.ToString(), ref _syncingType);
 
     private void SyncDialogStyleBar()
     {
-        _syncingStyle = true;
-        try
-        {
-            var target = string.Equals(Vm.Toolkit.DialogStyle, "Classic", StringComparison.OrdinalIgnoreCase) ? "Classic" : "Fluent";
-            var item = DialogStyleBar.Items.FirstOrDefault(i => string.Equals(i.Tag as string, target, StringComparison.OrdinalIgnoreCase));
-            if (item is not null && !ReferenceEquals(DialogStyleBar.SelectedItem, item))
-            {
-                DialogStyleBar.SelectedItem = item;
-            }
-        }
-        finally
-        {
-            _syncingStyle = false;
-        }
+        var target = string.Equals(Vm.Toolkit.DialogStyle, "Classic", StringComparison.OrdinalIgnoreCase) ? "Classic" : "Fluent";
+        SelectorBarSync.SelectTag(DialogStyleBar, target, ref _syncingStyle);
+    }
+
+    private void SyncPreviewTheme()
+    {
+        var target = Vm.PreviewDarkMode ? "Dark" : "Light";
+        SelectorBarSync.SelectTag(PreviewThemeBar, target, ref _syncingPreviewTheme);
+        PreviewSurface.RequestedTheme = Vm.PreviewDarkMode ? ElementTheme.Dark : ElementTheme.Light;
     }
 
     private void OnTypeSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -107,6 +105,23 @@ public sealed partial class ExperiencePage : UserControl
         }
     }
 
+    private void OnPreviewThemeSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (!_syncingPreviewTheme && sender.SelectedItem?.Tag is string tag)
+        {
+            Vm.PreviewDarkMode = string.Equals(tag, "Dark", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private void OnAccentColorKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && sender is TextBox box)
+        {
+            Vm.AccentColor = box.Text;
+            e.Handled = true;
+        }
+    }
+
     private void OnNewProcessKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter)
@@ -121,6 +136,14 @@ public sealed partial class ExperiencePage : UserControl
         if (sender is FrameworkElement { Tag: ProcessToClose process })
         {
             Vm.RemoveProcessCommand.Execute(process);
+        }
+    }
+
+    private void OnSelectPreset(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PresetOptionViewModel preset })
+        {
+            Vm.SelectedPreset = preset;
         }
     }
 

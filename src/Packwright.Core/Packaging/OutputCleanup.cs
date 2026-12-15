@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
@@ -7,7 +8,7 @@ namespace Packwright.Core.Packaging;
 /// Removes what a new build makes unnecessary in its output folder: the app's earlier .intunewin archives and its
 /// older Windows Sandbox results. Files of other apps that share the folder, and files Packwright didn't write, stay.
 /// </summary>
-public static class OutputCleanup
+public static partial class OutputCleanup
 {
     /// <summary>
     /// Deletes the app's other archives in <paramref name="intuneDir"/> and its older results in
@@ -39,10 +40,35 @@ public static class OutputCleanup
             return [];
         }
 
-        return Directory.EnumerateFiles(intuneDir, name + "_*.intunewin")
-            .Where(f => !Path.GetFileName(f).Equals(archiveName, StringComparison.OrdinalIgnoreCase))
+        var prefix = name + "_";
+        var unversioned = name + ".intunewin";
+        return Directory.EnumerateFiles(intuneDir, name + "*.intunewin")
+            .Where(f =>
+            {
+                var file = Path.GetFileName(f);
+                if (file.Equals(archiveName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (file.Equals(unversioned, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (!file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                var suffix = Path.GetFileNameWithoutExtension(file)[prefix.Length..];
+                return VersionSuffix().IsMatch(suffix);
+            })
             .ToList();
     }
+
+    [GeneratedRegex(@"^v?\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex VersionSuffix();
 
     /// <summary>Result folders of the app's tests that are no longer needed.</summary>
     public static IEnumerable<string> OldResults(PackageProject project, string sandboxDir, Guid buildId)

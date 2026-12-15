@@ -51,7 +51,7 @@ public class PublishScriptTests
         Assert.False(requirement.GetProperty("runAs32Bit").GetBoolean());
         Assert.Equal("integer", requirement.GetProperty("detectionType").GetString());
         Assert.Equal("greaterThanOrEqual", requirement.GetProperty("operator").GetString());
-        Assert.Equal("26200", requirement.GetProperty("detectionValue").GetString());
+        Assert.Equal("26100", requirement.GetProperty("detectionValue").GetString());
         Assert.Equal("x64", app.GetProperty("allowedArchitectures").GetString());
         Assert.Equal(["7"], app.GetProperty("roleScopeTagIds").EnumerateArray().Select(t => t.GetString()));
         Assert.Equal(Convert.ToBase64String(FakeIcon), app.GetProperty("largeIcon").GetProperty("value").GetString());
@@ -173,40 +173,15 @@ public class PublishScriptTests
         Assert.Contains("Connect-MgGraph -Scopes 'DeviceManagementApps.ReadWrite.All' -NoWelcome", script);
     }
 
-    [Theory]
-    [InlineData("W11_23H2", "Windows11_23H2")]
-    [InlineData("W11_22H2", "Windows11_22H2")]
-    [InlineData("W10_22H2", "Windows10_22H2")]
-    [InlineData("W10_21H2", "Windows10_21H2")]
-    [InlineData("W10_21H1", "21H1")]
-    [InlineData("W10_20H2", "2H20")]
-    [InlineData("W10_1607", "1607")]
-    public void ThePublishScriptGivesIntuneTheMinimumWindowsReleaseAsItStoresIt(string release, string intuneValue)
+    [Fact]
+    public void ThePublishScriptGivesIntune23H2AndARequirementOnTheBuildOfWindows11Version24H2()
     {
-        var project = GeneratorTests.RichProject();
-        project.Detection.Requirements.MinimumWindowsRelease = release;
-
-        var script = IntuneArtifacts.PublishScript(project, PackageFile, null, null);
-
-        Assert.Contains($"    minimumSupportedWindowsRelease = '{intuneValue}'", script);
-        Assert.DoesNotContain("requirementRules", script);
-    }
-
-    [Theory]
-    [InlineData("W11_24H2", 26100)]
-    [InlineData("W11_25H2", 26200)]
-    [InlineData("W11_26H2", 26300)]
-    public void ReleasesIntuneRefusesAsAMinimumAreSentAs23H2WithARequirementOnTheWindowsBuild(string release, int build)
-    {
-        var project = GeneratorTests.RichProject();
-        project.Detection.Requirements.MinimumWindowsRelease = release;
-
-        var script = IntuneArtifacts.PublishScript(project, PackageFile, null, null);
+        var script = IntuneArtifacts.PublishScript(GeneratorTests.RichProject(), PackageFile, null, null);
 
         Assert.Contains("    minimumSupportedWindowsRelease = 'Windows11_23H2'", script);
         Assert.Contains("'#microsoft.graph.win32LobAppPowerShellScriptRequirement'", script);
-        Assert.Contains($"            detectionValue = '{build}'", script);
-        Assert.Contains($"so a requirement script checks for {RequirementSettings.WindowsReleaseTitle(release)}", script);
+        Assert.Contains("            detectionValue = '26100'", script);
+        Assert.Contains("# Windows 11 24H2 (build 26100) or later.", script);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
     }
 

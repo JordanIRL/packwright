@@ -37,9 +37,9 @@ public class RemovalRemediationTests
         var plan = RemovalPlan.For(project);
 
         Assert.True(plan.CanFind);
-        Assert.Equal("Fabrikam Notes", plan.AppName);
+        Assert.Equal("Notes", plan.AppName);
         Assert.Equal(RemovalScope.Everywhere, plan.Scope);
-        Assert.Equal("Remove Fabrikam Notes", plan.DisplayName);
+        Assert.Equal("Remove Notes", plan.DisplayName);
         var rule = Assert.Single(plan.Names);
         Assert.Equal("EXE", rule.Type);
         Assert.Equal(uninstall.Get("ArgumentList"), rule.Arguments);
@@ -592,7 +592,7 @@ public class RemovalRemediationTests
         var script = RemovalRemediation.PublishScript(project, RemovalPlan.For(project));
 
         Assert.Contains("'DeviceManagementScripts.ReadWrite.All'", script);
-        Assert.Contains("displayName = 'Remove Fabrikam Notes'", script);
+        Assert.Contains("displayName = 'Remove Notes'", script);
         Assert.Contains("all matching versions", script);
         Assert.Contains("publisher = 'Packaging team'", script);
         Assert.Contains("runAsAccount = 'system'", script);

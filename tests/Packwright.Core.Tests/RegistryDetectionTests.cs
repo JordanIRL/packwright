@@ -34,14 +34,14 @@ public class RegistryDetectionTests
     public void FullSandboxPathsRetainTheObservedHiveViewAndVersion(string prefix, bool redirected, bool user)
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
-        project.App.Architecture = redirected ? "x64" : "x86";
         const string suffix = @"Microsoft\Windows\CurrentVersion\Uninstall\Example";
         var path = prefix + suffix;
         project.Files[0].Analysis!.InstalledApp = new InstalledAppRecord { Key = path, DisplayName = "Example", DisplayVersion = "1.2.0" };
         var rule = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
-        Assert.Equal((user ? @"HKEY_CURRENT_USER\Software\" : @"HKEY_LOCAL_MACHINE\SOFTWARE\") + suffix, rule.Path);
-        Assert.Equal(redirected, rule.Check32BitOn64System);
-        Assert.Equal(path, RegistryTarget.For(rule).EditorPath);
+        Assert.Equal(path, rule.Path);
+        Assert.False(rule.Check32BitOn64System);
+        Assert.Equal(redirected, RegistryTarget.For(rule).Is32Bit);
+        Assert.Equal((user ? @"HKEY_CURRENT_USER\Software\" : @"HKEY_LOCAL_MACHINE\SOFTWARE\") + suffix, RegistryTarget.For(rule).Path);
         Assert.Equal("1.2.0", rule.Value);
         Assert.Null(rule.RegistryMarkerId);
 
@@ -51,7 +51,8 @@ public class RegistryDetectionTests
         var repaired = ProjectSerializer.Snapshot(project).Detection.Rules.Single();
         Assert.Equal(path, RegistryTarget.For(repaired).EditorPath);
         Assert.Equal("DisplayVersion", repaired.Item);
-        Assert.Equal(redirected, repaired.Check32BitOn64System);
+        Assert.Equal(redirected, RegistryTarget.For(repaired).Is32Bit);
+        Assert.False(repaired.Check32BitOn64System);
     }
 
     [Theory]

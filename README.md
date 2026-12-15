@@ -49,7 +49,7 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Apps to close, the install prompt choices with Close without asking as the default, and the progress window](docs/images/user-experience.png)
 
-**Detects the app properly.** Pick how Intune finds the app: by its MSI product code, by its name in Installed apps, or by a file or folder. Packwright fills in the details from the installer, an MSI packed inside it or the winget catalogue, and shows where they came from. Pick another way and the rule is replaced and filled in again. Every rule Packwright fills in finds the app's version or later, so a device that already has a newer build isn't sent this one again. When you change the app's name, version or publisher, the details filled in from them follow. With advanced settings, combine rules, use registry rules or write a detection script. Each rule is checked before you build. Set the architecture and minimum Windows release the app needs: Windows 11 24H2, 25H2 or 26H2, with 25H2 for new packages. Intune takes Windows 11 23H2 at most as a minimum release, so for a later one the app is published with 23H2 and a requirement rule that checks the device's Windows build.
+**Detects the app properly.** Pick how Intune finds the app: by its MSI product code, by its name in Installed apps, or by a file or folder. Packwright fills in the details from the installer, an MSI packed inside it or the winget catalogue, and shows where they came from. Pick another way and the rule is replaced and filled in again. Every rule Packwright fills in finds the app's version or later, so a device that already has a newer build isn't sent this one again. When you change the app's name, version or publisher, the details filled in from them follow. With advanced settings, combine rules, use registry rules or write a detection script. Each rule is checked before you build. Packages are for 64-bit Windows 11 24H2 or later: pick x64 or ARM64 devices. A rule that looks in a 32-bit location names it in its path, such as `%ProgramFiles(x86)%` or `HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node`. Intune takes Windows 11 23H2 at most as a minimum release, so the app is published with 23H2 and a requirement rule that checks for the Windows 11 24H2 build.
 
 ![Detection by the app's name in Installed apps, filled in from the installer](docs/images/detection.png)
 
@@ -57,11 +57,11 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 1. Use a dedicated key such as `HKLM\Software\Contoso\Agent` for a System installation. For a signed-in user installation, use `HKCU\Software\Contoso\Agent`.
 2. For example, enter `InstalledVersion` as the value name, select **Version comparison**, choose **Greater than or equal to** and enter `2.4.1`. For a key-only check, choose **Key or value exists** and leave the name blank.
-3. Select **Create this entry after installation**, then rebuild and install the package. The entry appears on the device where the package runs. Use **Registry Editor path** to copy the location, including the 32-bit view when selected. In Windows Sandbox, check inside the sandbox before uninstalling.
+3. Select **Create this entry after installation**, then rebuild and install the package. The entry appears on the device where the package runs. Use **Registry Editor path** to copy the location. In Windows Sandbox, check inside the sandbox before uninstalling.
 
 The package records ownership in a separate `Packwright.<id>` value. It refuses to overwrite an existing entry it doesn't own. Uninstall removes its own unchanged entry and deletes a key it created only if the key is empty. Keep the same rule when updating the package version so upgrades retain that ownership.
 
-**Prepares the Intune app.** The Company Portal name, publisher and description come from **Application**. Set the install experience, restart behaviour, return codes, maximum run time and icon on **Intune**. Every build includes an `.intunewin` file, an app definition and a publish script.
+**Prepares the Intune app.** The Company Portal name, publisher and description come from **Application**. The app's name in Intune is its name alone, such as Citrix Workspace, since the publisher has a field of its own. Set the install experience, restart behaviour, return codes, maximum run time and icon on **Intune**. Every build includes an `.intunewin` file, an app definition and a publish script.
 
 **Creates removal scripts for all matching versions.** Every build writes `Detect.ps1` and `Remediate.ps1` to the `Remediation` folder. Open it from **Build & test**. New projects default to **Every copy**, including user profiles, PC-wide installs and copies installed by Intune. To keep PC-wide installs, choose **User profiles only** on **Intune**. Projects that already generated removal scripts keep their previous scope.
 
@@ -138,7 +138,7 @@ To publish, run the script from the `Intune` folder:
 
 The publish scripts open the Windows sign-in window. Sign in as an Intune administrator. They use Microsoft Graph Command Line Tools, so you don't need an app registration or tenant ID. `Publish-IntuneApp.ps1` asks for the `DeviceManagementApps.ReadWrite.All` delegated permission, plus `DeviceManagementRBAC.Read.All` when the app has scope tags. `Publish-Remediation.ps1` asks for `DeviceManagementScripts.ReadWrite.All`. If the tenant hasn't allowed these yet, an administrator who can grant consent approves them at the first sign-in.
 
-The script adds the app unassigned with the requirements set on **Detection**, including the `WindowsBuild.ps1` requirement script for Windows 11 24H2 or later, and the return codes listed on **Intune**. If the upload fails, it removes the unfinished app again.
+The script adds the app unassigned with the requirements set on **Detection**, including the `WindowsBuild.ps1` requirement script that checks for Windows 11 24H2 or later, and the return codes listed on **Intune**. If the upload fails, it removes the unfinished app again.
 
 ## Building from source
 

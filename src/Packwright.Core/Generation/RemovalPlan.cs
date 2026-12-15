@@ -222,7 +222,7 @@ public sealed partial class RemovalPlan
         }
 
         // A shared output folder can hold reports for other apps. Never inherit their removal rules.
-        var title = IntuneArtifacts.DisplayName(project);
+        var title = string.Join(' ', new[] { project.App.Vendor, project.App.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
         bool IsSameApp(string? name) => !string.IsNullOrWhiteSpace(name)
             && (name.Equals(project.App.DisplayTitle, StringComparison.OrdinalIgnoreCase)
                 || name.Equals(title, StringComparison.OrdinalIgnoreCase)

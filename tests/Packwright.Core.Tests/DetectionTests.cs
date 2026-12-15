@@ -205,9 +205,9 @@ public class DetectionTests
         };
 
         var file = DetectionSuggestions.Create(project, DetectionKind.File).Rule;
-        Assert.Equal(@"%ProgramFiles%\Fabrikam", file.Path);
+        Assert.Equal(@"%ProgramFiles(x86)%\Fabrikam", file.Path);
         Assert.Equal("Notes", file.Item);
-        Assert.True(file.Check32BitOn64System);
+        Assert.False(file.Check32BitOn64System);
 
         var entry = DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule;
         Assert.Equal("Fabrikam Notes*", entry.DisplayName);
@@ -242,10 +242,10 @@ public class DetectionTests
         Assert.Equal(SwitchSource.Tested, tested.Source);
         Assert.Equal("/S", tested.Install);
         Assert.Equal("Fabrikam Notes*", DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule.DisplayName);
-        Assert.Equal(@"%ProgramFiles%\Fabrikam", DetectionSuggestions.Create(project, DetectionKind.File).Rule.Path);
+        Assert.Equal(@"%ProgramFiles(x86)%\Fabrikam", DetectionSuggestions.Create(project, DetectionKind.File).Rule.Path);
         var registry = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
-        Assert.Equal(DetectionSuggestions.UninstallKey + "Fabrikam Notes", registry.Path);
-        Assert.True(registry.Check32BitOn64System);
+        Assert.Equal(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Fabrikam Notes", registry.Path);
+        Assert.True(RegistryTarget.For(registry).Is32Bit);
 
         var saved = ProjectSerializer.Serialize(project);
         Assert.Contains("\"installedApp\"", saved);
@@ -278,9 +278,9 @@ public class DetectionTests
         ProjectLinks.Follow(project, nameof(AppInfo.Name), "Notes", "Notes Pro");
         Assert.Equal("Fabrikam Notes Pro*", rule.DisplayName);
 
-        project.App.Architecture = "x86";
-        ProjectLinks.Follow(project, nameof(AppInfo.Architecture), "x64", "x86");
-        Assert.Equal("x64x86", project.Detection.Requirements.Architecture);
+        project.App.Architecture = "arm64";
+        ProjectLinks.Follow(project, nameof(AppInfo.Architecture), "x64", "arm64");
+        Assert.Equal("arm64", project.Detection.Requirements.Architecture);
 
         // A value someone typed stays as it is.
         rule.MinimumVersion = "5.0";
@@ -297,7 +297,7 @@ public class DetectionTests
         project.App.Vendor = "Contoso Ltd";
         project.App.Name = "Notes";
         project.App.Description = "A text editor";
-        Assert.Equal("Contoso Ltd Notes", Generation.IntuneArtifacts.DisplayName(project));
+        Assert.Equal("Notes", Generation.IntuneArtifacts.DisplayName(project));
         Assert.Equal("Contoso Ltd", Generation.IntuneArtifacts.Publisher(project));
         Assert.Equal("A text editor", Generation.IntuneArtifacts.Description(project));
         project.App.Description = "";

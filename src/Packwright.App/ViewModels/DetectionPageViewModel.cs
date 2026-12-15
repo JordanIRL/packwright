@@ -105,12 +105,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public IReadOnlyList<ChoiceItem> Architectures { get; } =
     [
-        new("x64", "64-bit (x64)"),
-        new("x86", "32-bit (x86)"),
+        new("x64", "x64"),
         new("arm64", "ARM64"),
-        new("x64x86", "x64 and x86"),
-        new("AllWithARM64", "x64, x86 and ARM64"),
     ];
+
+    public string MinimumWindows => RequirementSettings.MinimumWindows + " or later";
 
     public ChoiceItem? SelectedArchitecture
     {
@@ -120,28 +119,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             if (value is not null)
             {
                 Requirements.Architecture = value.Value;
-                OnPropertyChanged();
-            }
-        }
-    }
-
-    /// <summary>The releases on offer, with an older one the package was saved with listed first so it isn't lost.</summary>
-    public IReadOnlyList<ChoiceItem> WindowsReleases => RequirementSettings.WindowsReleases
-        .Prepend(Requirements.MinimumWindowsRelease)
-        .Where(r => !string.IsNullOrWhiteSpace(r))
-        .Distinct(StringComparer.Ordinal)
-        .OrderBy(r => Array.IndexOf(RequirementSettings.WindowsReleases, r))
-        .Select(r => new ChoiceItem(r, RequirementSettings.WindowsReleaseTitle(r)))
-        .ToList();
-
-    public ChoiceItem? SelectedWindowsRelease
-    {
-        get => WindowsReleases.FirstOrDefault(a => a.Value == Requirements.MinimumWindowsRelease);
-        set
-        {
-            if (value is not null && value.Value != Requirements.MinimumWindowsRelease)
-            {
-                Requirements.MinimumWindowsRelease = value.Value;
                 OnPropertyChanged();
             }
         }
@@ -202,8 +179,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(InstallerName));
         OnPropertyChanged(nameof(RecommendedTitle));
         OnPropertyChanged(nameof(UseRecommendedText));
-        OnPropertyChanged(nameof(WindowsReleases));
-        OnPropertyChanged(nameof(SelectedWindowsRelease));
         RefreshMethods();
         RefreshMsiCandidates();
         Refresh();
@@ -597,7 +572,6 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
                 {
                     OnPropertyChanged(nameof(RegistryLocation));
                     OnPropertyChanged(nameof(HasRegistryLocation));
-                    OnPropertyChanged(nameof(Use32BitRegistry));
                     OnPropertyChanged(nameof(CreateRegistryEntry));
                     OnPropertyChanged(nameof(CanToggleRegistryEntry));
                     OnPropertyChanged(nameof(RegistryHelp));
@@ -693,25 +667,6 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
     public bool HasRegistryLocation => IsRegistry && RegistryTarget.For(Rule).IsValid;
 
     public string RegistryValuePlaceholder => NeedsComparison ? "Leave empty to compare the default value" : "Leave empty to check the key itself";
-
-    public bool Use32BitRegistry
-    {
-        get => IsRegistry && RegistryTarget.For(Rule).Is32Bit;
-        set
-        {
-            if (!IsRegistry || value == Use32BitRegistry)
-            {
-                return;
-            }
-
-            if (!value && RegistryTarget.Parse(Rule.Path).Is32Bit)
-            {
-                Rule.Path = RegistryTarget.For(Rule).Path;
-            }
-
-            Rule.Check32BitOn64System = value;
-        }
-    }
 
     public bool CreateRegistryEntry
     {

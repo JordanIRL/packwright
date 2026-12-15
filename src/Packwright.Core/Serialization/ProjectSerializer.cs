@@ -61,6 +61,12 @@ public static class ProjectSerializer
             }
         }
 
+        // Packages are for 64-bit Windows only. A rule saved with the 32-bit setting names the 32-bit location instead.
+        foreach (var rule in project.Detection.Rules)
+        {
+            DetectionRules.Use64BitPaths(rule);
+        }
+
         return project;
     }
 

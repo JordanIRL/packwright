@@ -269,12 +269,11 @@ public static partial class DetectionSuggestions
     private static DetectionFill FileRule(PackageProject project, PackageFile? installer)
     {
         var app = project.App;
-        var x86 = app.Architecture == "x86";
-        if (installer?.Analysis?.InstalledApp is { InstallLocation.Length: > 0 } seen && SplitFolder(seen.InstallLocation) is var (folder, item, is32) && item.Length > 0)
+        if (installer?.Analysis?.InstalledApp is { InstallLocation.Length: > 0 } seen && SplitFolder(seen.InstallLocation) is var (folder, item) && item.Length > 0)
         {
             return new DetectionFill
             {
-                Rule = new DetectionRule { Kind = DetectionKind.File, Path = folder, Item = item, FileType = FileDetectionType.Exists, Check32BitOn64System = is32 },
+                Rule = new DetectionRule { Kind = DetectionKind.File, Path = folder, Item = item, FileType = FileDetectionType.Exists },
                 Source = $"The folder the Windows Sandbox check saw {installer.FileName} install to.",
             };
         }
@@ -283,7 +282,7 @@ public static partial class DetectionSuggestions
         var guess = string.IsNullOrWhiteSpace(app.Vendor) ? "%ProgramFiles%" : $@"%ProgramFiles%\{app.Vendor.Trim()}";
         return new DetectionFill
         {
-            Rule = new DetectionRule { Kind = DetectionKind.File, Path = guess, Item = name, FileType = FileDetectionType.Exists, Check32BitOn64System = x86 },
+            Rule = new DetectionRule { Kind = DetectionKind.File, Path = guess, Item = name, FileType = FileDetectionType.Exists },
             Source = "Where apps usually install, from the app's vendor and name.",
             Caution = "This is a guess. Check the folder on a PC where the app is installed, and name the app's main file to check its version.",
         };
@@ -301,7 +300,7 @@ public static partial class DetectionSuggestions
             var target = RegistryTarget.Parse(key);
             if (!target.IsValid)
             {
-                target = RegistryTarget.Parse(UninstallKey + key, app.Architecture == "x86");
+                target = RegistryTarget.Parse(UninstallKey + key);
             }
 
             var numeric = Regex.IsMatch(displayVersion, @"^\d+(\.\d+){0,3}$");
@@ -310,13 +309,12 @@ public static partial class DetectionSuggestions
                 Rule = new DetectionRule
                 {
                     Kind = DetectionKind.Registry,
-                    Path = target.Path,
+                    Path = target.EditorPath,
                     Item = displayVersion.Length > 0 ? "DisplayVersion" : string.Empty,
                     RegistryType = displayVersion.Length == 0 ? RegistryDetectionType.Exists
                         : numeric ? RegistryDetectionType.Version : RegistryDetectionType.String,
                     Operator = numeric ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.Equal,
                     Value = displayVersion,
-                    Check32BitOn64System = target.Is32Bit,
                 },
                 Source = source,
             };
@@ -422,26 +420,26 @@ public static partial class DetectionSuggestions
             : name + "*";
 
     /// <summary>Splits an install folder into the folder above it, with environment variables, and its own name.</summary>
-    private static (string Folder, string Item, bool Is32Bit) SplitFolder(string location)
+    private static (string Folder, string Item) SplitFolder(string location)
     {
         var path = location.Trim().Trim('"').TrimEnd('\\');
         var item = Path.GetFileName(path.Replace('\\', '/'));
         var parent = path.Length > item.Length ? path[..(path.Length - item.Length)].TrimEnd('\\') : string.Empty;
-        (string Prefix, string Variable, bool Is32)[] known =
+        (string Prefix, string Variable)[] known =
         [
-            (@"C:\Program Files (x86)", "%ProgramFiles%", true),
-            (@"C:\Program Files", "%ProgramFiles%", false),
-            (@"C:\ProgramData", "%ProgramData%", false),
-            (@"C:\Windows", "%windir%", false),
+            (@"C:\Program Files (x86)", "%ProgramFiles(x86)%"),
+            (@"C:\Program Files", "%ProgramFiles%"),
+            (@"C:\ProgramData", "%ProgramData%"),
+            (@"C:\Windows", "%windir%"),
         ];
-        foreach (var (prefix, variable, is32) in known)
+        foreach (var (prefix, variable) in known)
         {
             if (parent.Equals(prefix, StringComparison.OrdinalIgnoreCase) || parent.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
             {
-                return (variable + parent[prefix.Length..], item, is32);
+                return (variable + parent[prefix.Length..], item);
             }
         }
 
-        return (parent, item, false);
+        return (parent, item);
     }
 }

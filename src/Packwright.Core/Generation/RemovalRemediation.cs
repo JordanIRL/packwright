@@ -152,6 +152,7 @@ public static class RemovalRemediation
             $failed = 0
             $machineRemoved = 0
             $machineFailed = 0
+            $remaining = @()
             try
             {
                 $copies = @(Get-InstalledCopy -Hives $hives)
@@ -1079,7 +1080,7 @@ public static class RemovalRemediation
             # Prefer the registered quiet command. If unavailable, try the original command with
             # the package switches, then this installation's own cached bootstrapper.
             $commands = @($Copy.QuietUninstallString, $Copy.UninstallString)
-            if ($Copy.Rule.Arguments)
+            if ($Copy.Rule -and $Copy.Rule.Arguments)
             {
                 if ($Copy.BundleCachePath) { $commands += '"' + $Copy.BundleCachePath.Trim('"') + '"' }
                 $cache = Get-BundleFolder $Copy
@@ -1182,7 +1183,7 @@ public static class RemovalRemediation
                 if (!(Test-Path -LiteralPath $place -PathType Container)) { continue }
                 foreach ($link in @(Get-ChildItem -LiteralPath $place -Filter '*.lnk' -File -Recurse))
                 {
-                    $target = [System.String]$shell.CreateShortcut($link.FullName).TargetPath
+                    try { $target = [System.String]$shell.CreateShortcut($link.FullName).TargetPath } catch { continue }
                     if (!$target.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
                     Remove-Leftover -Path $link.FullName
                     $parent = $link.DirectoryName
@@ -1200,15 +1201,19 @@ public static class RemovalRemediation
             if (!(Test-Path -LiteralPath $run)) { return }
             $runKey = Get-Item -LiteralPath $run
             if (!$runKey) { return }
-            foreach ($valueName in $runKey.GetValueNames())
+            try
             {
-                $data = [System.String]$runKey.GetValue($valueName)
-                if ((Split-Command $data).FilePath.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase))
+                foreach ($valueName in $runKey.GetValueNames())
                 {
-                    Remove-ItemProperty -LiteralPath $run -Name ([System.Management.Automation.WildcardPattern]::Escape($valueName))
-                    Write-Log "Removed the startup entry $valueName"
+                    $data = [System.String]$runKey.GetValue($valueName)
+                    if ((Split-Command $data).FilePath.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase))
+                    {
+                        Remove-ItemProperty -LiteralPath $run -Name ([System.Management.Automation.WildcardPattern]::Escape($valueName))
+                        Write-Log "Removed the startup entry $valueName"
+                    }
                 }
             }
+            finally { $runKey.Close() }
         }
 
         function Remove-Copy($Copy)

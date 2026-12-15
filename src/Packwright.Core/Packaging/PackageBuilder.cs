@@ -297,7 +297,7 @@ public static partial class PackageBuilder
         var target = file.RelativeTarget;
         return Enum.IsDefined(file.Folder) && file.FileName is not ("" or "." or "..")
             && !target.StartsWith('\\') && !target.StartsWith('/') && !target.Contains(':')
-            && !target.Split('\\', '/').Any(part => part.TrimEnd(' ') == "..");
+            && !target.Split('\\', '/').Any(part => part.Trim() == "..");
     }
 
     private static bool ContainsPath(string folder, string path)

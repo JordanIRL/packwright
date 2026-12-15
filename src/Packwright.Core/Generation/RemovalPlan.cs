@@ -452,7 +452,7 @@ public sealed partial class RemovalPlan
         Add("EmptyFolders", Cleanup.EmptyFolders);
         Add("EmptyKeys", Cleanup.EmptyKeys, StepEmitter.NormalizeRegistryProviderPath);
         Add("Services", Cleanup.Services);
-        Add("Tasks", Cleanup.Tasks, t => t.StartsWith('\\') ? t : "\\" + t);
+        Add("Tasks", Cleanup.Tasks, t => t.Trim().TrimEnd('\\') is { Length: > 0 } clean ? (clean.StartsWith('\\') ? clean : "\\" + clean) : null);
     }
 
     /// <summary>HKCU\Software\Contoso and HKCU:\Software\Contoso both become Software\Contoso.</summary>

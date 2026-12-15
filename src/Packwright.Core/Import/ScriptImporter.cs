@@ -236,8 +236,12 @@ public static partial class ScriptImporter
         }
 
         if (Directory.Exists(Path.Combine(folder, "PSAppDeployToolkit.Extensions"))
-            && Directory.EnumerateFiles(Path.Combine(folder, "PSAppDeployToolkit.Extensions"), "*.psm1").Any(f => File.ReadAllText(f).Contains("function ", StringComparison.OrdinalIgnoreCase)
-                && Regex.Matches(File.ReadAllText(f), @"^function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 2))
+            && Directory.EnumerateFiles(Path.Combine(folder, "PSAppDeployToolkit.Extensions"), "*.psm1").Any(f =>
+            {
+                var text = File.ReadAllText(f);
+                return text.Contains("function ", StringComparison.OrdinalIgnoreCase)
+                    && Regex.Matches(text, @"^function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 2;
+            }))
         {
             result.Add(IssueSeverity.Warning, "The package has custom functions in PSAppDeployToolkit.Extensions. Copy that folder into your toolkit template if the script uses them.");
         }

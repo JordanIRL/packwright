@@ -66,8 +66,32 @@ public static class Psd1Reader
         VariableExpressionAst v when v.VariablePath.UserPath.Equals("false", StringComparison.OrdinalIgnoreCase) => false,
         VariableExpressionAst v when v.VariablePath.UserPath.Equals("null", StringComparison.OrdinalIgnoreCase) => null,
         ArrayLiteralAst a => a.Elements.Select(ReadValue).ToArray(),
-        ArrayExpressionAst a => a.SubExpression.Statements.Select(st => ReadValue(ScriptImporter.PureExpression(st))).ToArray(),
+        ArrayExpressionAst a => ReadArray(a),
         ParenExpressionAst p => ReadValue((p.Pipeline as PipelineAst)?.GetPureExpression()),
         _ => e.Extent.Text,
     };
+
+    private static object?[] ReadArray(ArrayExpressionAst array)
+    {
+        var items = new List<object?>();
+        foreach (var statement in array.SubExpression.Statements)
+        {
+            var expression = ScriptImporter.PureExpression(statement);
+            while (expression is ParenExpressionAst { Pipeline: PipelineAst p } && p.GetPureExpression() is { } inner)
+            {
+                expression = inner;
+            }
+
+            if (expression is ArrayLiteralAst literal)
+            {
+                items.AddRange(literal.Elements.Select(ReadValue));
+            }
+            else if (expression is not null)
+            {
+                items.Add(ReadValue(expression));
+            }
+        }
+
+        return [.. items];
+    }
 }

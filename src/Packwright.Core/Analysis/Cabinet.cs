@@ -300,58 +300,74 @@ public sealed class Cabinet
             }
 
             var reader = new BlockReader(_stream, folder.DataStart, folder.Blocks, _dataReserve);
-            switch (folder.Type)
+            try
             {
-                case 0:
-                    while (position < end && reader.NextBlock(out var block, out _))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        Write(block);
-                    }
-
-                    break;
-                case 1:
-                    var history = new byte[32768];
-                    var historyLength = 0;
-                    while (position < end && reader.NextBlock(out var block, out var unpacked))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var output = InflateMsZip(block, history, historyLength, unpacked);
-                        Write(output);
-                        if (output.Length >= history.Length)
+                switch (folder.Type)
+                {
+                    case 0:
+                        while (position < end && reader.NextBlock(out var block, out _))
                         {
-                            Array.Copy(output, output.Length - history.Length, history, 0, history.Length);
-                            historyLength = history.Length;
-                        }
-                        else
-                        {
-                            var keep = Math.Min(historyLength, history.Length - output.Length);
-                            Array.Copy(history, historyLength - keep, history, 0, keep);
-                            Array.Copy(output, 0, history, keep, output.Length);
-                            historyLength = keep + output.Length;
-                        }
-                    }
-
-                    break;
-                case 3:
-                    var lzx = new LzxDecoder(folder.WindowBits, reader.ReadByte);
-                    var frame = new byte[32768];
-                    while (position < end)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var size = (int)Math.Min(frame.Length, folderEnd - position);
-                        if (size <= 0)
-                        {
-                            break;
+                            cancellationToken.ThrowIfCancellationRequested();
+                            Write(block);
                         }
 
-                        lzx.DecodeFrame(frame.AsSpan(0, size));
-                        Write(frame.AsSpan(0, size));
-                    }
+                        break;
+                    case 1:
+                        var history = new byte[32768];
+                        var historyLength = 0;
+                        while (position < end && reader.NextBlock(out var block, out var unpacked))
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var output = InflateMsZip(block, history, historyLength, unpacked);
+                            Write(output);
+                            if (output.Length >= history.Length)
+                            {
+                                Array.Copy(output, output.Length - history.Length, history, 0, history.Length);
+                                historyLength = history.Length;
+                            }
+                            else
+                            {
+                                var keep = Math.Min(historyLength, history.Length - output.Length);
+                                Array.Copy(history, historyLength - keep, history, 0, keep);
+                                Array.Copy(output, 0, history, keep, output.Length);
+                                historyLength = keep + output.Length;
+                            }
+                        }
 
-                    break;
-                default:
-                    throw new CompressedDataException($"The cabinet uses {Compression[group.Key]} compression, which Packwright can't unpack.");
+                        break;
+                    case 3:
+                        var lzx = new LzxDecoder(folder.WindowBits, reader.ReadByte);
+                        var frame = new byte[32768];
+                        while (position < end)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var size = (int)Math.Min(frame.Length, folderEnd - position);
+                            if (size <= 0)
+                            {
+                                break;
+                            }
+
+                            lzx.DecodeFrame(frame.AsSpan(0, size));
+                            Write(frame.AsSpan(0, size));
+                        }
+
+                        break;
+                    default:
+                        throw new CompressedDataException($"The cabinet uses {Compression[group.Key]} compression, which Packwright can't unpack.");
+                }
+            }
+            catch (Exception ex) when (ex is EndOfStreamException or InvalidDataException)
+            {
+                throw new CompressedDataException("The cabinet data is truncated or damaged.");
+            }
+            finally
+            {
+                foreach (var stream in open_.Values)
+                {
+                    stream.Dispose();
+                }
+
+                open_.Clear();
             }
 
             if (position < end)

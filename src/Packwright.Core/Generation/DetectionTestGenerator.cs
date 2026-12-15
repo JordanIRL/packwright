@@ -106,18 +106,20 @@ public static class DetectionTestGenerator
                 yield return $"$code = {Ps.SingleQuote(IntuneArtifacts.NormalizeGuid(rule.ProductCode))}";
                 yield return "$key = Get-PwUninstallKey -ProductCode $code";
                 yield return "if ($null -eq $key) { return @{ passed = $false; detail = \"Product code $code isn't installed.\" } }";
+                yield return "try {";
                 if (rule.CheckProductVersion && !string.IsNullOrWhiteSpace(rule.ProductVersion))
                 {
-                    yield return "$actual = ConvertTo-PwVersion -Value ([System.String]$key.GetValue('DisplayVersion'))";
-                    yield return $"$expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.ProductVersion.Trim())}";
-                    yield return $"$passed = Compare-PwValue -Actual $actual -Operator {op} -Expected $expected";
-                    yield return "return @{ passed = $passed; detail = \"Installed version is $actual.\" }";
+                    yield return "    $actual = ConvertTo-PwVersion -Value ([System.String]$key.GetValue('DisplayVersion'))";
+                    yield return $"    $expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.ProductVersion.Trim())}";
+                    yield return $"    $passed = Compare-PwValue -Actual $actual -Operator {op} -Expected $expected";
+                    yield return "    return @{ passed = $passed; detail = \"Installed version is $actual.\" }";
                 }
                 else
                 {
-                    yield return "return @{ passed = $true; detail = \"Installed as $([System.String]$key.GetValue('DisplayName')) $([System.String]$key.GetValue('DisplayVersion')).\" }";
+                    yield return "    return @{ passed = $true; detail = \"Installed as $([System.String]$key.GetValue('DisplayName')) $([System.String]$key.GetValue('DisplayVersion')).\" }";
                 }
 
+                yield return "} finally { $key.Dispose() }";
                 break;
             }
 
@@ -154,12 +156,12 @@ public static class DetectionTestGenerator
                                 break;
                             case FileDetectionType.DateModified:
                                 yield return "$actual = $item.LastWriteTimeUtc";
-                                yield return $"$expected = [System.DateTime]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()";
+                                yield return $"$expected = [System.DateTime]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal)";
                                 yield return "$what = \"Modified $($actual.ToString('u')).\"";
                                 break;
                             default:
                                 yield return "$actual = $item.CreationTimeUtc";
-                                yield return $"$expected = [System.DateTime]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()";
+                                yield return $"$expected = [System.DateTime]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal)";
                                 yield return "$what = \"Created $($actual.ToString('u')).\"";
                                 break;
                         }
@@ -175,42 +177,44 @@ public static class DetectionTestGenerator
             {
                 var target = RegistryTarget.For(rule);
                 yield return $"$key = Get-PwRegistryKey -Path {Ps.SingleQuote(target.Path)} -Use32Bit:${(target.Is32Bit ? "true" : "false")}";
-                yield return $"$name = {Ps.SingleQuote(rule.Item.Trim())}";
+                yield return "try {";
+                yield return $"    $name = {Ps.SingleQuote(rule.Item.Trim())}";
                 var keyOnly = string.IsNullOrWhiteSpace(rule.Item) && rule.RegistryType is RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist;
-                yield return keyOnly ? "$found = $null -ne $key" : "$found = ($null -ne $key) -and (@($key.GetValueNames()) -contains $name)";
-                yield return $"$where = {Ps.SingleQuote(target.EditorPath)}";
-                yield return "$missing = if ($null -eq $key) { \"Registry key not found at $where.\" } elseif ($name) { \"Value '$name' not found at $where.\" } else { \"No default value at $where.\" }";
+                yield return keyOnly ? "    $found = $null -ne $key" : "    $found = ($null -ne $key) -and (@($key.GetValueNames()) -contains $name)";
+                yield return $"    $where = {Ps.SingleQuote(target.EditorPath)}";
+                yield return "    $missing = if ($null -eq $key) { \"Registry key not found at $where.\" } elseif ($name) { \"Value '$name' not found at $where.\" } else { \"No default value at $where.\" }";
                 switch (rule.RegistryType)
                 {
                     case RegistryDetectionType.Exists:
-                        yield return "return @{ passed = $found; detail = $(if ($found) { \"Found at $where.\" } else { $missing }) }";
+                        yield return "    return @{ passed = $found; detail = $(if ($found) { \"Found at $where.\" } else { $missing }) }";
                         break;
                     case RegistryDetectionType.DoesNotExist:
-                        yield return "return @{ passed = -not $found; detail = $(if ($found) { \"Found at $where.\" } else { $missing }) }";
+                        yield return "    return @{ passed = -not $found; detail = $(if ($found) { \"Found at $where.\" } else { $missing }) }";
                         break;
                     default:
-                        yield return "if (-not $found) { return @{ passed = $false; detail = $missing } }";
-                        yield return "$raw = $key.GetValue($name)";
+                        yield return "    if (-not $found) { return @{ passed = $false; detail = $missing } }";
+                        yield return "    $raw = $key.GetValue($name)";
                         switch (rule.RegistryType)
                         {
                             case RegistryDetectionType.Integer:
-                                yield return "$actual = [System.Int64]$raw";
-                                yield return $"$expected = [System.Int64]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture)";
+                                yield return "    $actual = [System.Int64]$raw";
+                                yield return $"    $expected = [System.Int64]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture)";
                                 break;
                             case RegistryDetectionType.Version:
-                                yield return "$actual = ConvertTo-PwVersion -Value ([System.String]$raw)";
-                                yield return $"$expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.Value.Trim())}";
+                                yield return "    $actual = ConvertTo-PwVersion -Value ([System.String]$raw)";
+                                yield return $"    $expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.Value.Trim())}";
                                 break;
                             default:
-                                yield return "$actual = [System.String]$raw";
-                                yield return $"$expected = {Ps.SingleQuote(rule.Value)}";
+                                yield return "    $actual = [System.String]$raw";
+                                yield return $"    $expected = {Ps.SingleQuote(rule.Value)}";
                                 break;
                         }
 
-                        yield return $"return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = \"The value at $where is $raw.\" }}";
+                        yield return $"    return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = \"The value at $where is $raw.\" }}";
                         break;
                 }
 
+                yield return "} finally { if ($null -ne $key) { $key.Dispose() } }";
                 break;
             }
 
@@ -253,7 +257,7 @@ public static class DetectionTestGenerator
         {
             if ($Use32Bit -and [System.Environment]::Is64BitOperatingSystem)
             {
-                $Path = $Path -replace '%ProgramFiles%', '%ProgramFiles(x86)%' -replace '%CommonProgramFiles%', '%CommonProgramFiles(x86)%'
+                $Path = $Path -replace '%ProgramFiles%', '%ProgramFiles(x86)%' -replace '%CommonProgramFiles%', '%CommonProgramFiles(x86)%' -replace '\\System32(?=\\|$)', '\SysWOW64'
             }
             return [System.Environment]::ExpandEnvironmentVariables($Path)
         }
@@ -270,15 +274,27 @@ public static class DetectionTestGenerator
                 default { return $null }
             }
             $view = if ($Use32Bit) { [Microsoft.Win32.RegistryView]::Registry32 } else { [Microsoft.Win32.RegistryView]::Registry64 }
-            try { return [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey($subKey) } catch { return $null }
+            $base = $null
+            try
+            {
+                $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+                return $base.OpenSubKey($subKey)
+            }
+            catch { return $null }
+            finally { if ($null -ne $base) { $base.Dispose() } }
         }
 
         function Get-PwUninstallKey([System.String]$ProductCode)
         {
             foreach ($view in [Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)
             {
-                $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view).OpenSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ProductCode")
-                if ($null -ne $key) { return $key }
+                $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+                try
+                {
+                    $key = $base.OpenSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ProductCode")
+                    if ($null -ne $key) { return $key }
+                }
+                finally { $base.Dispose() }
             }
             return $null
         }

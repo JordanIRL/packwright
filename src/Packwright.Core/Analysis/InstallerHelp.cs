@@ -95,102 +95,107 @@ public static class InstallerHelp
     {
         var work = Path.Combine(Path.GetTempPath(), "Packwright", "Help", Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(work);
-        var start = new ProcessStartInfo(installerPath)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            WorkingDirectory = work,
-            StandardOutputEncoding = Encoding.UTF8,
-        };
-        start.ArgumentList.Add(argument);
-
-        // Run as the signed-in user even when the installer asks for administrator rights: it can't change the computer.
-        start.Environment["__COMPAT_LAYER"] = "RunAsInvoker";
-
-        Process process;
         try
         {
-            process = Process.Start(start) ?? throw new InvalidOperationException("The installer didn't start.");
-        }
-        catch (Win32Exception ex) when (ex.NativeErrorCode == 740)
-        {
-            return new HelpFinding { CheckedUtc = DateTime.UtcNow, Argument = argument, Problem = "This installer only runs as administrator, so Packwright can't ask it for help without letting it change the computer." };
-        }
-        catch (Win32Exception ex)
-        {
-            return new HelpFinding { CheckedUtc = DateTime.UtcNow, Argument = argument, Problem = $"The installer didn't start: {ex.Message}" };
-        }
+            var start = new ProcessStartInfo(installerPath)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = work,
+                StandardOutputEncoding = Encoding.UTF8,
+            };
+            start.ArgumentList.Add(argument);
 
-        using (process)
-        {
-            var output = new StringBuilder();
-            process.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
-            process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+            // Run as the signed-in user even when the installer asks for administrator rights: it can't change the computer.
+            start.Environment["__COMPAT_LAYER"] = "RunAsInvoker";
 
-            var family = new HashSet<int> { process.Id };
-            var windowText = string.Empty;
-            var lastChange = DateTime.UtcNow;
-            var deadline = DateTime.UtcNow + Timeout;
+            Process process;
             try
             {
-                while (DateTime.UtcNow < deadline)
-                {
-                    await Task.Delay(400, ct);
-                    Native.AddDescendants(family);
-                    var text = Native.ReadWindows(family);
-                    if (text != windowText)
-                    {
-                        windowText = text;
-                        lastChange = DateTime.UtcNow;
-                    }
-
-                    var printed = false;
-                    lock (output)
-                    {
-                        printed = output.Length > 0;
-                    }
-
-                    var settled = DateTime.UtcNow - lastChange > TimeSpan.FromSeconds(2);
-                    if ((windowText.Length > 0 && settled) || (process.HasExited && !Native.AnyAlive(family) && (printed || settled)))
-                    {
-                        break;
-                    }
-                }
+                process = Process.Start(start) ?? throw new InvalidOperationException("The installer didn't start.");
             }
-            finally
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 740)
             {
-                Native.CloseWindows(family);
-                await Task.Delay(500, CancellationToken.None);
-                Native.Kill(family);
+                return new HelpFinding { CheckedUtc = DateTime.UtcNow, Argument = argument, Problem = "This installer only runs as administrator, so Packwright can't ask it for help without letting it change the computer." };
+            }
+            catch (Win32Exception ex)
+            {
+                return new HelpFinding { CheckedUtc = DateTime.UtcNow, Argument = argument, Problem = $"The installer didn't start: {ex.Message}" };
+            }
+
+            using (process)
+            {
+                var output = new StringBuilder();
+                process.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
+                process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+
+                var family = new HashSet<int> { process.Id };
+                var windowText = string.Empty;
+                var lastChange = DateTime.UtcNow;
+                var deadline = DateTime.UtcNow + Timeout;
                 try
                 {
-                    process.Kill(entireProcessTree: true);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        await Task.Delay(400, ct);
+                        Native.AddDescendants(family);
+                        var text = Native.ReadWindows(family);
+                        if (text != windowText)
+                        {
+                            windowText = text;
+                            lastChange = DateTime.UtcNow;
+                        }
+
+                        var printed = false;
+                        lock (output)
+                        {
+                            printed = output.Length > 0;
+                        }
+
+                        var settled = DateTime.UtcNow - lastChange > TimeSpan.FromSeconds(2);
+                        if ((windowText.Length > 0 && settled) || (process.HasExited && !Native.AnyAlive(family) && (printed || settled)))
+                        {
+                            break;
+                        }
+                    }
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+                finally
                 {
-                    // Already gone.
+                    Native.CloseWindows(family);
+                    await Task.Delay(500, CancellationToken.None);
+                    Native.Kill(family);
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+                    {
+                        // Already gone.
+                    }
                 }
 
-                try
+                string printedText;
+                lock (output)
                 {
-                    Directory.Delete(work, recursive: true);
+                    printedText = output.ToString();
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // A file still in use stays in the temporary folder.
-                }
+
+                return FromText(argument, string.Join('\n', new[] { printedText, windowText }.Where(t => !string.IsNullOrWhiteSpace(t))));
             }
-
-            string printedText;
-            lock (output)
+        }
+        finally
+        {
+            try
             {
-                printedText = output.ToString();
+                Directory.Delete(work, recursive: true);
             }
-
-            return FromText(argument, string.Join('\n', new[] { printedText, windowText }.Where(t => !string.IsNullOrWhiteSpace(t))));
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file still in use stays in the temporary folder.
+            }
         }
     }
 
@@ -303,11 +308,7 @@ public static class InstallerHelp
                 using var p = Process.GetProcessById(id);
                 return !p.HasExited;
             }
-            catch (ArgumentException)
-            {
-                return false;
-            }
-            catch (InvalidOperationException)
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
             {
                 return false;
             }

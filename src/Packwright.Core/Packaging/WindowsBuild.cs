@@ -27,10 +27,13 @@ public sealed partial record WindowsBuild(string Release, int Build, int Revisio
             return null;
         }
 
-        return new WindowsBuild(
-            match.Groups["release"].Value.Trim(),
-            int.Parse(match.Groups["build"].Value, CultureInfo.InvariantCulture),
-            int.Parse(match.Groups["revision"].Value, CultureInfo.InvariantCulture));
+        if (!int.TryParse(match.Groups["build"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var build)
+            || !int.TryParse(match.Groups["revision"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision))
+        {
+            return null;
+        }
+
+        return new WindowsBuild(match.Groups["release"].Value.Trim(), build, revision);
     }
 
     /// <summary>The Windows this PC runs, or null when the registry doesn't say.</summary>

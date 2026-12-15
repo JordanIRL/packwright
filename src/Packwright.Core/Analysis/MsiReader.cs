@@ -158,27 +158,33 @@ public sealed class MsiReader
 
             if (len == 0)
             {
-                // Strings over 64 KB: the next entry holds the low word, this entry's refcount the high word.
+                // Strings over 64 KB: the next entry holds the 32-bit length (low word, then high word).
                 if ((i * 2) + 3 >= words.Length)
                 {
                     break;
                 }
 
-                len = (words[(i * 2) + 3] << 16) + words[(i * 2) + 2];
+                var longLen = ((long)words[(i * 2) + 3] << 16) + words[(i * 2) + 2];
+                if (longLen > int.MaxValue || offset + longLen > data.Length)
+                {
+                    break;
+                }
+
+                len = (int)longLen;
+                strings.Add(encoding.GetString(data, offset, len));
+                offset += len;
                 i += 2;
-            }
-            else
-            {
-                i += 1;
+                continue;
             }
 
-            if (offset + len > data.Length)
+            if (offset + (long)len > data.Length)
             {
                 break;
             }
 
             strings.Add(encoding.GetString(data, offset, len));
             offset += len;
+            i += 1;
         }
 
         return (strings, longRefs, codepage);
@@ -256,28 +262,33 @@ public sealed class MsiReader
         }
 
         var sectionOffset = (int)BitConverter.ToUInt32(bytes, 44);
-        if (sectionOffset + 8 > bytes.Length)
+        if (sectionOffset < 0 || sectionOffset + 8L > bytes.Length)
         {
             return;
         }
 
         var count = (int)BitConverter.ToUInt32(bytes, sectionOffset + 4);
+        if (count < 0)
+        {
+            return;
+        }
+
         var encoding = Encoding.GetEncoding(1252);
 
         // First pass: find the codepage (PID 1) so strings decode correctly.
         for (var i = 0; i < count; i++)
         {
-            var idPos = sectionOffset + 8 + (i * 8);
+            var idPos = sectionOffset + 8L + (i * 8L);
             if (idPos + 8 > bytes.Length)
             {
                 return;
             }
 
-            var pid = (int)BitConverter.ToUInt32(bytes, idPos);
-            var pos = sectionOffset + (int)BitConverter.ToUInt32(bytes, idPos + 4);
-            if (pid == 1 && pos + 6 <= bytes.Length && BitConverter.ToUInt32(bytes, pos) == 2)
+            var pid = (int)BitConverter.ToUInt32(bytes, (int)idPos);
+            var pos = sectionOffset + (long)BitConverter.ToUInt32(bytes, (int)idPos + 4);
+            if (pid == 1 && pos >= 0 && pos + 6 <= bytes.Length && BitConverter.ToUInt32(bytes, (int)pos) == 2)
             {
-                var cp = BitConverter.ToUInt16(bytes, pos + 4);
+                var cp = BitConverter.ToUInt16(bytes, (int)pos + 4);
                 try
                 {
                     encoding = cp == 0 ? encoding : Encoding.GetEncoding(cp == 0xFDE9 ? 65001 : cp);
@@ -293,31 +304,32 @@ public sealed class MsiReader
         {
             var idPos = sectionOffset + 8 + (i * 8);
             var pid = (int)BitConverter.ToUInt32(bytes, idPos);
-            var pos = sectionOffset + (int)BitConverter.ToUInt32(bytes, idPos + 4);
-            if (pos + 8 > bytes.Length)
+            var pos = sectionOffset + (long)BitConverter.ToUInt32(bytes, idPos + 4);
+            if (pos < 0 || pos + 8 > bytes.Length)
             {
                 continue;
             }
 
-            var type = BitConverter.ToUInt32(bytes, pos);
+            var p = (int)pos;
+            var type = BitConverter.ToUInt32(bytes, p);
             switch (type)
             {
                 case 2: // VT_I2
-                    target[pid] = (int)BitConverter.ToInt16(bytes, pos + 4);
+                    target[pid] = (int)BitConverter.ToInt16(bytes, p + 4);
                     break;
                 case 3: // VT_I4
-                    target[pid] = BitConverter.ToInt32(bytes, pos + 4);
+                    target[pid] = BitConverter.ToInt32(bytes, p + 4);
                     break;
                 case 30: // VT_LPSTR
-                    var len = (int)BitConverter.ToUInt32(bytes, pos + 4);
-                    if (len > 0 && pos + 8 + len <= bytes.Length)
+                    var len = BitConverter.ToUInt32(bytes, p + 4);
+                    if (len > 0 && len <= int.MaxValue && pos + 8 + len <= bytes.Length)
                     {
-                        target[pid] = encoding.GetString(bytes, pos + 8, len).TrimEnd('\0');
+                        target[pid] = encoding.GetString(bytes, p + 8, (int)len).TrimEnd('\0');
                     }
 
                     break;
                 case 64: // VT_FILETIME
-                    var ft = BitConverter.ToInt64(bytes, pos + 4);
+                    var ft = BitConverter.ToInt64(bytes, p + 4);
                     if (ft > 0)
                     {
                         try

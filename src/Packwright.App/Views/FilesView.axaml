@@ -130,7 +130,7 @@
                         <Button IsEnabled="{Binding Exists}" Command="{Binding $parent[UserControl].((vm:FilesPageViewModel)DataContext).UseAsMainInstallerCommand}" CommandParameter="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:LucideIcon NameKey="play" />
-                                <TextBlock Text="Add install, uninstall and repair steps" />
+                                <TextBlock Text="Add default deployment steps" />
                             </StackPanel>
                         </Button>
                     </StackPanel>

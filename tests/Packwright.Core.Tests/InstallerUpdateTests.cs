@@ -152,6 +152,7 @@ public class InstallerUpdateTests
         old.InstalledApp = new() { WindowsInstaller = true, ProductCode = OldCode, DisplayVersion = "5.2.0" };
         project.Detection.Rules[0] = DetectionSuggestions.Create(project, DetectionKind.Msi).Rule;
         project.Install.Main[0].Set("ArgumentList", "/S /Custom");
+        project.Repair.Main.Add(project.Install.Main[0].Clone());
         project.Repair.Main[0].Set("ArgumentList", "/repair");
         project.Uninstall.Main[0].Set("ArgumentList", "/remove");
         project.Intune.InstallExperience = "user";

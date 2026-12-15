@@ -313,7 +313,7 @@ public class DetectionTests
 
         Assert.Single(project.Install.Main);
         Assert.Single(project.Uninstall.Main);
-        Assert.Single(project.Repair.Main);
+        Assert.Empty(project.Repair.Main);
     }
 
     [Fact]

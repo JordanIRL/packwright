@@ -75,12 +75,13 @@ public static class InstallerSwitches
         }
     }
 
-    /// <summary>Sets the install switches on every step that runs the installer, in install and repair.</summary>
+    /// <summary>Keep older copies of the install command in sync without overwriting a separate repair command.</summary>
     public static void SetInstallArguments(PackageProject project, PackageFile installer, string arguments)
     {
-        foreach (var flow in new[] { project.Install, project.Repair })
+        var previous = InstallStep(project, installer)?.Get("ArgumentList");
+        foreach (var step in project.Install.Main.Concat(project.Repair.Main.Where(s => s.Get("ArgumentList") == previous)))
         {
-            foreach (var step in flow.Main.Where(s => s.Type == "exe" && IsSameFile(s.Get("FilePath"), installer)))
+            if (step.Type == "exe" && IsSameFile(step.Get("FilePath"), installer))
             {
                 step.Set("ArgumentList", arguments);
             }

@@ -58,7 +58,7 @@
                     </Border>
                     <StackPanel Grid.Column="1" Spacing="8">
                         <TextBlock Classes="h2" Text="Add the installer you want to deploy" />
-                        <TextBlock Classes="body muted" Text="Packwright reads what kind of installer it is, suggests the switches that make it install without asking anything, and sets up install, uninstall and repair." />
+                        <TextBlock Classes="body muted" Text="Packwright identifies the installer, suggests silent switches and sets up the available deployment steps." />
                         <Button Classes="primary" HorizontalAlignment="Left" Margin="0,8,0,0" Command="{Binding AddInstallerCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:LucideIcon NameKey="file-plus" />
@@ -148,7 +148,7 @@
                     <StackPanel IsVisible="{Binding HasInstallStep}">
                         <TextBlock Classes="label" Text="Install switches" />
                         <TextBox Classes="code" Text="{Binding InstallArguments}" AutomationProperties.Name="Install switches" PlaceholderText="For example /S" />
-                        <TextBlock Classes="help" Text="Used for installation and repair to run the installer without prompts." />
+                        <TextBlock Classes="help" Text="These switches run the installer without prompts." />
                     </StackPanel>
 
                     <Border Classes="notice" IsVisible="{Binding LacksInstallStep}">

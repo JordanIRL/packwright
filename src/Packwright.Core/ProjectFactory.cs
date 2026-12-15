@@ -160,11 +160,7 @@ public static partial class ProjectFactory
                     ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
                     ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
                 }));
-                project.Repair.Main.Add(StepCatalog.Create("exe", new Dictionary<string, string>
-                {
-                    ["FilePath"] = fileRef,
-                    ["ArgumentList"] = analysis.SilentInstallArgs,
-                }));
+                // EXEs have no standard repair command. Running setup again is already tested by Reinstall.
                 break;
             }
 

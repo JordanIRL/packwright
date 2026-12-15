@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
+using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
@@ -183,6 +184,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool HasSandboxFiles { get; private set; }
 
+    public bool HasRemediationFiles { get; private set; }
+
     private string? _archivePath;
 
     public bool HasPublishFiles => _archivePath is not null;
@@ -204,6 +207,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
     internal void RefreshOutputs()
     {
         HasSandboxFiles = SandboxConfig.HasTestFiles(Project);
+        var output = Project.Status.LastBuildOutput;
+        HasRemediationFiles = !string.IsNullOrWhiteSpace(output)
+            && File.Exists(Path.Combine(output, RemovalRemediation.FolderName, RemovalRemediation.DetectionFile))
+            && File.Exists(Path.Combine(output, RemovalRemediation.FolderName, RemovalRemediation.RemediationFile));
+        OnPropertyChanged(nameof(HasRemediationFiles));
         _archivePath = IntuneFolder is { } folder ? PackageBuilder.FindPublishArchive(folder, Project.Status.LastBuildId) : null;
         OnPropertyChanged(nameof(HasPublishFiles));
         OnPropertyChanged(nameof(HasResult));
@@ -604,7 +612,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         if (HasUnrelatedOutput(output))
         {
             var answer = await _main.Dialogs.AskAsync("Replace existing output?",
-                $"Packwright cannot match this folder to your last build. Building here replaces the Package folder and updates Intune and Sandbox files.\n\n{output}",
+                $"Packwright cannot match this folder to your last build. Building here replaces the Package folder and updates Intune, Sandbox and Remediation files.\n\n{output}",
                 "Choose folder", "Replace", "Cancel");
             if (answer == 0)
             {
@@ -679,7 +687,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         var intune = Path.Combine(output, "Intune");
         var sandbox = Path.Combine(output, "Sandbox");
-        return (Directory.Exists(Path.Combine(output, "Package")) || Directory.Exists(intune) || Directory.Exists(sandbox))
+        return (Directory.Exists(Path.Combine(output, "Package")) || Directory.Exists(intune) || Directory.Exists(sandbox)
+                || Directory.Exists(Path.Combine(output, RemovalRemediation.FolderName)))
             && (Project.Status.LastBuildId is not { } id
                 || !PackageBuilder.HasPublishFiles(intune, id) || !SandboxConfig.MatchesBuild(sandbox, id));
     }
@@ -751,7 +760,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private void OpenOutput(string which)
     {
         RefreshOutputs();
-        if (!HasResult)
+        if (!HasResult || (which == RemovalRemediation.FolderName && !HasRemediationFiles))
         {
             _main.ShowToast("The build files have changed. Rebuild to restore them.");
             return;
@@ -762,6 +771,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             "Package" => Path.Combine(output, "Package"),
             "Intune" => _archivePath!,
+            RemovalRemediation.FolderName => Path.Combine(output, RemovalRemediation.FolderName),
             "Sandbox" => Path.Combine(output, "Sandbox"),
             _ => output,
         };

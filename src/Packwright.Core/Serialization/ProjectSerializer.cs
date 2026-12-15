@@ -30,6 +30,18 @@ public static class ProjectSerializer
             throw new NotSupportedException($"This project was saved by a newer version of Packwright (schema {project.SchemaVersion}).");
         }
 
+        // Earlier projects omitted the user-only scope. Keep it when removal was already enabled.
+        if (json.Contains("\"buildRemovalRemediation\"", StringComparison.Ordinal))
+        {
+            var root = JsonSerializer.Deserialize<JsonElement>(json, Options);
+            if (root.TryGetProperty("intune", out var intune) && intune.ValueKind == JsonValueKind.Object
+                && intune.TryGetProperty("buildRemovalRemediation", out var enabled) && enabled.ValueKind == JsonValueKind.True
+                && !intune.TryGetProperty("removalScope", out _))
+            {
+                project.Intune.RemovalScope = RemovalScope.InstalledByUsers;
+            }
+        }
+
         // Older projects cached uncertain option guesses. Keep the actual step arguments intact.
         foreach (var file in project.Files)
         {

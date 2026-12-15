@@ -42,8 +42,8 @@ public static class RemovalRemediation
         s.Line("<#");
         s.Line(".SYNOPSIS");
         s.Line(plan.Scope == RemovalScope.Everywhere
-            ? $"Finds every copy of {Ascii(plan.AppName)} on the PC."
-            : $"Finds copies of {Ascii(plan.AppName)} that people installed for themselves.");
+            ? $"Finds all matching versions of {Ascii(plan.AppName)} in user profiles and on the whole PC."
+            : $"Finds all matching versions of {Ascii(plan.AppName)} in user profiles only.");
         s.Line();
         s.Line(".DESCRIPTION");
         s.Line("The detection script of an Intune remediation. It exits with 1 when it finds a copy, so Intune runs");
@@ -57,7 +57,7 @@ public static class RemovalRemediation
         s.Line("Run it as System in 64-bit PowerShell: in Intune, turn off \"Run this script using the logged-on credentials\"");
         s.Line("and turn on \"Run script in 64-bit PowerShell\".");
         s.Line();
-        s.Line($"Packwright wrote it for {Ascii(Built(project))}.");
+        s.Line($"Built from {Ascii(Built(project))}. The package version does not limit detection.");
         s.Line("#>");
         s.Line();
         Settings(s, plan, remediation: false);
@@ -92,8 +92,8 @@ public static class RemovalRemediation
         s.Line("<#");
         s.Line(".SYNOPSIS");
         s.Line(plan.Scope == RemovalScope.Everywhere
-            ? $"Removes every copy of {Ascii(plan.AppName)} from the PC."
-            : $"Removes copies of {Ascii(plan.AppName)} that people installed for themselves.");
+            ? $"Removes all matching versions of {Ascii(plan.AppName)}, including copies installed by Intune."
+            : $"Removes all matching versions of {Ascii(plan.AppName)} from user profiles only.");
         s.Line();
         s.Line(".DESCRIPTION");
         s.Line("The remediation script of an Intune remediation. It closes the app, runs its uninstall silently with the switches");
@@ -108,7 +108,7 @@ public static class RemovalRemediation
         s.Line();
         s.Line("Run it as System in 64-bit PowerShell.");
         s.Line();
-        s.Line($"Packwright wrote it for {Ascii(Built(project))}.");
+        s.Line($"Built from {Ascii(Built(project))}. The package version does not limit removal.");
         s.Line("#>");
         s.Line();
         Settings(s, plan, remediation: true);
@@ -132,7 +132,7 @@ public static class RemovalRemediation
             {
                 $copies = @(Get-InstalledCopy -Hives $hives)
                 Write-Log "Found $($copies.Count)."
-                if ($scope -eq 'All')
+                if ($scope -eq 'All' -and $copies.Count -gt 0)
                 {
                     Stop-AppProcess
                 }
@@ -151,13 +151,13 @@ public static class RemovalRemediation
                     }
                 }
 
-                if ($scope -eq 'All')
+                if ($scope -eq 'All' -and $removed -gt 0 -and $failed -eq 0)
                 {
                     Remove-MachineLeftover
                     foreach ($hive in $hives) { Remove-ProfileLeftover -Hive $hive }
                     Remove-EmptyLeftover
                 }
-                else
+                elseif ($scope -eq 'User')
                 {
                     foreach ($hive in @($hives | Where-Object { $cleaned.Contains($_.Sid) })) { Remove-ProfileLeftover -Hive $hive }
                 }
@@ -185,6 +185,12 @@ public static class RemovalRemediation
     public static string PublishScript(PackageProject project, RemovalPlan plan)
     {
         var s = new ScriptWriter();
+        if (!plan.CanFind)
+        {
+            s.Line($"throw {Lit(RemovalPlan.CantFindMessage)}");
+            return s.ToString();
+        }
+
         s.Line("#Requires -Modules Microsoft.Graph.Authentication");
         s.Line("<#");
         s.Line(".SYNOPSIS");
@@ -260,7 +266,15 @@ public static class RemovalRemediation
         sb.AppendLine(plan.DisplayName);
         sb.AppendLine(new string('=', 60));
         sb.AppendLine();
+        if (!plan.CanFind)
+        {
+            sb.AppendLine(RemovalPlan.CantFindMessage);
+            return sb.ToString();
+        }
+
         sb.AppendLine(plan.Description);
+        sb.AppendLine("The package version and the version tested in Windows Sandbox do not limit removal.");
+        sb.AppendLine("Review the matching rules below before assigning the remediation.");
         sb.AppendLine();
         sb.AppendLine("What it looks for and removes:");
         foreach (var line in plan.Summary())
@@ -308,6 +322,11 @@ public static class RemovalRemediation
 
     private static void Settings(ScriptWriter s, RemovalPlan plan, bool remediation)
     {
+        if (!plan.CanFind)
+        {
+            s.Line($"throw {Lit(RemovalPlan.CantFindMessage)}");
+        }
+
         s.Line($"$appName = {Lit(plan.AppName)}");
         s.Line("# User: copies people installed for themselves, in their own profile. All: every copy, including ones installed for the PC.");
         s.Line($"$scope = {(plan.Scope == RemovalScope.Everywhere ? "'All'" : "'User'")}");
@@ -618,7 +637,7 @@ public static class RemovalRemediation
 
         function Add-RelatedProduct($Codes, [System.String]$Root)
         {
-            # Every version of an MSI shares its upgrade code, so other versions are found by it too.
+            # Related MSI releases can share an upgrade code even when their product codes change.
             foreach ($upgradeCode in $upgradeCodes)
             {
                 $related = Get-Item -LiteralPath "$Root\$upgradeCode"
@@ -637,10 +656,12 @@ public static class RemovalRemediation
             foreach ($code in $productCodes) { $null = $codes.Add($code) }
 
             $places = [System.Collections.Generic.List[System.Object]]::new()
+            $uninstallPaths = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
             if ($scope -eq 'All')
             {
                 Add-RelatedProduct -Codes $codes -Root 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\Installer\UpgradeCodes'
-                foreach ($path in 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+                Add-RelatedProduct -Codes $codes -Root 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UpgradeCodes'
+                foreach ($path in $uninstallPaths)
                 {
                     $places.Add([pscustomobject]@{ Path = "Registry::HKEY_LOCAL_MACHINE\$path"; Hive = $null })
                 }
@@ -649,7 +670,10 @@ public static class RemovalRemediation
             foreach ($hive in $Hives)
             {
                 Add-RelatedProduct -Codes $codes -Root "$($hive.Root)\Software\Microsoft\Installer\UpgradeCodes"
-                $places.Add([pscustomobject]@{ Path = "$($hive.Root)\Software\Microsoft\Windows\CurrentVersion\Uninstall"; Hive = $hive })
+                foreach ($path in $uninstallPaths)
+                {
+                    $places.Add([pscustomobject]@{ Path = "$($hive.Root)\$path"; Hive = $hive })
+                }
             }
 
             foreach ($place in $places)

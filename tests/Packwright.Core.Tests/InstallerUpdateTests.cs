@@ -33,7 +33,6 @@ public class InstallerUpdateTests
         var current = PreviousRelease();
         current.App.Name = "Managed Agent";
         current.App.Description = "Internal deployment";
-        current.Intune.BuildRemovalRemediation = true;
         current.Experience.ProcessesToClose.Add(new() { Name = "Agent" });
         var install = current.Install.Main[0];
         install.Set("AdditionalArgumentList", "FEATURES=Main");

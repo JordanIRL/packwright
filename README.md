@@ -101,7 +101,7 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 | Test in Windows Sandbox | Windows 10 or 11 Pro, Enterprise or Education with Windows Sandbox turned on |
 | Publish to Intune | The Microsoft.Graph.Authentication PowerShell module 2.34.0 or later and an Intune administrator account. No app registration or tenant ID |
 | Publish the removal remediation | The same module and account |
-| Build from source | The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
+| Build from source | Windows and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
 Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default version in **Settings**. To change it, download another release or add a `PSAppDeployToolkit_Template_v4.zip` file or extracted template folder, then select **Make default**.
 
@@ -172,7 +172,7 @@ To render the screens:
 
 ```shell
 dotnet build tools/Packwright.Screenshots
-dotnet tools/Packwright.Screenshots/bin/Debug/net10.0/Packwright.Screenshots.dll tests/Packwright.Core.Tests/Fixtures screenshots Light
+dotnet tools/Packwright.Screenshots/bin/Debug/net10.0-windows/Packwright.Screenshots.dll tests/Packwright.Core.Tests/Fixtures screenshots Light
 ```
 
 ## Third-party software

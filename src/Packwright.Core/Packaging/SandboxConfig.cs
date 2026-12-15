@@ -177,11 +177,11 @@ public static class SandboxConfig
             new XElement("MemoryInMB", MemoryInMB()),
             new XElement("MappedFolders",
                 new XElement("MappedFolder",
-                    new XElement("HostFolder", ToWindowsPath(packageDir)),
+                    new XElement("HostFolder", Path.GetFullPath(packageDir)),
                     new XElement("SandboxFolder", SandboxPackageFolder),
                     new XElement("ReadOnly", "true")),
                 new XElement("MappedFolder",
-                    new XElement("HostFolder", ToWindowsPath(sandboxDir)),
+                    new XElement("HostFolder", Path.GetFullPath(sandboxDir)),
                     new XElement("SandboxFolder", SandboxToolsFolder),
                     new XElement("ReadOnly", "false"))),
             new XElement("LogonCommand",
@@ -199,8 +199,6 @@ public static class SandboxConfig
         var half = total / 2 / (1024 * 1024);
         return (int)Math.Clamp(half, 4096, 8192);
     }
-
-    private static string ToWindowsPath(string path) => OperatingSystem.IsWindows() ? Path.GetFullPath(path) : path;
 
     public const string RunnerScript =
         """

@@ -728,7 +728,7 @@ public static partial class WingetCatalog
     /// <summary>Asks the winget command on this computer which packages match the app. Empty when winget isn't there.</summary>
     public static async Task<List<string>> SearchWithWingetAsync(InstallerAnalysis a, CancellationToken ct)
     {
-        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(a.BestName))
+        if (string.IsNullOrWhiteSpace(a.BestName))
         {
             return [];
         }

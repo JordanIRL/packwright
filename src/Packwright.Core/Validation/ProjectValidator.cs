@@ -420,12 +420,9 @@ public static class ProjectValidator
             issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Return code {string.Join(", ", dupes)} is listed more than once. Remove duplicates under Advanced settings."));
         }
 
-        foreach (var code in i.ReturnCodes.DistinctBy(r => r.Code))
+        if (!i.ReturnCodes.Any(r => r.Code == 0 && string.Equals(r.Type, "success", StringComparison.OrdinalIgnoreCase)))
         {
-            if (IntuneArtifacts.ModuleDefaultReturnCodes.TryGetValue(code.Code, out var standard) && !string.Equals(standard, code.Type, StringComparison.OrdinalIgnoreCase))
-            {
-                issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, $"Return code {code.Code} is published as {standard}, not {code.Type}: the publish script always gives Intune's standard codes (0, 1707, 3010, 1641 and 1618) their usual meaning. Change it in Intune after publishing.", Target: code));
-            }
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Return code 0 isn't listed as success, so Intune reports successful installs as failed. Select Reset under Return codes in Advanced settings."));
         }
 
         if (i.InstallExperience == "user" && project.App.RequireAdmin)

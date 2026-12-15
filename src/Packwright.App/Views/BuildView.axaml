@@ -399,7 +399,7 @@
                         <TextBlock Classes="body" Text="The Intune folder is missing files for this build or contains a different package. Build again to recreate the Intune files." />
                     </Border>
                     <TextBlock Classes="body" FontSize="13.5" TextWrapping="Wrap" IsVisible="{Binding CanPublish}"
-                               Text="Open PowerShell in the Intune folder and run Publish-IntuneApp.ps1. It signs in to Microsoft Graph and uploads the .intunewin file with its name, commands, return codes and detection rule." />
+                               Text="Open PowerShell in the Intune folder, run Publish-IntuneApp.ps1 and sign in as an Intune administrator. It uploads the .intunewin file with its name, commands, return codes and detection rule." />
                     <Border Classes="codeblock" IsVisible="{Binding CanPublish}" IsEnabled="{Binding !Session.IsCheckingSources}">
                         <Grid ColumnDefinitions="*,Auto">
                             <SelectableTextBlock Classes="code" Text="{Binding PublishCommandText}" TextWrapping="Wrap" VerticalAlignment="Center" />

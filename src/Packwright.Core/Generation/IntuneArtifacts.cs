@@ -11,19 +11,6 @@ public static class IntuneArtifacts
 {
     public const string SetupFile = "Invoke-AppDeployToolkit.exe";
 
-    /// <summary>
-    /// The return codes the IntuneWin32App module gives every app it creates, with their meaning. The publish script
-    /// can only add codes to these.
-    /// </summary>
-    public static readonly IReadOnlyDictionary<int, string> ModuleDefaultReturnCodes = new Dictionary<int, string>
-    {
-        [0] = "success",
-        [1707] = "success",
-        [3010] = "softReboot",
-        [1641] = "hardReboot",
-        [1618] = "retry",
-    };
-
     public static string InstallCommand(PackageProject project) =>
         !string.IsNullOrWhiteSpace(project.Intune.InstallCommandOverride)
             ? project.Intune.InstallCommandOverride.Trim()
@@ -201,238 +188,495 @@ public static class IntuneArtifacts
     };
 
     /// <summary>
-    /// A script that publishes the package with the IntuneWin32App PowerShell module
-    /// (https://github.com/MSEndpointMgr/IntuneWin32App).
+    /// A script that publishes the package as a Win32 app through Microsoft Graph. The administrator who runs it signs in
+    /// through the Windows sign-in window, so it needs no app registration or tenant ID.
     /// </summary>
     public static string PublishScript(PackageProject project, string intunewinFileName, string? detectionScriptFileName, string? iconFileName)
     {
         var i = project.Intune;
         var sb = new StringBuilder();
         void L(string text = "") => sb.Append(text).Append("\r\n");
+        void Raw(string block)
+        {
+            foreach (var line in block.Replace("\r\n", "\n").Split('\n'))
+            {
+                L(line);
+            }
+        }
+
+        var categories = Ps.SplitCsvKeepSpaces(i.Categories).ToList();
+        var scopeTags = Ps.SplitCsvKeepSpaces(i.ScopeTags).ToList();
+        string[] permissions = scopeTags.Count > 0 ? [AppPermission, ScopeTagPermission] : [AppPermission];
+        var readsFiles = iconFileName is not null || project.Detection.Rules.Any(r => r.IsScriptBased);
 
         var name = DisplayName(project);
-        L("#Requires -Modules IntuneWin32App");
+        L(GraphSignIn.Requires);
         L("<#");
         L(".SYNOPSIS");
         L($"Publishes {Ps.Comment(name)} {Ps.Comment(project.App.Version)} to Microsoft Intune as a Win32 app.");
         L();
         L(".DESCRIPTION");
-        L("Creates the Win32 app, uploads the .intunewin package and configures detection rules, requirements and return codes.");
-        L("Requires the IntuneWin32App module (Install-Module -Name IntuneWin32App) and an Entra ID app registration with the");
-        L("DeviceManagementApps.ReadWrite.All delegated permission.");
-        L();
-        L(".PARAMETER TenantId");
-        L("Tenant ID or primary domain, for example contoso.onmicrosoft.com.");
-        L();
-        L(".PARAMETER ClientId");
-        L("Application (client) ID of the app registration used to sign in.");
-        L();
-        L(".PARAMETER DeviceCode");
-        L("Sign in with a device code instead of an interactive browser window.");
+        L("Creates the Win32 app, uploads the .intunewin package and sets its detection rules, requirements and return codes.");
+        L("It isn't assigned to anyone: assign it in the Intune admin center under Apps > Windows.");
+        foreach (var line in GraphSignIn.Help(permissions))
+        {
+            L(line);
+        }
+
         L();
         L(".EXAMPLE");
-        L($".\\Publish-IntuneApp.ps1 -TenantId contoso.onmicrosoft.com -ClientId 00000000-0000-0000-0000-000000000000");
+        L(".\\Publish-IntuneApp.ps1");
         L("#>");
         L();
         L("[CmdletBinding()]");
-        L("param");
-        L("(");
-        L("    [Parameter(Mandatory = $true)]");
-        L("    [System.String]$TenantId,");
-        L();
-        L("    [Parameter(Mandatory = $true)]");
-        L("    [System.String]$ClientId,");
-        L();
-        L("    [Parameter(Mandatory = $false)]");
-        L("    [System.Management.Automation.SwitchParameter]$DeviceCode");
-        L(")");
+        L("param ()");
         L();
         L("$ErrorActionPreference = 'Stop'");
-        L($"$packagePath = Join-Path -Path $PSScriptRoot -ChildPath {Ps.SingleQuote(intunewinFileName)}");
-        L();
-        L("if ($DeviceCode)");
-        L("{");
-        L("    Connect-MSIntuneGraph -TenantID $TenantId -ClientID $ClientId -DeviceCode");
-        L("}");
-        L("else");
-        L("{");
-        L("    Connect-MSIntuneGraph -TenantID $TenantId -ClientID $ClientId -Interactive");
-        L("}");
-        L();
-        L("# Detection rules.");
-        L("$detectionRules = @(");
-        foreach (var rule in project.Detection.Rules)
-        {
-            L("    " + DetectionRuleCommand(rule, detectionScriptFileName));
-        }
+        L("$graph = 'https://graph.microsoft.com/beta'");
+        L($"$packageFile = {Ps.SingleQuote(intunewinFileName)}");
+        Raw("""
 
-        L(")");
-        L();
-        var r = project.Detection.Requirements;
-        // IntuneWin32App 1.5.0 lists Windows releases up to Windows 11 22H2. For a later one, pass a release it
-        // accepts and then set the value Intune stores, which the module copies into the app unchanged.
-        var moduleAccepts = RequirementSettings.ModuleAccepts(r.MinimumWindowsRelease);
-        var req = new List<string>
-        {
-            $"-Architecture {Ps.SingleQuote(r.Architecture)}",
-            $"-MinimumSupportedWindowsRelease {Ps.SingleQuote(moduleAccepts ? r.MinimumWindowsRelease : "W11_22H2")}",
-        };
-        if (r.MinimumFreeDiskSpaceMB is > 0)
-        {
-            req.Add($"-MinimumFreeDiskSpaceInMB {r.MinimumFreeDiskSpaceMB}");
-        }
-
-        if (r.MinimumMemoryMB is > 0)
-        {
-            req.Add($"-MinimumMemoryInMB {r.MinimumMemoryMB}");
-        }
-
-        if (r.MinimumProcessors is > 0)
-        {
-            req.Add($"-MinimumNumberOfProcessors {r.MinimumProcessors}");
-        }
-
-        if (r.MinimumCpuSpeedMHz is > 0)
-        {
-            req.Add($"-MinimumCPUSpeedInMHz {r.MinimumCpuSpeedMHz}");
-        }
-
-        L("# Requirements.");
-        L($"$requirementRule = New-IntuneWin32AppRequirementRule {string.Join(' ', req)}");
-        if (!moduleAccepts)
-        {
-            L($"# IntuneWin32App doesn't list {RequirementSettings.WindowsReleaseTitle(r.MinimumWindowsRelease)} yet, so set the minimum Windows release directly.");
-            L($"$requirementRule['minimumSupportedWindowsRelease'] = {Ps.SingleQuote(RequirementSettings.GraphWindowsRelease(r.MinimumWindowsRelease))}");
-        }
-
-        L();
-
-        var extraCodes = i.ReturnCodes.Where(c => !ModuleDefaultReturnCodes.ContainsKey(c.Code)).ToList();
-        L("$appParams = @{");
-        L("    FilePath = $packagePath");
-        L($"    DisplayName = {Ps.SingleQuote(name)}");
-        L($"    Description = {Ps.SingleQuote(Description(project))}");
-        L($"    Publisher = {Ps.SingleQuote(Publisher(project))}");
-        if (!string.IsNullOrWhiteSpace(project.App.Version))
-        {
-            L($"    AppVersion = {Ps.SingleQuote(project.App.Version)}");
-        }
-
-        void Optional(string key, string value)
-        {
-            if (!string.IsNullOrWhiteSpace(value))
+            function Invoke-Graph([System.String]$Method, [System.String]$Path, $Body)
             {
-                L($"    {key} = {Ps.SingleQuote(value.Trim())}");
+                $request = @{ Method = $Method; Uri = "$graph/$Path" }
+                if ($null -ne $Body)
+                {
+                    $request.Body = ConvertTo-Json -InputObject $Body -Depth 10 -Compress
+                    $request.ContentType = 'application/json'
+                }
+
+                Invoke-MgGraphRequest @request
             }
-        }
-
-        Optional("Developer", i.Developer);
-        Optional("Owner", i.Owner);
-        Optional("Notes", i.Notes);
-        Optional("InformationURL", i.InformationUrl);
-        Optional("PrivacyURL", i.PrivacyUrl);
-        var categories = Ps.SplitCsvKeepSpaces(i.Categories).ToList();
-        if (categories.Count > 0)
+            """);
+        if (categories.Count > 0 || scopeTags.Count > 0)
         {
-            L($"    CategoryName = @({string.Join(", ", categories.Select(Ps.SingleQuote))})");
+            Raw("""
+
+                function Get-GraphList([System.String]$Path)
+                {
+                    $page = Invoke-Graph -Method GET -Path $Path
+                    $page.value
+                    while ($page.'@odata.nextLink')
+                    {
+                        $page = Invoke-MgGraphRequest -Method GET -Uri $page.'@odata.nextLink'
+                        $page.value
+                    }
+                }
+                """);
         }
 
-        var scopeTags = Ps.SplitCsvKeepSpaces(i.ScopeTags).ToList();
+        if (readsFiles)
+        {
+            Raw("""
+
+                function Get-FileContent([System.String]$FileName)
+                {
+                    [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path -Path $PSScriptRoot -ChildPath $FileName)))
+                }
+                """);
+        }
+
+        Raw("""
+
+            # Waits until Intune has finished a step of the upload, such as azureStorageUriRequest or commitFile.
+            function Wait-Upload([System.String]$Path, [System.String]$Stage)
+            {
+                $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                while ($timer.Elapsed.TotalMinutes -lt 30)
+                {
+                    $file = Invoke-Graph -Method GET -Path $Path
+                    if ($file.uploadState -eq "$($Stage)Success")
+                    {
+                        return $file
+                    }
+
+                    if ($file.uploadState -in "$($Stage)Failed", "$($Stage)TimedOut")
+                    {
+                        throw "Intune stopped the upload: $($file.uploadState)."
+                    }
+
+                    Start-Sleep -Seconds 2
+                }
+
+                throw "Intune didn't finish $Stage within 30 minutes."
+            }
+
+            # Sends part of the package to the storage Intune provides, trying again after a network error.
+            function Send-Blob([System.String]$Uri, [System.Byte[]]$Body, [System.Collections.Hashtable]$Headers = @{})
+            {
+                # The progress bar of Invoke-WebRequest slows uploads down in Windows PowerShell.
+                $ProgressPreference = 'SilentlyContinue'
+                for ($attempt = 1; ; $attempt++)
+                {
+                    try
+                    {
+                        $null = Invoke-WebRequest -Uri $Uri -Method Put -Headers $Headers -Body $Body -ContentType 'application/octet-stream' -UseBasicParsing
+                        return
+                    }
+                    catch
+                    {
+                        if ($attempt -ge 4)
+                        {
+                            throw
+                        }
+
+                        Start-Sleep -Seconds (10 * $attempt)
+                    }
+                }
+            }
+
+            """);
+        foreach (var line in GraphSignIn.Connect(permissions))
+        {
+            L(line);
+        }
+
         if (scopeTags.Count > 0)
         {
-            L($"    ScopeTagName = @({string.Join(", ", scopeTags.Select(Ps.SingleQuote))})");
+            L();
+            L("# Scope tags, found by name.");
+            L("$scopeTags = @(Get-GraphList -Path 'deviceManagement/roleScopeTags')");
+            L($"$scopeTagIds = @(foreach ($name in @({string.Join(", ", scopeTags.Select(Ps.SingleQuote))}))");
+            Raw("""
+                {
+                    $tag = $scopeTags | Where-Object { $_.displayName -eq $name } | Select-Object -First 1
+                    if (!$tag)
+                    {
+                        throw "Intune has no scope tag named '$name'."
+                    }
+
+                    $tag.id
+                })
+                """);
         }
 
-        if (i.FeaturedInCompanyPortal)
+        if (categories.Count > 0)
         {
-            L("    CompanyPortalFeaturedApp = $true");
+            L();
+            L("# Categories, found by name.");
+            L("$categories = @(Get-GraphList -Path 'deviceAppManagement/mobileAppCategories')");
+            L($"$categoryIds = @(foreach ($name in @({string.Join(", ", categories.Select(Ps.SingleQuote))}))");
+            Raw("""
+                {
+                    $category = $categories | Where-Object { $_.displayName -eq $name } | Select-Object -First 1
+                    if ($category)
+                    {
+                        $category.id
+                    }
+                    else
+                    {
+                        Write-Warning "Intune has no app category named '$name', so the app won't have it."
+                    }
+                })
+                """);
         }
 
-        L($"    InstallCommandLine = {Ps.SingleQuote(InstallCommand(project))}");
-        L($"    UninstallCommandLine = {Ps.SingleQuote(UninstallCommand(project))}");
-        L($"    InstallExperience = {Ps.SingleQuote(i.InstallExperience)}");
-        L($"    RestartBehavior = {Ps.SingleQuote(i.RestartBehavior)}");
-        L($"    MaximumInstallationTimeInMinutes = {Math.Clamp(i.MaxRuntimeMinutes, 1, 1440).ToString(CultureInfo.InvariantCulture)}");
-        if (i.AllowAvailableUninstall)
+        L();
+        L("$app = [ordered]@{");
+        L("    '@odata.type' = '#microsoft.graph.win32LobApp'");
+        L($"    displayName = {Ps.SingleQuote(name)}");
+        L($"    description = {Ps.SingleQuote(Description(project))}");
+        L($"    publisher = {Ps.SingleQuote(Publisher(project))}");
+        L($"    displayVersion = {Ps.SingleQuote(project.App.Version.Trim())}");
+        L($"    developer = {Ps.SingleQuote(i.Developer.Trim())}");
+        L($"    owner = {Ps.SingleQuote(i.Owner.Trim())}");
+        L($"    notes = {Ps.SingleQuote(i.Notes.Trim())}");
+        L($"    informationUrl = {Ps.SingleQuote(i.InformationUrl.Trim())}");
+        L($"    privacyInformationUrl = {Ps.SingleQuote(i.PrivacyUrl.Trim())}");
+        L($"    isFeatured = {Bool(i.FeaturedInCompanyPortal)}");
+        if (scopeTags.Count > 0)
         {
-            L("    AllowAvailableUninstall = $true");
+            L("    roleScopeTagIds = $scopeTagIds");
         }
 
-        L("    DetectionRule = $detectionRules");
-        L("    RequirementRule = $requirementRule");
-        if (extraCodes.Count > 0)
+        if (iconFileName is not null)
         {
-            L("    ReturnCode = @(");
-            foreach (var c in extraCodes)
+            L($"    largeIcon = @{{ type = {Ps.SingleQuote(IconType(iconFileName))}; value = Get-FileContent {Ps.SingleQuote(iconFileName)} }}");
+        }
+
+        L("    fileName = $packageFile");
+        L($"    setupFilePath = {Ps.SingleQuote(SetupFile)}");
+        L($"    installCommandLine = {Ps.SingleQuote(InstallCommand(project))}");
+        L($"    uninstallCommandLine = {Ps.SingleQuote(UninstallCommand(project))}");
+        L("    installExperience = [ordered]@{");
+        L($"        runAsAccount = {Ps.SingleQuote(i.InstallExperience)}");
+        L($"        deviceRestartBehavior = {Ps.SingleQuote(i.RestartBehavior)}");
+        L($"        maxRunTimeInMinutes = {Math.Clamp(i.MaxRuntimeMinutes, 1, 1440).ToString(CultureInfo.InvariantCulture)}");
+        L("    }");
+        L($"    allowAvailableUninstall = {Bool(i.AllowAvailableUninstall)}");
+
+        var r = project.Detection.Requirements;
+        L($"    allowedArchitectures = {Ps.SingleQuote(GraphArchitectures(r.Architecture))}");
+        L("    applicableArchitectures = 'none'");
+        L($"    minimumSupportedWindowsRelease = {Ps.SingleQuote(RequirementSettings.GraphWindowsRelease(r.MinimumWindowsRelease))}");
+        void Minimum(string key, int? value)
+        {
+            if (value is > 0)
             {
-                L($"        New-IntuneWin32AppReturnCode -ReturnCode {c.Code} -Type {Ps.SingleQuote(c.Type)}");
+                L($"    {key} = {value.Value.ToString(CultureInfo.InvariantCulture)}");
+            }
+        }
+
+        Minimum("minimumFreeDiskSpaceInMB", r.MinimumFreeDiskSpaceMB);
+        Minimum("minimumMemoryInMB", r.MinimumMemoryMB);
+        Minimum("minimumNumberOfProcessors", r.MinimumProcessors);
+        Minimum("minimumCpuSpeedInMHz", r.MinimumCpuSpeedMHz);
+
+        L("    detectionRules = @(");
+        foreach (var rule in project.Detection.Rules)
+        {
+            L("        [ordered]@{");
+            foreach (var (key, value) in DetectionRuleFields(rule, detectionScriptFileName))
+            {
+                L($"            {key} = {value}");
             }
 
-            L("    )");
+            L("        }");
         }
 
-        if (!string.IsNullOrWhiteSpace(iconFileName))
+        L("    )");
+        L("    returnCodes = @(");
+        foreach (var c in i.ReturnCodes)
         {
-            L($"    Icon = New-IntuneWin32AppIcon -FilePath (Join-Path -Path $PSScriptRoot -ChildPath {Ps.SingleQuote(iconFileName)})");
+            L($"        @{{ returnCode = {c.Code.ToString(CultureInfo.InvariantCulture)}; type = {Ps.SingleQuote(c.Type)} }}");
         }
 
+        L("    )");
         L("}");
-        L();
-        L("$app = Add-IntuneWin32App @appParams");
-        L("Write-Host \"Created '$($app.displayName)' with ID $($app.id).\"");
+        Raw("""
+
+            Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path -Path $PSScriptRoot -ChildPath $packageFile))
+            $created = $null
+            try
+            {
+                $metadataEntry = $archive.GetEntry('IntuneWinPackage/Metadata/Detection.xml')
+                $content = $archive.GetEntry('IntuneWinPackage/Contents/IntunePackage.intunewin')
+                if (!$metadataEntry -or !$content)
+                {
+                    throw "$packageFile isn't an .intunewin package."
+                }
+
+                $reader = [System.IO.StreamReader]::new($metadataEntry.Open())
+                try
+                {
+                    $metadata = ([xml]$reader.ReadToEnd()).ApplicationInfo
+                }
+                finally
+                {
+                    $reader.Dispose()
+                }
+
+                $created = Invoke-Graph -Method POST -Path 'deviceAppManagement/mobileApps' -Body $app
+                $appPath = "deviceAppManagement/mobileApps/$($created.id)"
+            """);
+        if (categories.Count > 0)
+        {
+            Raw("""
+                    foreach ($id in $categoryIds)
+                    {
+                        $null = Invoke-Graph -Method POST -Path "$appPath/categories/`$ref" -Body @{ '@odata.id' = "$graph/deviceAppManagement/mobileAppCategories/$id" }
+                    }
+                """);
+        }
+
+        Raw("""
+
+                # Upload the encrypted package in blocks to the storage Intune provides.
+                $versionsPath = "$appPath/microsoft.graph.win32LobApp/contentVersions"
+                $version = Invoke-Graph -Method POST -Path $versionsPath -Body @{}
+                $filesPath = "$versionsPath/$($version.id)/files"
+                $file = Invoke-Graph -Method POST -Path $filesPath -Body ([ordered]@{
+                    '@odata.type' = '#microsoft.graph.mobileAppContentFile'
+                    name = $packageFile
+                    size = [System.Int64]$metadata.UnencryptedContentSize
+                    sizeEncrypted = $content.Length
+                    manifest = $null
+                    isDependency = $false
+                })
+                $filePath = "$filesPath/$($file.id)"
+                $storageUri = (Wait-Upload -Path $filePath -Stage 'azureStorageUriRequest').azureStorageUri
+
+                $blockSize = 6MB
+                $blockCount = [System.Math]::Ceiling($content.Length / $blockSize)
+                $buffer = New-Object -TypeName System.Byte[] -ArgumentList $blockSize
+                $blockIds = [System.Collections.Generic.List[System.String]]::new()
+                $renewal = [System.Diagnostics.Stopwatch]::StartNew()
+                $stream = $content.Open()
+                try
+                {
+                    for ($block = 0; $block -lt $blockCount; $block++)
+                    {
+                        # The storage address expires, so ask for a new one every 7 minutes.
+                        if ($renewal.Elapsed.TotalMinutes -ge 7)
+                        {
+                            $null = Invoke-Graph -Method POST -Path "$filePath/renewUpload" -Body @{}
+                            $storageUri = (Wait-Upload -Path $filePath -Stage 'azureStorageUriRenewal').azureStorageUri
+                            $renewal.Restart()
+                        }
+
+                        $read = 0
+                        while ($read -lt $blockSize)
+                        {
+                            $count = $stream.Read($buffer, $read, $blockSize - $read)
+                            if ($count -eq 0)
+                            {
+                                break
+                            }
+
+                            $read += $count
+                        }
+
+                        $body = $buffer
+                        if ($read -lt $blockSize)
+                        {
+                            $body = New-Object -TypeName System.Byte[] -ArgumentList $read
+                            [System.Array]::Copy($buffer, $body, $read)
+                        }
+
+                        $blockId = [System.Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes($block.ToString('000000')))
+                        Write-Progress -Activity "Uploading $packageFile" -Status "Block $($block + 1) of $blockCount" -PercentComplete (100 * $block / $blockCount)
+                        Send-Blob -Uri "$storageUri&comp=block&blockid=$([System.Uri]::EscapeDataString($blockId))" -Body $body -Headers @{ 'x-ms-blob-type' = 'BlockBlob' }
+                        $blockIds.Add($blockId)
+                    }
+                }
+                finally
+                {
+                    $stream.Dispose()
+                    Write-Progress -Activity "Uploading $packageFile" -Completed
+                }
+
+                $blockList = '<?xml version="1.0" encoding="utf-8"?><BlockList>' + (-join ($blockIds | ForEach-Object { "<Latest>$_</Latest>" })) + '</BlockList>'
+                Send-Blob -Uri "$storageUri&comp=blocklist" -Body ([System.Text.Encoding]::UTF8.GetBytes($blockList))
+
+                # Intune decrypts the package with the keys in Detection.xml.
+                $encryption = $metadata.EncryptionInfo
+                $null = Invoke-Graph -Method POST -Path "$filePath/commit" -Body @{
+                    fileEncryptionInfo = [ordered]@{
+                        encryptionKey = $encryption.EncryptionKey
+                        macKey = $encryption.MacKey
+                        initializationVector = $encryption.InitializationVector
+                        mac = $encryption.Mac
+                        profileIdentifier = 'ProfileVersion1'
+                        fileDigest = $encryption.FileDigest
+                        fileDigestAlgorithm = 'SHA256'
+                    }
+                }
+                $null = Wait-Upload -Path $filePath -Stage 'commitFile'
+                $null = Invoke-Graph -Method PATCH -Path $appPath -Body @{ '@odata.type' = '#microsoft.graph.win32LobApp'; committedContentVersion = $version.id }
+            }
+            catch
+            {
+                $failure = $_
+                if ($created)
+                {
+                    Write-Warning "Publishing stopped, so the unfinished app is being removed from Intune."
+                    try
+                    {
+                        $null = Invoke-Graph -Method DELETE -Path "deviceAppManagement/mobileApps/$($created.id)"
+                    }
+                    catch
+                    {
+                        Write-Warning "Delete '$($created.displayName)' in the Intune admin center: $($_.Exception.Message)"
+                    }
+                }
+
+                throw $failure
+            }
+            finally
+            {
+                $archive.Dispose()
+            }
+
+            Write-Host "Created '$($created.displayName)' with ID $($created.id). Assign it under Apps > Windows."
+            """);
         return sb.ToString();
     }
 
-    public static string DetectionRuleCommand(DetectionRule r, string? scriptFile)
+    /// <summary>The delegated Microsoft Graph permission Publish-IntuneApp.ps1 asks for.</summary>
+    public const string AppPermission = "DeviceManagementApps.ReadWrite.All";
+
+    /// <summary>The permission Publish-IntuneApp.ps1 also asks for to find scope tags by name.</summary>
+    public const string ScopeTagPermission = "DeviceManagementRBAC.Read.All";
+
+    /// <summary>Such as "x64,x86" for x64x86: the architectures Intune installs the app on.</summary>
+    public static string GraphArchitectures(string architecture) => architecture switch
+    {
+        "x64x86" => "x64,x86",
+        "AllWithARM64" => "x64,x86,arm64",
+        _ => architecture,
+    };
+
+    private static string Bool(bool value) => value ? "$true" : "$false";
+
+    private static string IconType(string fileName) =>
+        Path.GetExtension(fileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? "image/jpeg" : "image/png";
+
+    /// <summary>The properties of a detection rule as Microsoft Graph takes them, as PowerShell values.</summary>
+    public static IEnumerable<(string Key, string Value)> DetectionRuleFields(DetectionRule r, string? scriptFile)
     {
         var op = Ps.SingleQuote(OperatorName(r.Operator));
         switch (r.Kind)
         {
             case DetectionKind.Msi:
-                var msi = $"New-IntuneWin32AppDetectionRuleMSI -ProductCode {Ps.SingleQuote(NormalizeGuid(r.ProductCode))}";
-                return r.CheckProductVersion && !string.IsNullOrWhiteSpace(r.ProductVersion)
-                    ? $"{msi} -ProductVersionOperator {op} -ProductVersion {Ps.SingleQuote(r.ProductVersion.Trim())}"
-                    : msi;
+                var version = r.CheckProductVersion && !string.IsNullOrWhiteSpace(r.ProductVersion);
+                yield return ("'@odata.type'", "'#microsoft.graph.win32LobAppProductCodeDetection'");
+                yield return ("productCode", Ps.SingleQuote(NormalizeGuid(r.ProductCode)));
+                yield return ("productVersionOperator", version ? op : "'notConfigured'");
+                yield return ("productVersion", version ? Ps.SingleQuote(r.ProductVersion.Trim()) : "$null");
+                break;
             case DetectionKind.File:
-                var bitness = r.Check32BitOn64System ? " -Check32BitOn64System $true" : string.Empty;
-                var common = $"-Path {Ps.SingleQuote(r.Path.Trim())} -FileOrFolder {Ps.SingleQuote(r.Item.Trim())}{bitness}";
-                return r.FileType switch
+                var existence = r.FileType is FileDetectionType.Exists or FileDetectionType.DoesNotExist;
+                yield return ("'@odata.type'", "'#microsoft.graph.win32LobAppFileSystemDetection'");
+                yield return ("path", Ps.SingleQuote(r.Path.Trim()));
+                yield return ("fileOrFolderName", Ps.SingleQuote(r.Item.Trim()));
+                yield return ("check32BitOn64System", Bool(r.Check32BitOn64System));
+                yield return ("detectionType", Ps.SingleQuote(r.FileType switch
                 {
-                    FileDetectionType.Exists => $"New-IntuneWin32AppDetectionRuleFile -Existence {common} -DetectionType 'exists'",
-                    FileDetectionType.DoesNotExist => $"New-IntuneWin32AppDetectionRuleFile -Existence {common} -DetectionType 'doesNotExist'",
-                    FileDetectionType.Version => $"New-IntuneWin32AppDetectionRuleFile -Version {common} -Operator {op} -VersionValue {Ps.SingleQuote(r.Value.Trim())}",
-                    FileDetectionType.Size => $"New-IntuneWin32AppDetectionRuleFile -Size {common} -Operator {op} -SizeInMBValue {Ps.SingleQuote(r.Value.Trim())}",
-                    FileDetectionType.DateModified => $"New-IntuneWin32AppDetectionRuleFile -DateModified {common} -Operator {op} -DateTimeValue ([System.DateTime]{Ps.SingleQuote(r.Value.Trim())})",
-                    _ => $"New-IntuneWin32AppDetectionRuleFile -DateCreated {common} -Operator {op} -DateTimeValue ([System.DateTime]{Ps.SingleQuote(r.Value.Trim())})",
-                };
+                    FileDetectionType.Exists => "exists",
+                    FileDetectionType.DoesNotExist => "doesNotExist",
+                    FileDetectionType.Version => "version",
+                    FileDetectionType.Size => "sizeInMB",
+                    FileDetectionType.DateModified => "modifiedDate",
+                    _ => "createdDate",
+                }));
+                yield return ("operator", existence ? "'notConfigured'" : op);
+                yield return ("detectionValue", existence ? "$null" : Ps.SingleQuote(r.FileType is FileDetectionType.DateModified or FileDetectionType.DateCreated
+                    ? GraphDate(r.Value)
+                    : r.Value.Trim()));
+                break;
             case DetectionKind.Registry:
                 var target = RegistryTarget.For(r);
-                var key = $"-KeyPath {Ps.SingleQuote(target.Path)}";
-                var value = string.IsNullOrWhiteSpace(r.Item) ? string.Empty : $" -ValueName {Ps.SingleQuote(r.Item.Trim())}";
-                var bits = target.Is32Bit ? " -Check32BitOn64System $true" : string.Empty;
-                return r.RegistryType switch
+                var exists = r.RegistryType is RegistryDetectionType.Exists or RegistryDetectionType.DoesNotExist;
+                yield return ("'@odata.type'", "'#microsoft.graph.win32LobAppRegistryDetection'");
+                yield return ("keyPath", Ps.SingleQuote(target.Path));
+                yield return ("valueName", Ps.SingleQuote(r.Item.Trim()));
+                yield return ("check32BitOn64System", Bool(target.Is32Bit));
+                yield return ("detectionType", Ps.SingleQuote(r.RegistryType switch
                 {
-                    RegistryDetectionType.Exists => $"New-IntuneWin32AppDetectionRuleRegistry -Existence {key}{value}{bits} -DetectionType 'exists'",
-                    RegistryDetectionType.DoesNotExist => $"New-IntuneWin32AppDetectionRuleRegistry -Existence {key}{value}{bits} -DetectionType 'doesNotExist'",
-                    RegistryDetectionType.String => $"New-IntuneWin32AppDetectionRuleRegistry -StringComparison {key}{value}{bits} -StringComparisonOperator {op} -StringComparisonValue {Ps.SingleQuote(r.Value)}",
-                    RegistryDetectionType.Integer => $"New-IntuneWin32AppDetectionRuleRegistry -IntegerComparison {key}{value}{bits} -IntegerComparisonOperator {op} -IntegerComparisonValue {Ps.SingleQuote(r.Value.Trim())}",
-                    _ => $"New-IntuneWin32AppDetectionRuleRegistry -VersionComparison {key}{value}{bits} -VersionComparisonOperator {op} -VersionComparisonValue {Ps.SingleQuote(r.Value.Trim())}",
-                };
+                    RegistryDetectionType.Exists => "exists",
+                    RegistryDetectionType.DoesNotExist => "doesNotExist",
+                    RegistryDetectionType.String => "string",
+                    RegistryDetectionType.Integer => "integer",
+                    _ => "version",
+                }));
+                yield return ("operator", exists ? "'notConfigured'" : op);
+                yield return ("detectionValue", exists ? "$null" : Ps.SingleQuote(RegistryTarget.MarkerData(r)));
+                break;
             default:
-                var script = $"New-IntuneWin32AppDetectionRuleScript -ScriptFile (Join-Path -Path $PSScriptRoot -ChildPath {Ps.SingleQuote(scriptFile ?? "Detection.ps1")})";
-                if (r.RunAs32Bit)
-                {
-                    script += " -RunAs32Bit $true";
-                }
-
-                if (r.EnforceSignatureCheck)
-                {
-                    script += " -EnforceSignatureCheck $true";
-                }
-
-                return script;
+                yield return ("'@odata.type'", "'#microsoft.graph.win32LobAppPowerShellScriptDetection'");
+                yield return ("enforceSignatureCheck", Bool(r.EnforceSignatureCheck));
+                yield return ("runAs32Bit", Bool(r.RunAs32Bit));
+                yield return ("scriptContent", $"Get-FileContent {Ps.SingleQuote(scriptFile ?? "Detection.ps1")}");
+                break;
         }
     }
+
+    /// <summary>A file date as Intune stores it, such as 2026-01-31T00:00:00.000Z for 2026-01-31.</summary>
+    private static string GraphDate(string value) =>
+        DateTime.TryParse(value.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? date.ToString("yyyy-MM-dd'T'HH:mm:ss'.000Z'", CultureInfo.InvariantCulture)
+            : value.Trim();
 
     public static string NormalizeGuid(string value) => Guid.TryParse(value.Trim(), out var g) ? g.ToString("B").ToUpperInvariant() : value.Trim();
 }

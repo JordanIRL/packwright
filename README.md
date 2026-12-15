@@ -99,8 +99,8 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 | --- | --- |
 | Create and build packages | Windows 10 or 11 |
 | Test in Windows Sandbox | Windows 10 or 11 Pro, Enterprise or Education with Windows Sandbox turned on |
-| Publish to Intune | The [IntuneWin32App](https://github.com/MSEndpointMgr/IntuneWin32App) PowerShell module and an Entra ID app registration with the `DeviceManagementApps.ReadWrite.All` delegated permission |
-| Publish the removal remediation | The Microsoft.Graph.Authentication PowerShell module and the `DeviceManagementScripts.ReadWrite.All` delegated permission on the same app registration |
+| Publish to Intune | The Microsoft.Graph.Authentication PowerShell module 2.34.0 or later and an Intune administrator account. No app registration or tenant ID |
+| Publish the removal remediation | The same module and account |
 | Build from source | The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
 Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default version in **Settings**. To change it, download another release or add a `PSAppDeployToolkit_Template_v4.zip` file or extracted template folder, then select **Make default**.
@@ -111,7 +111,7 @@ Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default vers
 2. If you need PSAppDeployToolkit, select **Download toolkit** on **Overview** for the stable release or **Use a local copy** to import a ZIP or folder.
 3. Select **Save and build**. Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
 4. Follow progress on **Overview**. When the build finishes, select **Show .intunewin** to locate the archive, or **View tests** and then **Run the test** for a full lifecycle check in Windows Sandbox. Review the results before publishing.
-5. To publish, copy the command, enter your tenant and app registration ID, and run it from the Intune folder. Check the upload in Intune.
+5. To publish, copy the command, run it from the Intune folder and sign in as an Intune administrator. Check the upload in Intune.
 
 For a direct MSI with a valid version, detection checks the product code and requires that version or newer. Clear **Also check the version** on **Detection** to use the product code alone. New packages run as System by default, except for Squirrel installers, which run as the signed-in user. Changing **Install as** on **Overview** or **Intune** also updates **Needs administrator rights** in Application. Packwright flags a signed-in user install if the MSI step still specifies `ALLUSERS=1`.
 
@@ -133,8 +133,12 @@ If a source moves, open **Files**, select the missing item and choose **Locate f
 To publish, run the script from the `Intune` folder:
 
 ```powershell
-.\Publish-IntuneApp.ps1 -TenantId contoso.onmicrosoft.com -ClientId <app registration id>
+.\Publish-IntuneApp.ps1
 ```
+
+The publish scripts open the Windows sign-in window. Sign in as an Intune administrator. They use Microsoft Graph Command Line Tools, so you don't need an app registration or tenant ID. `Publish-IntuneApp.ps1` asks for the `DeviceManagementApps.ReadWrite.All` delegated permission, plus `DeviceManagementRBAC.Read.All` when the app has scope tags. `Publish-Remediation.ps1` asks for `DeviceManagementScripts.ReadWrite.All`. If the tenant hasn't allowed these yet, an administrator who can grant consent approves them at the first sign-in.
+
+The script adds the app unassigned with the return codes listed on **Intune**. If the upload fails, it removes the unfinished app again.
 
 ## Building from source
 

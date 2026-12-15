@@ -117,7 +117,9 @@ public class RegistryDetectionTests
         Assert.True(exported.GetProperty("check32BitOn64System").GetBoolean());
         Assert.Contains(@"-Hive LocalMachine -View Registry32 -Path 'SOFTWARE\Contoso\Agent'", deployment);
         Assert.Contains($"Get-PwRegistryKey -Path '{path}' -Use32Bit:$true", sandbox);
-        Assert.Contains($"-KeyPath '{path}' -ValueName 'InstalledVersion' -Check32BitOn64System $true", publish);
+        Assert.Contains($"keyPath = '{path}'", publish);
+        Assert.Contains("valueName = 'InstalledVersion'", publish);
+        Assert.Contains("check32BitOn64System = $true", publish);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(deployment));
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(sandbox));
     }

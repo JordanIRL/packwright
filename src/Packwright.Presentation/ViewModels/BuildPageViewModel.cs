@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
@@ -24,23 +26,35 @@ public sealed partial class BuildPageViewModel : PageViewModel
         _main = main;
         _session = session;
         Installer = installer;
-        installer.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(Installer.IsCheckingInstaller))
-            {
-                BuildCommand.NotifyCanExecuteChanged();
-                RaiseWorkflow();
-            }
-        };
-        Log.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(HasLog));
-            OnPropertyChanged(nameof(LatestProgress));
-        };
+        installer.PropertyChanged += OnInstallerPropertyChanged;
+        Log.CollectionChanged += OnLogCollectionChanged;
         Scenarios = SandboxConfig.Scenarios.Select(s => new TestScenarioOption(s)).ToList();
         SelectedScenario = Scenarios[0];
         _resultsTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(3), RefreshReports);
         RefreshReports();
+    }
+
+    public override void Dispose()
+    {
+        _resultsTimer.Stop();
+        Installer.PropertyChanged -= OnInstallerPropertyChanged;
+        Log.CollectionChanged -= OnLogCollectionChanged;
+        _cts?.Cancel();
+    }
+
+    private void OnInstallerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Installer.IsCheckingInstaller))
+        {
+            BuildCommand.NotifyCanExecuteChanged();
+            RaiseWorkflow();
+        }
+    }
+
+    private void OnLogCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasLog));
+        OnPropertyChanged(nameof(LatestProgress));
     }
 
     /// <summary>Raised when another page asks to show the build or test section.</summary>
@@ -266,6 +280,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         if (SandboxPath is not { } sandbox)
         {
+            if (Reports.Count > 0)
+            {
+                Reports.Clear();
+                SelectedReport = null;
+                OnPropertyChanged(nameof(HasReports));
+                OnPropertyChanged(nameof(HasManyReports));
+            }
+
             return;
         }
 
@@ -383,7 +405,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanUseSandbox))]
     private async Task RunTest()
     {
-        if (!await VerifyBuildAsync() || !CanUseSandbox || SandboxPath is not { } sandbox)
+        if (!await VerifyBuildAsync() || _main.Session != _session || !CanUseSandbox || SandboxPath is not { } sandbox)
         {
             return;
         }
@@ -396,7 +418,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         TestResult = "Windows Sandbox is starting. Results appear here as each check finishes.";
-        _resultsTimer.Start();
+        if (_main.CurrentPage == this)
+        {
+            _resultsTimer.Start();
+        }
     }
 
     [RelayCommand]
@@ -784,17 +809,26 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool HasToolkitMessage => ToolkitMessage.Length > 0;
 
+    partial void OnIsGettingToolkitChanged(bool value) => GetToolkitCommand.NotifyCanExecuteChanged();
+
     partial void OnToolkitMessageChanged(string value) => OnPropertyChanged(nameof(HasToolkitMessage));
 
+    private bool CanGetToolkit() => !IsGettingToolkit;
+
     /// <summary>Downloads the newest toolkit from GitHub in one go, so a first build needs no trip to Settings.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanGetToolkit))]
     private async Task GetToolkit()
     {
+        if (IsGettingToolkit)
+        {
+            return;
+        }
+
         IsGettingToolkit = true;
-        ToolkitMessage = "Downloading PSAppDeployToolkit from GitHub...";
+        ToolkitMessage = "Downloading PSAppDeployToolkit from GitHub…";
         try
         {
-            var progress = new Progress<double>(p => ToolkitMessage = $"Downloading PSAppDeployToolkit from GitHub... {p * 100:N0}%");
+            var progress = new Progress<double>(p => ToolkitMessage = $"Downloading PSAppDeployToolkit from GitHub… {p * 100:N0}%");
             var info = await _main.SettingsPage.DownloadLatestAsync(progress);
             ToolkitMessage = string.Empty;
             RefreshToolkits();
@@ -827,6 +861,12 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         var output = Project.Status.LastBuildOutput;
+        if (string.IsNullOrWhiteSpace(output) || (which == "Intune" && _archivePath is null))
+        {
+            _main.ShowToast("The build files have changed. Rebuild to restore them.");
+            return;
+        }
+
         var path = which switch
         {
             "Package" => Path.Combine(output, "Package"),
@@ -927,8 +967,6 @@ public sealed class TestCheckView(TestCheck check)
     public bool IsWarning => Check.IsWarning;
 
     public bool IsFailed => Check.IsFailed;
-
-    public bool IsNeutral => Check.IsNeutral;
 
     public bool HasDetail => !string.IsNullOrWhiteSpace(Check.Detail);
 

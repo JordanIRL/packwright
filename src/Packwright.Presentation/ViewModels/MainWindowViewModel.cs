@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
@@ -12,9 +13,12 @@ using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
-public sealed partial class MainWindowViewModel : ObservableObject
+public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly IUiTimer _timer;
+    private readonly IUiTimer _toastTimer;
+    private BuildPageViewModel? _buildPage;
+    private bool _disposed;
 
     public MainWindowViewModel(IDialogs dialogs, AppSettings settings, ToolkitLibrary toolkits)
     {
@@ -24,30 +28,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         UiPreferences.Current.Attach(settings);
         Home = new HomeViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
-        SettingsPage.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(SettingsPage.HasToolkits))
-            {
-                UpdateBadges();
-            }
-        };
+        SettingsPage.PropertyChanged += OnSettingsPagePropertyChanged;
         RebuildNavigation();
         SelectedNav = NavItems[0];
-        Ui.PropertyChanged += (_, e) =>
+        Ui.PropertyChanged += OnUiPropertyChanged;
+
+        _toastTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(4), () =>
         {
-            if (e.PropertyName != nameof(UiPreferences.ShowAdvanced))
-            {
-                return;
-            }
-
-            if (SelectedNav is { AdvancedOnly: true, HasErrors: false } && !Ui.ShowAdvanced)
-            {
-                Navigate<OverviewPageViewModel>();
-            }
-
-            RaiseNavigationChanged();
-            CurrentPage?.OnAdvancedChanged();
-        };
+            _toastTimer?.Stop();
+            Toast = null;
+        });
 
         var ticks = 0;
         _timer = UiPlatform.Current.CreateTimer(TimeSpan.FromMilliseconds(900), () =>
@@ -55,10 +45,80 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RefreshSession();
             if (++ticks % 6 == 0 && Session is { } session)
             {
-                _ = VerifySourcesAsync(session, full: false);
+                _ = VerifySourcesSafeAsync(session, full: false);
             }
         });
         _timer.Start();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _timer.Stop();
+        _toastTimer.Stop();
+        SettingsPage.PropertyChanged -= OnSettingsPagePropertyChanged;
+        Ui.PropertyChanged -= OnUiPropertyChanged;
+        Session?.CancelSourceCheck();
+        DisposeSessionPages();
+        Home.Dispose();
+        SettingsPage.Dispose();
+    }
+
+    private void OnSettingsPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SettingsPage.HasToolkits))
+        {
+            UpdateBadges();
+        }
+    }
+
+    private void OnUiPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(UiPreferences.ShowAdvanced))
+        {
+            return;
+        }
+
+        if (SelectedNav is { AdvancedOnly: true, HasErrors: false } && !Ui.ShowAdvanced)
+        {
+            Navigate<OverviewPageViewModel>();
+        }
+
+        RaiseNavigationChanged();
+        foreach (var item in NavItems)
+        {
+            item.Page.OnAdvancedChanged();
+        }
+    }
+
+    private void OnBuildPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is BuildPageViewModel build && build == _buildPage && Session == build.Session && e.PropertyName == nameof(build.CanUseBuild))
+        {
+            RefreshStatus(build.Session, build);
+        }
+    }
+
+    private void DisposeSessionPages()
+    {
+        if (_buildPage is not null)
+        {
+            _buildPage.PropertyChanged -= OnBuildPagePropertyChanged;
+            _buildPage = null;
+        }
+
+        foreach (var item in NavItems)
+        {
+            if (item.Page != Home && item.Page != SettingsPage)
+            {
+                item.Page.Dispose();
+            }
+        }
     }
 
     public IDialogs Dialogs { get; }
@@ -115,16 +175,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSelectedNavChanged(NavItem? oldValue, NavItem? newValue)
     {
-        if (oldValue is not null)
-        {
-            oldValue.IsSelected = false;
-            oldValue.Page.OnHidden();
-        }
-
-        if (newValue is not null)
-        {
-            newValue.IsSelected = true;
-        }
+        oldValue?.Page.OnHidden();
 
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(IsStart));
@@ -138,17 +189,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RefreshSession(force: true);
             if (ProjectFingerprint.TracksSources(session.Project.Status.LastBuildFingerprint))
             {
-                _ = VerifySourcesAsync(session);
+                _ = VerifySourcesSafeAsync(session);
             }
         }
 
-        var value = newValue;
-        value?.Page.OnShown();
+        newValue?.Page.OnShown();
     }
 
     partial void OnSessionChanged(ProjectSession? oldValue, ProjectSession? newValue)
     {
         oldValue?.CancelSourceCheck();
+        if (newValue is null)
+        {
+            StatusText = string.Empty;
+        }
+
         OnPropertyChanged(nameof(HasProject));
         OnPropertyChanged(nameof(ShowRail));
         OnPropertyChanged(nameof(WindowTitle));
@@ -159,7 +214,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RebuildNavigation()
     {
-        NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()?.StopChecks();
+        DisposeSessionPages();
         NavItems.Clear();
         NavItems.Add(new NavItem(Home, NavGroup.Start));
         if (Session is { } s)
@@ -167,13 +222,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var installer = new InstallerPageViewModel(this, s);
             var intune = new IntunePageViewModel(this, s);
             var build = new BuildPageViewModel(this, s, installer);
-            build.PropertyChanged += (_, e) =>
-            {
-                if (Session == s && e.PropertyName == nameof(build.CanUseBuild))
-                {
-                    RefreshStatus(s, build);
-                }
-            };
+            _buildPage = build;
+            build.PropertyChanged += OnBuildPagePropertyChanged;
             NavItems.Add(new NavItem(new OverviewPageViewModel(this, s, build, intune), NavGroup.Package));
             NavItems.Add(new NavItem(installer, NavGroup.Package));
             NavItems.Add(new NavItem(new ApplicationPageViewModel(s), NavGroup.Package, IssueArea.Application) { AdvancedOnly = true });
@@ -266,7 +316,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             if (TrySave(s, path) is { } error)
             {
-                _ = Dialogs.AskAsync("Couldn't save the package status", error, "OK");
+                _ = AskSafeAsync("Couldn't save the package status", error);
             }
         }
         else
@@ -298,7 +348,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>Opens the page where a problem can be fixed, selecting the step when there is one.</summary>
     public void GoTo(ValidationIssue issue)
     {
-        var item = NavItems.FirstOrDefault(n => n.Area == issue.Area)
+        var item = (issue.Area == IssueArea.Toolkit
+                ? NavItems.FirstOrDefault(n => n.Page == SettingsPage)
+                : NavItems.FirstOrDefault(n => n.Area == issue.Area))
             ?? NavItems.FirstOrDefault(n => n.Page is BuildPageViewModel);
         if (item is null)
         {
@@ -335,7 +387,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (index >= 0)
         {
             var old = NavItems[index];
-            NavItems[index] = new NavItem(new FlowPageViewModel(this, s, type), old.Group, old.Area) { AdvancedOnly = old.AdvancedOnly };
+            var wasSelected = SelectedNav == old;
+            old.Page.Dispose();
+            var replacement = new NavItem(new FlowPageViewModel(this, s, type), old.Group, old.Area) { AdvancedOnly = old.AdvancedOnly };
+            NavItems[index] = replacement;
+            if (wasSelected)
+            {
+                SelectedNav = replacement;
+            }
+
             RaiseNavigationChanged();
         }
 
@@ -357,16 +417,37 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void ShowToast(string message)
     {
         Toast = message;
-        UiPlatform.Current.RunOnce(() =>
-        {
-            if (Toast == message)
-            {
-                Toast = null;
-            }
-        }, TimeSpan.FromSeconds(4));
+        _toastTimer.Stop();
+        _toastTimer.Start();
     }
 
     // ------------------------------------------------------------------ session
+
+    internal void CheckSourcesInBackground(ProjectSession session, bool full = true) => _ = VerifySourcesSafeAsync(session, full);
+
+    private async Task AskSafeAsync(string title, string message)
+    {
+        try
+        {
+            await Dialogs.AskAsync(title, message, "OK");
+        }
+        catch (Exception)
+        {
+            // Ignore dialog failures triggered from background status saves.
+        }
+    }
+
+    private async Task VerifySourcesSafeAsync(ProjectSession session, bool full = true)
+    {
+        try
+        {
+            await VerifySourcesAsync(session, full);
+        }
+        catch (Exception)
+        {
+            // Background source checks are best-effort; explicit build/test actions verify again.
+        }
+    }
 
     public async Task<bool> VerifySourcesAsync(ProjectSession session, bool full = true)
     {
@@ -591,11 +672,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             result.Project.App.ScriptAuthor = string.IsNullOrWhiteSpace(result.Project.App.ScriptAuthor) ? Settings.Author : result.Project.App.ScriptAuthor;
             if (await OpenSessionAsync(result.Project, null, result.StepsToReview))
             {
-                Home.LastImport = new ImportSummaryViewModel(result);
                 Navigate<FlowPageViewModel>();
                 if (CurrentPage is FlowPageViewModel flow)
                 {
-                    flow.ImportSummary = Home.LastImport;
+                    flow.ImportSummary = new ImportSummaryViewModel(result);
                 }
 
                 ShowToast($"Imported {result.StepCount} steps from a PSAppDeployToolkit {(result.Format == ScriptFormat.V3 ? "3" : "4")} package.");
@@ -633,7 +713,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         var suggested = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(s.Project.App.DisplayTitle) ? "Package" : s.Project.App.DisplayTitle) + ProjectSerializer.Extension;
         var path = await Dialogs.SaveFileAsync("Save project", suggested, ProjectSerializer.Extension.TrimStart('.'), FileTypes.Projects);
-        if (path is null)
+        if (path is null || Session != s)
         {
             return false;
         }

@@ -37,11 +37,20 @@ public static class StepIcons
 public sealed partial class FieldViewModel : ObservableObject
 {
     private readonly StepViewModel _owner;
+    private ChoiceItem? _customChoice;
 
     public FieldViewModel(StepViewModel owner, FieldDefinition definition)
     {
         _owner = owner;
         Definition = definition;
+        var choices = definition.Choices.Select(c => new ChoiceItem(c, c.Length == 0 ? "Toolkit default" : c)).ToList();
+        var initial = owner.Step.Get(definition.Name);
+        if (definition.Kind == FieldKind.Choice && initial.Length > 0 && !choices.Any(c => c.Value.Equals(initial, StringComparison.OrdinalIgnoreCase)))
+        {
+            choices.Add(new ChoiceItem(initial, initial));
+        }
+
+        Choices = choices;
     }
 
     public FieldDefinition Definition { get; }
@@ -106,22 +115,46 @@ public sealed partial class FieldViewModel : ObservableObject
     public bool IsOn
     {
         get => _owner.Step.GetBool(Definition.Name);
-        set => Value = value ? "true" : string.Empty;
+        set
+        {
+            if (value == IsOn)
+            {
+                return;
+            }
+
+            Value = value ? "true" : string.Empty;
+        }
     }
 
-    public IReadOnlyList<ChoiceItem> Choices => Definition.Choices.Select(c => new ChoiceItem(c, c.Length == 0 ? "Toolkit default" : c)).ToList();
+    public IReadOnlyList<ChoiceItem> Choices { get; }
 
     public ChoiceItem? SelectedChoice
     {
-        get => Choices.FirstOrDefault(c => c.Value.Equals(Value, StringComparison.OrdinalIgnoreCase)) ?? (Value.Length > 0 ? new ChoiceItem(Value, Value) : Choices.FirstOrDefault());
+        get
+        {
+            var current = Value;
+            return Choices.FirstOrDefault(c => c.Value.Equals(current, StringComparison.OrdinalIgnoreCase))
+                ?? (current.Length > 0 ? CachedCustomChoice(current) : Choices.FirstOrDefault());
+        }
         set
         {
-            if (value is not null)
+            if (value is null || string.Equals(Value, value.Value, StringComparison.OrdinalIgnoreCase))
             {
-                Value = value.Value;
-                OnPropertyChanged();
+                return;
             }
+
+            Value = value.Value;
         }
+    }
+
+    private ChoiceItem CachedCustomChoice(string value)
+    {
+        if (_customChoice is null || !string.Equals(_customChoice.Value, value, StringComparison.Ordinal))
+        {
+            _customChoice = new ChoiceItem(value, value);
+        }
+
+        return _customChoice;
     }
 
     /// <summary>Files in the package that suit this field.</summary>
@@ -185,8 +218,12 @@ public sealed partial class StepViewModel : ObservableObject
         Fields = new ObservableCollection<FieldViewModel>((Definition?.Fields ?? []).Select(f => new FieldViewModel(this, f)));
         ShowAdvanced = UiPreferences.Current.ShowAdvanced;
         RefreshFields();
-        step.Condition.PropertyChanged += (_, _) => OnConditionChanged();
+        step.Condition.PropertyChanged += OnConditionPropertyChanged;
     }
+
+    internal void Detach() => Step.Condition.PropertyChanged -= OnConditionPropertyChanged;
+
+    private void OnConditionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => OnConditionChanged();
 
     public ProjectSession Session { get; }
 
@@ -195,19 +232,6 @@ public sealed partial class StepViewModel : ObservableObject
     public StepDefinition? Definition { get; }
 
     [ObservableProperty] public partial Phase Phase { get; set; }
-
-    public bool IsPre => Phase == Phase.Pre;
-
-    public bool IsMain => Phase == Phase.Main;
-
-    public bool IsPost => Phase == Phase.Post;
-
-    partial void OnPhaseChanged(Phase value)
-    {
-        OnPropertyChanged(nameof(IsPre));
-        OnPropertyChanged(nameof(IsMain));
-        OnPropertyChanged(nameof(IsPost));
-    }
 
     public ObservableCollection<FieldViewModel> Fields { get; }
 
@@ -246,6 +270,11 @@ public sealed partial class StepViewModel : ObservableObject
         get => Step.Enabled;
         set
         {
+            if (Step.Enabled == value)
+            {
+                return;
+            }
+
             Step.Enabled = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsDisabled));
@@ -258,6 +287,11 @@ public sealed partial class StepViewModel : ObservableObject
         get => Step.ContinueOnError;
         set
         {
+            if (Step.ContinueOnError == value)
+            {
+                return;
+            }
+
             Step.ContinueOnError = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Preview));
@@ -269,7 +303,13 @@ public sealed partial class StepViewModel : ObservableObject
         get => Step.Note;
         set
         {
-            Step.Note = value ?? string.Empty;
+            var normalized = value ?? string.Empty;
+            if (Step.Note == normalized)
+            {
+                return;
+            }
+
+            Step.Note = normalized;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Preview));
         }
@@ -279,7 +319,7 @@ public sealed partial class StepViewModel : ObservableObject
 
     public ConditionOption SelectedCondition
     {
-        get => ConditionOption.All.First(o => o.Kind == Step.Condition.Kind);
+        get => ConditionOption.All.FirstOrDefault(o => o.Kind == Step.Condition.Kind) ?? ConditionOption.All[0];
         set
         {
             if (value is not null && value.Kind != Step.Condition.Kind)

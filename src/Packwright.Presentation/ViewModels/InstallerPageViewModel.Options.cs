@@ -275,6 +275,7 @@ public sealed class OptionChoiceItem(string? value, string label)
 public sealed partial class InstallerOptionRowViewModel : ObservableObject
 {
     private readonly InstallerPageViewModel _owner;
+    private OptionChoiceItem? _customItem;
 
     public InstallerOptionRowViewModel(InstallerPageViewModel owner, InstallerOption option)
     {
@@ -317,10 +318,22 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
         get
         {
             var value = Current;
-            return value is null
-                ? Items[0]
-                : Items.FirstOrDefault(i => i.Value is not null && string.Equals(i.Value, value, StringComparison.OrdinalIgnoreCase))
-                    ?? new OptionChoiceItem(value, value);
+            if (value is null)
+            {
+                return Items[0];
+            }
+
+            if (Items.FirstOrDefault(i => i.Value is not null && string.Equals(i.Value, value, StringComparison.OrdinalIgnoreCase)) is { } match)
+            {
+                return match;
+            }
+
+            if (_customItem is null || !string.Equals(_customItem.Value, value, StringComparison.Ordinal))
+            {
+                _customItem = new OptionChoiceItem(value, value);
+            }
+
+            return _customItem;
         }
         set
         {

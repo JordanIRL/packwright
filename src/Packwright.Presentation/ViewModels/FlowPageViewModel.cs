@@ -60,8 +60,6 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     public bool HasSelection => SelectedStep is not null;
 
-    public bool IsEmpty => Phases.All(p => p.Steps.Count == 0);
-
     public string Verb => Type switch
     {
         DeploymentType.Install => "install",
@@ -114,6 +112,23 @@ public sealed partial class FlowPageViewModel : PageViewModel
         RefreshProblems();
     }
 
+    public override void OnAdvancedChanged()
+    {
+        var showAdvanced = Ui.ShowAdvanced;
+        foreach (var step in Phases.SelectMany(p => p.Steps))
+        {
+            step.ShowAdvanced = showAdvanced;
+        }
+    }
+
+    public override void Dispose()
+    {
+        foreach (var step in Phases.SelectMany(p => p.Steps))
+        {
+            step.Detach();
+        }
+    }
+
     public void Select(Step step)
     {
         SelectedStep = Phases.SelectMany(p => p.Steps).FirstOrDefault(s => s.Step == step);
@@ -140,7 +155,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
             var parts = new List<string>();
             if (hasProcesses)
             {
-                parts.Add($"closes {string.Join(", ", ux.ProcessesToClose.Where(p => p.Name.Length > 0).Select(p => string.IsNullOrWhiteSpace(p.Description) ? p.Name : p.Description))}");
+                parts.Add($"closes {string.Join(", ", ux.ProcessesToClose.Where(p => !string.IsNullOrWhiteSpace(p.Name)).Select(p => string.IsNullOrWhiteSpace(p.Description) ? p.Name : p.Description))}");
             }
 
             if (!welcome.Silent && (welcome.AllowDefer || welcome.AllowDeferOnlyWhenAppsOpen))
@@ -230,7 +245,6 @@ public sealed partial class FlowPageViewModel : PageViewModel
         var vm = phase.Insert(step, phase.SelectedStep is { } after ? phase.Steps.IndexOf(after) + 1 : phase.Steps.Count);
         SelectedStep = vm;
         Palette.IsOpen = false;
-        OnPropertyChanged(nameof(IsEmpty));
     }
 
     [RelayCommand]
@@ -241,13 +255,12 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     private void Move(StepViewModel? step, int delta)
     {
-        if (step is null)
+        if (step is null || Phases.FirstOrDefault(p => p.Steps.Contains(step)) is not { } phase)
         {
             return;
         }
 
-        var phaseIndex = Phases.IndexOf(Phases.First(p => p.Steps.Contains(step)));
-        var phase = Phases[phaseIndex];
+        var phaseIndex = Phases.IndexOf(phase);
         var index = phase.Steps.IndexOf(step);
         var target = index + delta;
         if (target >= 0 && target < phase.Steps.Count)
@@ -257,12 +270,16 @@ public sealed partial class FlowPageViewModel : PageViewModel
         else if (delta < 0 && phaseIndex > 0)
         {
             phase.Remove(step);
-            Phases[phaseIndex - 1].Insert(step.Step, Phases[phaseIndex - 1].Steps.Count, step);
+            var destination = Phases[phaseIndex - 1];
+            destination.Insert(step.Step, destination.Steps.Count, step);
+            destination.SelectedStep = step;
         }
         else if (delta > 0 && phaseIndex < Phases.Count - 1)
         {
             phase.Remove(step);
-            Phases[phaseIndex + 1].Insert(step.Step, 0, step);
+            var destination = Phases[phaseIndex + 1];
+            destination.Insert(step.Step, 0, step);
+            destination.SelectedStep = step;
         }
 
         SelectedStep = step;
@@ -272,12 +289,11 @@ public sealed partial class FlowPageViewModel : PageViewModel
     private void Duplicate(StepViewModel? step)
     {
         step ??= SelectedStep;
-        if (step is null)
+        if (step is null || Phases.FirstOrDefault(p => p.Steps.Contains(step)) is not { } phase)
         {
             return;
         }
 
-        var phase = Phases.First(p => p.Steps.Contains(step));
         var copy = step.Step.Clone();
         SelectedStep = phase.Insert(copy, phase.Steps.IndexOf(step) + 1);
     }
@@ -286,16 +302,21 @@ public sealed partial class FlowPageViewModel : PageViewModel
     private void Delete(StepViewModel? step)
     {
         step ??= SelectedStep;
-        if (step is null)
+        if (step is null || Phases.FirstOrDefault(p => p.Steps.Contains(step)) is not { } phase)
         {
             return;
         }
 
-        var phase = Phases.First(p => p.Steps.Contains(step));
+        var wasSelected = step == SelectedStep;
         var index = phase.Steps.IndexOf(step);
         phase.Remove(step);
-        SelectedStep = phase.Steps.Count == 0 ? null : phase.Steps[Math.Min(index, phase.Steps.Count - 1)];
-        OnPropertyChanged(nameof(IsEmpty));
+        step.Detach();
+        _session.StepsToReview.Remove(step.Step.Id);
+        if (wasSelected)
+        {
+            SelectedStep = phase.Steps.Count == 0 ? null : phase.Steps[Math.Min(index, phase.Steps.Count - 1)];
+        }
+
         _main.ShowToast($"Removed \"{step.Summary}\".");
     }
 
@@ -332,17 +353,19 @@ public sealed partial class FlowPageViewModel : PageViewModel
     [RelayCommand]
     private void ConvertToScript()
     {
-        if (SelectedStep is not { } step || step.IsCustom)
+        if (SelectedStep is not { } step || step.IsCustom || Phases.FirstOrDefault(p => p.Steps.Contains(step)) is not { } phase)
         {
             return;
         }
 
-        var phase = Phases.First(p => p.Steps.Contains(step));
         var index = phase.Steps.IndexOf(step);
         var lines = StepEmitter.Emit(step.Step, includeComment: false);
         var custom = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = string.Join("\n", lines) });
         custom.Note = step.Step.Note;
+        custom.Enabled = step.Step.Enabled;
         phase.Remove(step);
+        step.Detach();
+        _session.StepsToReview.Remove(step.Step.Id);
         SelectedStep = phase.Insert(custom, index);
     }
 }
@@ -362,12 +385,6 @@ public sealed partial class PhaseViewModel : ObservableObject
     }
 
     public Phase Phase { get; }
-
-    public bool IsPre => Phase == Phase.Pre;
-
-    public bool IsMain => Phase == Phase.Main;
-
-    public bool IsPost => Phase == Phase.Post;
 
     public bool HasToolkitBefore => ToolkitBefore.Count > 0;
 
@@ -443,6 +460,11 @@ public sealed partial class PhaseViewModel : ObservableObject
     {
         _model.Remove(step.Step);
         Steps.Remove(step);
+        if (SelectedStep == step)
+        {
+            SelectedStep = null;
+        }
+
         OnPropertyChanged(nameof(IsEmpty));
     }
 

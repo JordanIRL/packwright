@@ -14,7 +14,7 @@ public static class Shell
 
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", File.Exists(path) ? $"/select,\"{path}\"" : $"\"{path}\"") { UseShellExecute = true });
+            using var _ = Process.Start(new ProcessStartInfo("explorer.exe", File.Exists(path) ? $"/select,\"{path}\"" : $"\"{path}\"") { UseShellExecute = true });
         }
         catch (Exception)
         {
@@ -26,7 +26,7 @@ public static class Shell
     {
         try
         {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            using var _ = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             return true;
         }
         catch (Exception)
@@ -35,7 +35,13 @@ public static class Shell
         }
     }
 
-    public static void OpenUrl(string url) => OpenFile(url);
+    public static void OpenUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+        {
+            OpenFile(uri.AbsoluteUri);
+        }
+    }
 
     public static bool IsSandboxAvailable =>
         File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsSandbox.exe"));

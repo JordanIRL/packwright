@@ -27,8 +27,6 @@ public sealed partial class NavItem(PageViewModel page, NavGroup group, IssueAre
 
     public string Icon => Page.Icon;
 
-    [ObservableProperty] public partial bool IsSelected { get; set; }
-
     [ObservableProperty] public partial int ErrorCount { get; set; }
 
     [ObservableProperty] public partial int WarningCount { get; set; }

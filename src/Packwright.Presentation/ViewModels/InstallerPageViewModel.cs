@@ -79,22 +79,14 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public string Framework => Analysis?.FrameworkDisplayName ?? string.Empty;
 
-    public string ConfidenceText => Analysis?.ConfidenceText ?? string.Empty;
-
-    public bool IsSure => Analysis?.Confidence == Confidence.High;
-
-    public bool IsLikely => Analysis?.Confidence == Confidence.Medium;
-
-    public bool IsGuess => Analysis?.Confidence is Confidence.Low or Confidence.None;
-
     /// <summary>The certainty chip only makes sense next to an installer type that was recognised.</summary>
     public bool IsRecognised => Analysis?.Framework is not (null or InstallerFramework.Generic or InstallerFramework.None);
 
-    public bool ShowsSure => IsRecognised && IsSure;
+    public bool ShowsSure => IsRecognised && Analysis?.Confidence == Confidence.High;
 
-    public bool ShowsLikely => IsRecognised && IsLikely;
+    public bool ShowsLikely => IsRecognised && Analysis?.Confidence == Confidence.Medium;
 
-    public bool ShowsGuess => IsRecognised && IsGuess;
+    public bool ShowsGuess => IsRecognised && Analysis?.Confidence is Confidence.Low or Confidence.None;
 
     public string KnownApp => Analysis?.KnownApp ?? string.Empty;
 
@@ -269,9 +261,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         _checks = null;
         _optionScan = null;
         checks?.Cancel();
-        checks?.Dispose();
         IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = false;
     }
+
+    public override void Dispose() => StopChecks();
 
     // Checks can finish after a build starts, an installer is moved or a different project opens.
     // Apply findings and errors only to the same file and the same analysis that started the check.
@@ -404,7 +397,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     [RelayCommand]
     private async Task ReadInstallerAgain()
     {
-        if (Installer is not { } f || f.Analysis is not { } old)
+        if (Installer is not { } f || f.Analysis is not { } old || IsReadingInstaller)
         {
             return;
         }
@@ -584,7 +577,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         var hasRealSource = all.Any(c => c.Source != SwitchSource.Common);
         Candidates = all
             .Where(c => !hasRealSource || c.Source != SwitchSource.Common || matches.Contains(c))
-            .Select(c => new SwitchCandidateViewModel(this, c, matches.Contains(c)))
+            .Select(c => new SwitchCandidateViewModel(c, matches.Contains(c)))
             .ToList();
     }
 
@@ -673,7 +666,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     private async Task AddInstaller()
     {
         var path = await _main.Dialogs.OpenFileAsync("Choose an installer", FileTypes.Installers, FileTypes.AllFiles);
-        if (path is null)
+        if (path is null || _main.Session != _session)
         {
             return;
         }
@@ -681,6 +674,11 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         try
         {
             var analysis = await Task.Run(() => InstallerAnalyzer.Analyze(path));
+            if (_main.Session != _session)
+            {
+                return;
+            }
+
             var file = ProjectFactory.AddInstaller(Project, path, analysis, populateMetadata: true);
             _main.RefreshPagesAfterBulkChange();
             _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()?.StartChecks();
@@ -724,7 +722,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         foreach (var name in new[]
         {
             nameof(Installer), nameof(Analysis), nameof(HasInstaller), nameof(SupportsUpdate), nameof(IsEmpty), nameof(FileName), nameof(FileDetail),
-            nameof(Framework), nameof(ConfidenceText), nameof(IsSure), nameof(IsLikely), nameof(IsGuess), nameof(KnownApp),
+            nameof(Framework), nameof(KnownApp),
             nameof(HasKnownApp), nameof(Evidence), nameof(HasEvidence), nameof(ShowsEvidence), nameof(Notes), nameof(HasNotes), nameof(IsAlwaysSilent),
             nameof(NeedsSwitches), nameof(AlwaysSilentText), nameof(HasInstallStep), nameof(LacksInstallStep), nameof(InstallArguments),
             nameof(HasUninstallStep), nameof(UninstallUsesMsi), nameof(UninstallTakesSwitches), nameof(UninstallName),
@@ -741,17 +739,11 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 }
 
 /// <summary>A suggested set of switches.</summary>
-public sealed class SwitchCandidateViewModel(InstallerPageViewModel owner, SwitchCandidate candidate, bool isInUse)
+public sealed class SwitchCandidateViewModel(SwitchCandidate candidate, bool isInUse)
 {
-    public InstallerPageViewModel Owner { get; } = owner;
-
     public SwitchCandidate Candidate { get; } = candidate;
 
-    public string Label => Candidate.Label;
-
     public string Install => string.IsNullOrWhiteSpace(Candidate.Install) ? "No switches" : Candidate.Install;
-
-    public string Uninstall => Candidate.Uninstall;
 
     public bool HasUninstall => !string.IsNullOrWhiteSpace(Candidate.Uninstall);
 
@@ -812,14 +804,6 @@ public sealed class SwitchSourceRowViewModel(string title, string detail, Source
         SourceState.NotChecked => "circle-dot",
         _ => "circle-minus",
     };
-
-    public bool IsFound => State == SourceState.Found;
-
-    public bool IsBusy => State == SourceState.Busy;
-
-    public bool IsProblem => State == SourceState.Problem;
-
-    public bool IsQuiet => State is SourceState.Nothing or SourceState.NotChecked;
 
     /// <summary>The installer's help text, when it's shown.</summary>
     public string HelpText { get; set; } = string.Empty;

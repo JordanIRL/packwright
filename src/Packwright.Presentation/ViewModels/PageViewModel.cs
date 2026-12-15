@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace Packwright.App.ViewModels;
 
 /// <summary>A page shown in the main area.</summary>
-public abstract partial class PageViewModel : ObservableObject
+public abstract partial class PageViewModel : ObservableObject, IDisposable
 {
     public UiPreferences Ui => UiPreferences.Current;
 
@@ -23,13 +23,18 @@ public abstract partial class PageViewModel : ObservableObject
     {
     }
 
-    /// <summary>Called when advanced settings are shown or hidden while the page is open.</summary>
+    /// <summary>Called when advanced settings are shown or hidden.</summary>
     public virtual void OnAdvancedChanged()
     {
     }
 
     /// <summary>Called when the project changed in the background (debounced).</summary>
     public virtual void OnProjectChanged()
+    {
+    }
+
+    /// <summary>Releases timers and model event subscriptions when the page is discarded.</summary>
+    public virtual void Dispose()
     {
     }
 }

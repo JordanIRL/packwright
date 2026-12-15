@@ -153,6 +153,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
     [RelayCommand]
     private async Task Export()
     {
+        var content = Text;
         var name = SelectedFile.Kind == GeneratedFileKind.Settings ? "Toolkit-settings.txt" : SelectedFile.Name;
         var path = await _main.Dialogs.SaveFileAsync($"Save {SelectedFile.Name}", name, Path.GetExtension(name).TrimStart('.'), FileTypes.PowerShell, FileTypes.AllFiles);
         if (path is null)
@@ -160,8 +161,15 @@ public sealed partial class ScriptPageViewModel : PageViewModel
             return;
         }
 
-        await File.WriteAllTextAsync(path, Text.Replace("\n", "\r\n"), new UTF8Encoding(true));
-        _main.ShowToast($"Saved {Path.GetFileName(path)}.");
+        try
+        {
+            await File.WriteAllTextAsync(path, content.Replace("\n", "\r\n"), new UTF8Encoding(true));
+            _main.ShowToast($"Saved {Path.GetFileName(path)}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            await _main.Dialogs.AskAsync("Couldn't save the file", ex.Message, "OK");
+        }
     }
 }
 

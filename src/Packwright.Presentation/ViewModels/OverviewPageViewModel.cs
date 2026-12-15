@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.Core.Analysis;
@@ -19,28 +20,41 @@ public sealed partial class OverviewPageViewModel : PageViewModel
         Session = session;
         Build = build;
         Intune = intune;
-        Build.PropertyChanged += (_, e) =>
+        Build.PropertyChanged += OnBuildPropertyChanged;
+        Build.Installer.PropertyChanged += OnInstallerPropertyChanged;
+        Session.PropertyChanged += OnSessionPropertyChanged;
+    }
+
+    public override void Dispose()
+    {
+        Build.PropertyChanged -= OnBuildPropertyChanged;
+        Build.Installer.PropertyChanged -= OnInstallerPropertyChanged;
+        Session.PropertyChanged -= OnSessionPropertyChanged;
+    }
+
+    private void OnBuildPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(Build.IsBuilding) or nameof(Build.HasToolkits) or nameof(Build.IsGettingToolkit)
+            or nameof(Build.HasPublishFiles) or nameof(Build.HasSandboxFiles))
         {
-            if (e.PropertyName is nameof(Build.IsBuilding) or nameof(Build.HasToolkits) or nameof(Build.IsGettingToolkit)
-                or nameof(Build.HasPublishFiles))
-            {
-                Refresh();
-            }
-        };
-        Build.Installer.PropertyChanged += (_, e) =>
+            Refresh();
+        }
+    }
+
+    private void OnInstallerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Build.Installer.IsCheckingInstaller))
         {
-            if (e.PropertyName == nameof(Build.Installer.IsCheckingInstaller))
-            {
-                Refresh();
-            }
-        };
-        Session.PropertyChanged += (_, e) =>
+            Refresh();
+        }
+    }
+
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Session.IsCheckingSources))
         {
-            if (e.PropertyName == nameof(Session.IsCheckingSources))
-            {
-                Refresh();
-            }
-        };
+            Refresh();
+        }
     }
 
     public override string Title => "Overview";
@@ -227,7 +241,10 @@ public sealed partial class OverviewPageViewModel : PageViewModel
         }
         else if (action.Key == "toolkit")
         {
-            await Build.GetToolkitCommand.ExecuteAsync(null);
+            if (Build.GetToolkitCommand.CanExecute(null))
+            {
+                await Build.GetToolkitCommand.ExecuteAsync(null);
+            }
         }
         else if (action.Key is "build" or "switches")
         {

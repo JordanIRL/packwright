@@ -36,7 +36,13 @@ public sealed class AppSettings
         {
             if (File.Exists(FilePath))
             {
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options) ?? new AppSettings();
+                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options) ?? new AppSettings();
+                settings.Author ??= string.Empty;
+                settings.Company ??= string.Empty;
+                settings.Theme ??= "System";
+                settings.DefaultToolkitVersion ??= string.Empty;
+                settings.RecentProjects ??= [];
+                return settings;
             }
         }
         catch (Exception)

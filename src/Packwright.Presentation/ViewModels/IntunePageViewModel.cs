@@ -44,10 +44,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public string UninstallCommand => IntuneArtifacts.UninstallCommand(Project);
 
-    public string DefaultInstallCommand => IntuneArtifacts.InstallCommand(WithoutOverrides());
-
-    public string DefaultUninstallCommand => IntuneArtifacts.UninstallCommand(WithoutOverrides());
-
     public IReadOnlyList<ChoiceItem> InstallExperiences { get; } =
     [
         new("system", "System (all users)"),
@@ -82,7 +78,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         get => RestartBehaviors.FirstOrDefault(c => c.Value == Intune.RestartBehavior) ?? RestartBehaviors[0];
         set
         {
-            if (value is not null)
+            if (value is not null && Intune.RestartBehavior != value.Value)
             {
                 Intune.RestartBehavior = value.Value;
                 OnPropertyChanged();
@@ -103,7 +99,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         get => DeployModes.FirstOrDefault(c => c.Value == (Intune.DeployMode == "Auto" ? string.Empty : Intune.DeployMode)) ?? DeployModes[0];
         set
         {
-            if (value is not null)
+            if (value is not null && Intune.DeployMode != value.Value)
             {
                 Intune.DeployMode = value.Value;
                 OnPropertyChanged();
@@ -117,7 +113,13 @@ public sealed partial class IntunePageViewModel : PageViewModel
         get => Intune.MaxRuntimeMinutes;
         set
         {
-            Intune.MaxRuntimeMinutes = double.IsNaN(value) ? 60 : (int)Math.Clamp(Math.Round(value), 10, 1440);
+            var minutes = double.IsNaN(value) ? 60 : (int)Math.Clamp(Math.Round(value), 10, 1440);
+            if (Intune.MaxRuntimeMinutes == minutes)
+            {
+                return;
+            }
+
+            Intune.MaxRuntimeMinutes = minutes;
             OnPropertyChanged();
         }
     }
@@ -233,16 +235,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(IntuneVersion));
         OnPropertyChanged(nameof(InstallCommand));
         OnPropertyChanged(nameof(UninstallCommand));
-        OnPropertyChanged(nameof(DefaultInstallCommand));
-        OnPropertyChanged(nameof(DefaultUninstallCommand));
     }
-
-    /// <summary>A copy of the project with the Intune overrides cleared, to show what the defaults would be.</summary>
-    private PackageProject WithoutOverrides() => new()
-    {
-        App = Project.App,
-        Intune = new IntuneSettings { DeployMode = Intune.DeployMode },
-    };
 
     [RelayCommand]
     private void AddReturnCode()
@@ -274,7 +267,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     private async Task BrowseIcon()
     {
         var path = await _main.Dialogs.OpenFileAsync("Choose the Company Portal icon", FileTypes.Images);
-        if (path is not null)
+        if (path is not null && _main.Session == _session)
         {
             Intune.IconPath = path;
         }
@@ -284,8 +277,13 @@ public sealed partial class IntunePageViewModel : PageViewModel
     private void ClearIcon() => Intune.IconPath = string.Empty;
 
     [RelayCommand]
-    private async Task CopyText(string text)
+    private async Task CopyText(string? text)
     {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
         await _main.Dialogs.CopyTextAsync(text);
         _main.ShowToast("Copied.");
     }

@@ -62,6 +62,10 @@ public sealed partial class MainWindow : Window
                 break;
             case nameof(MainWindowViewModel.WindowTitle):
                 AppWindow.Title = Vm.WindowTitle;
+                if (Vm.IsOverview)
+                {
+                    PageTitle.Text = Vm.Session?.DisplayName ?? string.Empty;
+                }
                 break;
             case nameof(MainWindowViewModel.Toast):
                 Toast.Message = Vm.Toast ?? string.Empty;
@@ -173,8 +177,18 @@ public sealed partial class MainWindow : Window
         {
             null => null,
             HomeViewModel home => new HomePage(home),
+            OverviewPageViewModel overview => new OverviewPage(overview),
+            InstallerPageViewModel installer => new InstallerPage(installer),
+            ApplicationPageViewModel application => new ApplicationPage(application),
+            FilesPageViewModel files => new FilesPage(files),
+            ExperiencePageViewModel experience => new ExperiencePage(experience),
+            FlowPageViewModel flow => new FlowPage(flow),
+            DetectionPageViewModel detection => new DetectionPage(detection),
+            IntunePageViewModel intune => new IntunePage(intune),
+            BuildPageViewModel build => new BuildPage(build),
             ScriptPageViewModel script => new ScriptPage(script),
-            _ => new PendingPage(),
+            SettingsPageViewModel settings => new SettingsPage(settings),
+            _ => null,
         };
         SelectCurrentItem();
     }

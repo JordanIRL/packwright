@@ -1,0 +1,79 @@
+using System.ComponentModel;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Packwright.App.ViewModels;
+using Packwright.Core.Models;
+using Windows.ApplicationModel.DataTransfer;
+
+namespace Packwright.WinUI.Views;
+
+/// <summary>Installers and supporting files copied into the package.</summary>
+public sealed partial class FilesPage : UserControl
+{
+    private bool _syncingFolder;
+
+    public FilesPage(FilesPageViewModel vm)
+    {
+        Vm = vm;
+        InitializeComponent();
+        SyncFolderSelection();
+
+        Loaded += (_, _) => Vm.PropertyChanged += OnViewModelChanged;
+        Unloaded += (_, _) => Vm.PropertyChanged -= OnViewModelChanged;
+    }
+
+    public FilesPageViewModel Vm { get; }
+
+    private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(FilesPageViewModel.SelectedFile))
+        {
+            SyncFolderSelection();
+        }
+    }
+
+    private void SyncFolderSelection()
+    {
+        _syncingFolder = true;
+        FolderCombo.SelectedItem = Vm.SelectedFile?.Folder;
+        _syncingFolder = false;
+    }
+
+    private void OnFolderSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_syncingFolder && Vm.SelectedFile is { } file && FolderCombo.SelectedItem is PackageFolder folder)
+        {
+            file.Folder = folder;
+        }
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Add to package";
+        Vm.IsDropTarget = true;
+    }
+
+    private void OnDragLeave(object sender, DragEventArgs e) => Vm.IsDropTarget = false;
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        Vm.IsDropTarget = false;
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        var items = await e.DataView.GetStorageItemsAsync();
+        var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+        if (paths.Count > 0)
+        {
+            await Vm.AddPathsAsync(paths);
+        }
+    }
+}

@@ -21,6 +21,13 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Welcome = new WelcomeEditorViewModel(Experience.InstallWelcome);
         Preview = new WelcomePreviewViewModel();
         Processes.CollectionChanged += (_, _) => RefreshPreview();
+        Toolkit.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
+            {
+                OnPropertyChanged(nameof(IsFluent));
+            }
+        };
         Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
         RefreshPreview();
     }
@@ -317,6 +324,7 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
             else if (e.PropertyName == nameof(WelcomeOptions.DeferDeadline))
             {
                 OnPropertyChanged(nameof(DeadlineDate));
+                OnPropertyChanged(nameof(DeadlineDateOffset));
                 OnPropertyChanged(nameof(DeadlineTime));
                 OnPropertyChanged(nameof(HasDeadline));
             }
@@ -412,6 +420,12 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
                 Options.DeferDeadline = v.Date + time;
             }
         }
+    }
+
+    public DateTimeOffset? DeadlineDateOffset
+    {
+        get => Options.DeferDeadline is { } d ? new DateTimeOffset(d.Date) : null;
+        set => DeadlineDate = value?.DateTime;
     }
 
     public TimeSpan? DeadlineTime

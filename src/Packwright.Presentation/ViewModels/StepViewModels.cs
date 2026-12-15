@@ -46,6 +46,8 @@ public sealed partial class FieldViewModel : ObservableObject
 
     public FieldDefinition Definition { get; }
 
+    public UiPreferences Ui => UiPreferences.Current;
+
     public string Label => Definition.Label;
 
     public string Help => Definition.Help;

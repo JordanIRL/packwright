@@ -197,8 +197,11 @@ public static partial class ProjectFactory
     [GeneratedRegex(@"\b(Inc|Inc\.|LLC|Ltd|Ltd\.|GmbH|Corporation|Corp\.|Co\.|S\.A\.|B\.V\.|AB|AG|Limited)\.?$", RegexOptions.IgnoreCase)]
     private static partial Regex CompanySuffix();
 
-    [GeneratedRegex(@"\s*\(?\b(x64|x86|64-bit|32-bit|amd64|arm64)\b\)?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"[\s_\-]*\(?(?<![a-zA-Z0-9])(x64|x86|64-bit|32-bit|amd64|arm64)(?![a-zA-Z0-9])\)?", RegexOptions.IgnoreCase)]
     private static partial Regex ArchitectureSuffix();
+
+    [GeneratedRegex(@"(?:[\s_\-]+(?:Full|Offline|Web|Online))?[\s_\-]+(Setup|Installer|Install)$", RegexOptions.IgnoreCase)]
+    private static partial Regex InstallerSuffix();
 
     public static string CleanVendor(string vendor)
     {
@@ -225,8 +228,9 @@ public static partial class ProjectFactory
             }
         }
 
-        n = ArchitectureSuffix().Replace(n, string.Empty);
-        n = Regex.Replace(n, @"\s+(Setup|Installer|Install)$", string.Empty, RegexOptions.IgnoreCase);
+        n = ArchitectureSuffix().Replace(n, " ");
+        n = Regex.Replace(n, @"\s{2,}", " ").Trim(' ', '-', '_', '(', ')');
+        n = InstallerSuffix().Replace(n, string.Empty);
         n = Regex.Replace(n, @"\s+v\.?$", string.Empty, RegexOptions.IgnoreCase);
         n = Regex.Replace(n, @"\s{2,}", " ").Trim(' ', '-', '_', '(', ')');
         if (!string.IsNullOrWhiteSpace(vendor) && n.StartsWith(vendor + " ", StringComparison.OrdinalIgnoreCase) && n.Length > vendor.Length + 1)

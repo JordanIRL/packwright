@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Packwright.Core.Models;
 
@@ -94,7 +95,7 @@ public enum Confidence
 }
 
 /// <summary>Metadata extracted from an installer file.</summary>
-public sealed class InstallerAnalysis
+public sealed partial class InstallerAnalysis
 {
     public InstallerKind Kind { get; set; }
     public InstallerFramework Framework { get; set; }
@@ -210,13 +211,56 @@ public sealed class InstallerAnalysis
         _ => "Unknown",
     };
 
-    public string BestName => FirstNonEmpty(ProductName, FileDescription, Path.GetFileNameWithoutExtension(FileName));
+    public string BestName => FirstNonEmpty(ProductName, FileDescription, KnownApp, DisplayNameFromFile(FileName));
 
     public string BestVersion => FirstNonEmpty(ProductVersion, FileVersion);
 
     public string BestPublisher => FirstNonEmpty(Manufacturer, CompanyName, PackagePublisher);
 
     private static string FirstNonEmpty(params string[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
+
+    [GeneratedRegex(@"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", RegexOptions.CultureInvariant)]
+    private static partial Regex CamelBoundary();
+
+    [GeneratedRegex(@"[\s\-]*\(?(?<![a-zA-Z0-9])(?:x64|x86|64-bit|32-bit|amd64|arm64|win64|win32)(?![a-zA-Z0-9])\)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FileArchitecture();
+
+    [GeneratedRegex(@"[\s\-]+v?\d+(?:\.\d+)+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TrailingFileVersion();
+
+    [GeneratedRegex(@"(?:[\s\-]+(?:Full|Offline|Web|Online))?[\s\-]+(?:Setup|Installer|Install|Bootstrapper)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TrailingInstallerWord();
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex MultiSpace();
+
+    /// <summary>Turns a filename fallback like CitrixWorkspaceFullInstaller_x64.exe into a readable name.</summary>
+    internal static string DisplayNameFromFile(string fileName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName ?? string.Empty).Trim();
+        if (stem.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var n = stem.Replace('_', ' ');
+        n = CamelBoundary().Replace(n, " ");
+        n = FileArchitecture().Replace(n, " ");
+
+        string prev;
+        do
+        {
+            prev = n;
+            n = MultiSpace().Replace(n, " ").Trim(' ', '-', '(', ')');
+            n = TrailingFileVersion().Replace(n, string.Empty);
+            n = TrailingInstallerWord().Replace(n, string.Empty);
+            n = n.Trim(' ', '-', '(', ')');
+        }
+        while (n != prev);
+
+        n = MultiSpace().Replace(n, " ").Trim(' ', '-', '(', ')');
+        return n.Length == 0 ? stem : n;
+    }
 }
 
 /// <summary>The result of looking an app up in the winget community catalogue.</summary>

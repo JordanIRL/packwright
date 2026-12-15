@@ -437,6 +437,56 @@ public sealed partial class LeftoverAnalysis
         return added;
     }
 
+    /// <summary>
+    /// Adds what the app left behind to the uninstall's cleanup, as a test finishes: into the enabled cleanup step in
+    /// Post-Uninstall, or as a new one, so a test after a rebuild only adds what's new. Other apps the install added
+    /// stay a choice. Nothing is added when someone turned the cleanup step off. Returns how many folders, files,
+    /// keys, services and tasks were added.
+    /// </summary>
+    public int ApplyLeftBehind(PackageProject project)
+    {
+        if (Group(LeftoverGroupKind.LeftBehind) is not { HasFix: true } group)
+        {
+            return 0;
+        }
+
+        var post = project.Uninstall.Post;
+        if (post.Any(s => s.Type == CleanupType && !s.Enabled))
+        {
+            return 0;
+        }
+
+        var added = 0;
+        foreach (var step in group.Fix)
+        {
+            var cleanup = step.Type == CleanupType ? post.FirstOrDefault(s => s.Type == CleanupType) : null;
+            if (cleanup is null)
+            {
+                if (Apply(new LeftoverGroup { Fix = { step } }, project) > 0)
+                {
+                    added += step.Values.Values.Sum(v => Generation.Ps.SplitList(v).Count());
+                }
+
+                continue;
+            }
+
+            foreach (var (key, value) in step.Values)
+            {
+                var lines = Generation.Ps.SplitList(cleanup.Get(key)).ToList();
+                var fresh = Generation.Ps.SplitList(value).Where(l => !lines.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList();
+                if (fresh.Count > 0)
+                {
+                    cleanup.Set(key, string.Join("\n", lines.Concat(fresh)));
+                    added += fresh.Count;
+                }
+            }
+        }
+
+        return added;
+    }
+
+    private const string CleanupType = "remove-leftovers";
+
     private static Step? FindExisting(PackageProject project, Step step)
     {
         foreach (var (type, _, existing) in project.AllSteps())

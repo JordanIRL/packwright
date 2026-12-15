@@ -318,8 +318,51 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 Failed = latest.FailedCount,
                 Fingerprint = st.LastBuildFingerprint,
             });
-            _main.ShowToast(latest.Succeeded ? $"{latest.Title} test passed." : $"{latest.Title} test: {latest.Summary}.");
+            if (!AddLeftoversToCleanup(latest))
+            {
+                _main.ShowToast(latest.Succeeded ? $"{latest.Title} test passed." : $"{latest.Title} test: {latest.Summary}.");
+            }
         }
+    }
+
+    /// <summary>
+    /// After a full lifecycle test, adds what the app left behind to the uninstall's cleanup and builds again, so the
+    /// package removes it. Other apps the install added stay a choice on the results.
+    /// </summary>
+    private bool AddLeftoversToCleanup(TestReport report)
+    {
+        if (report.ScenarioValue != TestScenario.Lifecycle || !report.Checks.Any(c => c.Id == "uninstall-leftovers"))
+        {
+            return false;
+        }
+
+        int added;
+        try
+        {
+            added = LeftoverAnalysis.Analyze(report, Project.App.Name, Project.App.Vendor).ApplyLeftBehind(Project);
+        }
+        catch (Exception)
+        {
+            // The results still show everything the test found, with the fix to add by hand.
+            return false;
+        }
+
+        if (added == 0)
+        {
+            return false;
+        }
+
+        _main.ReloadFlowPage(DeploymentType.Uninstall);
+        RefreshLeftovers();
+        _main.ShowToast(added == 1
+            ? "The test found 1 leftover. Added it to the uninstall's cleanup and building again."
+            : $"The test found {added} leftovers. Added them to the uninstall's cleanup and building again.");
+        if (BuildCommand.CanExecute(null))
+        {
+            BuildCommand.Execute(null);
+        }
+
+        return true;
     }
 
     [RelayCommand(CanExecute = nameof(CanUseSandbox))]

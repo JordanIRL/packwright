@@ -87,7 +87,7 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 
 **Keeps the previous build during a rebuild.** Packwright prepares the new files in a temporary folder alongside the old build, so leave space for both. You can stop the build while it prepares the files. If replacing them fails, Packwright tries to restore the previous files. Rebuilding keeps Sandbox results and older archives with different filenames.
 
-**Reviews what the uninstall leaves behind.** Packwright separates the app's files, settings and extra installed apps from shared runtimes and changes Windows made. Review each suggested fix and choose which steps to add to Post-Uninstall. A cleanup step skips anything already gone and only removes a shared vendor folder or key once it's empty. Rebuild and test again to check the result.
+**Cleans up what the uninstall leaves behind.** Packwright separates the app's files, settings and extra installed apps from shared runtimes and changes Windows made. When a full lifecycle test finishes, the files, folders, registry keys, services and tasks the app left behind are added to the **Clean up leftovers** step in Post-Uninstall, and the package is built again. A later test adds only what's new. Other apps the install added, such as VDI plugins, stay a choice: add their uninstall from the results if you want it. The cleanup skips anything already gone and only removes a shared vendor folder or key once it's empty. Turn the step off to stop Packwright adding to it. Test the new build to check the result.
 
 ![A full lifecycle test in Windows Sandbox with individual uninstall fixes](docs/images/test-results.png)
 

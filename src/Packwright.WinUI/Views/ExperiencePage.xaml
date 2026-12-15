@@ -307,14 +307,35 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Message" />
                                 <TextBox Text="{x:Bind Vm.Progress.StatusMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="The toolkit's standard message" AutomationProperties.Name="Progress message" />
+                                         PlaceholderText="{x:Bind Vm.DefaultProgressMessage, Mode=OneWay}" AutomationProperties.Name="Progress message" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Detail" />
                                 <TextBox Text="{x:Bind Vm.Progress.StatusMessageDetail, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="Optional second line" AutomationProperties.Name="Progress detail" />
+                                         PlaceholderText="{x:Bind Vm.DefaultProgressDetail}" AutomationProperties.Name="Progress detail" />
                             </StackPanel>
                         </Grid>
+                        <StackPanel Spacing="12"
+                                    Visibility="{x:Bind local:Bind.VisibleAll(Vm.Progress.Enabled, Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Position" />
+                                    <ComboBox ItemsSource="{x:Bind Vm.ProgressLocations}"
+                                              SelectedItem="{x:Bind Vm.SelectedProgressLocation, Mode=TwoWay}"
+                                              HorizontalAlignment="Stretch" AutomationProperties.Name="Progress window position" />
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Spacing="6">
+                                <CheckBox IsChecked="{x:Bind Vm.Progress.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                          Content="Let people move the progress window" />
+                                <CheckBox IsChecked="{x:Bind Vm.Progress.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                          Content="Don't keep the progress window on top of other windows" />
+                            </StackPanel>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 
@@ -568,7 +589,8 @@
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="{x:Bind Vm.Preview.AppTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
                                                TextWrapping="Wrap" Foreground="#1B1B1B" />
-                                    <TextBlock Text="{x:Bind Vm.Preview.Subtitle, Mode=OneWay}" FontSize="12" Foreground="#616161" />
+                                    <TextBlock Text="{x:Bind Vm.Preview.Subtitle, Mode=OneWay}" FontSize="12" Foreground="#616161"
+                                               TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
                             <TextBlock Text="{x:Bind Vm.Preview.Message, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
@@ -625,6 +647,43 @@
                                        Text="{x:Bind Vm.Preview.NotShownReason, Mode=OneWay}" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
+
+                    <StackPanel Spacing="8"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowProgress), Mode=OneWay}">
+                        <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                   Text="{x:Bind Vm.Preview.ProgressHeading, Mode=OneWay}" />
+                        <Border RequestedTheme="Light" CornerRadius="10" Background="#FFFFFF" BorderBrush="#D8DEE5" BorderThickness="1">
+                            <StackPanel Margin="20,18,20,16" Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="40" Height="40" CornerRadius="8"
+                                            Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
+                                        <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="OnAccent" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="{x:Bind Vm.Preview.AppTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
+                                                   TextWrapping="Wrap" Foreground="#1B1B1B" />
+                                        <TextBlock Text="{x:Bind Vm.Preview.Subtitle, Mode=OneWay}" FontSize="12" Foreground="#616161"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
+                                <Border CornerRadius="6" Background="#F8F9FA" BorderBrush="#E6E9ED" BorderThickness="1" Padding="14,12">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="{x:Bind Vm.Preview.ProgressMessage, Mode=OneWay}" FontSize="13"
+                                                   TextWrapping="Wrap" Foreground="#1B1B1B" />
+                                        <Border Height="1" Background="#E6E9ED" />
+                                        <TextBlock Text="{x:Bind Vm.Preview.ProgressDetail, Mode=OneWay}" FontSize="12.5"
+                                                   TextWrapping="Wrap" Foreground="#616161" />
+                                        <ProgressBar IsIndeterminate="True"
+                                                     Foreground="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
 
                     <StackPanel Spacing="8" Margin="0,8,0,0"
                                 Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">

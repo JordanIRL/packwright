@@ -42,9 +42,7 @@
 
                         <StackPanel Grid.Row="1">
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Architecture" />
-                            <ComboBox ItemsSource="{x:Bind Vm.Architectures}"
-                                      SelectedItem="{x:Bind Vm.App.Architecture, Mode=TwoWay}"
-                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Architecture" />
+                            <TextBlock FontSize="13.5" Margin="0,6,0,0" Text="{x:Bind Vm.ArchitectureDisplay, Mode=OneWay}" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="1"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
@@ -89,7 +87,7 @@
                                      PlaceholderText="{x:Bind Vm.DefaultTitle, Mode=OneWay}"
                                      AutomationProperties.Name="Title in dialogs" />
                             <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Leave empty to use the vendor, name and version." />
+                                       Text="Leave empty to use the app name. The version appears underneath." />
                         </StackPanel>
                         <StackPanel Grid.Column="1">
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install name" />
@@ -162,7 +160,7 @@
                         <StackPanel>
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation name" />
                             <TextBox Text="{x:Bind Vm.Toolkit.CompanyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="PSAppDeployToolkit" AutomationProperties.Name="Organisation name" />
+                                     PlaceholderText="Optional" AutomationProperties.Name="Organisation name" />
                             <TextBlock Style="{StaticResource HelpTextStyle}" Text="Shown under the title in every dialog." />
                         </StackPanel>
                         <StackPanel Grid.Column="1">

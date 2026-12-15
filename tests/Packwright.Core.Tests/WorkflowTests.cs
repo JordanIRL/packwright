@@ -510,4 +510,39 @@ public sealed class ExperiencePresetTests
         Assert.Matches(@"(-Silent\b|Silent = \$true)", script);
         Assert.DoesNotMatch(@"(-AllowDefer\b|AllowDefer = )", script);
     }
+
+    [Fact]
+    public void DialogTitleUsesTheCleanAppNameAndRoundTripsThroughImport()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.App.Vendor = "Citrix Systems";
+        project.App.Name = "Citrix Workspace";
+        project.App.Version = "26.10.0";
+
+        Assert.Equal("Citrix Workspace", project.App.DefaultInstallTitle);
+        Assert.Equal("Citrix Workspace", project.App.EffectiveInstallTitle);
+
+        var script = ScriptGenerator.Generate(project);
+        Assert.Empty(ScriptAnalyzer.Analyze(script));
+        Assert.Contains("InstallTitle = 'Citrix Workspace'", script);
+        Assert.Contains("InstallName = ''", script);
+        Assert.Contains("Show-ADTInstallationProgress -WindowLocation 'BottomRight' -AllowMove", script);
+
+        // Re-importing a generated script keeps the default title empty so it still follows App.Name.
+        var imported = Import.ScriptImporter.ImportText(script).Project;
+        Assert.Equal(string.Empty, imported.App.InstallTitle);
+        Assert.Equal("BottomRight", imported.Experience.InstallProgress.WindowLocation);
+        Assert.True(imported.Experience.InstallProgress.AllowMove);
+        Assert.False(imported.Experience.InstallProgress.NotTopMost);
+
+        // A custom dialog title and NotTopMost survive generation and import.
+        project.App.InstallTitle = "Citrix Workspace App";
+        project.Experience.InstallProgress.NotTopMost = true;
+        var customScript = ScriptGenerator.Generate(project);
+        Assert.Empty(ScriptAnalyzer.Analyze(customScript));
+        Assert.Contains("InstallTitle = 'Citrix Workspace App'", customScript);
+        var customImported = Import.ScriptImporter.ImportText(customScript).Project;
+        Assert.Equal("Citrix Workspace App", customImported.App.InstallTitle);
+        Assert.True(customImported.Experience.InstallProgress.NotTopMost);
+    }
 }

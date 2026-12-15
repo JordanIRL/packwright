@@ -163,6 +163,11 @@ internal sealed partial class Importer
                     break;
             }
         }
+
+        if (string.Equals(app.InstallTitle.Trim(), app.DefaultInstallTitle, StringComparison.Ordinal))
+        {
+            app.InstallTitle = string.Empty;
+        }
     }
 
     private void ImportProcesses(ExpressionAst? value)
@@ -293,6 +298,11 @@ internal sealed partial class Importer
                     seen.Remove(name);
                     break;
             }
+        }
+
+        if (string.Equals(app.InstallTitle.Trim(), app.DefaultInstallTitle, StringComparison.Ordinal))
+        {
+            app.InstallTitle = string.Empty;
         }
     }
 
@@ -805,13 +815,15 @@ internal sealed partial class Importer
         }
 
         if (command.Equals("Show-ADTInstallationProgress", StringComparison.OrdinalIgnoreCase) && phase == Phase.Pre && !_project.Experience.GetProgress(type).Enabled
-            && call.Positional.Count == 0 && OnlyArgs(call, "StatusMessage", "StatusMessageDetail", "WindowLocation"))
+            && call.Positional.Count == 0 && OnlyArgs(call, "StatusMessage", "StatusMessageDetail", "WindowLocation", "NotTopMost", "AllowMove"))
         {
             var progress = _project.Experience.GetProgress(type);
             progress.Enabled = true;
             progress.StatusMessage = ArgText(call, "StatusMessage") ?? string.Empty;
             progress.StatusMessageDetail = ArgText(call, "StatusMessageDetail") ?? string.Empty;
             progress.WindowLocation = ArgText(call, "WindowLocation") ?? string.Empty;
+            progress.NotTopMost = SwitchOn(call, "NotTopMost");
+            progress.AllowMove = SwitchOn(call, "AllowMove");
             return new Outcome();
         }
 

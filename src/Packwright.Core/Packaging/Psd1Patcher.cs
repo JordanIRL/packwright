@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Packwright.Core.Generation;
+using Packwright.Core.Import;
 using Packwright.Core.Models;
 
 namespace Packwright.Core.Packaging;
@@ -177,12 +178,150 @@ public static partial class Psd1Patcher
         return v.Length == 8 && uint.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _) ? "0x" + v.ToUpperInvariant() : null;
     }
 
+    private static readonly string[] SubtitleSections =
+    [
+        "BlockExecutionText.Subtitle",
+        "InstallationPrompt.Subtitle",
+        "ProgressPrompt.Subtitle",
+        "RestartPrompt.Subtitle",
+        "CloseAppsPrompt.Fluent.Subtitle",
+    ];
+
+    private const string CompanyToken = @"{Toolkit\CompanyName}";
+    private const string DefaultSubtitlePrefix = CompanyToken + " - ";
+
+    /// <summary>The subtitle shown beneath the title in every Fluent dialog, with the version and optional organisation.</summary>
+    public static string DialogSubtitle(string? companyName, string? version, DeploymentType type, bool useConfigToken = false)
+    {
+        var company = (companyName ?? string.Empty).Trim();
+        var ver = (version ?? string.Empty).Trim();
+        var parts = new List<string>(3);
+        if (company.Length > 0)
+        {
+            parts.Add(useConfigToken ? CompanyToken : company);
+        }
+
+        if (ver.Length > 0)
+        {
+            parts.Add($"Version {ver}");
+        }
+
+        var action = (type, parts.Count == 0) switch
+        {
+            (DeploymentType.Install, true) => "App installation",
+            (DeploymentType.Repair, true) => "App repair",
+            (DeploymentType.Uninstall, true) => "App uninstall",
+            (DeploymentType.Install, false) => "Installation",
+            (DeploymentType.Repair, false) => "Repair",
+            _ => "Uninstall",
+        };
+        parts.Add(action);
+        return string.Join(" · ", parts);
+    }
+
+    public static string DefaultProgressMessage(DeploymentType type) => type switch
+    {
+        DeploymentType.Install => "Installing…",
+        DeploymentType.Repair => "Repairing…",
+        _ => "Uninstalling…",
+    };
+
+    public const string DefaultProgressDetail = "This window closes automatically when finished.";
+
+    public const string DefaultWelcomeCloseMessage = "Save your work before continuing. These apps will close automatically.";
+
+    public static string DefaultWelcomeNoProcessesMessage(DeploymentType type) => type switch
+    {
+        DeploymentType.Install => "Select Install to begin.",
+        DeploymentType.Repair => "Select Repair to begin.",
+        _ => "Select Uninstall to begin.",
+    };
+
     public static Dictionary<string, string> StringsPatches(UserExperience ux)
     {
         var p = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(ux.WelcomeCustomMessage))
         {
             p["CloseAppsPrompt.CustomMessage"] = Ps.DataString(ux.WelcomeCustomMessage.Trim());
+        }
+
+        return p;
+    }
+
+    /// <summary>The strings.psd1 values a built package writes for clean titles, subtitles and concise prompts.</summary>
+    public static Dictionary<string, string> StringsPatches(PackageProject project)
+    {
+        var p = StringsPatches(project.Experience);
+
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            var key = type.ToString();
+            var subtitle = Ps.DataString(DialogSubtitle(project.Toolkit.CompanyName, project.App.Version, type, useConfigToken: true));
+            foreach (var section in SubtitleSections)
+            {
+                p[$"{section}.{key}"] = subtitle;
+            }
+
+            p[$"ProgressPrompt.Message.{key}"] = Ps.DataString(DefaultProgressMessage(type));
+            p[$"ProgressPrompt.MessageDetail.{key}"] = Ps.DataString(DefaultProgressDetail);
+            p[$"CloseAppsPrompt.Fluent.DialogMessage.{key}"] = Ps.DataString(DefaultWelcomeCloseMessage);
+            p[$"CloseAppsPrompt.Fluent.DialogMessageNoProcesses.{key}"] = Ps.DataString(DefaultWelcomeNoProcessesMessage(type));
+            p[$"RestartPrompt.Message.{key}"] = Ps.DataString(type switch
+            {
+                DeploymentType.Install => "Restart your computer to finish installing.",
+                DeploymentType.Repair => "Restart your computer to finish the repair.",
+                _ => "Restart your computer to finish uninstalling.",
+            });
+            p[$"BlockExecutionText.Message.{key}"] = Ps.DataString(type switch
+            {
+                DeploymentType.Install => "This app is temporarily unavailable while the installation finishes.",
+                DeploymentType.Repair => "This app is temporarily unavailable while the repair finishes.",
+                _ => "This app is temporarily unavailable while the uninstall finishes.",
+            });
+        }
+
+        return p;
+    }
+
+    /// <summary>Updates the subtitles in a localized strings.psd1 while keeping its translated deployment text.</summary>
+    public static Dictionary<string, string> LocalizedSubtitlePatches(string content, PackageProject project)
+    {
+        var p = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var data = Psd1Reader.Read(content);
+        var hasCompany = !string.IsNullOrWhiteSpace(project.Toolkit.CompanyName);
+        var version = project.App.Version.Trim();
+
+        foreach (var section in SubtitleSections)
+        {
+            foreach (var type in Enum.GetValues<DeploymentType>())
+            {
+                var path = $"{section}.{type}";
+                var existing = Psd1Reader.GetString(data, path);
+                if (existing is null || !existing.StartsWith(DefaultSubtitlePrefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var action = existing[DefaultSubtitlePrefix.Length..].Trim();
+                if (action.Length == 0)
+                {
+                    continue;
+                }
+
+                var parts = new List<string>(3);
+                if (hasCompany)
+                {
+                    parts.Add(CompanyToken);
+                }
+
+                if (version.Length > 0)
+                {
+                    parts.Add(version);
+                }
+
+                parts.Add(action);
+                p[path] = Ps.DataString(string.Join(" · ", parts));
+            }
         }
 
         return p;

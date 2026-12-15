@@ -36,8 +36,7 @@ public static class IntuneArtifacts
             : $"{SetupFile} -DeploymentType {type} -DeployMode {deployMode}";
 
     /// <summary>The app's name in Intune, such as "Citrix Workspace". The publisher has a field of its own, so it isn't repeated.</summary>
-    public static string DisplayName(PackageProject project) =>
-        !string.IsNullOrWhiteSpace(project.App.Name) ? project.App.Name.Trim() : project.App.Vendor.Trim();
+    public static string DisplayName(PackageProject project) => project.App.DefaultInstallTitle;
 
     public static string Publisher(PackageProject project) => project.App.Vendor.Trim();
 

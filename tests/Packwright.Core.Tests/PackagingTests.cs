@@ -259,4 +259,63 @@ public class PackagingTests
         Assert.Equal(ConditionKind.FileExists, conditional.Condition.Kind);
         Assert.True(conditional.ContinueOnError);
     }
+
+    [Fact]
+    public async Task BuildWritesCleanDialogSubtitlesAndConciseUniversalPromptsToStringsFiles()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.App.Vendor = "Citrix Systems";
+        project.App.Name = "Citrix Workspace";
+        project.App.Version = "26.10.0";
+        project.Toolkit.CompanyName = string.Empty;
+
+        var toolkit = TestPaths.CreateToolkit();
+        var deDir = Directory.CreateDirectory(Path.Combine(toolkit, "Strings", "de")).FullName;
+        File.WriteAllText(Path.Combine(deDir, "strings.psd1"), """
+            @{
+                ProgressPrompt = @{
+                    Subtitle = @{
+                        Install = '{Toolkit\CompanyName} - Installation der Anwendung'
+                        Repair = '{Toolkit\CompanyName} - Reparatur der Anwendung'
+                        Uninstall = '{Toolkit\CompanyName} - Deinstallation der Anwendung'
+                    }
+                }
+            }
+            """);
+
+        var output = TestPaths.NewTempDirectory();
+        var result = await PackageBuilder.BuildAsync(project, new BuildOptions { ToolkitPath = toolkit, OutputPath = output });
+        Assert.Empty(result.Warnings);
+
+        var script = File.ReadAllText(Path.Combine(result.PackagePath, "Invoke-AppDeployToolkit.ps1"));
+        Assert.Contains("InstallTitle = 'Citrix Workspace'", script);
+        Assert.Contains("InstallName = ''", script);
+
+        var stringsText = File.ReadAllText(Path.Combine(result.PackagePath, "Strings", "strings.psd1"));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(stringsText));
+        var strings = Psd1Reader.Read(stringsText);
+        Assert.Equal("Version 26.10.0 · Installation", Psd1Reader.GetString(strings, "ProgressPrompt.Subtitle.Install"));
+        Assert.Equal("Version 26.10.0 · Uninstall", Psd1Reader.GetString(strings, "ProgressPrompt.Subtitle.Uninstall"));
+        Assert.Equal("Version 26.10.0 · Repair", Psd1Reader.GetString(strings, "ProgressPrompt.Subtitle.Repair"));
+        Assert.Equal("Version 26.10.0 · Installation", Psd1Reader.GetString(strings, "CloseAppsPrompt.Fluent.Subtitle.Install"));
+        Assert.Equal("Version 26.10.0 · Installation", Psd1Reader.GetString(strings, "InstallationPrompt.Subtitle.Install"));
+        Assert.Equal("Version 26.10.0 · Installation", Psd1Reader.GetString(strings, "RestartPrompt.Subtitle.Install"));
+        Assert.Equal("Version 26.10.0 · Installation", Psd1Reader.GetString(strings, "BlockExecutionText.Subtitle.Install"));
+        Assert.Equal("Installing…", Psd1Reader.GetString(strings, "ProgressPrompt.Message.Install"));
+        Assert.Equal("This window closes automatically when finished.", Psd1Reader.GetString(strings, "ProgressPrompt.MessageDetail.Install"));
+        Assert.DoesNotContain("PSAppDeployToolkit", Psd1Reader.GetString(strings, "ProgressPrompt.Subtitle.Install"));
+
+        var deText = File.ReadAllText(Path.Combine(result.PackagePath, "Strings", "de", "strings.psd1"));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(deText));
+        var de = Psd1Reader.Read(deText);
+        Assert.Equal("26.10.0 · Installation der Anwendung", Psd1Reader.GetString(de, "ProgressPrompt.Subtitle.Install"));
+
+        // When an organisation is set, it stays in the subtitle via config.psd1 alongside the version.
+        project.Toolkit.CompanyName = "Contoso IT";
+        var withCompany = Psd1Patcher.StringsPatches(project);
+        var patched = Psd1Patcher.Apply(File.ReadAllText(Path.Combine(TestPaths.ToolkitTemplate, "Strings", "strings.psd1")), withCompany, out var notFound);
+        Assert.Empty(notFound);
+        var data = Psd1Reader.Read(patched);
+        Assert.Equal(@"{Toolkit\CompanyName} · Version 26.10.0 · Installation", Psd1Reader.GetString(data, "ProgressPrompt.Subtitle.Install"));
+    }
 }

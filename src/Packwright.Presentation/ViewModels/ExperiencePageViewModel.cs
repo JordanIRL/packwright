@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 
 namespace Packwright.App.ViewModels;
 
@@ -24,6 +25,9 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Preview = new WelcomePreviewViewModel();
         Processes.CollectionChanged += OnProcessesChanged;
         Toolkit.PropertyChanged += OnToolkitPropertyChanged;
+        Experience.InstallProgress.PropertyChanged += OnProgressPropertyChanged;
+        Experience.UninstallProgress.PropertyChanged += OnProgressPropertyChanged;
+        Experience.RepairProgress.PropertyChanged += OnProgressPropertyChanged;
         Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
         RefreshPreview();
     }
@@ -32,10 +36,15 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     {
         Processes.CollectionChanged -= OnProcessesChanged;
         Toolkit.PropertyChanged -= OnToolkitPropertyChanged;
+        Experience.InstallProgress.PropertyChanged -= OnProgressPropertyChanged;
+        Experience.UninstallProgress.PropertyChanged -= OnProgressPropertyChanged;
+        Experience.RepairProgress.PropertyChanged -= OnProgressPropertyChanged;
         Welcome.Detach();
     }
 
     private void OnProcessesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshPreview();
+
+    private void OnProgressPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshPreview();
 
     private void OnToolkitPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -102,6 +111,46 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     partial void OnWelcomeChanged(WelcomeEditorViewModel oldValue, WelcomeEditorViewModel newValue) => oldValue?.Detach();
 
     public ProgressOptions Progress => Experience.GetProgress(SelectedType);
+
+    public string DefaultProgressMessage => Psd1Patcher.DefaultProgressMessage(SelectedType);
+
+    public string DefaultProgressDetail => Psd1Patcher.DefaultProgressDetail;
+
+    public IReadOnlyList<ChoiceItem> ProgressLocations { get; } =
+    [
+        new(string.Empty, "Centre (toolkit default)"),
+        new("BottomRight", "Bottom right"),
+        new("TopRight", "Top right"),
+        new("BottomLeft", "Bottom left"),
+        new("TopLeft", "Top left"),
+        new("TopCenter", "Top centre"),
+        new("BottomCenter", "Bottom centre"),
+        new("Center", "Centre"),
+    ];
+
+    public ChoiceItem SelectedProgressLocation
+    {
+        get
+        {
+            var loc = Progress.WindowLocation;
+            if (string.IsNullOrWhiteSpace(loc) || string.Equals(loc, "Default", StringComparison.OrdinalIgnoreCase))
+            {
+                return ProgressLocations[0];
+            }
+
+            return ProgressLocations.FirstOrDefault(l => string.Equals(l.Value, loc, StringComparison.OrdinalIgnoreCase))
+                ?? ProgressLocations[0];
+        }
+        set
+        {
+            if (value is not null && !string.Equals(Progress.WindowLocation, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                Progress.WindowLocation = value.Value;
+                OnPropertyChanged();
+                RefreshPreview();
+            }
+        }
+    }
 
     public bool IsInstall => SelectedType == DeploymentType.Install;
 
@@ -183,6 +232,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     {
         Welcome = new WelcomeEditorViewModel(Experience.GetWelcome(value));
         OnPropertyChanged(nameof(Progress));
+        OnPropertyChanged(nameof(DefaultProgressMessage));
+        OnPropertyChanged(nameof(SelectedProgressLocation));
         OnPropertyChanged(nameof(IsInstall));
         RefreshPreview();
     }
@@ -208,6 +259,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(SelectedPreset));
         OnPropertyChanged(nameof(IsCustomPreset));
         OnPropertyChanged(nameof(AppsToCloseHint));
+        OnPropertyChanged(nameof(SelectedProgressLocation));
         Preview.Update(Project, SelectedType);
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
@@ -480,6 +532,14 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial string NotShownReason { get; set; } = string.Empty;
 
+    [ObservableProperty] public partial bool ShowProgress { get; set; } = true;
+
+    [ObservableProperty] public partial string ProgressHeading { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string ProgressMessage { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string ProgressDetail { get; set; } = string.Empty;
+
     public bool HasApps => Apps.Count > 0;
 
     public bool HasCustomMessage => CustomMessage.Length > 0;
@@ -503,9 +563,9 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
         var processes = ux.ProcessesToClose.Where(p => !string.IsNullOrWhiteSpace(p.Name)).ToList();
         var verb = type switch
         {
-            DeploymentType.Install => ("Install", "installation", "App Installation"),
-            DeploymentType.Uninstall => ("Uninstall", "uninstallation", "App Uninstallation"),
-            _ => ("Repair", "repair", "App Repair"),
+            DeploymentType.Install => "Install",
+            DeploymentType.Uninstall => "Uninstall",
+            _ => "Repair",
         };
 
         IsVisible = welcome.Mode == WelcomeMode.Always || (welcome.Mode == WelcomeMode.WhenAppsToClose && processes.Count > 0);
@@ -515,19 +575,18 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
         if (welcome.Silent)
         {
             IsVisible = false;
-            NotShownReason = "Apps are closed without asking, so no dialog appears.";
+            NotShownReason = "Apps are closed without asking, so no welcome dialog appears.";
         }
 
-        var title = !string.IsNullOrWhiteSpace(project.App.InstallTitle) ? project.App.InstallTitle : project.App.DisplayTitle;
+        var title = project.App.EffectiveInstallTitle;
         AppTitle = string.IsNullOrWhiteSpace(title) ? "Application name" : title;
-        var company = string.IsNullOrWhiteSpace(project.Toolkit.CompanyName) ? "PSAppDeployToolkit" : project.Toolkit.CompanyName;
-        Subtitle = $"{company} - {verb.Item3}";
+        Subtitle = Psd1Patcher.DialogSubtitle(project.Toolkit.CompanyName, project.App.Version, type, useConfigToken: false);
         Apps = processes.Select(p => string.IsNullOrWhiteSpace(p.Description) ? p.Name : p.Description).ToList();
         Message = processes.Count > 0
-            ? "Please save your work before continuing as the following applications will be closed automatically."
-            : $"Please select {verb.Item1} to continue with the {verb.Item2}.";
+            ? Psd1Patcher.DefaultWelcomeCloseMessage
+            : Psd1Patcher.DefaultWelcomeNoProcessesMessage(type);
         CustomMessage = ux.WelcomeCustomMessage.Trim();
-        PrimaryButton = processes.Count > 0 ? $"Close Apps & {verb.Item1}" : verb.Item1;
+        PrimaryButton = processes.Count > 0 ? $"Close Apps & {verb}" : verb;
         var canDefer = welcome.AllowDefer || (welcome.AllowDeferOnlyWhenAppsOpen && processes.Count > 0);
         ShowDefer = canDefer;
         var deferral = new List<string>();
@@ -552,6 +611,27 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             : null;
         CountdownText = countdown is { } seconds ? $"Automatic Start Countdown  {TimeSpan.FromSeconds(seconds):hh\\:mm\\:ss}" : string.Empty;
         Accent = ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), ExperiencePageViewModel.DefaultAccent);
+
+        var progress = ux.GetProgress(type);
+        ShowProgress = progress.Enabled;
+        ProgressMessage = string.IsNullOrWhiteSpace(progress.StatusMessage)
+            ? Psd1Patcher.DefaultProgressMessage(type)
+            : progress.StatusMessage.Trim();
+        ProgressDetail = string.IsNullOrWhiteSpace(progress.StatusMessageDetail)
+            ? Psd1Patcher.DefaultProgressDetail
+            : progress.StatusMessageDetail.Trim();
+        var location = progress.WindowLocation.Trim() switch
+        {
+            "" or "Default" or "Center" => "Centre",
+            "BottomRight" => "Bottom right",
+            "TopRight" => "Top right",
+            "BottomLeft" => "Bottom left",
+            "TopLeft" => "Top left",
+            "TopCenter" or "Top" => "Top centre",
+            "BottomCenter" or "Bottom" => "Bottom centre",
+            var other => other,
+        };
+        ProgressHeading = $"Progress window · {location}";
     }
 }
 

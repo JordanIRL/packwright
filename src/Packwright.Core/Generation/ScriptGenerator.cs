@@ -178,7 +178,7 @@ public static class ScriptGenerator
         w.Line();
         w.Line("    # Install Titles (Only set here to override defaults set by the toolkit).");
         w.Line($"    InstallName = {Ps.Quote(app.InstallName)}");
-        w.Line($"    InstallTitle = {Ps.Quote(app.InstallTitle)}");
+        w.Line($"    InstallTitle = {Ps.Quote(app.EffectiveInstallTitle)}");
         w.Line();
         w.Line("    # Script variables.");
         w.Line("    DeployAppScriptFriendlyName = $MyInvocation.MyCommand.Name");
@@ -539,6 +539,16 @@ public static class ScriptGenerator
         if (!string.IsNullOrWhiteSpace(progress.WindowLocation))
         {
             p.Add(("WindowLocation", Ps.SingleQuote(progress.WindowLocation)));
+        }
+
+        if (progress.NotTopMost)
+        {
+            p.Add(("NotTopMost", string.Empty));
+        }
+
+        if (progress.AllowMove)
+        {
+            p.Add(("AllowMove", string.Empty));
         }
 
         w.Line(p.Count == 0 ? "    ## Show Progress Message (with the default message)." : "    ## Show Progress Message.");

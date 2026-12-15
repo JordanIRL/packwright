@@ -1218,4 +1218,50 @@ public sealed class PresentationWorkflowTests
         """;
         File.WriteAllText(Path.Combine(folder, "results.json"), json);
     }
+
+    [Fact]
+    public void ApplicationAndExperiencePagesUseCleanDialogTitleSubtitleAndReadOnlyArchitecture()
+    {
+        var (work, _, _, _, vm) = CreateHarness(withToolkit: true);
+        try
+        {
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            project.App.Vendor = "Citrix Systems";
+            project.App.Name = "Citrix Workspace";
+            project.App.Version = "26.10.0";
+            project.Toolkit.CompanyName = string.Empty;
+            vm.OpenSession(project, null);
+
+            vm.Navigate<ApplicationPageViewModel>();
+            var appPage = Assert.IsType<ApplicationPageViewModel>(vm.CurrentPage);
+            Assert.Equal("64-bit (x64)", appPage.ArchitectureDisplay);
+            Assert.Equal("Citrix Workspace", appPage.DefaultTitle);
+
+            project.App.Name = "Workspace App";
+            Assert.Equal("Workspace App", appPage.DefaultTitle);
+            project.App.Name = "Citrix Workspace";
+
+            vm.Navigate<ExperiencePageViewModel>();
+            var experiencePage = Assert.IsType<ExperiencePageViewModel>(vm.CurrentPage);
+            Assert.Equal("Citrix Workspace", experiencePage.Preview.AppTitle);
+            Assert.Equal("Version 26.10.0 · Installation", experiencePage.Preview.Subtitle);
+            Assert.True(experiencePage.Preview.ShowProgress);
+            Assert.Equal("Progress window · Bottom right", experiencePage.Preview.ProgressHeading);
+            Assert.Equal("Installing…", experiencePage.Preview.ProgressMessage);
+            Assert.Equal("This window closes automatically when finished.", experiencePage.Preview.ProgressDetail);
+
+            experiencePage.SelectedProgressLocation = experiencePage.ProgressLocations.First(l => l.Value == "TopRight");
+            Assert.Equal("TopRight", project.Experience.InstallProgress.WindowLocation);
+            Assert.Equal("Progress window · Top right", experiencePage.Preview.ProgressHeading);
+
+            project.Toolkit.CompanyName = "Contoso IT";
+            vm.RefreshSession(force: true);
+            Assert.Equal("Contoso IT · Version 26.10.0 · Installation", experiencePage.Preview.Subtitle);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
 }

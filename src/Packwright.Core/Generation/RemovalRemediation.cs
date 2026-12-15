@@ -16,6 +16,9 @@ public static class RemovalRemediation
     public const string PublishFile = "Publish-Remediation.ps1";
     public const string ReadmeFile = "README.txt";
 
+    /// <summary>The delegated Microsoft Graph permission <see cref="PublishFile"/> asks for.</summary>
+    public const string Permission = "DeviceManagementScripts.ReadWrite.All";
+
     /// <summary>How long one uninstaller may run before the remediation stops it.</summary>
     public const int UninstallMinutes = 15;
 
@@ -275,7 +278,7 @@ public static class RemovalRemediation
             return s.ToString();
         }
 
-        s.Line("#Requires -Modules Microsoft.Graph.Authentication");
+        s.Line(GraphSignIn.Requires);
         s.Line("<#");
         s.Line(".SYNOPSIS");
         s.Line($"Adds the remediation \"{Ascii(plan.DisplayName)}\" to Microsoft Intune.");
@@ -283,38 +286,26 @@ public static class RemovalRemediation
         s.Line(".DESCRIPTION");
         s.Line($"Uploads {DetectionFile} and {RemediationFile} as a script package that runs as System in 64-bit PowerShell. It isn't");
         s.Line("assigned to anyone: assign it in the Intune admin center under Devices > Scripts and remediations.");
-        s.Line("Requires the Microsoft.Graph.Authentication module (Install-Module -Name Microsoft.Graph.Authentication) and an Entra ID");
-        s.Line("app registration with the DeviceManagementScripts.ReadWrite.All delegated permission.");
-        s.Line();
-        s.Line(".PARAMETER TenantId");
-        s.Line("Tenant ID or primary domain, for example contoso.onmicrosoft.com.");
-        s.Line();
-        s.Line(".PARAMETER ClientId");
-        s.Line("Application (client) ID of the app registration used to sign in.");
-        s.Line();
-        s.Line(".PARAMETER DeviceCode");
-        s.Line("Sign in with a device code instead of an interactive browser window.");
+        foreach (var line in GraphSignIn.Help(Permission))
+        {
+            s.Line(line);
+        }
+
         s.Line();
         s.Line(".EXAMPLE");
-        s.Line($".\\{PublishFile} -TenantId contoso.onmicrosoft.com -ClientId 00000000-0000-0000-0000-000000000000");
+        s.Line($".\\{PublishFile}");
         s.Line("#>");
         s.Line();
+        s.Line("[CmdletBinding()]");
+        s.Line("param ()");
+        s.Line();
+        s.Line("$ErrorActionPreference = 'Stop'");
+        foreach (var line in GraphSignIn.Connect(Permission))
+        {
+            s.Line(line);
+        }
+
         s.Raw("""
-            [CmdletBinding()]
-            param
-            (
-                [Parameter(Mandatory = $true)]
-                [System.String]$TenantId,
-
-                [Parameter(Mandatory = $true)]
-                [System.String]$ClientId,
-
-                [Parameter(Mandatory = $false)]
-                [System.Management.Automation.SwitchParameter]$DeviceCode
-            )
-
-            $ErrorActionPreference = 'Stop'
-            Connect-MgGraph -TenantId $TenantId -ClientId $ClientId -Scopes 'DeviceManagementScripts.ReadWrite.All' -UseDeviceCode:$DeviceCode -NoWelcome
 
             function Get-ScriptContent([System.String]$FileName)
             {
@@ -407,8 +398,9 @@ public static class RemovalRemediation
         sb.AppendLine("Remediations need Windows Enterprise E3 or E5, Windows Education A3 or A5, or Windows VDA per user.");
         sb.AppendLine();
         sb.AppendLine("Optional upload command");
-        sb.AppendLine($".\\{PublishFile} -TenantId <tenant> -ClientId <app registration id>");
-        sb.AppendLine("The app registration needs the DeviceManagementScripts.ReadWrite.All delegated permission.");
+        sb.AppendLine($".\\{PublishFile}");
+        sb.AppendLine("Sign in as an Intune administrator in the Windows sign-in window. It needs no app registration or tenant ID.");
+        sb.AppendLine($"It needs the Microsoft.Graph.Authentication module {GraphSignIn.ModuleVersion} or later and asks for the {Permission} permission.");
         sb.AppendLine();
         sb.AppendLine($"On each PC, the remediation writes what it did to {LogName(plan)} in");
         sb.AppendLine(@"C:\ProgramData\Microsoft\IntuneManagementExtension\Logs.");

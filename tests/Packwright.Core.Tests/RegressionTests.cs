@@ -264,15 +264,16 @@ public class RegressionTests
     }
 
     [Fact]
-    public void ChangedStandardReturnCodesAreFlagged()
+    public void ChangedStandardReturnCodesPassButReturnCodeZeroMustStayASuccess()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
-        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Area == IssueArea.Intune && i.Message.Contains("is published as"));
-
         project.Intune.ReturnCodes.First(c => c.Code == 3010).Type = "success";
+        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Area == IssueArea.Intune && i.Message.Contains("Return code"));
+
+        project.Intune.ReturnCodes.First(c => c.Code == 0).Type = "failed";
 
         var issues = ProjectValidator.Validate(project, checkFilesOnDisk: false);
-        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.StartsWith("Return code 3010 is published as softReboot", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.StartsWith("Return code 0 isn't listed as success", StringComparison.Ordinal));
     }
 
     [Fact]

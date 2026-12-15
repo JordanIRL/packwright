@@ -382,7 +382,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     // ------------------------------------------------------------------ publish
 
-    public string PublishCommandText => ".\\Publish-IntuneApp.ps1 -TenantId <your tenant> -ClientId <app registration ID>";
+    public string PublishCommandText => ".\\Publish-IntuneApp.ps1";
 
     public string? IntuneFolder => Result?.IntunePath ?? (string.IsNullOrWhiteSpace(Project.Status.LastBuildOutput) ? null : Path.Combine(Project.Status.LastBuildOutput, "Intune"));
 

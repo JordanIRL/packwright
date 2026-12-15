@@ -143,6 +143,32 @@ public class PackagingTests
     }
 
     [Fact]
+    public void ProjectsSavedWith32BitSettingsOpenFor64BitWindows()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Detection.Rules.Clear();
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.File, Path = @"%ProgramFiles%\Contoso", Item = "agent.exe", Check32BitOn64System = true });
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.Registry, Path = @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\Agent", Check32BitOn64System = true });
+        var node = System.Text.Json.Nodes.JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
+        node["app"]!["architecture"] = "x86";
+        node["detection"]!["requirements"]!["architecture"] = "x64x86";
+        node["detection"]!["requirements"]!["minimumWindowsRelease"] = "W11_25H2";
+
+        var loaded = ProjectSerializer.Deserialize(node.ToJsonString());
+
+        Assert.Equal("x64", loaded.App.Architecture);
+        Assert.Equal("x64", loaded.Detection.Requirements.Architecture);
+        var file = loaded.Detection.Rules[0];
+        Assert.Equal(@"%ProgramFiles(x86)%\Contoso", file.Path);
+        Assert.False(file.Check32BitOn64System);
+        var registry = loaded.Detection.Rules[1];
+        Assert.Equal(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Contoso\Agent", registry.Path);
+        Assert.False(registry.Check32BitOn64System);
+        Assert.True(RegistryTarget.For(registry).Is32Bit);
+        Assert.DoesNotContain("minimumWindowsRelease", ProjectSerializer.Serialize(loaded));
+    }
+
+    [Fact]
     public void ScriptDetailsHaveDefaultsAndValidImportedValuesSurvive()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team");

@@ -109,11 +109,12 @@ public partial class AppInfo : ObservableObject
     [ObservableProperty] public partial string Vendor { get; set; } = string.Empty;
     [ObservableProperty] public partial string Name { get; set; } = string.Empty;
     [ObservableProperty] public partial string Version { get; set; } = string.Empty;
+    /// <summary>x64, arm64 or Neutral. Packages are for 64-bit Windows only, so an x86 app is packaged as x64.</summary>
     [ObservableProperty] public partial string Architecture { get; set; } = "x64";
 
     partial void OnArchitectureChanged(string value)
     {
-        if (value is null)
+        if (value is null || value.Equals("x86", StringComparison.OrdinalIgnoreCase))
         {
             Architecture = "x64";
         }

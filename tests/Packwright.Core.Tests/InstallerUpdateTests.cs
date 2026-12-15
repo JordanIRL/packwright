@@ -208,7 +208,7 @@ public class InstallerUpdateTests
     {
         var project = PreviousRelease();
         project.App.Version = "2026.1";
-        project.Detection.Requirements.Architecture = "AllWithARM64";
+        project.Detection.Requirements.Architecture = "arm64";
         var fresh = InstallerAnalyzer.Analyze(TestPaths.Msi);
         fresh.Architecture = "arm64";
         fresh.ProductVersion = "1.0.0";
@@ -216,7 +216,7 @@ public class InstallerUpdateTests
         Assert.Equal("2026.1", update.Updated.App.Version);
         Assert.Equal("1.0.0", update.Updated.Detection.Rules[0].ProductVersion);
         Assert.Equal("arm64", update.Updated.App.Architecture);
-        Assert.Equal("AllWithARM64", update.Updated.Detection.Requirements.Architecture);
+        Assert.Equal("arm64", update.Updated.Detection.Requirements.Architecture);
         Assert.Contains(update.Warnings, w => w.Contains("older"));
         Assert.Contains(update.Warnings, w => w.Contains("custom version"));
     }

@@ -225,7 +225,6 @@
                                         <TextBox Classes="code" Text="{Binding Rule.Value}" PlaceholderText="{Binding ValuePlaceholder}" />
                                     </StackPanel>
                                 </Grid>
-                                <CheckBox IsChecked="{Binding Rule.Check32BitOn64System}" Content="Look in the 32-bit locations on 64-bit Windows" />
                             </StackPanel>
 
                             <!-- Registry -->
@@ -252,7 +251,8 @@
                                         <TextBox Classes="code" Text="{Binding Rule.Value}" PlaceholderText="{Binding ValuePlaceholder}" />
                                     </StackPanel>
                                 </Grid>
-                                <CheckBox IsChecked="{Binding Use32BitRegistry}" Content="Look in the 32-bit registry on 64-bit Windows" />
+                                <CheckBox IsChecked="{Binding Rule.Check32BitOn64System}" IsVisible="{Binding Rule.Check32BitOn64System}"
+                                          Content="Look in the 32-bit registry" />
                                 <Border Classes="sunken" Padding="14,12" CornerRadius="8">
                                     <StackPanel Spacing="6">
                                         <CheckBox IsChecked="{Binding CreateRegistryEntry}" IsEnabled="{Binding CanToggleRegistryEntry}"
@@ -281,7 +281,7 @@
                                              VerticalContentAlignment="Top" Text="{Binding Rule.Script}" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
                                     <TextBlock Classes="help" Text="Write something to the output and exit with 0 when the app is installed. Write nothing when it isn't." />
                                 </StackPanel>
-                                <CheckBox IsChecked="{Binding Rule.RunAs32Bit}" Content="Run as a 32-bit process" />
+                                <CheckBox IsChecked="{Binding Rule.RunAs32Bit}" IsVisible="{Binding Rule.RunAs32Bit}" Content="Run as a 32-bit process" />
                                 <CheckBox IsChecked="{Binding Rule.EnforceSignatureCheck}" Content="Require a signed script" />
                             </StackPanel>
                         </StackPanel>
@@ -292,7 +292,7 @@
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel>
                                 <TextBlock Classes="label" Margin="0" Text="Detection script Packwright writes" />
-                                <TextBlock Classes="help" Margin="0,3,0,0" Text="Checks both 64-bit and 32-bit Installed apps entries." />
+                                <TextBlock Classes="help" Margin="0,3,0,0" Text="Checks every Installed apps entry, including the ones 32-bit installers write." />
                             </StackPanel>
                             <Button Grid.Column="1" Classes="ghost" Command="{Binding CopyScriptCommand}" VerticalAlignment="Top">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -322,7 +322,7 @@
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
                                     <TextBlock Classes="label" Text="Minimum Windows version" />
-                                    <ComboBox ItemsSource="{Binding WindowsReleases}" SelectedItem="{Binding SelectedWindowsRelease}" />
+                                    <TextBlock Classes="body" Margin="0,8,0,0" Text="{Binding MinimumWindows}" />
                                 </StackPanel>
                             </Grid>
                             <Grid ColumnDefinitions="*,16,*,16,*,16,*" Classes="advanced">

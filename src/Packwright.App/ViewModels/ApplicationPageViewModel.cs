@@ -18,7 +18,7 @@ public sealed partial class ApplicationPageViewModel(ProjectSession session) : P
 
     public PackageProject Project => Session.Project;
 
-    public IReadOnlyList<string> Architectures { get; } = ["x64", "x86", "arm64", "Neutral"];
+    public IReadOnlyList<string> Architectures { get; } = ["x64", "arm64", "Neutral"];
 
     public string DefaultTitle => string.IsNullOrWhiteSpace(App.DisplayTitle) ? "Vendor Name Version" : App.DisplayTitle;
 

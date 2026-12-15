@@ -140,17 +140,11 @@ public class GeneratorTests
     }
 
     [Fact]
-    public void NewPackagesNeedWindows11Version25H2AndOfferOnly24H2OrLater()
+    public void EveryPackageNeedsWindows11Version24H2On64BitWindows()
     {
-        Assert.Equal("W11_25H2", new RequirementSettings().MinimumWindowsRelease);
-        Assert.Equal(["W11_24H2", "W11_25H2", "W11_26H2"], RequirementSettings.WindowsReleases);
-        Assert.Equal("Windows 11 26H2", RequirementSettings.WindowsReleaseTitle("W11_26H2"));
-    }
-
-    [Fact]
-    public void EveryOfferedReleaseThatIntuneRefusesAsAMinimumHasABuildToRequire()
-    {
-        Assert.All(RequirementSettings.WindowsReleases, r => Assert.NotNull(RequirementSettings.RequiredWindowsBuild(r)));
-        Assert.Null(RequirementSettings.RequiredWindowsBuild(RequirementSettings.NewestIntuneWindowsRelease));
+        Assert.Equal("x64", new RequirementSettings().Architecture);
+        Assert.Equal(["x64", "arm64"], RequirementSettings.Architectures);
+        Assert.Equal("Windows 11 24H2", RequirementSettings.MinimumWindows);
+        Assert.Equal(26100, RequirementSettings.MinimumWindowsBuild);
     }
 }

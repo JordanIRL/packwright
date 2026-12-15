@@ -35,8 +35,9 @@ public static class IntuneArtifacts
             ? $"{SetupFile} -DeploymentType {type}"
             : $"{SetupFile} -DeploymentType {type} -DeployMode {deployMode}";
 
+    /// <summary>The app's name in Intune, such as "Citrix Workspace". The publisher has a field of its own, so it isn't repeated.</summary>
     public static string DisplayName(PackageProject project) =>
-        string.Join(' ', new[] { project.App.Vendor, project.App.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        !string.IsNullOrWhiteSpace(project.App.Name) ? project.App.Name.Trim() : project.App.Vendor.Trim();
 
     public static string Publisher(PackageProject project) => project.App.Vendor.Trim();
 
@@ -47,7 +48,7 @@ public static class IntuneArtifacts
             return project.App.Description.Trim();
         }
 
-        return $"{DisplayName(project)} {project.App.Version}".Trim();
+        return project.App.DisplayTitle;
     }
 
     /// <summary>Converts HKLM:\ style paths to the HKEY_LOCAL_MACHINE\ form Intune expects.</summary>
@@ -118,7 +119,8 @@ public static class IntuneArtifacts
         var o = new JsonObject
         {
             ["architecture"] = r.Architecture,
-            ["minimumSupportedWindowsRelease"] = r.MinimumWindowsRelease,
+            ["minimumSupportedWindowsRelease"] = RequirementSettings.IntuneWindowsRelease,
+            ["minimumWindowsBuild"] = RequirementSettings.MinimumWindowsBuild,
         };
         if (r.MinimumFreeDiskSpaceMB is > 0)
         {
@@ -380,16 +382,11 @@ public static class IntuneArtifacts
                 """);
         }
 
-        var requiredBuild = RequirementSettings.RequiredWindowsBuild(project.Detection.Requirements.MinimumWindowsRelease);
-        if (requiredBuild is not null)
-        {
-            var release = RequirementSettings.WindowsReleaseTitle(project.Detection.Requirements.MinimumWindowsRelease);
-            var newest = RequirementSettings.WindowsReleaseTitle(RequirementSettings.NewestIntuneWindowsRelease);
-            L();
-            L($"# Intune takes {newest} at most as the minimum Windows release, so a requirement script checks for {release}");
-            L($"# (build {requiredBuild.Value.ToString(CultureInfo.InvariantCulture)}) or later.");
-            L($"$windowsBuildScript = {Ps.SingleQuote(WindowsBuildScript)}");
-        }
+        var build = RequirementSettings.MinimumWindowsBuild.ToString(CultureInfo.InvariantCulture);
+        L();
+        L($"# Intune takes Windows 11 23H2 at most as the minimum Windows release, so a requirement script checks for");
+        L($"# {RequirementSettings.MinimumWindows} (build {build}) or later.");
+        L($"$windowsBuildScript = {Ps.SingleQuote(WindowsBuildScript)}");
 
         L();
         L("$app = [ordered]@{");
@@ -426,25 +423,22 @@ public static class IntuneArtifacts
         L($"    allowAvailableUninstall = {Bool(i.AllowAvailableUninstall)}");
 
         var r = project.Detection.Requirements;
-        L($"    allowedArchitectures = {Ps.SingleQuote(GraphArchitectures(r.Architecture))}");
+        L($"    allowedArchitectures = {Ps.SingleQuote(r.Architecture)}");
         L("    applicableArchitectures = 'none'");
-        L($"    minimumSupportedWindowsRelease = {Ps.SingleQuote(RequirementSettings.GraphWindowsRelease(r.MinimumWindowsRelease))}");
-        if (requiredBuild is not null)
-        {
-            L("    requirementRules = @(");
-            L("        [ordered]@{");
-            L("            '@odata.type' = '#microsoft.graph.win32LobAppPowerShellScriptRequirement'");
-            L($"            displayName = {Ps.SingleQuote(WindowsBuildScriptName)}");
-            L("            scriptContent = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($windowsBuildScript))");
-            L("            enforceSignatureCheck = $false");
-            L("            runAs32Bit = $false");
-            L("            runAsAccount = 'system'");
-            L("            detectionType = 'integer'");
-            L("            operator = 'greaterThanOrEqual'");
-            L($"            detectionValue = '{requiredBuild.Value.ToString(CultureInfo.InvariantCulture)}'");
-            L("        }");
-            L("    )");
-        }
+        L($"    minimumSupportedWindowsRelease = {Ps.SingleQuote(RequirementSettings.IntuneWindowsRelease)}");
+        L("    requirementRules = @(");
+        L("        [ordered]@{");
+        L("            '@odata.type' = '#microsoft.graph.win32LobAppPowerShellScriptRequirement'");
+        L($"            displayName = {Ps.SingleQuote(WindowsBuildScriptName)}");
+        L("            scriptContent = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($windowsBuildScript))");
+        L("            enforceSignatureCheck = $false");
+        L("            runAs32Bit = $false");
+        L("            runAsAccount = 'system'");
+        L("            detectionType = 'integer'");
+        L("            operator = 'greaterThanOrEqual'");
+        L($"            detectionValue = '{build}'");
+        L("        }");
+        L("    )");
 
         void Minimum(string key, int? value)
         {
@@ -637,13 +631,6 @@ public static class IntuneArtifacts
     public const string ScopeTagPermission = "DeviceManagementRBAC.Read.All";
 
     /// <summary>Such as "x64,x86" for x64x86: the architectures Intune installs the app on.</summary>
-    public static string GraphArchitectures(string architecture) => architecture switch
-    {
-        "x64x86" => "x64,x86",
-        "AllWithARM64" => "x64,x86,arm64",
-        _ => architecture,
-    };
-
     private static string Bool(bool value) => value ? "$true" : "$false";
 
     private static string IconType(string fileName) =>

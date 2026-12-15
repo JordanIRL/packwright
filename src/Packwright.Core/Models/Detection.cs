@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -141,66 +142,35 @@ public partial class DetectionSettings : ObservableObject
 
 public partial class RequirementSettings : ObservableObject
 {
-    /// <summary>x64, x86, arm64, x64x86 or AllWithARM64.</summary>
+    /// <summary>x64 or arm64. Packages are for 64-bit Windows only, so a 32-bit choice saved by an earlier version opens as x64.</summary>
     [ObservableProperty] public partial string Architecture { get; set; } = "x64";
 
-    /// <summary>Minimum Windows release, such as W11_25H2.</summary>
-    [ObservableProperty] public partial string MinimumWindowsRelease { get; set; } = DefaultWindowsRelease;
+    partial void OnArchitectureChanged(string value)
+    {
+        if (!Architectures.Contains(value, StringComparer.Ordinal))
+        {
+            Architecture = "x64";
+        }
+    }
 
     [ObservableProperty] public partial int? MinimumFreeDiskSpaceMB { get; set; }
     [ObservableProperty] public partial int? MinimumMemoryMB { get; set; }
     [ObservableProperty] public partial int? MinimumProcessors { get; set; }
     [ObservableProperty] public partial int? MinimumCpuSpeedMHz { get; set; }
 
-    public static readonly string[] Architectures = ["x64", "x86", "arm64", "x64x86", "AllWithARM64"];
+    public static readonly string[] Architectures = ["x64", "arm64"];
 
-    public const string DefaultWindowsRelease = "W11_25H2";
+    /// <summary>The Windows every package needs.</summary>
+    public const string MinimumWindows = "Windows 11 24H2";
 
-    /// <summary>The releases offered for new packages, oldest first. Packages saved with an older one keep it.</summary>
-    public static readonly string[] WindowsReleases = ["W11_24H2", "W11_25H2", "W11_26H2"];
-
-    /// <summary>Such as "Windows 11 25H2" for W11_25H2.</summary>
-    public static string WindowsReleaseTitle(string release) => release.Replace("W10_", "Windows 10 ").Replace("W11_", "Windows 11 ");
-
-    /// <summary>Windows 10 releases before 21H2, which Intune stores by their number alone.</summary>
-    private static readonly string[] NumberedWindows10Releases = ["1607", "1703", "1709", "1803", "1809", "1903", "1909", "2004", "21H1"];
-
-    /// <summary>The newest release Intune takes as a minimum Windows release. It refuses later ones, such as Windows11_25H2.</summary>
-    public const string NewestIntuneWindowsRelease = "W11_23H2";
-
-    /// <summary>The build number of each release newer than Intune takes, as Windows writes it in CurrentBuild.</summary>
-    private static readonly Dictionary<string, int> BuildsNewerThanIntune = new(StringComparer.Ordinal)
-    {
-        ["W11_24H2"] = 26100,
-        ["W11_25H2"] = 26200,
-        ["W11_26H2"] = 26300,
-    };
+    /// <summary>The build number of Windows 11 24H2, as Windows writes it in CurrentBuild.</summary>
+    public const int MinimumWindowsBuild = 26100;
 
     /// <summary>
-    /// The Windows build a device needs for a release that Intune doesn't take as a minimum, such as 26200 for
-    /// W11_25H2, or null when Intune takes the release itself.
+    /// The minimum release Intune is given. Intune refuses releases after Windows 11 23H2, so the publish script gives
+    /// it this one and adds a requirement script that checks for <see cref="MinimumWindowsBuild"/>.
     /// </summary>
-    public static int? RequiredWindowsBuild(string release) => BuildsNewerThanIntune.TryGetValue(release, out var build) ? build : null;
-
-    /// <summary>
-    /// The minimum release Intune is given, such as Windows11_22H2 for W11_22H2 and 2H20 for W10_20H2. A release
-    /// newer than Intune takes is given as Windows11_23H2, and <see cref="RequiredWindowsBuild"/> says which build to require.
-    /// </summary>
-    public static string GraphWindowsRelease(string release)
-    {
-        if (RequiredWindowsBuild(release) is not null)
-        {
-            release = NewestIntuneWindowsRelease;
-        }
-
-        if (!release.StartsWith("W10_", StringComparison.Ordinal))
-        {
-            return release.StartsWith("W11_", StringComparison.Ordinal) ? "Windows11_" + release[4..] : release;
-        }
-
-        var number = release[4..];
-        return number == "20H2" ? "2H20" : NumberedWindows10Releases.Contains(number, StringComparer.Ordinal) ? number : "Windows10_" + number;
-    }
+    public const string IntuneWindowsRelease = "Windows11_23H2";
 }
 
 /// <summary>What Intune accepts in a detection rule.</summary>
@@ -210,6 +180,31 @@ public static class DetectionRules
     public static bool ComparesText(DetectionRule rule) => rule.Kind == DetectionKind.Registry && rule.RegistryType == RegistryDetectionType.String;
 
     public static bool IsTextOperator(ComparisonOperator op) => op is ComparisonOperator.Equal or ComparisonOperator.NotEqual;
+
+    /// <summary>
+    /// Names a 32-bit location in the rule's path, such as %ProgramFiles(x86)% or HKLM\SOFTWARE\WOW6432Node, in place of
+    /// the "32-bit locations on 64-bit Windows" setting, which packages for 64-bit Windows don't offer. A registry key
+    /// outside HKLM\SOFTWARE, which has no WOW6432Node path, keeps the setting.
+    /// </summary>
+    public static void Use64BitPaths(DetectionRule rule)
+    {
+        if (!rule.Check32BitOn64System)
+        {
+            return;
+        }
+
+        if (rule.Kind == DetectionKind.File)
+        {
+            var path = Regex.Replace(rule.Path, "%(ProgramFiles|CommonProgramFiles)%", "%$1(x86)%", RegexOptions.IgnoreCase);
+            rule.Path = Regex.Replace(path, @"\\System32(?=\\|$)", @"\SysWOW64", RegexOptions.IgnoreCase);
+            rule.Check32BitOn64System = false;
+        }
+        else if (rule.Kind == DetectionKind.Registry && RegistryTarget.For(rule) is var target && target.EditorPath != target.Path)
+        {
+            rule.Path = target.EditorPath;
+            rule.Check32BitOn64System = false;
+        }
+    }
 
     /// <summary>Changes a comparison Intune doesn't offer for the rule to "equals".</summary>
     public static void FitOperator(DetectionRule rule)

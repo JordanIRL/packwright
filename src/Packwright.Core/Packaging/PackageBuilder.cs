@@ -330,7 +330,7 @@ public static partial class PackageBuilder
         }
 
         sb.AppendLine();
-        sb.AppendLine($"Requirements: {project.Detection.Requirements.Architecture}, {RequirementSettings.WindowsReleaseTitle(project.Detection.Requirements.MinimumWindowsRelease)} or later");
+        sb.AppendLine($"Requirements: {project.Detection.Requirements.Architecture}, {RequirementSettings.MinimumWindows} or later");
         sb.AppendLine();
         sb.AppendLine("Publish with: .\\Publish-IntuneApp.ps1");
         sb.AppendLine("Sign in as an Intune administrator in the Windows sign-in window. It needs no app registration or tenant ID.");

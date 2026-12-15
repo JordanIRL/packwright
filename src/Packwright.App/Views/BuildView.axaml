@@ -351,7 +351,7 @@
                                                     <TextBlock Classes="caption" Text="{Binding FixDescription}" TextWrapping="Wrap" IsVisible="{Binding CanApply}" />
                                                     <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ShowApplied}">
                                                         <c:LucideIcon NameKey="circle-check" Classes="success" />
-                                                        <TextBlock Classes="caption" Text="Added to Post-Uninstall. Build and test again to check it works." VerticalAlignment="Center" />
+                                                        <TextBlock Classes="caption" Text="In Post-Uninstall. Test the new build to check it works." VerticalAlignment="Center" TextWrapping="Wrap" />
                                                     </StackPanel>
                                                 </StackPanel>
                                             </StackPanel>

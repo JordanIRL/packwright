@@ -228,6 +228,46 @@ public class LeftoverTests
     }
 
     [Fact]
+    public void WhatTheAppLeftBehindIsAddedToTheCleanupAndOtherAppsStayAChoice()
+    {
+        var analysis = LeftoverAnalysis.Analyze(CitrixReport(), "Citrix Workspace", "Citrix Systems");
+        var project = new PackageProject();
+
+        Assert.Equal(16, analysis.ApplyLeftBehind(project));
+
+        var cleanup = Assert.Single(project.Uninstall.Post);
+        Assert.Equal("remove-leftovers", cleanup.Type);
+        Assert.Contains(@"$envProgramData\deviceTRUST", Lines(cleanup, "Folders"));
+        Assert.DoesNotContain(project.Uninstall.Post, s => s.Type == "uninstall-app");
+        Assert.True(LeftoverAnalysis.IsApplied(analysis.Group(LeftoverGroupKind.LeftBehind)!, project));
+        Assert.Equal(0, analysis.ApplyLeftBehind(project));
+    }
+
+    [Fact]
+    public void ALaterTestAddsOnlyNewLeftoversToTheSameCleanup()
+    {
+        var project = new PackageProject();
+        Assert.True(LeftoverAnalysis.Analyze(Report(@"C:\ProgramData\Contoso", @"C:\ProgramData\Contoso\agent.log"), "Contoso Agent", "Contoso").ApplyLeftBehind(project) > 0);
+
+        var added = LeftoverAnalysis.Analyze(Report(@"C:\ProgramData\Contoso", @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso"), "Contoso Agent", "Contoso").ApplyLeftBehind(project);
+
+        var cleanup = Assert.Single(project.Uninstall.Post);
+        Assert.True(added > 0);
+        Assert.Equal([@"$envProgramData\Contoso"], Lines(cleanup, "Folders"));
+        Assert.Contains(Lines(cleanup, "RegistryKeys").Concat(Lines(cleanup, "EmptyKeys")), k => k.Contains("Contoso"));
+    }
+
+    [Fact]
+    public void ACleanupSomeoneTurnedOffStaysOff()
+    {
+        var project = new PackageProject();
+        project.Uninstall.Post.Add(new Step("remove-leftovers") { Enabled = false });
+
+        Assert.Equal(0, LeftoverAnalysis.Analyze(CitrixReport(), "Citrix Workspace", "Citrix Systems").ApplyLeftBehind(project));
+        Assert.Single(project.Uninstall.Post);
+    }
+
+    [Fact]
     public void SandboxTestRecordsAppsAndMarksFolders()
     {
         var runner = SandboxConfig.RunnerScript;

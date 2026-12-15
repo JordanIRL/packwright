@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.Core;
@@ -81,16 +82,10 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public bool HasIssues => Issues.Count > 0;
 
-    public bool HasErrorIssues => Issues.Any(i => i.IsError);
-
-    public bool HasWarningIssuesOnly => HasIssues && !HasErrorIssues;
-
     public bool HasScriptPreview => ScriptPreview.Length > 0;
 
     /// <summary>The script Packwright writes for an Installed apps entry, shown with advanced settings.</summary>
     public bool ShowsScriptPreview => HasScriptPreview && _main.Ui.ShowAdvanced;
-
-    public bool UsesScript => Rules.Any(r => r.Rule.IsScriptBased);
 
     public string RecommendedTitle => RuleKindOption.For(DetectionSuggestions.Recommended(_session.Project)).Title;
 
@@ -116,7 +111,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         get => Architectures.FirstOrDefault(a => a.Value == Requirements.Architecture) ?? Architectures[0];
         set
         {
-            if (value is not null)
+            if (value is not null && Requirements.Architecture != value.Value)
             {
                 Requirements.Architecture = value.Value;
                 OnPropertyChanged();
@@ -131,7 +126,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CanUseRecommended));
         if (_quiet == 0)
         {
-            _previous.Clear();
+            ClearPrevious();
             RefreshMethods();
             RefreshMsiCandidates();
         }
@@ -154,12 +149,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
     }
 
-    partial void OnIssuesChanged(IReadOnlyList<ValidationIssueView> value)
-    {
-        OnPropertyChanged(nameof(HasIssues));
-        OnPropertyChanged(nameof(HasErrorIssues));
-        OnPropertyChanged(nameof(HasWarningIssuesOnly));
-    }
+    partial void OnIssuesChanged(IReadOnlyList<ValidationIssueView> value) => OnPropertyChanged(nameof(HasIssues));
 
     partial void OnScriptPreviewChanged(string value)
     {
@@ -190,6 +180,28 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowsScriptPreview));
     }
 
+    public override void Dispose()
+    {
+        ClearPrevious();
+        foreach (var rule in Rules)
+        {
+            rule.Detach();
+        }
+    }
+
+    private void ClearPrevious()
+    {
+        foreach (var prev in _previous.Values)
+        {
+            if (!Rules.Contains(prev))
+            {
+                prev.Detach();
+            }
+        }
+
+        _previous.Clear();
+    }
+
     /// <summary>Picks up rules changed on other pages, such as by the winget catalogue.</summary>
     private void SyncRules()
     {
@@ -198,7 +210,12 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             return;
         }
 
-        _previous.Clear();
+        ClearPrevious();
+        foreach (var existing in Rules)
+        {
+            existing.Detach();
+        }
+
         _quiet++;
         try
         {
@@ -225,7 +242,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
 
         ScriptPreview = DetectionScriptGenerator.ForProject(_session.Project) is { } script && Rules.Any(r => r.Rule.Kind == DetectionKind.UninstallEntry) ? script : string.Empty;
-        OnPropertyChanged(nameof(UsesScript));
         OnPropertyChanged(nameof(HasRules));
         OnPropertyChanged(nameof(HasSeveralRules));
         OnPropertyChanged(nameof(ShowsRuleList));
@@ -279,6 +295,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             return;
         }
 
+        if (_previous.TryGetValue(current.Rule.Kind, out var stale) && stale != current && !Rules.Contains(stale))
+        {
+            stale.Detach();
+        }
+
         _previous[current.Rule.Kind] = current;
         var next = _previous.TryGetValue(kind, out var earlier) && (!earlier.HasProblem || earlier.IsEdited)
             ? earlier
@@ -319,6 +340,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         {
             Detection.Rules[ruleIndex] = next.Rule;
             Rules[index] = next;
+            if (!_previous.ContainsValue(current))
+            {
+                current.Detach();
+            }
+
             SelectedRule = next;
         }
         finally
@@ -344,7 +370,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         var analysis = installer.Analysis;
         var original = SelectedRule;
         IsLookingInside = true;
-        LookInsideText = $"Looking inside {InstallerName} for an MSI it carries...";
+        LookInsideText = $"Looking inside {InstallerName} for an MSI it carries…";
         try
         {
             var scan = installer.IsScanningOptions ? Task.CompletedTask : installer.ScanOptionsCommand.ExecuteAsync(null);
@@ -360,10 +386,21 @@ public sealed partial class DetectionPageViewModel : PageViewModel
                     LookInsideText = installer.OptionScanText;
                 }
 
-                await Task.Delay(200);
+                try
+                {
+                    await Task.Delay(200, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
             }
 
             await scan;
+        }
+        catch (Exception)
+        {
+            return;
         }
         finally
         {
@@ -376,7 +413,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             return;
         }
 
-        _previous.Remove(DetectionKind.Msi);
+        if (_previous.Remove(DetectionKind.Msi, out var previousMsi) && !Rules.Contains(previousMsi))
+        {
+            previousMsi.Detach();
+        }
+
         if (SelectedRule is { IsMsi: true, IsEdited: false } rule)
         {
             Replace(rule, Fill(DetectionKind.Msi));
@@ -393,7 +434,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         RefreshMsiCandidates();
     }
 
-    [RelayCommand]
     private void AddRule(RuleKindOption? option)
     {
         var kind = option?.Kind ?? DetectionSuggestions.Recommended(_session.Project);
@@ -413,7 +453,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         var kind = DetectionSuggestions.Recommended(_session.Project);
         if (SelectedRule is { } current)
         {
-            _previous.Remove(kind);
+            if (_previous.Remove(kind, out var previous) && !Rules.Contains(previous))
+            {
+                previous.Detach();
+            }
+
             Replace(current, Fill(kind));
         }
         else
@@ -441,9 +485,9 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private void UseMsiCandidate(MsiCandidateViewModel candidate)
+    private void UseMsiCandidate(MsiCandidateViewModel? candidate)
     {
-        if (SelectedRule is not { IsMsi: true } rule)
+        if (candidate is null || SelectedRule is not { IsMsi: true } rule)
         {
             return;
         }
@@ -467,9 +511,25 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
 
         var index = Rules.IndexOf(rule);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var wasSelected = rule == SelectedRule;
         Detection.Rules.Remove(rule.Rule);
-        Rules.Remove(rule);
-        SelectedRule = Rules.Count == 0 ? null : Rules[Math.Clamp(index, 0, Rules.Count - 1)];
+        Rules.RemoveAt(index);
+        if (_previous.TryGetValue(rule.Rule.Kind, out var cached) && cached == rule)
+        {
+            _previous.Remove(rule.Rule.Kind);
+        }
+
+        rule.Detach();
+        if (wasSelected)
+        {
+            SelectedRule = Rules.Count == 0 ? null : Rules[Math.Clamp(index, 0, Rules.Count - 1)];
+        }
+
         Refresh();
     }
 
@@ -554,43 +614,47 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
     {
         Rule = rule;
         _markerId = rule.RegistryMarkerId;
-        rule.PropertyChanged += (_, e) =>
+        rule.PropertyChanged += OnRulePropertyChanged;
+    }
+
+    internal void Detach() => Rule.PropertyChanged -= OnRulePropertyChanged;
+
+    private void OnRulePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(DetectionRule.Summary) or nameof(DetectionRule.IsScriptBased)))
         {
-            if (e.PropertyName is not (nameof(DetectionRule.Summary) or nameof(DetectionRule.IsScriptBased)))
+            IsEdited = true;
+            if (HasProblem && Rule.Kind == DetectionKind.Msi && DetectionSuggestions.IsProductCode(Rule.ProductCode))
             {
-                IsEdited = true;
-                if (HasProblem && Rule.Kind == DetectionKind.Msi && DetectionSuggestions.IsProductCode(Rule.ProductCode))
-                {
-                    Problem = string.Empty;
-                }
+                Problem = string.Empty;
             }
+        }
 
-            if (e.PropertyName == nameof(DetectionRule.Summary))
+        if (e.PropertyName == nameof(DetectionRule.Summary))
+        {
+            OnPropertyChanged(nameof(Detail));
+            if (IsRegistry)
             {
-                OnPropertyChanged(nameof(Detail));
-                if (IsRegistry)
-                {
-                    OnPropertyChanged(nameof(RegistryLocation));
-                    OnPropertyChanged(nameof(HasRegistryLocation));
-                    OnPropertyChanged(nameof(CreateRegistryEntry));
-                    OnPropertyChanged(nameof(CanToggleRegistryEntry));
-                    OnPropertyChanged(nameof(RegistryHelp));
-                    OnPropertyChanged(nameof(RegistryValuePlaceholder));
-                }
+                OnPropertyChanged(nameof(RegistryLocation));
+                OnPropertyChanged(nameof(HasRegistryLocation));
+                OnPropertyChanged(nameof(CreateRegistryEntry));
+                OnPropertyChanged(nameof(CanToggleRegistryEntry));
+                OnPropertyChanged(nameof(RegistryHelp));
+                OnPropertyChanged(nameof(RegistryValuePlaceholder));
             }
+        }
 
-            if (IsRegistry && e.PropertyName is nameof(DetectionRule.Path) or nameof(DetectionRule.Item) or nameof(DetectionRule.Check32BitOn64System))
-            {
-                Source = Caution = string.Empty;
-            }
+        if (IsRegistry && e.PropertyName is nameof(DetectionRule.Path) or nameof(DetectionRule.Item) or nameof(DetectionRule.Check32BitOn64System))
+        {
+            Source = Caution = string.Empty;
+        }
 
-            if (e.PropertyName is nameof(DetectionRule.FileType) or nameof(DetectionRule.RegistryType) or nameof(DetectionRule.Kind) or nameof(DetectionRule.CheckProductVersion))
-            {
-                OnPropertyChanged(nameof(NeedsComparison));
-                OnPropertyChanged(nameof(ValueLabel));
-                OnPropertyChanged(nameof(ValuePlaceholder));
-            }
-        };
+        if (e.PropertyName is nameof(DetectionRule.FileType) or nameof(DetectionRule.RegistryType) or nameof(DetectionRule.Kind) or nameof(DetectionRule.CheckProductVersion))
+        {
+            OnPropertyChanged(nameof(NeedsComparison));
+            OnPropertyChanged(nameof(ValueLabel));
+            OnPropertyChanged(nameof(ValuePlaceholder));
+        }
     }
 
     public DetectionRule Rule { get; }
@@ -723,16 +787,19 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
     private static readonly IReadOnlyList<EnumChoice<ComparisonOperator>> AllOperators =
         Enum.GetValues<ComparisonOperator>().Select(o => new EnumChoice<ComparisonOperator>(o, OperatorName(o))).ToList();
 
+    private static readonly IReadOnlyList<EnumChoice<ComparisonOperator>> TextOperators =
+        AllOperators.Where(o => DetectionRules.IsTextOperator(o.Value)).ToList();
+
     /// <summary>The comparisons Intune offers for the rule: registry strings can only be equal or not equal.</summary>
     public IReadOnlyList<EnumChoice<ComparisonOperator>> Operators =>
-        DetectionRules.ComparesText(Rule) ? AllOperators.Where(o => DetectionRules.IsTextOperator(o.Value)).ToList() : AllOperators;
+        DetectionRules.ComparesText(Rule) ? TextOperators : AllOperators;
 
     public EnumChoice<ComparisonOperator> SelectedOperator
     {
         get => Operators.FirstOrDefault(o => o.Value == Rule.Operator) ?? Operators[0];
         set
         {
-            if (value is not null)
+            if (value is not null && Rule.Operator != value.Value)
             {
                 Rule.Operator = value.Value;
                 OnPropertyChanged();
@@ -752,10 +819,10 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
 
     public EnumChoice<FileDetectionType> SelectedFileType
     {
-        get => FileTypes.First(o => o.Value == Rule.FileType);
+        get => FileTypes.FirstOrDefault(o => o.Value == Rule.FileType) ?? FileTypes[0];
         set
         {
-            if (value is not null)
+            if (value is not null && Rule.FileType != value.Value)
             {
                 Rule.FileType = value.Value;
                 if (value.Value == FileDetectionType.Version)
@@ -779,10 +846,10 @@ public sealed partial class DetectionRuleViewModel : ObservableObject
 
     public EnumChoice<RegistryDetectionType> SelectedRegistryType
     {
-        get => RegistryTypes.First(o => o.Value == Rule.RegistryType);
+        get => RegistryTypes.FirstOrDefault(o => o.Value == Rule.RegistryType) ?? RegistryTypes[0];
         set
         {
-            if (value is not null)
+            if (value is not null && Rule.RegistryType != value.Value)
             {
                 Rule.RegistryType = value.Value;
                 if (value.Value == RegistryDetectionType.Version)

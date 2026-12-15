@@ -32,8 +32,6 @@ public sealed partial class HomeViewModel : PageViewModel
 
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
-    [ObservableProperty] public partial ImportSummaryViewModel? LastImport { get; set; }
-
     [RelayCommand]
     private void Settings() => _main.Navigate<SettingsPageViewModel>();
 
@@ -91,12 +89,33 @@ public sealed partial class HomeViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private async Task OpenRecent(RecentProjectViewModel item) => await _main.OpenProjectAsync(item.Path);
+    private async Task OpenRecent(RecentProjectViewModel? item)
+    {
+        if (IsBusy || item is null)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            await _main.OpenProjectAsync(item.Path);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 
     [RelayCommand]
-    private void ForgetRecent(RecentProjectViewModel item)
+    private void ForgetRecent(RecentProjectViewModel? item)
     {
-        _main.Settings.RecentProjects.RemoveAll(p => p == item.Path);
+        if (item is null)
+        {
+            return;
+        }
+
+        _main.Settings.RecentProjects.RemoveAll(p => string.Equals(p, item.Path, StringComparison.OrdinalIgnoreCase));
         _main.Settings.Save();
         RefreshRecent();
     }
@@ -116,7 +135,7 @@ public sealed class RecentProjectViewModel(string path, HomeViewModel home)
 }
 
 /// <summary>What happened when a script was imported, shown above the steps until dismissed.</summary>
-public sealed partial class ImportSummaryViewModel : ObservableObject
+public sealed class ImportSummaryViewModel
 {
     public ImportSummaryViewModel(ImportResult result)
     {
@@ -138,9 +157,4 @@ public sealed partial class ImportSummaryViewModel : ObservableObject
     public int ReviewCount => Result.StepsToReview.Count;
 
     public bool HasReview => ReviewCount > 0;
-
-    [ObservableProperty] public partial bool IsDismissed { get; set; }
-
-    [RelayCommand]
-    private void Dismiss() => IsDismissed = true;
 }

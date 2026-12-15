@@ -53,6 +53,8 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
     public override void OnShown() => RefreshFiles();
 
+    public override void OnProjectChanged() => RefreshFiles();
+
     private void RefreshFiles()
     {
         foreach (var file in Files)
@@ -65,12 +67,17 @@ public sealed partial class FilesPageViewModel : PageViewModel
     private void Recheck()
     {
         RefreshFiles();
-        _ = _main.VerifySourcesAsync(Session);
+        _main.CheckSourcesInBackground(Session);
     }
 
     [RelayCommand]
-    private async Task Locate(PackageFileViewModel item)
+    private async Task Locate(PackageFileViewModel? item)
     {
+        if (item is null)
+        {
+            return;
+        }
+
         var title = $"Locate {item.Name}";
         var path = item.File.IsDirectory
             ? await _main.Dialogs.PickFolderAsync(title)
@@ -128,9 +135,10 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
     public async Task AddPathsAsync(IEnumerable<string> paths)
     {
-        foreach (var path in paths)
+        foreach (var raw in paths)
         {
-            if (Session.Project.Files.Any(f => string.Equals(Session.Project.ResolvePath(f.SourcePath), path, StringComparison.OrdinalIgnoreCase)))
+            var path = raw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (path.Length == 0 || HasPath(path))
             {
                 continue;
             }
@@ -149,6 +157,10 @@ public sealed partial class FilesPageViewModel : PageViewModel
                         return null;
                     }
                 });
+                if (_main.Session != Session || HasPath(path))
+                {
+                    continue;
+                }
             }
             else if (!file.IsDirectory)
             {
@@ -164,6 +176,12 @@ public sealed partial class FilesPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsEmpty));
     }
 
+    private bool HasPath(string path) =>
+        Session.Project.Files.Any(f => string.Equals(
+            Session.Project.ResolvePath(f.SourcePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            path,
+            StringComparison.OrdinalIgnoreCase));
+
     private static bool IsInstaller(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".msi" or ".exe" or ".msp" or ".msix" or ".msixbundle" or ".appx" or ".appxbundle";
 
@@ -176,9 +194,20 @@ public sealed partial class FilesPageViewModel : PageViewModel
             return;
         }
 
+        var index = Files.IndexOf(file);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var wasSelected = file == SelectedFile;
         Session.Project.Files.Remove(file.File);
-        Files.Remove(file);
-        SelectedFile = Files.FirstOrDefault();
+        Files.RemoveAt(index);
+        if (wasSelected)
+        {
+            SelectedFile = Files.Count == 0 ? null : Files[Math.Clamp(index, 0, Files.Count - 1)];
+        }
+
         OnPropertyChanged(nameof(IsEmpty));
     }
 
@@ -241,6 +270,11 @@ public sealed partial class PackageFileViewModel : ObservableObject
         get => File.Folder;
         set
         {
+            if (File.Folder == value)
+            {
+                return;
+            }
+
             File.Folder = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Destination));
@@ -254,7 +288,13 @@ public sealed partial class PackageFileViewModel : ObservableObject
         get => File.SubFolder;
         set
         {
-            File.SubFolder = value ?? string.Empty;
+            var normalized = value ?? string.Empty;
+            if (File.SubFolder == normalized)
+            {
+                return;
+            }
+
+            File.SubFolder = normalized;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Destination));
             OnPropertyChanged(nameof(HasValidTarget));
@@ -318,6 +358,7 @@ public sealed partial class PackageFileViewModel : ObservableObject
 
     public void RefreshExists()
     {
+        OnPropertyChanged(nameof(SourcePath));
         Exists = File.ExistsAt(SourcePath);
         OnPropertyChanged(nameof(Size));
     }

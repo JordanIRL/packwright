@@ -87,8 +87,6 @@ public sealed partial class ProjectSession : ObservableObject
 
     public int WarningCount => Issues.Count(i => i.Severity == IssueSeverity.Warning);
 
-    public event EventHandler? Changed;
-
     /// <summary>Compares the project with the last check and refreshes problems when it changed. Returns true when it changed.</summary>
     public bool Refresh(bool force = false)
     {
@@ -113,7 +111,6 @@ public sealed partial class ProjectSession : ObservableObject
         OnPropertyChanged(nameof(ErrorCount));
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(DisplayName));
-        Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }
 

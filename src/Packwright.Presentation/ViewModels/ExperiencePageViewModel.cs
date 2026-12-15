@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -20,16 +22,27 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         _session = session;
         Welcome = new WelcomeEditorViewModel(Experience.InstallWelcome);
         Preview = new WelcomePreviewViewModel();
-        Processes.CollectionChanged += (_, _) => RefreshPreview();
-        Toolkit.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
-            {
-                OnPropertyChanged(nameof(IsFluent));
-            }
-        };
+        Processes.CollectionChanged += OnProcessesChanged;
+        Toolkit.PropertyChanged += OnToolkitPropertyChanged;
         Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
         RefreshPreview();
+    }
+
+    public override void Dispose()
+    {
+        Processes.CollectionChanged -= OnProcessesChanged;
+        Toolkit.PropertyChanged -= OnToolkitPropertyChanged;
+        Welcome.Detach();
+    }
+
+    private void OnProcessesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshPreview();
+
+    private void OnToolkitPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
+        {
+            OnPropertyChanged(nameof(IsFluent));
+        }
     }
 
     /// <summary>Ready-made choices for the install's welcome dialog.</summary>
@@ -86,6 +99,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     [ObservableProperty] public partial WelcomeEditorViewModel Welcome { get; set; }
 
+    partial void OnWelcomeChanged(WelcomeEditorViewModel oldValue, WelcomeEditorViewModel newValue) => oldValue?.Detach();
+
     public ProgressOptions Progress => Experience.GetProgress(SelectedType);
 
     public bool IsInstall => SelectedType == DeploymentType.Install;
@@ -96,8 +111,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public WelcomePreviewViewModel Preview { get; }
 
-    public IReadOnlyList<string> DialogStyles => ToolkitOptions.DialogStyles;
-
     public IReadOnlyList<ChoiceItem> Languages { get; } = ToolkitOptions.Languages
         .Select(l => new ChoiceItem(l, l.Length == 0 ? "Match Windows" : CultureName(l)))
         .ToList();
@@ -107,7 +120,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         get => Languages.FirstOrDefault(l => string.Equals(l.Value, Toolkit.LanguageOverride, StringComparison.OrdinalIgnoreCase)) ?? Languages[0];
         set
         {
-            if (value is not null)
+            if (value is not null && !string.Equals(Toolkit.LanguageOverride, value.Value, StringComparison.OrdinalIgnoreCase))
             {
                 Toolkit.LanguageOverride = value.Value;
                 OnPropertyChanged();
@@ -228,7 +241,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     private async Task BrowseAsset(string which)
     {
         var path = await _main.Dialogs.OpenFileAsync("Choose an image", FileTypes.Images);
-        if (path is null)
+        if (path is null || _main.Session != _session)
         {
             return;
         }
@@ -305,30 +318,33 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
     public WelcomeEditorViewModel(WelcomeOptions options)
     {
         Options = options;
-        options.PropertyChanged += (_, e) =>
+        options.PropertyChanged += OnOptionsPropertyChanged;
+    }
+
+    internal void Detach() => Options.PropertyChanged -= OnOptionsPropertyChanged;
+
+    private void OnOptionsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(WelcomeOptions.Mode) or nameof(WelcomeOptions.Silent))
         {
-            if (e.PropertyName is nameof(WelcomeOptions.Mode) or nameof(WelcomeOptions.Silent))
-            {
-                OnPropertyChanged(nameof(IsAlways));
-                OnPropertyChanged(nameof(IsWhenAppsToClose));
-                OnPropertyChanged(nameof(IsNever));
-                OnPropertyChanged(nameof(IsShown));
-                OnPropertyChanged(nameof(ChecksDiskSpace));
-                OnPropertyChanged(nameof(CanDefer));
-            }
-            else if (e.PropertyName is nameof(WelcomeOptions.AllowDefer) or nameof(WelcomeOptions.AllowDeferOnlyWhenAppsOpen))
-            {
-                OnPropertyChanged(nameof(CanDefer));
-                OnPropertyChanged(nameof(DeferralsEnabled));
-            }
-            else if (e.PropertyName == nameof(WelcomeOptions.DeferDeadline))
-            {
-                OnPropertyChanged(nameof(DeadlineDate));
-                OnPropertyChanged(nameof(DeadlineDateOffset));
-                OnPropertyChanged(nameof(DeadlineTime));
-                OnPropertyChanged(nameof(HasDeadline));
-            }
-        };
+            OnPropertyChanged(nameof(IsAlways));
+            OnPropertyChanged(nameof(IsWhenAppsToClose));
+            OnPropertyChanged(nameof(IsNever));
+            OnPropertyChanged(nameof(IsShown));
+            OnPropertyChanged(nameof(ChecksDiskSpace));
+            OnPropertyChanged(nameof(CanDefer));
+        }
+        else if (e.PropertyName is nameof(WelcomeOptions.AllowDefer) or nameof(WelcomeOptions.AllowDeferOnlyWhenAppsOpen))
+        {
+            OnPropertyChanged(nameof(CanDefer));
+            OnPropertyChanged(nameof(DeferralsEnabled));
+        }
+        else if (e.PropertyName == nameof(WelcomeOptions.DeferDeadline))
+        {
+            OnPropertyChanged(nameof(DeadlineDateOffset));
+            OnPropertyChanged(nameof(DeadlineTime));
+            OnPropertyChanged(nameof(HasDeadline));
+        }
     }
 
     public WelcomeOptions Options { get; }
@@ -409,23 +425,17 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
         }
     }
 
-    public DateTime? DeadlineDate
+    public DateTimeOffset? DeadlineDateOffset
     {
-        get => Options.DeferDeadline?.Date;
+        get => Options.DeferDeadline is { } d ? new DateTimeOffset(d.Date) : null;
         set
         {
             if (value is { } v)
             {
                 var time = Options.DeferDeadline?.TimeOfDay ?? TimeSpan.FromHours(17);
-                Options.DeferDeadline = v.Date + time;
+                Options.DeferDeadline = v.DateTime.Date + time;
             }
         }
-    }
-
-    public DateTimeOffset? DeadlineDateOffset
-    {
-        get => Options.DeferDeadline is { } d ? new DateTimeOffset(d.Date) : null;
-        set => DeadlineDate = value?.DateTime;
     }
 
     public TimeSpan? DeadlineTime

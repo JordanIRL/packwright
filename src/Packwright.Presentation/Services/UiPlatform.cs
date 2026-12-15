@@ -20,18 +20,6 @@ public abstract class UiPlatform
 
     /// <summary>Applies the theme setting: Light, Dark or System.</summary>
     public abstract void ApplyTheme(string theme);
-
-    /// <summary>Runs <paramref name="action"/> once on the UI thread after <paramref name="delay"/>.</summary>
-    public void RunOnce(Action action, TimeSpan delay)
-    {
-        IUiTimer? timer = null;
-        timer = CreateTimer(delay, () =>
-        {
-            timer!.Stop();
-            action();
-        });
-        timer.Start();
-    }
 }
 
 public interface IUiTimer

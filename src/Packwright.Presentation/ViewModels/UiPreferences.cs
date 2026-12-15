@@ -13,8 +13,6 @@ public sealed partial class UiPreferences : ObservableObject
     /// <summary>Shows every setting. When off, pages show the essentials with recommended defaults.</summary>
     [ObservableProperty] public partial bool ShowAdvanced { get; set; }
 
-    public bool IsSimple => !ShowAdvanced;
-
     public void Attach(AppSettings settings)
     {
         _settings = settings;
@@ -23,7 +21,6 @@ public sealed partial class UiPreferences : ObservableObject
 
     partial void OnShowAdvancedChanged(bool value)
     {
-        OnPropertyChanged(nameof(IsSimple));
         if (_settings is not null && _settings.ShowAdvanced != value)
         {
             _settings.ShowAdvanced = value;

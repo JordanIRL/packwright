@@ -6,6 +6,7 @@ using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Tests;
 
@@ -17,7 +18,14 @@ public sealed class PresentationWorkflowTests
 {
     private sealed class TestUiPlatform : UiPlatform
     {
-        public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new NoOpTimer();
+        public List<TestTimer> Timers { get; } = [];
+
+        public override IUiTimer CreateTimer(TimeSpan interval, Action tick)
+        {
+            var timer = new TestTimer(tick);
+            Timers.Add(timer);
+            return timer;
+        }
 
         public override void Post(Action action) => action();
 
@@ -25,14 +33,20 @@ public sealed class PresentationWorkflowTests
         {
         }
 
-        private sealed class NoOpTimer : IUiTimer
+        public sealed class TestTimer(Action tick) : IUiTimer
         {
-            public void Start()
-            {
-            }
+            public bool IsRunning { get; private set; }
 
-            public void Stop()
+            public void Start() => IsRunning = true;
+
+            public void Stop() => IsRunning = false;
+
+            public void Fire()
             {
+                if (IsRunning)
+                {
+                    tick();
+                }
             }
         }
     }
@@ -71,6 +85,7 @@ public sealed class PresentationWorkflowTests
         public string? InstallerPath { get; set; }
         public Func<InstallerUpdate, bool>? Review { get; set; }
         public int AskResult { get; set; }
+        public List<(string Title, string Message)> Asked { get; } = [];
 
         public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult(InstallerPath);
 
@@ -78,7 +93,11 @@ public sealed class PresentationWorkflowTests
 
         public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
 
-        public Task<int> AskAsync(string title, string message, params string[] buttons) => Task.FromResult(AskResult);
+        public Task<int> AskAsync(string title, string message, params string[] buttons)
+        {
+            Asked.Add((title, message));
+            return Task.FromResult(AskResult);
+        }
 
         public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(Review?.Invoke(update) ?? false);
 
@@ -172,6 +191,7 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
+            vm.Dispose();
             TryDelete(work);
         }
     }
@@ -314,6 +334,7 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
+            vm.Dispose();
             TryDelete(work);
         }
     }
@@ -360,6 +381,7 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
+            vm.Dispose();
             SynchronizationContext.SetSynchronizationContext(previousSync);
             TryDelete(work);
         }
@@ -451,6 +473,7 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
+            vm.Dispose();
             TryDelete(work);
         }
     }
@@ -504,6 +527,7 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
+            vm.Dispose();
             TryDelete(work);
         }
     }
@@ -525,6 +549,348 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void SelectingUninstallAndInstallPagesKeepsChoiceFieldIdentityStableWithoutNotificationLoops()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            // EXE package: Uninstall uses uninstall-app (NameMatch + ApplicationType choice fields),
+            // Install uses exe (advanced WindowStyle + PriorityClass choice fields).
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var exeProject = ProjectFactory.CreateFromInstaller(exe);
+            // Include a custom/unknown legacy value and a legacy casing boolean to verify stability.
+            exeProject.Uninstall.Main[0].Set("NameMatch", "CustomLegacy");
+            exeProject.Uninstall.Main[0].Set("WaitForChildProcesses", "True");
+            vm.OpenSession(exeProject, null);
+
+            vm.GoToSection("uninstall");
+            var uninstall = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            Assert.Equal(DeploymentType.Uninstall, uninstall.Type);
+            Assert.NotNull(uninstall.SelectedStep);
+
+            foreach (var choiceField in uninstall.SelectedStep.Fields.Where(f => f.Definition.Kind == FieldKind.Choice))
+            {
+                var items = choiceField.Choices;
+                Assert.Same(items, choiceField.Choices);
+                Assert.Contains(items, item => ReferenceEquals(item, choiceField.SelectedChoice));
+
+                // Simulate WinUI ComboBox TwoWay SelectedItem binding writing back on PropertyChanged.
+                var notifications = 0;
+                choiceField.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(FieldViewModel.SelectedChoice))
+                    {
+                        notifications++;
+                        Assert.True(notifications <= 2, "SelectedChoice entered a notification loop.");
+                        choiceField.SelectedChoice = choiceField.SelectedChoice;
+                    }
+                };
+
+                choiceField.SelectedChoice = choiceField.SelectedChoice;
+                Assert.Equal(0, notifications);
+            }
+
+            // Re-activating the page refreshes all fields without triggering a ComboBox feedback loop.
+            uninstall.OnShown();
+
+            var appType = uninstall.SelectedStep.Fields.Single(f => f.Definition.Name == "ApplicationType");
+            var msiChoice = appType.Choices.Single(c => c.Value == "MSI");
+            appType.SelectedChoice = msiChoice;
+            Assert.Equal("MSI", appType.Value);
+            Assert.Same(msiChoice, appType.SelectedChoice);
+
+            var customMatch = uninstall.SelectedStep.Fields.Single(f => f.Definition.Name == "NameMatch");
+            Assert.Equal("CustomLegacy", customMatch.SelectedChoice?.Value);
+            Assert.Same(customMatch.SelectedChoice, customMatch.SelectedChoice);
+
+            // Legacy "True" switch value stays intact when two-way binding writes back the same bool.
+            var waitSwitch = uninstall.SelectedStep.Fields.Single(f => f.Definition.Name == "WaitForChildProcesses");
+            Assert.True(waitSwitch.IsOn);
+            waitSwitch.IsOn = true;
+            Assert.Equal("True", waitSwitch.Value);
+
+            // Also verify Install page (exe) and MSI Uninstall/Install pages.
+            vm.GoToSection("install");
+            var install = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            Assert.Equal(DeploymentType.Install, install.Type);
+            foreach (var choiceField in install.SelectedStep!.Fields.Where(f => f.Definition.Kind == FieldKind.Choice))
+            {
+                Assert.Contains(choiceField.Choices, item => ReferenceEquals(item, choiceField.SelectedChoice));
+            }
+
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.GoToSection("uninstall");
+            var msiUninstall = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var actionField = msiUninstall.SelectedStep!.Fields.Single(f => f.Definition.Name == "Action");
+            Assert.Equal("Uninstall", actionField.SelectedChoice?.Value);
+            Assert.Contains(actionField.Choices, item => ReferenceEquals(item, actionField.SelectedChoice));
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void ComboBoxSelectionSettersIgnoreNoOpWritesAndKeepCachedOptionLists()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+
+            vm.Navigate<DetectionPageViewModel>();
+            var detection = Assert.IsType<DetectionPageViewModel>(vm.CurrentPage);
+            var detectionEvents = 0;
+            detection.PropertyChanged += (_, _) => detectionEvents++;
+            detection.SelectedArchitecture = detection.SelectedArchitecture;
+            Assert.Equal(0, detectionEvents);
+
+            detection.AddAnotherRuleCommand.Execute(null);
+            var ruleVm = detection.SelectedRule!;
+            var ruleEvents = 0;
+            ruleVm.PropertyChanged += (_, _) => ruleEvents++;
+            ruleVm.SelectedFileType = ruleVm.SelectedFileType;
+            ruleVm.SelectedOperator = ruleVm.SelectedOperator;
+            Assert.Equal(0, ruleEvents);
+
+            // Registry string comparison uses a cached operator list rather than reallocating per read.
+            detection.SelectedMethod = detection.Methods.Single(m => m.Kind == DetectionKind.Registry);
+            var regRule = detection.SelectedRule!;
+            regRule.SelectedRegistryType = regRule.RegistryTypes.Single(t => t.Value == RegistryDetectionType.String);
+            Assert.Same(regRule.Operators, regRule.Operators);
+            var regEvents = 0;
+            regRule.PropertyChanged += (_, _) => regEvents++;
+            regRule.SelectedRegistryType = regRule.SelectedRegistryType;
+            regRule.SelectedOperator = regRule.SelectedOperator;
+            Assert.Equal(0, regEvents);
+
+            vm.Navigate<IntunePageViewModel>();
+            var intune = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            var intuneEvents = 0;
+            intune.PropertyChanged += (_, _) => intuneEvents++;
+            intune.SelectedRestartBehavior = intune.SelectedRestartBehavior;
+            intune.SelectedDeployMode = intune.SelectedDeployMode;
+            intune.MaxRuntime = intune.MaxRuntime;
+            Assert.Equal(0, intuneEvents);
+
+            vm.Navigate<ExperiencePageViewModel>();
+            var experience = Assert.IsType<ExperiencePageViewModel>(vm.CurrentPage);
+            var expEvents = 0;
+            experience.PropertyChanged += (_, _) => expEvents++;
+            experience.SelectedLanguage = experience.SelectedLanguage;
+            Assert.Equal(0, expEvents);
+
+            vm.Navigate<SettingsPageViewModel>();
+            var settingsEvents = 0;
+            vm.SettingsPage.PropertyChanged += (_, _) => settingsEvents++;
+            vm.SettingsPage.SelectedTheme = vm.SettingsPage.SelectedTheme;
+            vm.SettingsPage.Author = vm.SettingsPage.Author;
+            vm.SettingsPage.Company = vm.SettingsPage.Company;
+            Assert.Equal(0, settingsEvents);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void FlowPageStepOperationsGuardStaleStepsPreserveDisabledOnConvertAndSyncAdvanced()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            var project = ProjectFactory.CreateFromInstaller(msi);
+            project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "   " });
+            project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "winword", Description = "Microsoft Word" });
+            project.Experience.UninstallWelcome.Mode = WelcomeMode.Always;
+            vm.OpenSession(project, null);
+
+            vm.GoToSection("uninstall");
+            var flow = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+
+            // Whitespace-only process entries are ignored in toolkit action summaries.
+            Assert.DoesNotContain(", ,", flow.Phases[0].ToolkitBefore[0].Detail, StringComparison.Ordinal);
+            Assert.Contains("Microsoft Word", flow.Phases[0].ToolkitBefore[0].Detail, StringComparison.Ordinal);
+
+            // Toggling global advanced settings syncs ShowAdvanced on flow steps.
+            Assert.False(flow.SelectedStep!.ShowAdvanced);
+            vm.Ui.ShowAdvanced = true;
+            Assert.True(flow.SelectedStep.ShowAdvanced);
+            vm.Ui.ShowAdvanced = false;
+            Assert.False(flow.SelectedStep.ShowAdvanced);
+
+            // Moving a step across phases updates the destination phase's SelectedStep.
+            var mainStep = flow.SelectedStep;
+            flow.MoveUpCommand.Execute(mainStep);
+            Assert.Same(mainStep, flow.Phases[0].SelectedStep);
+            Assert.Null(flow.Phases[1].SelectedStep);
+            Assert.Same(mainStep, flow.SelectedStep);
+
+            // Deleting a non-selected step keeps the current selection; stale step commands are safe no-ops.
+            flow.AddStep(StepCatalog.Find("log")!, flow.Phases[2]);
+            var postStep = flow.SelectedStep!;
+            Assert.NotSame(mainStep, postStep);
+            flow.DeleteCommand.Execute(mainStep);
+            Assert.Same(postStep, flow.SelectedStep);
+            flow.DeleteCommand.Execute(mainStep);
+            flow.MoveUpCommand.Execute(mainStep);
+            flow.MoveDownCommand.Execute(mainStep);
+            flow.DuplicateCommand.Execute(mainStep);
+
+            // Converting a disabled step to custom PowerShell preserves its disabled state and note.
+            postStep.Enabled = false;
+            postStep.Note = "Keep note";
+            flow.ConvertToScriptCommand.Execute(null);
+            Assert.True(flow.SelectedStep!.IsCustom);
+            Assert.False(flow.SelectedStep.Enabled);
+            Assert.Equal("Keep note", flow.SelectedStep.Note);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task ReplacingOrDisposingPagesDetachesModelEventsStopsTimersAndClearsClosedStatus()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        var platform = (TestUiPlatform)UiPlatform.Current;
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+
+            // Switching Experience deployment types detaches the old WelcomeEditorViewModel.
+            vm.Navigate<ExperiencePageViewModel>();
+            var experience = Assert.IsType<ExperiencePageViewModel>(vm.CurrentPage);
+            var oldWelcome = experience.Welcome;
+            var oldWelcomeEvents = 0;
+            oldWelcome.PropertyChanged += (_, _) => oldWelcomeEvents++;
+            experience.SelectedType = DeploymentType.Uninstall;
+            experience.Experience.InstallWelcome.Mode = WelcomeMode.Always;
+            Assert.Equal(0, oldWelcomeEvents);
+
+            // Reloading the currently selected Uninstall page updates selection and detaches old StepViewModels.
+            vm.GoToSection("uninstall");
+            var oldFlow = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var oldStepVm = oldFlow.SelectedStep!;
+            var oldStepEvents = 0;
+            oldStepVm.PropertyChanged += (_, _) => oldStepEvents++;
+            vm.ReloadFlowPage(DeploymentType.Uninstall);
+            var newFlow = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            Assert.NotSame(oldFlow, newFlow);
+            oldStepVm.Step.Condition.Kind = ConditionKind.OperatingSystem64Bit;
+            Assert.Equal(0, oldStepEvents);
+
+            // Removing a detection rule detaches it from model PropertyChanged notifications.
+            vm.Navigate<DetectionPageViewModel>();
+            var detection = Assert.IsType<DetectionPageViewModel>(vm.CurrentPage);
+            var removedRuleVm = detection.SelectedRule!;
+            var removedRuleEvents = 0;
+            removedRuleVm.PropertyChanged += (_, _) => removedRuleEvents++;
+            detection.RemoveRuleCommand.Execute(removedRuleVm);
+            removedRuleVm.Rule.ProductCode = "{11111111-1111-1111-1111-111111111111}";
+            Assert.Equal(0, removedRuleEvents);
+
+            // Closing the project clears StatusText and stops BuildPageViewModel's polling timer.
+            vm.Navigate<BuildPageViewModel>();
+            Assert.NotEmpty(vm.StatusText);
+            Assert.True(platform.Timers.Count(t => t.IsRunning) >= 2);
+            vm.Session!.Project.Notes = string.Empty;
+            vm.Session.Save(Path.Combine(work, "Clean.pwproj"));
+            await vm.CloseProjectCommand.ExecuteAsync(null);
+            Assert.Null(vm.Session);
+            Assert.Equal(string.Empty, vm.StatusText);
+
+            // Disposing MainWindowViewModel stops all timers and detaches from static UiPreferences.
+            vm.Dispose();
+            Assert.DoesNotContain(platform.Timers, t => t.IsRunning);
+            var navEvents = 0;
+            vm.PropertyChanged += (_, _) => navEvents++;
+            UiPreferences.Current.ShowAdvanced = !UiPreferences.Current.ShowAdvanced;
+            Assert.Equal(0, navEvents);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task OverviewReactsToMissingSandboxFilesScriptExportHandlesErrorsAndSettingsGuardsBusy()
+    {
+        var (work, _, settings, dialogs, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+
+            dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.Equal("test", overview.Next.Key);
+
+            // Removing Sandbox files outside Packwright updates Overview as soon as it is shown again.
+            vm.Navigate<SettingsPageViewModel>();
+            var launcher = Path.Combine(overview.Build.OutputPath!, "Sandbox", SandboxConfig.FileName(TestScenario.Lifecycle));
+            File.Delete(launcher);
+            vm.Navigate<OverviewPageViewModel>();
+            Assert.Equal("build", overview.Next.Key);
+            Assert.True(overview.Next.Attention);
+
+            // Script export reports IO errors via dialog instead of throwing.
+            vm.Navigate<ScriptPageViewModel>();
+            var script = Assert.IsType<ScriptPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = work; // Existing directory cannot be overwritten as a file.
+            await script.ExportCommand.ExecuteAsync(null);
+            Assert.Contains(dialogs.Asked, a => a.Title == "Couldn't save the file");
+
+            // Settings commands disable while busy and Toolkit validation issues navigate to Settings.
+            vm.SettingsPage.IsBusy = true;
+            Assert.False(vm.SettingsPage.CheckReleasesCommand.CanExecute(null));
+            Assert.False(vm.SettingsPage.ImportZipCommand.CanExecute(null));
+            Assert.False(vm.SettingsPage.ImportFolderCommand.CanExecute(null));
+            Assert.False(vm.SettingsPage.DownloadCommand.CanExecute(null));
+            vm.SettingsPage.IsBusy = false;
+
+            vm.GoTo(new ValidationIssue(IssueSeverity.Error, IssueArea.Toolkit, "Toolkit missing."));
+            Assert.Same(vm.SettingsPage, vm.CurrentPage);
+
+            // ForgetRecent matches Windows paths case-insensitively.
+            var recentPath = Path.Combine(work, "Projects", "Agent.pwproj");
+            settings.RecentProjects.Clear();
+            settings.RecentProjects.Add(recentPath.ToUpperInvariant());
+            vm.Home.RefreshRecent();
+            var recent = Assert.Single(vm.Home.Recent);
+            vm.Home.ForgetRecentCommand.Execute(new RecentProjectViewModel(recent.Path.ToLowerInvariant(), vm.Home));
+            Assert.Empty(vm.Home.Recent);
+        }
+        finally
+        {
+            vm.Dispose();
             TryDelete(work);
         }
     }

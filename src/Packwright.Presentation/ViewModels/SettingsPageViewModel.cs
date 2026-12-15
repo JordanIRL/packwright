@@ -37,7 +37,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         get => Themes.FirstOrDefault(t => t.Value == _main.Settings.Theme) ?? Themes[0];
         set
         {
-            if (value is null)
+            if (value is null || _main.Settings.Theme == value.Value)
             {
                 return;
             }
@@ -54,7 +54,13 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         get => _main.Settings.Author;
         set
         {
-            _main.Settings.Author = value ?? string.Empty;
+            var normalized = value ?? string.Empty;
+            if (_main.Settings.Author == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.Author = normalized;
             _main.Settings.Save();
             OnPropertyChanged();
         }
@@ -65,7 +71,13 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         get => _main.Settings.Company;
         set
         {
-            _main.Settings.Company = value ?? string.Empty;
+            var normalized = value ?? string.Empty;
+            if (_main.Settings.Company == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.Company = normalized;
             _main.Settings.Save();
             OnPropertyChanged();
         }
@@ -93,7 +105,17 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public string AppVersion => typeof(SettingsPageViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.0";
 
+    partial void OnIsBusyChanged(bool value)
+    {
+        ImportZipCommand.NotifyCanExecuteChanged();
+        ImportFolderCommand.NotifyCanExecuteChanged();
+        CheckReleasesCommand.NotifyCanExecuteChanged();
+        DownloadCommand.NotifyCanExecuteChanged();
+    }
+
     partial void OnLibraryMessageChanged(string value) => OnPropertyChanged(nameof(HasLibraryMessage));
+
+    private bool CanManageToolkits() => !IsBusy;
 
     public static void ApplyTheme(string theme) => UiPlatform.Current.ApplyTheme(theme);
 
@@ -144,11 +166,20 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             return;
         }
 
-        _main.Toolkits.Remove(row.Toolkit);
+        try
+        {
+            _main.Toolkits.Remove(row.Toolkit);
+            LibraryMessage = string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LibraryMessage = $"Couldn't remove PSAppDeployToolkit {row.Toolkit.Display}: {ex.Message}";
+        }
+
         RefreshToolkits();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanManageToolkits))]
     private async Task ImportZip()
     {
         var path = await _main.Dialogs.OpenFileAsync("Choose PSAppDeployToolkit_Template_v4.zip", FileTypes.Zip);
@@ -158,7 +189,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanManageToolkits))]
     private async Task ImportFolder()
     {
         var path = await _main.Dialogs.PickFolderAsync("Choose a folder made with New-ADTTemplate");
@@ -170,6 +201,11 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     private async Task ImportAsync(string path)
     {
+        if (IsBusy)
+        {
+            return;
+        }
+
         IsBusy = true;
         LibraryMessage = string.Empty;
         try
@@ -188,9 +224,14 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanManageToolkits))]
     private async Task CheckReleases()
     {
+        if (IsBusy)
+        {
+            return;
+        }
+
         IsBusy = true;
         LibraryMessage = string.Empty;
         try
@@ -218,9 +259,14 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
     }
 
-    [RelayCommand]
-    private async Task Download(ToolkitRelease release)
+    [RelayCommand(CanExecute = nameof(CanManageToolkits))]
+    private async Task Download(ToolkitRelease? release)
     {
+        if (IsBusy || release is null)
+        {
+            return;
+        }
+
         IsBusy = true;
         LibraryMessage = string.Empty;
         DownloadProgress = 0;
@@ -245,12 +291,16 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     [RelayCommand]
     private void OpenLibrary()
     {
-        Directory.CreateDirectory(LibraryFolder);
-        Shell.OpenFolder(LibraryFolder);
+        try
+        {
+            Directory.CreateDirectory(LibraryFolder);
+            Shell.OpenFolder(LibraryFolder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LibraryMessage = $"Couldn't open the library folder: {ex.Message}";
+        }
     }
-
-    [RelayCommand]
-    private void OpenLink(string url) => Shell.OpenUrl(url);
 }
 
 public sealed partial class ToolkitRowViewModel(ToolkitInfo toolkit, SettingsPageViewModel owner, bool isDefault) : ObservableObject

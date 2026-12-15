@@ -6,6 +6,7 @@ using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
+using Packwright.Core.Serialization;
 
 namespace Packwright.App.ViewModels;
 
@@ -35,6 +36,8 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     public InstallerAnalysis? Analysis => Installer?.Analysis;
 
     public bool HasInstaller => Analysis is not null;
+
+    public bool SupportsUpdate => InstallerUpdate.Supports(Analysis);
 
     public bool IsEmpty => !HasInstaller;
 
@@ -423,6 +426,14 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     private void ReplaceAnalysis(PackageFile f, InstallerAnalysis old, InstallerAnalysis fresh)
     {
+        if (old.FileSize != fresh.FileSize || old.BestName != fresh.BestName || old.BestVersion != fresh.BestVersion
+            || old.BestPublisher != fresh.BestPublisher || old.Framework != fresh.Framework || old.Architecture != fresh.Architecture)
+        {
+            _main.ShowToast("The file has changed. Choose Update installer to review the new release.");
+            return;
+        }
+
+        fresh.KeepSwitches = old.KeepSwitches;
         var before = old.SwitchCandidates.FirstOrDefault();
         if (old.Winget is { } w)
         {
@@ -568,18 +579,14 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     private void RefreshCandidates()
     {
-        var current = InstallArguments.Trim();
         var all = Analysis?.SwitchCandidates ?? [];
-
-        // Options picked under Installer options come on top of the silent switches, so they don't count against a suggestion.
-        var bare = WithoutOptions(current);
-        bool Matches(SwitchCandidate c) => SwitchSuggestions.Same(c.Install, current) || (bare.Length > 0 && SwitchSuggestions.Same(c.Install, bare));
+        var matches = InstallerSwitches.MatchingCandidates(Analysis, InstallArguments.Trim());
 
         // Once a real source names switches, the common guesses only add noise; the one in use stays.
         var hasRealSource = all.Any(c => c.Source != SwitchSource.Common);
         Candidates = all
-            .Where(c => !hasRealSource || c.Source != SwitchSource.Common || Matches(c))
-            .Select(c => new SwitchCandidateViewModel(this, c, Matches(c)))
+            .Where(c => !hasRealSource || c.Source != SwitchSource.Common || matches.Contains(c))
+            .Select(c => new SwitchCandidateViewModel(this, c, matches.Contains(c)))
             .ToList();
     }
 
@@ -606,6 +613,61 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         {
             InstallerSwitches.EnsureInstallStep(Project, f);
             _main.RefreshPagesAfterBulkChange();
+        }
+    }
+
+    private bool CanUpdateInstaller() => _main.Session == _session &&
+        _main.NavItems.Any(n => n.Page is BuildPageViewModel { IsBuilding: false } build && build.Installer == this);
+
+    [RelayCommand(CanExecute = nameof(CanUpdateInstaller))]
+    private async Task UpdateInstaller()
+    {
+        if (Installer is not { } current || !SupportsUpdate)
+        {
+            return;
+        }
+
+        bool IsCurrent() => CanUpdateInstaller() && Installer == current;
+        if (!IsCurrent())
+        {
+            return;
+        }
+
+        var path = await _main.Dialogs.OpenFileAsync("Choose another release of this app", Dialogs.Installers);
+        if (path is null || !IsCurrent())
+        {
+            return;
+        }
+
+        try
+        {
+            // Hold the selected file open for reading until the user finishes reviewing its details.
+            using var source = await Task.Run(() => File.OpenRead(path));
+            var fresh = await Task.Run(() => InstallerAnalyzer.Analyze(path));
+            if (!IsCurrent() || _main.CurrentPage is not (InstallerPageViewModel or OverviewPageViewModel))
+            {
+                return;
+            }
+
+            var before = ProjectSerializer.Serialize(Project);
+            var update = InstallerUpdate.Preview(Project, path, fresh);
+            if (!await _main.Dialogs.ConfirmInstallerUpdateAsync(update) || !IsCurrent())
+            {
+                return;
+            }
+
+            // An earlier EXE check could finish while the comparison is open.
+            if (before != ProjectSerializer.Serialize(Project))
+            {
+                await _main.Dialogs.AskAsync("The project changed", "Choose Update installer again to review the latest settings.", "OK");
+                return;
+            }
+
+            _main.ApplyInstallerUpdate(update);
+        }
+        catch (Exception ex)
+        {
+            await _main.Dialogs.AskAsync("Couldn't update the installer", ex.Message, "OK");
         }
     }
 
@@ -663,7 +725,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     {
         foreach (var name in new[]
         {
-            nameof(Installer), nameof(Analysis), nameof(HasInstaller), nameof(IsEmpty), nameof(FileName), nameof(FileDetail),
+            nameof(Installer), nameof(Analysis), nameof(HasInstaller), nameof(SupportsUpdate), nameof(IsEmpty), nameof(FileName), nameof(FileDetail),
             nameof(Framework), nameof(ConfidenceText), nameof(IsSure), nameof(IsLikely), nameof(IsGuess), nameof(KnownApp),
             nameof(HasKnownApp), nameof(Evidence), nameof(HasEvidence), nameof(ShowsEvidence), nameof(Notes), nameof(HasNotes), nameof(IsAlwaysSilent),
             nameof(NeedsSwitches), nameof(AlwaysSilentText), nameof(HasInstallStep), nameof(LacksInstallStep), nameof(InstallArguments),

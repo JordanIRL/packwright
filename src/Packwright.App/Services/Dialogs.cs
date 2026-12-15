@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using Packwright.App.Views;
+using Packwright.Core;
 
 namespace Packwright.App.Services;
 
@@ -15,6 +16,8 @@ public interface IDialogs
 
     /// <summary>Returns the index of the chosen button, or -1 when the dialog was closed.</summary>
     Task<int> AskAsync(string title, string message, params string[] buttons);
+
+    Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update);
 
     Task CopyTextAsync(string text);
 }
@@ -79,6 +82,9 @@ public sealed class Dialogs(Func<TopLevel?> topLevel) : IDialogs
         var dialog = new QuestionWindow(title, message, buttons);
         return await dialog.ShowDialog<int>(owner);
     }
+
+    public async Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) =>
+        topLevel() is Window owner && await new InstallerUpdateWindow(update).ShowDialog<bool>(owner);
 
     public async Task CopyTextAsync(string text)
     {

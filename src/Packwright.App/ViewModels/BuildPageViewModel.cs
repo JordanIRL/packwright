@@ -518,6 +518,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     partial void OnIsBuildingChanged(bool value)
     {
         BuildCommand.NotifyCanExecuteChanged();
+        Installer.UpdateInstallerCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(BuildLabel));
         OnPropertyChanged(nameof(HasResult));
         RaiseWorkflow();

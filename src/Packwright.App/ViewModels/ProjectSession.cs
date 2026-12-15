@@ -53,6 +53,14 @@ public sealed partial class ProjectSession : ObservableObject
 
     public PackageProject Project { get; }
 
+    /// <summary>Rebind the editors to a reviewed copy, keeping the original on-disk baseline for Save and Discard.</summary>
+    public ProjectSession WithChanges(PackageProject updated)
+    {
+        var session = new ProjectSession(updated, FilePath) { _savedSnapshot = this._savedSnapshot };
+        session.StepsToReview.UnionWith(StepsToReview);
+        return session;
+    }
+
     public string? FilePath => Project.FilePath;
 
     public string DisplayName => string.IsNullOrWhiteSpace(Project.App.DisplayTitle)
@@ -172,7 +180,7 @@ public sealed partial class ProjectSession : ObservableObject
     public bool IsSavedAndClean => FilePath is not null && ProjectSerializer.Serialize(Project) == _savedSnapshot;
 
     // Two projects saved side by side must not replace each other's Package folders.
-    // Keep an explicit destination (including legacy "Output") when reopening a project.
+    // Keep a legacy "Output" destination on ordinary saves. A copy gets its own folder.
     public static string DefaultOutput(string projectPath)
     {
         var name = Path.GetFileNameWithoutExtension(projectPath).TrimEnd(' ', '.');
@@ -182,7 +190,8 @@ public sealed partial class ProjectSession : ObservableObject
     public void Save(string path)
     {
         var folder = Project.Intune.OutputFolder;
-        if (FilePath is null ? folder == "Output" : folder == DefaultOutput(FilePath))
+        var newFile = FilePath is null || !string.Equals(FilePath, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        if (newFile && (folder == "Output" || (FilePath is not null && folder == DefaultOutput(FilePath))))
         {
             Project.Intune.OutputFolder = DefaultOutput(path);
         }

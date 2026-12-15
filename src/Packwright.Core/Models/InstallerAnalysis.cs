@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Packwright.Core.Models;
 
 public enum InstallerKind
@@ -127,6 +129,10 @@ public sealed class InstallerAnalysis
 
     /// <summary>Suggested silent uninstall arguments (passed to the app's own uninstaller).</summary>
     public string SilentUninstallArgs { get; set; } = string.Empty;
+
+    /// <summary>An installer update keeps the existing step arguments. New suggestions are still shown for review.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepSwitches { get; set; }
 
     public List<string> Notes { get; set; } = [];
 

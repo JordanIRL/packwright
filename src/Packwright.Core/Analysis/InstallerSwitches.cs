@@ -18,13 +18,22 @@ public static class InstallerSwitches
     public static Step? UninstallStep(PackageProject project) =>
         project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");
 
+    /// <summary>Installer options are added on top of the silent switches and don't invalidate a match.</summary>
+    public static HashSet<SwitchCandidate> MatchingCandidates(InstallerAnalysis? analysis, string arguments)
+    {
+        var bare = (analysis?.Options?.Options ?? []).Aggregate(arguments, (args, option) =>
+            InstallerOptions.CurrentValue(args, option) is null ? args : InstallerOptions.Apply(args, option, null));
+        return (analysis?.SwitchCandidates ?? []).Where(c => SwitchSuggestions.Same(c.Install, arguments)
+            || (bare.Length > 0 && SwitchSuggestions.Same(c.Install, bare))).ToHashSet();
+    }
+
     /// <summary>A background check may replace the default switches, but only on steps still using them.</summary>
     public static bool TryAdoptSuggestion(PackageProject project, PackageFile installer, SwitchCandidate? previous)
     {
-        if (previous is null || installer.Analysis?.SwitchCandidates.FirstOrDefault() is not { } best
+        if (previous is null || installer.Analysis is not { KeepSwitches: false } analysis
+            || analysis.SwitchCandidates.FirstOrDefault() is not { } best
             || SwitchSuggestions.Same(best.Install, previous.Install)
             || InstallStep(project, installer) is not { } install
-            || !string.Equals(install.Get("FilePath").Replace('/', '\\'), installer.RelativeTarget, StringComparison.OrdinalIgnoreCase)
             || install.Get("ArgumentList").Trim() != previous.Install.Trim())
         {
             return false;
@@ -32,7 +41,7 @@ public static class InstallerSwitches
 
         install.Set("ArgumentList", best.Install);
         foreach (var repair in project.Repair.Main.Where(s => s.Type == "exe"
-            && string.Equals(s.Get("FilePath"), install.Get("FilePath"), StringComparison.OrdinalIgnoreCase)
+            && IsSameFile(s.Get("FilePath"), installer)
             && s.Get("ArgumentList").Trim() == previous.Install.Trim()))
         {
             repair.Set("ArgumentList", best.Install);
@@ -96,5 +105,5 @@ public static class InstallerSwitches
     }
 
     internal static bool IsSameFile(string stepPath, PackageFile file) =>
-        string.Equals(Path.GetFileName(stepPath.Replace('\\', '/')), file.FileName, StringComparison.OrdinalIgnoreCase);
+        string.Equals(stepPath.Trim().Replace('/', '\\'), file.RelativeTarget, StringComparison.OrdinalIgnoreCase);
 }

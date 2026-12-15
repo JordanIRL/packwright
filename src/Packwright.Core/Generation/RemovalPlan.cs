@@ -66,10 +66,9 @@ public sealed partial class RemovalPlan
         ["envWinDir"] = "$env:WINDIR",
     };
 
-    private static readonly HashSet<string> CompanyWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "the", "inc", "incorporated", "ltd", "limited", "llc", "corp", "corporation", "company", "gmbh", "ag", "bv", "sa", "sas", "srl", "plc", "pty", "co", "software", "systems", "technologies", "technology",
-    };
+    private string Vendor { get; init; } = string.Empty;
+
+    internal string BundleFile { get; private init; } = string.Empty;
 
     public string AppName { get; private init; } = string.Empty;
 
@@ -108,9 +107,17 @@ public sealed partial class RemovalPlan
     /// <summary>The plan for <paramref name="project"/>, adding what <paramref name="test"/> found when there is one.</summary>
     public static RemovalPlan For(PackageProject project, TestReport? test = null)
     {
-        var plan = new RemovalPlan { AppName = AppNameOf(project), Scope = project.Intune.RemovalScope, Test = test };
-        var vendor = PublisherPattern(project.App.Vendor);
         var installer = InstallerSwitches.MainInstaller(project)?.Analysis;
+        var vendorName = string.IsNullOrWhiteSpace(project.App.Vendor) ? installer?.BestPublisher ?? string.Empty : project.App.Vendor;
+        var plan = new RemovalPlan
+        {
+            AppName = AppNameOf(project),
+            Vendor = ProjectFactory.CleanVendor(vendorName),
+            BundleFile = installer is { Framework: InstallerFramework.WixBurn } ? Path.GetFileName(installer.FileName) : "",
+            Scope = project.Intune.RemovalScope,
+            Test = test,
+        };
+        var vendor = PublisherPattern(vendorName);
 
         // The package's own uninstall: the apps it removes, with the switches it uses, and its cleanup.
         foreach (var (type, _, step) in project.AllSteps())
@@ -128,7 +135,7 @@ public sealed partial class RemovalPlan
             {
                 var name = rule.DisplayName.Trim();
                 var publisher = string.IsNullOrWhiteSpace(rule.PublisherFilter) ? vendor : WildcardToRegex(rule.PublisherFilter.Trim());
-                plan.AddDisplayName(name, "Wildcard", publisher, string.Empty, plan.ArgumentsFor(name), rule.MinimumVersion, project.App.Version);
+                plan.AddDisplayName(name, "Detection", publisher, string.Empty, plan.ArgumentsFor(name), rule.MinimumVersion, project.App.Version);
             }
             else if (rule.Kind == DetectionKind.Msi)
             {
@@ -290,6 +297,10 @@ public sealed partial class RemovalPlan
         {
             lines.Add("For a copy in someone's profile, also deletes its folder, shortcuts and startup entry if the uninstall left them");
         }
+        else if (BundleFile.Length > 0)
+        {
+            lines.Add("Removes each PC-wide installer's Package Cache folder only if it is empty");
+        }
 
         return lines;
     }
@@ -305,9 +316,18 @@ public sealed partial class RemovalPlan
                 var type = step.Get("ApplicationType") is "MSI" or "EXE" ? step.Get("ApplicationType") : string.Empty;
                 var arguments = step.Has("ArgumentList") ? step.Get("ArgumentList").Trim() : null;
                 var additional = step.Get("AdditionalArgumentList").Trim();
+                var match = step.Get("NameMatch");
                 foreach (var name in Ps.SplitList(step.Get("Name")))
                 {
-                    AddDisplayName(name, step.Get("NameMatch"), vendor, type, (arguments, additional), version, installer?.BestVersion);
+                    AddDisplayName(name, match, vendor, type, (arguments, additional), version, installer?.BestVersion);
+
+                    // ProjectFactory strips "Installer" or "Setup" from a suggested step name. A bundle can
+                    // register the original name. Keep both identities with the same silent switches.
+                    if (match.Length == 0 && installer is { Kind: InstallerKind.Exe, ProductName.Length: > 0 }
+                        && name.Equals(ProjectFactory.CleanProductName(installer.ProductName, string.Empty, installer.BestVersion), StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddDisplayName(installer.ProductName, match, vendor, type, (arguments, additional), installer.BestVersion);
+                    }
                 }
 
                 foreach (var code in Ps.SplitList(step.Get("ProductCode")))
@@ -386,6 +406,19 @@ public sealed partial class RemovalPlan
             {
                 var item = convert is null ? raw : convert(raw);
                 if (item is null)
+                {
+                    continue;
+                }
+
+                // A Sandbox GUID identifies the tested bundle. The script uses each installed bundle's
+                // own cache directory instead, and only after the uninstaller has emptied it.
+                if (key is "Folders" or "Files" or "EmptyFolders" && PackageCachePath().IsMatch(item.Trim().Trim('"', '\'').Replace('/', '\\')))
+                {
+                    continue;
+                }
+
+                // Removing an Installed apps entry would conceal a failed or unrelated installation.
+                if (key is "RegistryKeys" or "UserKeys" or "EmptyKeys" && UninstallRegistration().IsMatch(item.Replace('/', '\\')))
                 {
                     continue;
                 }
@@ -470,7 +503,7 @@ public sealed partial class RemovalPlan
     }
 
     private const string Release = @"(?:[\s_-]+\(?|\()(?:v(?:ersion)?\.?\s*)?(?<number>\d+(?:\.\d+)*)\)?";
-    private const string Architecture = @"\s*\(?(?:x86|x64|arm64|(?:32|64)[ -]?bit)\)?";
+    private const string Architecture = @"\s*\(?(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit)(?:\s+[a-z]{2,3}-[a-z]{2,4})?\)?";
 
     [GeneratedRegex(Release + @"(?=$|[\s_(*?-]|\.[*?])", RegexOptions.IgnoreCase)]
     private static partial Regex ReleaseInName();
@@ -493,14 +526,16 @@ public sealed partial class RemovalPlan
         }
 
         var (pattern, label) = DisplayNamePattern(name, match, versions);
-        if (!Names.Any(n => n.Pattern.Equals(pattern, StringComparison.OrdinalIgnoreCase) && (n.Type.Length == 0 || n.Type == type)))
+        if (!Names.Any(n => n.Pattern.Equals(pattern, StringComparison.OrdinalIgnoreCase)
+            && n.Publisher.Equals(publisher, StringComparison.OrdinalIgnoreCase)
+            && (n.Type.Length == 0 || n.Type == type || match == "Detection")))
         {
             Names.Add(new RemovalNameRule(pattern, label, publisher, type, type == "MSI" ? null : arguments.Arguments, arguments.Additional));
         }
     }
 
     /// <summary>Vary the release in a display name without turning "Agent 2.4" into a match for "Agent Viewer".</summary>
-    private static (string Pattern, string Label) DisplayNamePattern(string name, string match, string?[] versions)
+    private (string Pattern, string Label) DisplayNamePattern(string name, string match, string?[] versions)
     {
         if (match == "Regex")
         {
@@ -508,8 +543,15 @@ public sealed partial class RemovalPlan
         }
 
         var release = ReleaseInName().Matches(name).LastOrDefault(m => IsRelease(m.Groups["number"].Value, versions));
-        var wildcard = match == "Wildcard";
-        var contains = !wildcard && match != "Exact";
+        // Packwright's suggested detection wildcard accounts for version suffixes. It is too broad
+        // for removal, as "Agent*" also covers "Agent Helper". Preserve explicit custom patterns.
+        var wildcard = match is "Wildcard" or "Detection";
+        if (match == "Detection" && release is null && name.EndsWith('*') && !name[..^1].Contains('*') && !name.Contains('?'))
+        {
+            name = name[..^1].TrimEnd();
+        }
+
+        var contains = match == "Contains";
         if (release is null && contains)
         {
             return (Escape(name), $"with {name} in the name");
@@ -520,7 +562,7 @@ public sealed partial class RemovalPlan
             return (WildcardToRegex(name), $"named like {name}");
         }
 
-        var stem = release is null ? TrailingArchitecture().Replace(name, "") : name[..release.Index];
+        var stem = TrailingArchitecture().Replace(release is null ? name : name[..release.Index], "");
         if (!Meaningful(stem))
         {
             return ("^" + Escape(name) + "$", $"named {name}");
@@ -534,15 +576,27 @@ public sealed partial class RemovalPlan
         string Part(string text) => wildcard ? WildcardPart(text) : Escape(text);
         var end = arch ? $"(?:{Architecture})?" : Part(suffix);
         var start = contains ? "" : "^";
-        return ($"{start}{Part(stem)}(?:{Release})?{end}$", $"named {stem}" + (arch ? "" : suffix));
+        if (match is "" or "Detection" && Vendor.Length > 0 && !stem.StartsWith(Vendor + " ", StringComparison.OrdinalIgnoreCase))
+        {
+            start += $"(?:{Escape(Vendor)} +)?";
+        }
+
+        // Some installers display the architecture first, or mark per-user installations explicitly.
+        var version = $"(?:{Release}|{Architecture}{Release})?";
+        return ($"{start}{Part(stem)}{version}{end}(?: +\\((?:User|Machine|System|All Users)\\))?$", $"named {stem}" + (arch ? "" : suffix));
     }
 
-    /// <summary>"Contoso Ltd." becomes Contoso: a publisher must contain the company's first distinctive word.</summary>
+    /// <summary>Allow legal forms of the same publisher, never a partial match on a single company word.</summary>
     public static string PublisherPattern(string? company)
     {
-        var word = WordSplit().Split(company ?? string.Empty)
-            .FirstOrDefault(w => w.Length >= 3 && !CompanyWords.Contains(w));
-        return word is null ? string.Empty : Escape(word);
+        var name = ProjectFactory.CleanVendor(company ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return string.Empty;
+        }
+
+        const string legalForm = @"(?:[\s,]+(?:Inc(?:orporated)?|Corp(?:oration)?|L(?:td|imited)|LLC|GmbH|AG|AB|Co|S\.?A|B\.?V)\.?){0,2}";
+        return $@"^\s*{Escape(name)}{legalForm}\s*$";
     }
 
     /// <summary>A wildcard pattern (* and ?) as an anchored regular expression.</summary>
@@ -568,6 +622,9 @@ public sealed partial class RemovalPlan
     [GeneratedRegex(@"\$([A-Za-z_][A-Za-z0-9_]*)")]
     private static partial Regex VariableName();
 
-    [GeneratedRegex(@"[^\p{L}\p{N}]+")]
-    private static partial Regex WordSplit();
+    [GeneratedRegex(@"^(?:\$env:?(?:ProgramData|AllUsersProfile)|%(?:ProgramData|AllUsersProfile)%|(?:[A-Z]:|\$env:?SystemDrive|%SystemDrive%)\\+ProgramData)\\+Package Cache(?:\\|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex PackageCachePath();
+
+    [GeneratedRegex(@"\\Microsoft\\Windows\\CurrentVersion\\Uninstall(?:\\|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex UninstallRegistration();
 }

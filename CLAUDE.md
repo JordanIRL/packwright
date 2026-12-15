@@ -9,7 +9,9 @@ dotnet build
 dotnet test
 ```
 
-Both work on Linux and macOS. The one test that runs generated PowerShell in Windows PowerShell returns early elsewhere. There is no CI, so run both before pushing.
+Both work on Linux and macOS. The one test that runs generated PowerShell in Windows PowerShell returns early elsewhere.
+
+`.github/workflows/build.yml` runs the tests on Windows and builds `Packwright-win-x64.zip` and `Packwright-win-arm64.zip` for every pull request and every push to `main`. A push to `main` also replaces the `latest` release with the new build.
 
 To check a UI change, render every screen headlessly into `screenshots/` (ignored by git):
 

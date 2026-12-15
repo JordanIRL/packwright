@@ -1,0 +1,61 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test --configuration Release
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          foreach ($rid in 'win-x64', 'win-arm64') {
+            dotnet publish src/Packwright.App --configuration Release --runtime $rid --output "publish/$rid"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Compress-Archive -Path "publish/$rid/*" -DestinationPath "artifacts/Packwright-$rid.zip"
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Packwright
+          path: artifacts/*.zip
+
+      - name: Replace the latest release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | tr -d '\r')
+          subject=$(git log -1 --format=%s)
+          cat > release-notes.md <<EOF
+          Built from ${GITHUB_SHA::7} on \`main\`: ${subject}
+
+          Download **Packwright-win-x64.zip**, or **Packwright-win-arm64.zip** for a PC with an Arm processor. Extract it and run \`Packwright.exe\`. It runs without installing .NET.
+
+          Packwright isn't signed, so Windows SmartScreen may say it protected your PC. Select **More info**, then **Run anyway**.
+
+          This release is replaced each time \`main\` changes.
+          EOF
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest artifacts/*.zip --target "$GITHUB_SHA" --title "Packwright $version (latest build)" --notes-file release-notes.md --latest

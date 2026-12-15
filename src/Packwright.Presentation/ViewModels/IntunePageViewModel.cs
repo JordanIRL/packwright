@@ -105,12 +105,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
-    public decimal? MaxRuntime
+    public double MaxRuntime
     {
         get => Intune.MaxRuntimeMinutes;
         set
         {
-            Intune.MaxRuntimeMinutes = (int)Math.Clamp(value ?? 60, 10, 1440);
+            Intune.MaxRuntimeMinutes = double.IsNaN(value) ? 60 : (int)Math.Clamp(Math.Round(value), 10, 1440);
             OnPropertyChanged();
         }
     }

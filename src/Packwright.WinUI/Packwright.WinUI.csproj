@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The WinUI 3 version of the app: a proof of concept beside the Avalonia app, on the same view models. -->
+  <!-- The WinUI 3 desktop app. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
@@ -9,9 +9,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>Packwright.WinUI</AssemblyName>
+    <AssemblyName>Packwright</AssemblyName>
     <RootNamespace>Packwright.WinUI</RootNamespace>
-    <ApplicationIcon>..\Packwright.App\Assets\packwright.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\packwright.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWinUI>true</UseWinUI>
     <Platforms>x64;ARM64</Platforms>
@@ -40,8 +40,8 @@
   </Target>
 
   <ItemGroup>
-    <Content Include="..\Packwright.App\Assets\packwright-256.png" Link="Assets\packwright-256.png" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\Packwright.App\Assets\packwright.ico" Link="Assets\packwright.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\packwright-256.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\packwright.ico" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\..\licenses\**" LinkBase="licenses" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>

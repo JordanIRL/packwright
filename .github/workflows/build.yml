@@ -30,7 +30,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           foreach ($rid in 'win-x64', 'win-arm64') {
-            dotnet publish src/Packwright.App --configuration Release --runtime $rid --output "publish/$rid"
+            dotnet publish src/Packwright.WinUI --configuration Release --runtime $rid --output "publish/$rid"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Compress-Archive -Path "publish/$rid/*" -DestinationPath "artifacts/Packwright-$rid.zip"
           }

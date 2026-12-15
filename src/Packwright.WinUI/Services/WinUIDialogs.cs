@@ -1,8 +1,11 @@
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
 using Packwright.App.Services;
 using Packwright.Core;
+using Packwright.Core.Workflow;
+using Packwright.WinUI.Controls;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Packwright.WinUI.Services;
@@ -99,16 +102,94 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
 
     public async Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update)
     {
-        var content = new StackPanel { Spacing = 12, MaxWidth = 640 };
-        content.Children.Add(new TextBlock { Text = update.Updated.App.DisplayTitle, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        foreach (var change in update.Changes)
+        var content = new StackPanel { Spacing = 14 };
+        if (!string.IsNullOrWhiteSpace(update.Updated.App.DisplayTitle))
         {
             content.Children.Add(new TextBlock
             {
-                Text = $"{change.Label}: {change.Current} → {change.Selected}",
+                Text = update.Updated.App.DisplayTitle,
+                Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
                 TextWrapping = TextWrapping.Wrap,
             });
         }
+
+        var tableStack = new StackPanel();
+        var header = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 0, 0, 6) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var currentHeader = new TextBlock { Text = "Current installer", Style = (Style)Application.Current.Resources["CaptionStyle"], FontWeight = FontWeights.SemiBold };
+        Grid.SetColumn(currentHeader, 1);
+        header.Children.Add(currentHeader);
+
+        var selectedHeader = new TextBlock { Text = "Selected installer", Style = (Style)Application.Current.Resources["AccentCaptionStyle"] };
+        Grid.SetColumn(selectedHeader, 3);
+        header.Children.Add(selectedHeader);
+        tableStack.Children.Add(header);
+
+        foreach (var change in update.Changes)
+        {
+            tableStack.Children.Add(new Border { Style = (Style)Application.Current.Resources["HorizontalDividerStyle"] });
+
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var label = new TextBlock { Text = change.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            row.Children.Add(label);
+
+            var current = new TextBlock { Text = change.Current, Style = (Style)Application.Current.Resources["CaptionStyle"], FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            Grid.SetColumn(current, 1);
+            row.Children.Add(current);
+
+            var arrow = new GlyphIcon { IconKey = "arrow-right", GlyphSize = 14, Tone = "Muted", VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+            Grid.SetColumn(arrow, 2);
+            row.Children.Add(arrow);
+
+            var selected = new TextBlock { Text = change.Selected, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            Grid.SetColumn(selected, 3);
+            row.Children.Add(selected);
+
+            tableStack.Children.Add(row);
+        }
+
+        content.Children.Add(new Border
+        {
+            Style = (Style)Application.Current.Resources["SunkenCardStyle"],
+            Padding = new Thickness(14, 12, 14, 4),
+            Child = tableStack,
+        });
+
+        var changes = new List<string>();
+        if (update.StepsChanged > 0)
+        {
+            changes.Add(PackageWorkflow.Plural(update.StepsChanged, "deployment step"));
+        }
+
+        if (update.RulesChanged > 0)
+        {
+            changes.Add(PackageWorkflow.Plural(update.RulesChanged, "detection rule"));
+        }
+
+        var summaryPanel = new StackPanel { Spacing = 4 };
+        summaryPanel.Children.Add(new TextBlock
+        {
+            Text = changes.Count == 0 ? "Deployment steps and detection stay the same." : $"Packwright will update {string.Join(" and ", changes)}.",
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        summaryPanel.Children.Add(new TextBlock
+        {
+            Text = "Your switches, prompts and supporting files stay in place.",
+            Style = (Style)Application.Current.Resources["CaptionStyle"],
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        content.Children.Add(summaryPanel);
 
         foreach (var warning in update.Warnings)
         {
@@ -117,17 +198,18 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
 
         content.Children.Add(new TextBlock
         {
-            Text = "Your switches, prompts and supporting files stay in place. Changes stay in the open project until you save.",
+            Text = "Changes stay in the open project until you save.",
             TextWrapping = TextWrapping.Wrap,
             Style = (Style)Application.Current.Resources["CaptionStyle"],
         });
 
-        var dialog = CreateDialog("Review installer update", new ScrollViewer { Content = content });
+        var dialog = CreateDialog("Review installer update", new ScrollViewer { Content = content, MaxHeight = 420 });
         if (dialog is null)
         {
             return false;
         }
 
+        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         dialog.PrimaryButtonText = "Apply update";
         dialog.CloseButtonText = "Cancel";
         return await ShowAsync(dialog) == ContentDialogResult.Primary;

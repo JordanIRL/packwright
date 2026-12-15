@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Views.FilesPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:vm="using:Packwright.App.ViewModels"
+             AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
+    <Grid Margin="40,4,40,28" ColumnSpacing="20">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="400" />
+        </Grid.ColumnDefinitions>
+
+        <!-- File list -->
+        <Grid RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.AddFilesCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:GlyphIcon IconKey="file-plus" Tone="OnAccent" />
+                        <TextBlock Text="Add a file" />
+                    </StackPanel>
+                </Button>
+                <Button Command="{x:Bind Vm.AddFolderCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <c:GlyphIcon IconKey="folder-plus" />
+                        <TextBlock Text="Add a folder" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.RecheckCommand}"
+                        Visibility="{x:Bind local:Bind.Collapsed(Vm.IsEmpty), Mode=OneWay}"
+                        ToolTipService.ToolTip="Check the original locations again"
+                        AutomationProperties.Name="Recheck package files">
+                    <c:GlyphIcon IconKey="refresh-cw" />
+                </Button>
+            </StackPanel>
+
+            <Grid Grid.Row="1">
+                <Border Style="{StaticResource CardStyle}" Padding="6" />
+                <Border Background="{ThemeResource DropTargetBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                        BorderThickness="2" CornerRadius="{StaticResource OverlayCornerRadius}"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsDropTarget), Mode=OneWay}" />
+                <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.IsEmpty), Mode=OneWay}"
+                            VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Margin="24">
+                    <c:GlyphIcon IconKey="folder-open" GlyphSize="32" Tone="Muted" HorizontalAlignment="Center" />
+                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="No files yet" HorizontalAlignment="Center" />
+                    <TextBlock Style="{StaticResource HelpTextStyle}" TextAlignment="Center" MaxWidth="340"
+                               Text="Drop installers, transforms, configuration files or folders here. Installers are read automatically." />
+                </StackPanel>
+                <ListView ItemsSource="{x:Bind Vm.Files}" SelectedItem="{x:Bind Vm.SelectedFile, Mode=TwoWay}"
+                          Visibility="{x:Bind local:Bind.Collapsed(Vm.IsEmpty), Mode=OneWay}" Padding="4">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="10,8" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PackageFileViewModel">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <c:ToneBorder Width="34" Height="34" CornerRadius="8">
+                                    <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="17" Tone="Muted" />
+                                </c:ToneBorder>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description, Mode=OneWay}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Grid Grid.Column="2" VerticalAlignment="Center">
+                                    <c:StatusBadge Text="Missing" Tone="Error"
+                                                   Visibility="{x:Bind local:Bind.Collapsed(Exists), Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Size, Mode=OneWay}"
+                                               Visibility="{x:Bind local:Bind.Visible(Exists), Mode=OneWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Grid>
+
+        <!-- Details -->
+        <ScrollViewer Grid.Column="1">
+            <Border Style="{StaticResource CardStyle}" Padding="20,18" VerticalAlignment="Top"
+                    Visibility="{x:Bind local:Bind.NotNull(Vm.SelectedFile), Mode=OneWay}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}"
+                                       Text="{x:Bind Vm.SelectedFile.Name, Mode=OneWay, FallbackValue=''}" TextWrapping="Wrap" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="{x:Bind Vm.SelectedFile.SourcePath, Mode=OneWay, FallbackValue=''}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Top"
+                                ToolTipService.ToolTip="Remove from the package"
+                                AutomationProperties.Name="Remove from the package"
+                                Command="{x:Bind Vm.RemoveCommand}" CommandParameter="{x:Bind Vm.SelectedFile, Mode=OneWay}">
+                            <c:GlyphIcon IconKey="trash" />
+                        </Button>
+                    </Grid>
+
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                             Visibility="{x:Bind local:Bind.Collapsed(Vm.SelectedFile.Exists), Mode=OneWay, FallbackValue=Collapsed}"
+                             Message="This item is missing. Locate it by its original name to keep the same package path and steps.">
+                        <InfoBar.ActionButton>
+                            <Button Command="{x:Bind Vm.LocateCommand}" CommandParameter="{x:Bind Vm.SelectedFile, Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="folder-open" />
+                                    <TextBlock Text="{x:Bind Vm.SelectedFile.LocateLabel, Mode=OneWay, FallbackValue='Locate'}" />
+                                </StackPanel>
+                            </Button>
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Package folder" />
+                        <ComboBox x:Name="FolderCombo" ItemsSource="{x:Bind vm:FilesPageViewModel.Folders}"
+                                  SelectionChanged="OnFolderSelected" HorizontalAlignment="Stretch"
+                                  AutomationProperties.Name="Package folder" />
+                        <TextBlock Style="{StaticResource HelpTextStyle}"
+                                   Text="Files holds installers and anything the steps use. SupportFiles holds extra files such as configuration or licence files." />
+                    </StackPanel>
+
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Subfolder" />
+                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                 Text="{x:Bind Vm.SelectedFile.SubFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
+                                 PlaceholderText="Optional, for example x64" AutomationProperties.Name="Package subfolder" />
+                        <TextBlock Style="{StaticResource ErrorTextStyle}"
+                                   Visibility="{x:Bind local:Bind.Collapsed(Vm.SelectedFile.HasValidTarget), Mode=OneWay, FallbackValue=Collapsed}"
+                                   Text="Choose a subfolder inside the package folder. Leave it blank to copy directly into that folder." />
+                        <TextBlock Style="{StaticResource HelpTextStyle}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.SelectedFile.HasValidTarget), Mode=OneWay, FallbackValue=Collapsed}">
+                            <Run Text="Copied to " /><Run Text="{x:Bind Vm.SelectedFile.Destination, Mode=OneWay, FallbackValue=''}" FontFamily="{StaticResource CodeFontFamily}" />
+                        </TextBlock>
+                    </StackPanel>
+
+                    <StackPanel Spacing="12"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.SelectedFile.IsInstaller), Mode=OneWay, FallbackValue=Collapsed}">
+                        <Border Style="{StaticResource HorizontalDividerStyle}" />
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="What Packwright found" />
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.SelectedFile.Details, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="6" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:DetailItem">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="120" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Label}" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind Value}" FontSize="13" TextWrapping="Wrap"
+                                                   IsTextSelectionEnabled="True" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.SelectedFile.Notes, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="6" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Message="{x:Bind}" />
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                        <Button IsEnabled="{x:Bind Vm.SelectedFile.Exists, Mode=OneWay, FallbackValue=False}"
+                                Command="{x:Bind Vm.UseAsMainInstallerCommand}" CommandParameter="{x:Bind Vm.SelectedFile, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="play" />
+                                <TextBlock Text="Add default deployment steps" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

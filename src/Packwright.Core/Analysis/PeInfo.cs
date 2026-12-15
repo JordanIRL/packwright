@@ -53,7 +53,7 @@ public sealed class PeInfo
                 info = Read(fs);
             }
 
-            if (info is not null && info.VersionStrings.Count == 0 && info.FileVersion is null && info.ProductVersion is null)
+            if (info is not null && info.VersionStrings.Count == 0)
             {
                 info.PopulateFromFileVersionInfo(path);
             }
@@ -302,7 +302,8 @@ public sealed class PeInfo
             var fvi = FileVersionInfo.GetVersionInfo(path);
             void Set(string key, string? value)
             {
-                if (!string.IsNullOrWhiteSpace(value))
+                if (!string.IsNullOrWhiteSpace(value)
+                    && (!VersionStrings.TryGetValue(key, out var existing) || string.IsNullOrWhiteSpace(existing)))
                 {
                     VersionStrings[key] = value.Trim();
                 }
@@ -318,12 +319,20 @@ public sealed class PeInfo
             Set("Comments", fvi.Comments);
             if (fvi.FileMajorPart != 0 || fvi.FileMinorPart != 0 || fvi.FileBuildPart != 0 || fvi.FilePrivatePart != 0)
             {
-                FileVersion = new Version(fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart, fvi.FilePrivatePart);
+                var candidate = new Version(fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart, fvi.FilePrivatePart);
+                if (FileVersion is null || IsZeroVersion(FileVersion))
+                {
+                    FileVersion = candidate;
+                }
             }
 
             if (fvi.ProductMajorPart != 0 || fvi.ProductMinorPart != 0 || fvi.ProductBuildPart != 0 || fvi.ProductPrivatePart != 0)
             {
-                ProductVersion = new Version(fvi.ProductMajorPart, fvi.ProductMinorPart, fvi.ProductBuildPart, fvi.ProductPrivatePart);
+                var candidate = new Version(fvi.ProductMajorPart, fvi.ProductMinorPart, fvi.ProductBuildPart, fvi.ProductPrivatePart);
+                if (ProductVersion is null || IsZeroVersion(ProductVersion))
+                {
+                    ProductVersion = candidate;
+                }
             }
         }
         catch (Exception)

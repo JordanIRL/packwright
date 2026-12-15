@@ -39,6 +39,11 @@ public sealed partial class ToolkitLibrary
         var result = new List<ToolkitInfo>();
         foreach (var dir in Directory.EnumerateDirectories(Root))
         {
+            if (System.IO.Path.GetFileName(dir).StartsWith(".packwright-", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (Inspect(dir) is { } info)
             {
                 result.Add(info);
@@ -75,7 +80,7 @@ public sealed partial class ToolkitLibrary
         return new ToolkitInfo(display, dir, pre.Length > 0);
     }
 
-    [GeneratedRegex(@"ModuleVersion\s*=\s*'([^']+)'")]
+    [GeneratedRegex(@"^\s*ModuleVersion\s*=\s*'([^']+)'", RegexOptions.Multiline)]
     private static partial Regex ModuleVersion();
 
     [GeneratedRegex(@"^\s*Prerelease\s*=\s*'([^']*)'", RegexOptions.Multiline)]
@@ -124,29 +129,62 @@ public sealed partial class ToolkitLibrary
                 return info;
             }
 
-            if (Directory.Exists(target))
+            var staged = System.IO.Path.Combine(Root, ".packwright-import-" + Guid.NewGuid().ToString("N"));
+            string? backup = null;
+            try
             {
-                Directory.Delete(target, recursive: true);
-            }
+                CopyDirectory(root, staged);
+                if (Directory.Exists(target))
+                {
+                    backup = System.IO.Path.Combine(Root, ".packwright-backup-" + Guid.NewGuid().ToString("N"));
+                    Directory.Move(target, backup);
+                }
 
-            CopyDirectory(root, target);
-            return Inspect(target)!;
+                Directory.Move(staged, target);
+                if (backup is not null)
+                {
+                    TryDeleteDirectory(backup);
+                }
+
+                return Inspect(target)!;
+            }
+            catch
+            {
+                if (backup is not null && !Directory.Exists(target) && Directory.Exists(backup))
+                {
+                    try
+                    {
+                        Directory.Move(backup, target);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+
+                TryDeleteDirectory(staged);
+                throw;
+            }
         }
         finally
         {
-            try
+            TryDeleteDirectory(temp);
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
             {
-                if (Directory.Exists(temp))
-                {
-                    Directory.Delete(temp, recursive: true);
-                }
+                Directory.Delete(path, recursive: true);
             }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 

@@ -6,10 +6,10 @@
              xmlns:c="using:Packwright.WinUI.Controls"
              xmlns:vm="using:Packwright.App.ViewModels"
              AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
-    <Grid Margin="40,4,40,28" ColumnSpacing="20">
+    <Grid Margin="28,16,28,28" ColumnSpacing="20">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="400" />
+            <ColumnDefinition Width="380" />
         </Grid.ColumnDefinitions>
 
         <!-- File list -->
@@ -19,26 +19,38 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.AddFilesCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <c:GlyphIcon IconKey="file-plus" Tone="OnAccent" />
-                        <TextBlock Text="Add a file" />
-                    </StackPanel>
-                </Button>
-                <Button Command="{x:Bind Vm.AddFolderCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <c:GlyphIcon IconKey="folder-plus" />
-                        <TextBlock Text="Add a folder" />
-                    </StackPanel>
-                </Button>
-                <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.RecheckCommand}"
-                        Visibility="{x:Bind local:Bind.Collapsed(Vm.IsEmpty), Mode=OneWay}"
-                        ToolTipService.ToolTip="Check the original locations again"
-                        AutomationProperties.Name="Recheck package files">
-                    <c:GlyphIcon IconKey="refresh-cw" />
-                </Button>
-            </StackPanel>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.AddFilesCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <c:GlyphIcon IconKey="file-plus" Tone="OnAccent" />
+                            <TextBlock Text="Add a file" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{x:Bind Vm.AddFolderCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <c:GlyphIcon IconKey="folder-plus" />
+                            <TextBlock Text="Add a folder" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.RecheckCommand}"
+                            Visibility="{x:Bind local:Bind.Collapsed(Vm.IsEmpty), Mode=OneWay}"
+                            ToolTipService.ToolTip="Check the original locations again"
+                            AutomationProperties.Name="Recheck package files">
+                        <c:GlyphIcon IconKey="refresh-cw" />
+                    </Button>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <c:StatusBadge Text="Missing files" Tone="Error"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasMissing), Mode=OneWay}" />
+                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.ItemCountText, Mode=OneWay}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
 
             <Grid Grid.Row="1">
                 <Border Style="{StaticResource CardStyle}" Padding="6" />
@@ -67,6 +79,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <c:ToneBorder Width="34" Height="34" CornerRadius="8">
                                     <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="17" Tone="Muted" />
@@ -74,13 +87,15 @@
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}" />
-                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description, Mode=OneWay}"
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Kind, Mode=OneWay}"
                                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                                <Grid Grid.Column="2" VerticalAlignment="Center">
-                                    <c:StatusBadge Text="Missing" Tone="Error"
+                                <c:StatusBadge Grid.Column="2" Text="{x:Bind FolderBadge, Mode=OneWay}" Tone="Default" VerticalAlignment="Center" />
+                                <Grid Grid.Column="3" VerticalAlignment="Center" MinWidth="56">
+                                    <c:StatusBadge Text="Missing" Tone="Error" HorizontalAlignment="Right"
                                                    Visibility="{x:Bind local:Bind.Collapsed(Exists), Mode=OneWay}" />
                                     <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Size, Mode=OneWay}"
+                                               HorizontalAlignment="Right"
                                                Visibility="{x:Bind local:Bind.Visible(Exists), Mode=OneWay}" VerticalAlignment="Center" />
                                 </Grid>
                             </Grid>
@@ -90,7 +105,7 @@
             </Grid>
         </Grid>
 
-        <!-- Details -->
+        <!-- Details inspector -->
         <ScrollViewer Grid.Column="1">
             <Border Style="{StaticResource CardStyle}" Padding="20,18" VerticalAlignment="Top"
                     Visibility="{x:Bind Vm.SelectedFile, Mode=OneWay, Converter={StaticResource NotNullToVisibility}}">
@@ -127,12 +142,13 @@
                         </InfoBar.ActionButton>
                     </InfoBar>
 
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Package folder" />
-                        <ComboBox x:Name="FolderCombo" ItemsSource="{x:Bind vm:FilesPageViewModel.Folders}"
-                                  SelectionChanged="OnFolderSelected" HorizontalAlignment="Stretch"
-                                  AutomationProperties.Name="Package folder" />
-                        <TextBlock Style="{StaticResource HelpTextStyle}"
+                    <StackPanel Spacing="6">
+                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Package folder" />
+                        <SelectorBar x:Name="FolderBar" SelectionChanged="OnFolderSelected" HorizontalAlignment="Left" Margin="-12,0,0,0">
+                            <SelectorBarItem Text="Files" Tag="Files" />
+                            <SelectorBarItem Text="SupportFiles" Tag="SupportFiles" />
+                        </SelectorBar>
+                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
                                    Text="Files holds installers and anything the steps use. SupportFiles holds extra files such as configuration or licence files." />
                     </StackPanel>
 

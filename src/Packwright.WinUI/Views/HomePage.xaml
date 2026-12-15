@@ -3,6 +3,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
              xmlns:vm="using:Packwright.App.ViewModels"
              AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
     <Grid>
@@ -10,103 +11,284 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Button Style="{StaticResource SubtleButtonStyle}" HorizontalAlignment="Right" Margin="0,12,24,0"
-                Command="{x:Bind Vm.SettingsCommand}" AutomationProperties.Name="Settings" Visibility="{x:Bind local:Bind.Collapsed(Vm.Main.HasProject), Mode=OneWay}">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <FontIcon Glyph="&#xE713;" FontSize="16" />
-                <TextBlock Text="Settings" />
-            </StackPanel>
-        </Button>
-    <ScrollViewer Grid.Row="1">
-        <ContentControl IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch">
-        <StackPanel MaxWidth="720" Margin="36,24,36,64" Spacing="28">
-            <Grid>
-                <Border Style="{StaticResource CardStyle}" />
-                <Border Background="{ThemeResource DropTargetBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
-                        CornerRadius="{StaticResource OverlayCornerRadius}" Visibility="{x:Bind local:Bind.Visible(Vm.IsDropTarget), Mode=OneWay}" />
-                <StackPanel Margin="24,40,24,20">
-                    <Border Width="64" Height="64" CornerRadius="12" Margin="0,0,0,18" HorizontalAlignment="Center"
-                            Background="{ThemeResource AccentSoftBrush}">
-                        <FontIcon Glyph="&#xE7B8;" FontSize="30" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                    </Border>
-                    <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Create an Intune package" HorizontalAlignment="Center" />
-                    <TextBlock Style="{StaticResource PageSubtitleStyle}" Margin="0,6,0,22" HorizontalAlignment="Center"
-                               Text="Drop an MSI, EXE, MSIX or MSP here to get started." />
-                    <Button Style="{StaticResource AccentButtonStyle}" Padding="18,9" HorizontalAlignment="Center"
-                            Command="{x:Bind Vm.Main.NewFromInstallerCommand}" AutomationProperties.Name="Choose an installer">
-                        <StackPanel Orientation="Horizontal" Spacing="9">
-                            <FontIcon Glyph="&#xE8E5;" FontSize="16" />
-                            <TextBlock Text="Choose an installer" />
+
+        <!-- Studio top strip -->
+        <Grid Margin="36,18,36,0" MaxWidth="1040" HorizontalAlignment="Stretch" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Active package banner when user switched to Start with a package open -->
+            <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,8"
+                          HorizontalAlignment="Left"
+                          Visibility="{x:Bind local:Bind.Visible(Vm.HasOpenProject), Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <c:GlyphIcon IconKey="package" GlyphSize="15" Tone="Accent" VerticalAlignment="Center" />
+                    <TextBlock VerticalAlignment="Center" FontSize="13">
+                        <Run Text="Open package: " Foreground="{ThemeResource TextFillColorSecondaryBrush}" /><Run Text="{x:Bind Vm.OpenProjectName, Mode=OneWay}" FontWeight="SemiBold" />
+                    </TextBlock>
+                    <Button Style="{StaticResource SubtleButtonStyle}" Padding="10,4"
+                            Command="{x:Bind Vm.ReturnToPackageCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Return to package" FontSize="12.5" FontWeight="SemiBold" />
+                            <c:GlyphIcon IconKey="arrow-right" GlyphSize="12" Tone="Accent" />
                         </StackPanel>
                     </Button>
-                    <TextBlock Style="{StaticResource CaptionStyle}" Margin="0,12,0,0" HorizontalAlignment="Center"
-                               Text="Packwright reads the file without running it."
-                               Visibility="{x:Bind local:Bind.Collapsed(Vm.IsBusy), Mode=OneWay}" />
-                    <ProgressBar Width="180" Margin="0,18,0,8" IsIndeterminate="True"
-                                 Visibility="{x:Bind local:Bind.Visible(Vm.IsBusy), Mode=OneWay}" />
-                    <Rectangle Height="1" Margin="0,30,0,14" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
-                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.Main.OpenProjectCommand}" AutomationProperties.Name="Open a project"
-                                ToolTipService.ToolTip="Open or drop a .pwproj file">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE838;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                <TextBlock Text="Open a project" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.Main.ImportPackageCommand}" AutomationProperties.Name="Import a PSADT package"
-                                ToolTipService.ToolTip="Choose a deployment script or drop a package folder">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE8B5;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                <TextBlock Text="Import a PSADT package" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
                 </StackPanel>
-            </Grid>
+            </c:ToneBorder>
 
-            <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.HasRecent), Mode=OneWay}">
-                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Recent packages" />
-                <ItemsRepeater ItemsSource="{x:Bind Vm.Recent}">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Spacing="4" />
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:RecentProjectViewModel">
-                            <Grid Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                  BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}">
+            <!-- Version wordmark when no project is open -->
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                        Visibility="{x:Bind local:Bind.Collapsed(Vm.HasOpenProject), Mode=OneWay}">
+                <TextBlock Text="Packwright" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock Style="{StaticResource CaptionStyle}" VerticalAlignment="Center">
+                    <Run Text="v" /><Run Text="{x:Bind Vm.AppVersion}" />
+                </TextBlock>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Button Style="{StaticResource SubtleButtonStyle}" Padding="0" CornerRadius="10"
+                        Command="{x:Bind Vm.SettingsCommand}"
+                        ToolTipService.ToolTip="Manage PSAppDeployToolkit versions in Settings"
+                        AutomationProperties.Name="{x:Bind Vm.ToolkitStatusText, Mode=OneWay}">
+                    <c:StatusBadge Text="{x:Bind Vm.ToolkitStatusText, Mode=OneWay}"
+                                   Tone="{x:Bind Vm.ToolkitStatusTone, Mode=OneWay}" />
+                </Button>
+                <Button Style="{StaticResource SubtleButtonStyle}"
+                        Command="{x:Bind Vm.SettingsCommand}"
+                        AutomationProperties.Name="Settings"
+                        Visibility="{x:Bind local:Bind.Collapsed(Vm.HasOpenProject), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <c:GlyphIcon IconKey="settings" GlyphSize="15" />
+                        <TextBlock Text="Settings" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Main 2-column studio -->
+        <ScrollViewer Grid.Row="1">
+            <ContentControl IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}" IsTabStop="False"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+                <Grid Margin="36,24,36,48" MaxWidth="1040" HorizontalAlignment="Stretch" ColumnSpacing="24">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.15*" />
+                        <ColumnDefinition Width="0.85*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Interactive drop & create hero card -->
+                    <Grid VerticalAlignment="Top">
+                        <Border Style="{StaticResource CardStyle}" Padding="0" />
+                        <Border Background="{ThemeResource DropTargetBrush}"
+                                BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
+                                CornerRadius="{StaticResource OverlayCornerRadius}"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.IsDropTarget), Mode=OneWay}" />
+                        <StackPanel Margin="28,36,28,24" Spacing="0">
+                            <c:ToneBorder Width="60" Height="60" CornerRadius="14" Tone="AccentSoft"
+                                          HorizontalAlignment="Center" Margin="0,0,0,18">
+                                <c:GlyphIcon IconKey="package" GlyphSize="28" Tone="Accent" />
+                            </c:ToneBorder>
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Create an Intune package"
+                                       HorizontalAlignment="Center" TextAlignment="Center" />
+                            <TextBlock Style="{StaticResource PageSubtitleStyle}" Margin="0,8,0,22"
+                                       HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="420" TextWrapping="Wrap"
+                                       Text="Drop an MSI, EXE, MSIX, MSP, .pwproj file or PSADT folder anywhere here." />
+
+                            <Button Style="{StaticResource AccentButtonStyle}" Padding="20,10" HorizontalAlignment="Center"
+                                    Command="{x:Bind Vm.Main.NewFromInstallerCommand}" AutomationProperties.Name="Choose an installer">
+                                <StackPanel Orientation="Horizontal" Spacing="9">
+                                    <c:GlyphIcon IconKey="file-plus" GlyphSize="16" Tone="OnAccent" />
+                                    <TextBlock Text="Choose an installer" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+
+                            <TextBlock Style="{StaticResource CaptionStyle}" Margin="0,12,0,0" HorizontalAlignment="Center"
+                                       Text="Packwright reads the file without running it."
+                                       Visibility="{x:Bind local:Bind.Collapsed(Vm.IsBusy), Mode=OneWay}" />
+                            <ProgressBar Width="200" Margin="0,16,0,4" IsIndeterminate="True"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.IsBusy), Mode=OneWay}" />
+
+                            <Border Style="{StaticResource HorizontalDividerStyle}" Margin="0,28,0,18" />
+
+                            <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Button Style="{StaticResource SubtleButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                        Padding="14,10" Command="{x:Bind Home.OpenRecentCommand}" CommandParameter="{x:Bind}"
-                                        AutomationProperties.Name="{x:Bind Name}">
-                                    <Grid ColumnSpacing="14">
+                                <Button Style="{StaticResource TileButtonStyle}"
+                                        Command="{x:Bind Vm.Main.OpenProjectCommand}"
+                                        AutomationProperties.Name="Open a project"
+                                        ToolTipService.ToolTip="Open or drop a .pwproj file (Ctrl+O)">
+                                    <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <FontIcon Glyph="&#xE7B8;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind Folder}" Style="{StaticResource CaptionStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <c:ToneBorder Width="34" Height="34" CornerRadius="8" Tone="AccentSoft" VerticalAlignment="Center">
+                                            <c:GlyphIcon IconKey="folder-open" GlyphSize="16" Tone="Accent" />
+                                        </c:ToneBorder>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="Open a project" FontWeight="SemiBold" FontSize="13.5" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text=".pwproj file" />
                                         </StackPanel>
-                                        <TextBlock Grid.Column="2" Text="{x:Bind Modified}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" />
                                     </Grid>
                                 </Button>
-                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Margin="4,0,8,0" Padding="8" VerticalAlignment="Center"
-                                        Command="{x:Bind Home.ForgetRecentCommand}" CommandParameter="{x:Bind}"
-                                        ToolTipService.ToolTip="Remove from this list" AutomationProperties.Name="Remove from recent packages">
-                                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                <Button Grid.Column="1" Style="{StaticResource TileButtonStyle}"
+                                        Command="{x:Bind Vm.Main.ImportPackageCommand}"
+                                        AutomationProperties.Name="Import a PSADT package"
+                                        ToolTipService.ToolTip="Choose a deployment script or drop a package folder">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <c:ToneBorder Width="34" Height="34" CornerRadius="8" Tone="AccentSoft" VerticalAlignment="Center">
+                                            <c:GlyphIcon IconKey="file-input" GlyphSize="16" Tone="Accent" />
+                                        </c:ToneBorder>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="Import PSADT" FontWeight="SemiBold" FontSize="13.5" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Toolkit 3 or 4 script" />
+                                        </StackPanel>
+                                    </Grid>
                                 </Button>
                             </Grid>
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
-            </StackPanel>
-        </StackPanel>
-        </ContentControl>
-    </ScrollViewer>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Right: Recent packages OR First-run workflow guide -->
+                    <StackPanel Grid.Column="1" Spacing="16" VerticalAlignment="Top">
+                        <!-- Toolkit onboarding banner if PSADT isn't installed yet -->
+                        <c:ToneBorder Tone="WarningSoft" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="18,16"
+                                      Visibility="{x:Bind local:Bind.Collapsed(Vm.HasToolkits), Mode=OneWay}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="layers" GlyphSize="16" Tone="Warning" VerticalAlignment="Center" />
+                                    <TextBlock Text="PSAppDeployToolkit needed" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                           Text="Download the stable v4.1 template once so Packwright can build packages and .intunewin files." />
+                                <ProgressBar IsIndeterminate="True"
+                                             Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadingToolkit), Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.ToolkitMessage, Mode=OneWay}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkitMessage), Mode=OneWay}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.DownloadToolkitCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <c:GlyphIcon IconKey="download" GlyphSize="14" Tone="OnAccent" />
+                                            <TextBlock Text="Download toolkit" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.SettingsCommand}" Content="Use a local copy" />
+                                </StackPanel>
+                            </StackPanel>
+                        </c:ToneBorder>
+
+                        <!-- Recent packages list -->
+                        <Border Style="{StaticResource CardStyle}" Padding="16,16,16,12"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.HasRecent), Mode=OneWay}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Recent packages" Margin="4,0,0,2" />
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.Recent}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="4" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:RecentProjectViewModel">
+                                            <Grid CornerRadius="{StaticResource ControlCornerRadius}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button Style="{StaticResource RowButtonStyle}" Padding="10,9"
+                                                        Command="{x:Bind Home.OpenRecentCommand}" CommandParameter="{x:Bind}"
+                                                        AutomationProperties.Name="{x:Bind Name}">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <c:ToneBorder Width="32" Height="32" CornerRadius="7" VerticalAlignment="Center">
+                                                            <c:GlyphIcon IconKey="package" GlyphSize="15" Tone="Muted" />
+                                                        </c:ToneBorder>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{x:Bind Folder}" Style="{StaticResource CaptionStyle}"
+                                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                                                       ToolTipService.ToolTip="{x:Bind Folder}" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="2" Text="{x:Bind Modified}" Style="{StaticResource CaptionStyle}"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Button>
+                                                <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
+                                                        Command="{x:Bind Home.ForgetRecentCommand}" CommandParameter="{x:Bind}"
+                                                        ToolTipService.ToolTip="Remove from this list"
+                                                        AutomationProperties.Name="Remove from recent packages">
+                                                    <c:GlyphIcon IconKey="x" GlyphSize="12" Tone="Muted" />
+                                                </Button>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- First-run guide when there are no recent packages -->
+                        <Border Style="{StaticResource CardStyle}" Padding="22,20"
+                                Visibility="{x:Bind local:Bind.Collapsed(Vm.HasRecent), Mode=OneWay}">
+                            <StackPanel Spacing="16">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="From installer to Intune" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:ToneBorder Width="28" Height="28" CornerRadius="14" Tone="AccentSoft" VerticalAlignment="Top">
+                                        <TextBlock Text="1" Style="{StaticResource AccentCaptionStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </c:ToneBorder>
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="Inspect the installer" FontWeight="SemiBold" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                   Text="Reads metadata, silent switches, installer options and detection rules without running setup." />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:ToneBorder Width="28" Height="28" CornerRadius="14" Tone="AccentSoft" VerticalAlignment="Top">
+                                        <TextBlock Text="2" Style="{StaticResource AccentCaptionStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </c:ToneBorder>
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="Tailor steps and prompts" FontWeight="SemiBold" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                   Text="Add files, pre/post steps, apps to close, deferrals, detection and removal remediation." />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:ToneBorder Width="28" Height="28" CornerRadius="14" Tone="AccentSoft" VerticalAlignment="Top">
+                                        <TextBlock Text="3" Style="{StaticResource AccentCaptionStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </c:ToneBorder>
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="Build, test and publish" FontWeight="SemiBold" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                   Text="Creates the .intunewin file, runs a lifecycle check in Windows Sandbox and prepares the publish script." />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </ContentControl>
+        </ScrollViewer>
     </Grid>
 </UserControl>

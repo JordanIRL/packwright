@@ -239,6 +239,62 @@ public class ImportTests
         Assert.Equal("ContosoAgent-2.4.1-x64.msi", p.Install.Main[0].Get("FilePath"));
         Assert.Equal("Agent", p.App.Name);
         Assert.Equal(DetectionKind.Msi, Assert.Single(p.Detection.Rules).Kind);
-        Assert.Equal(string.Empty, p.Toolkit.LogoPath);
+        Assert.Equal(string.Empty, p.App.IconPath);
+    }
+
+    [Fact]
+    public void ImportingAFolderCarriesCustomLogoIntoAppIcon()
+    {
+        var folder = TestPaths.CreateToolkit();
+        var custom = Path.Combine(folder, "Assets", "CustomLogo.png");
+        File.WriteAllBytes(custom, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 9, 9]);
+        var config = Path.Combine(folder, "Config", "config.psd1");
+        File.WriteAllText(config, File.ReadAllText(config).Replace(@"Logo = '..\Assets\AppIcon.png'", @"Logo = '..\Assets\CustomLogo.png'"));
+
+        var imported = ScriptImporter.ImportFolder(folder);
+        Assert.Equal(custom, imported.Project.App.IconPath);
+
+        // When only LogoDark was customised, it still carries over into the unified app icon.
+        var darkFolder = TestPaths.CreateToolkit();
+        var dark = Path.Combine(darkFolder, "Assets", "DarkLogo.png");
+        File.WriteAllBytes(dark, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 7, 7]);
+        var darkConfig = Path.Combine(darkFolder, "Config", "config.psd1");
+        File.WriteAllText(darkConfig, File.ReadAllText(darkConfig).Replace(@"LogoDark = '..\Assets\AppIcon.png'", @"LogoDark = '..\Assets\DarkLogo.png'"));
+
+        var darkImported = ScriptImporter.ImportFolder(darkFolder);
+        Assert.Equal(dark, darkImported.Project.App.IconPath);
+    }
+
+    [Fact]
+    public void ImportingAFolderHandlesUnsupportedLogoFormatsAndInvalidConfigValues()
+    {
+        // Unsupported Logo (.ico) falls back to a supported LogoDark (.png) without failing validation.
+        var fallbackFolder = TestPaths.CreateToolkit();
+        var ico = Path.Combine(fallbackFolder, "Assets", "Custom.ico");
+        var dark = Path.Combine(fallbackFolder, "Assets", "DarkLogo.png");
+        File.WriteAllBytes(ico, [0, 0, 1, 0, 1, 0]);
+        File.WriteAllBytes(dark, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 5, 5]);
+        var fallbackConfig = Path.Combine(fallbackFolder, "Config", "config.psd1");
+        File.WriteAllText(fallbackConfig, File.ReadAllText(fallbackConfig)
+            .Replace(@"Logo = '..\Assets\AppIcon.png'", @"Logo = '..\Assets\Custom.ico'")
+            .Replace(@"LogoDark = '..\Assets\AppIcon.png'", @"LogoDark = '..\Assets\DarkLogo.png'"));
+
+        var fallbackImported = ScriptImporter.ImportFolder(fallbackFolder);
+        Assert.Equal(dark, fallbackImported.Project.App.IconPath);
+        Assert.DoesNotContain(fallbackImported.Messages, m => m.Message.Contains("Custom.ico", StringComparison.OrdinalIgnoreCase));
+
+        // When only an unsupported logo exists, leave App.IconPath empty and emit a warning instead of an error.
+        var icoOnlyFolder = TestPaths.CreateToolkit();
+        var icoOnly = Path.Combine(icoOnlyFolder, "Assets", "Only.ico");
+        File.WriteAllBytes(icoOnly, [0, 0, 1, 0, 2, 0]);
+        var icoOnlyConfig = Path.Combine(icoOnlyFolder, "Config", "config.psd1");
+        File.WriteAllText(icoOnlyConfig, File.ReadAllText(icoOnlyConfig)
+            .Replace(@"Logo = '..\Assets\AppIcon.png'", @"Logo = '..\Assets\Only.ico'")
+            .Replace("DefaultTimeout = 3300", "DefaultTimeout = 9999999999"));
+
+        var icoOnlyImported = ScriptImporter.ImportFolder(icoOnlyFolder);
+        Assert.Equal(string.Empty, icoOnlyImported.Project.App.IconPath);
+        Assert.Null(icoOnlyImported.Project.Toolkit.DialogTimeoutSeconds);
+        Assert.Contains(icoOnlyImported.Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("Only.ico"));
     }
 }

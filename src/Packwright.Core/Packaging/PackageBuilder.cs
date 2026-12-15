@@ -68,9 +68,7 @@ public static partial class PackageBuilder
 
         CheckSource(toolkit.Path, directory: true);
         CheckSource(project.FilePath);
-        CheckSource(project.ResolvePath(project.Intune.IconPath));
-        CheckSource(project.ResolvePath(project.Toolkit.LogoPath));
-        CheckSource(project.ResolvePath(project.Toolkit.LogoDarkPath));
+        CheckSource(project.ResolvePath(project.App.IconPath));
         CheckSource(project.ResolvePath(project.Toolkit.BannerPath));
         foreach (var rule in RegistryTarget.Markers(project, DeploymentType.Install))
         {
@@ -133,10 +131,15 @@ public static partial class PackageBuilder
             }
         }
 
-        // Branding.
+        // App icon (used for both light and dark toolkit dialogs and Company Portal) and optional Classic banner.
         var assetNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        staged.Add(new(CopyAsset(project, project.Toolkit.LogoPath, "Logo", packageDir, assetNames, result)));
-        staged.Add(new(CopyAsset(project, project.Toolkit.LogoDarkPath, "LogoDark", packageDir, assetNames, result)));
+        var stagedIcon = CopyAppIcon(project, packageDir, assetNames, result);
+        staged.Add(new(stagedIcon));
+        if (stagedIcon is not null)
+        {
+            Report("Added app icon for dialogs and Company Portal");
+        }
+
         staged.Add(new(CopyAsset(project, project.Toolkit.BannerPath, "Banner", packageDir, assetNames, result)));
 
         // Configuration and strings.
@@ -193,14 +196,12 @@ public static partial class PackageBuilder
         }
 
         string? iconFile = null;
-        var iconSource = !string.IsNullOrWhiteSpace(project.Intune.IconPath) ? project.ResolvePath(project.Intune.IconPath) : null;
-        if (iconSource is not null && File.Exists(iconSource))
+        if (stagedIcon is not null)
         {
-            iconFile = "Icon" + Path.GetExtension(iconSource).ToLowerInvariant();
-            File.Copy(iconSource, Path.Combine(intuneDir, iconFile), overwrite: true);
+            iconFile = "Icon" + Path.GetExtension(stagedIcon).ToLowerInvariant();
+            File.Copy(stagedIcon, Path.Combine(intuneDir, iconFile), overwrite: true);
         }
 
-        staged.Add(new(iconFile is null ? null : Path.Combine(intuneDir, iconFile)));
         Report("Checking package file contents");
         result.SourceHash = PackageSources.Compute(staged, ct);
         result.Fingerprint = ProjectFingerprint.Compute(project, result.SourceHash);
@@ -338,8 +339,8 @@ public static partial class PackageBuilder
         sb.AppendLine($"Package file:      {intunewinName}");
         sb.AppendLine($"Install command:   {IntuneArtifacts.InstallCommand(project)}");
         sb.AppendLine($"Uninstall command: {IntuneArtifacts.UninstallCommand(project)}");
-        sb.AppendLine($"Install behavior:  {project.Intune.InstallExperience}");
-        sb.AppendLine($"Restart behavior:  {project.Intune.RestartBehavior}");
+        sb.AppendLine($"Install behaviour: {project.Intune.InstallExperience}");
+        sb.AppendLine($"Restart behaviour: {project.Intune.RestartBehavior}");
         sb.AppendLine($"Max run time:      {project.Intune.MaxRuntimeMinutes} minutes");
         sb.AppendLine();
         sb.AppendLine("Return codes:");
@@ -368,6 +369,37 @@ public static partial class PackageBuilder
         return sb.ToString();
     }
 
+    private static string? CopyAppIcon(PackageProject project, string packageDir, Dictionary<string, string> names, BuildResult result)
+    {
+        var path = project.App.IconPath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var source = project.ResolvePath(path).Trim();
+        if (!AppIcon.IsSupportedPath(source))
+        {
+            result.Warnings.Add($"App icon {path.Trim()} must be a PNG or JPG image.");
+            return null;
+        }
+
+        if (!File.Exists(source))
+        {
+            result.Warnings.Add($"App icon {path.Trim()} wasn't found.");
+            return null;
+        }
+
+        var assets = Path.Combine(packageDir, "Assets");
+        Directory.CreateDirectory(assets);
+        var name = "Logo" + Path.GetExtension(source).ToLowerInvariant();
+        var destination = Path.Combine(assets, name);
+        File.Copy(source, destination, overwrite: true);
+        names["Logo"] = name;
+        names["LogoDark"] = name;
+        return destination;
+    }
+
     private static string? CopyAsset(PackageProject project, string path, string key, string packageDir, Dictionary<string, string> names, BuildResult result)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -375,10 +407,10 @@ public static partial class PackageBuilder
             return null;
         }
 
-        var source = project.ResolvePath(path);
+        var source = project.ResolvePath(path).Trim();
         if (!File.Exists(source))
         {
-            result.Warnings.Add($"Branding image {path} wasn't found.");
+            result.Warnings.Add($"Branding image {path.Trim()} wasn't found.");
             return null;
         }
 

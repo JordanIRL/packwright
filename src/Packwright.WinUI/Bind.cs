@@ -1,10 +1,15 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Packwright.App.ViewModels;
 using Packwright.Core.Models;
 
 namespace Packwright.WinUI;
+
+/// <summary>Implemented by page views cached per session so x:Bind trackers are stopped cleanly on teardown.</summary>
+public interface IStoppableView
+{
+    void StopTracking();
+}
 
 /// <summary>Small pure helpers for x:Bind, in place of inline logic or custom markup extensions.</summary>
 public static class Bind
@@ -21,10 +26,14 @@ public static class Bind
 
     public static Visibility VisibleAny(bool a, bool b, bool c) => a || b || c ? Visibility.Visible : Visibility.Collapsed;
 
+    public static Visibility VisibleAny(bool a, bool b, bool c, bool d) => a || b || c || d ? Visibility.Visible : Visibility.Collapsed;
+
     public static Style ButtonStyle(bool primary) =>
         (Style)Application.Current.Resources[primary ? "AccentButtonStyle" : "DefaultButtonStyle"];
 
     public static Style ButtonStyleWhenFalse(bool value) => ButtonStyle(!value);
+
+    public static string OnAccentWhenTrue(bool primary) => primary ? "OnAccent" : "Default";
 
     public static string OnAccentWhenFalse(bool value) => value ? "Default" : "OnAccent";
 
@@ -32,7 +41,7 @@ public static class Bind
 
     public static double MutedOpacity(bool isMuted) => isMuted ? 0.65 : 1.0;
 
-    public static Thickness StepBorderThickness(bool isSelected) => isSelected ? new Thickness(2) : new Thickness(1);
+    public static Thickness StepBorderThickness(bool isSelected) => new(1);
 
     public static FontFamily CodeFont(bool isCode) =>
         (FontFamily)Application.Current.Resources[isCode ? "CodeFontFamily" : "ContentControlThemeFontFamily"];
@@ -42,11 +51,27 @@ public static class Bind
 
     public static string AccentOrWarning(bool attention) => attention ? "Warning" : "Accent";
 
-    public static string AccentOrDefault(bool accent) => accent ? "Accent" : "Default";
-
     public static string WarningOrMuted(bool isWarning) => isWarning ? "Warning" : "Muted";
 
     public static string SoftAccentOrWarning(bool attention) => attention ? "WarningSoft" : "AccentSoft";
+
+    public static string SoftTone(string tone) => tone switch
+    {
+        "Success" => "SuccessSoft",
+        "Warning" => "WarningSoft",
+        "Error" => "ErrorSoft",
+        "Accent" => "AccentSoft",
+        _ => "Default",
+    };
+
+    public static string StatusIcon(string tone) => tone switch
+    {
+        "Success" => "circle-check",
+        "Warning" => "triangle-alert",
+        "Error" => "circle-x",
+        "Accent" => "circle-dot",
+        _ => "circle-minus",
+    };
 
     public static string ToneOf(bool isError, bool isWarning) => isError ? "Error" : isWarning ? "Warning" : "Default";
 
@@ -82,8 +107,10 @@ public static class Bind
         _ => "PhasePostRing",
     };
 
-    public static string StepTone(bool isSelected) => isSelected ? "SelectedStep" : "UnselectedStep";
+    public static string StepTone(bool isSelected) => isSelected ? "SelectedCard" : "UnselectedStep";
 
-    public static InfoBarSeverity SeverityOf(bool isError, bool isWarning) =>
-        isError ? InfoBarSeverity.Error : isWarning ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
+    public static Microsoft.UI.Xaml.Controls.InfoBarSeverity SeverityOf(bool isError, bool isWarning) =>
+        isError ? Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error
+        : isWarning ? Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning
+        : Microsoft.UI.Xaml.Controls.InfoBarSeverity.Informational;
 }

@@ -286,15 +286,23 @@ public static class DetectionTestGenerator
 
         function Get-PwUninstallKey([System.String]$ProductCode)
         {
-            foreach ($view in [Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)
+            foreach ($hive in [Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)
             {
-                $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
-                try
-                {
-                    $key = $base.OpenSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ProductCode")
-                    if ($null -ne $key) { return $key }
+                $views = if ($hive -eq [Microsoft.Win32.RegistryHive]::LocalMachine) {
+                    @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)
+                } else {
+                    @([Microsoft.Win32.RegistryView]::Default)
                 }
-                finally { $base.Dispose() }
+                foreach ($view in $views)
+                {
+                    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+                    try
+                    {
+                        $key = $base.OpenSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ProductCode")
+                        if ($null -ne $key) { return $key }
+                    }
+                    finally { $base.Dispose() }
+                }
             }
             return $null
         }

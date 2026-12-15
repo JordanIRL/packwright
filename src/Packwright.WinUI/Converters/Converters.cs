@@ -27,7 +27,7 @@ public sealed partial class NotNullToVisibilityConverter : IValueConverter
         DependencyProperty.UnsetValue;
 }
 
-/// <summary>Converts between TextBox strings and nullable whole numbers.</summary>
+/// <summary>Converts between TextBox strings and nullable whole numbers without wiping invalid text to null.</summary>
 public sealed partial class NullableIntConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, string language) =>
@@ -35,7 +35,11 @@ public sealed partial class NullableIntConverter : IValueConverter
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, string language)
     {
-        var text = value as string;
+        if (value is not string text)
+        {
+            return DependencyProperty.UnsetValue;
+        }
+
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;
@@ -43,11 +47,11 @@ public sealed partial class NullableIntConverter : IValueConverter
 
         return int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var i)
             ? i
-            : null;
+            : DependencyProperty.UnsetValue;
     }
 }
 
-/// <summary>Converts between TextBox strings and nullable decimal numbers.</summary>
+/// <summary>Converts between TextBox strings and nullable decimal numbers without wiping invalid text to null.</summary>
 public sealed partial class NullableDoubleConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, string language) =>
@@ -55,7 +59,11 @@ public sealed partial class NullableDoubleConverter : IValueConverter
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, string language)
     {
-        var text = value as string;
+        if (value is not string text)
+        {
+            return DependencyProperty.UnsetValue;
+        }
+
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;
@@ -63,11 +71,11 @@ public sealed partial class NullableDoubleConverter : IValueConverter
 
         return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var d)
             ? d
-            : null;
+            : DependencyProperty.UnsetValue;
     }
 }
 
-/// <summary>Converts between TextBox strings and non-nullable whole numbers.</summary>
+/// <summary>Converts between TextBox strings and non-nullable whole numbers without silently resetting invalid input to 0.</summary>
 public sealed partial class IntConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, string language) =>
@@ -76,7 +84,7 @@ public sealed partial class IntConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, string language) =>
         value is string text && int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var i)
             ? i
-            : 0;
+            : DependencyProperty.UnsetValue;
 }
 
 /// <summary>Turns a #RRGGBB colour string from a view model into a SolidColorBrush.</summary>

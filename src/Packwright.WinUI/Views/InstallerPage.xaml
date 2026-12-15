@@ -4,68 +4,136 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:Packwright.WinUI"
              xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:views="using:Packwright.WinUI.Views"
              xmlns:vm="using:Packwright.App.ViewModels">
     <UserControl.Resources>
-        <DataTemplate x:Key="OptionRow" x:DataType="vm:InstallerOptionRowViewModel">
-            <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"
-                    ToolTipService.ToolTip="{x:Bind SourceTooltip}">
-                <Grid Padding="0,9" ColumnSpacing="14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="236" />
-                    </Grid.ColumnDefinitions>
+        <views:OptionRowTemplateSelector x:Key="OptionRowTemplates">
+            <views:OptionRowTemplateSelector.Choice>
+                <DataTemplate x:DataType="vm:InstallerOptionRowViewModel">
+                    <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"
+                            ToolTipService.ToolTip="{x:Bind SourceTooltip}">
+                        <Grid Padding="0,9" ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="228" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="3" CornerRadius="1.5" HorizontalAlignment="Left" Margin="-11,1,0,1"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}" />
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="3">
+                                    <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource ParamHintStyle}" Text="{x:Bind Name}" VerticalAlignment="Center"
+                                               Visibility="{x:Bind local:Bind.Collapsed(IsSet), Mode=OneWay}" />
+                                    <Border Background="{ThemeResource AccentSoftBrush}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                            Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="11.5"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                   Text="{x:Bind ActiveToken, Mode=OneWay}" />
+                                    </Border>
+                                </c:WrapPanel>
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind DisplayDescription}" TextWrapping="Wrap"
+                                           Visibility="{x:Bind local:Bind.Visible(HasDisplayDescription)}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" Padding="6" MinWidth="28" MinHeight="28"
+                                    VerticalAlignment="Center" Margin="0,0,-8,0" Tag="{x:Bind}" Click="OnResetOption"
+                                    ToolTipService.ToolTip="Reset to default"
+                                    AutomationProperties.Name="{x:Bind ResetAutomationName}"
+                                    Visibility="{x:Bind local:Bind.Visible(CanReset), Mode=OneWay}">
+                                <c:GlyphIcon IconKey="rotate-ccw" GlyphSize="13" Tone="Muted" />
+                            </Button>
+                            <ComboBox Grid.Column="2" ItemsSource="{x:Bind Items}" SelectedItem="{x:Bind Selected, Mode=OneWay}"
+                                      Tag="{x:Bind}" SelectionChanged="OnOptionChoiceChanged"
+                                      HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{x:Bind Label}" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </views:OptionRowTemplateSelector.Choice>
 
-                    <Border Width="3" CornerRadius="1.5" HorizontalAlignment="Left" Margin="-11,1,0,1"
-                            Background="{ThemeResource AccentFillColorDefaultBrush}"
-                            Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}" />
+            <views:OptionRowTemplateSelector.Flag>
+                <DataTemplate x:DataType="vm:InstallerOptionRowViewModel">
+                    <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"
+                            ToolTipService.ToolTip="{x:Bind SourceTooltip}">
+                        <Grid Padding="0,9" ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="3" CornerRadius="1.5" HorizontalAlignment="Left" Margin="-11,1,0,1"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}" />
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="3">
+                                    <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource ParamHintStyle}" Text="{x:Bind Name}" VerticalAlignment="Center"
+                                               Visibility="{x:Bind local:Bind.Collapsed(IsSet), Mode=OneWay}" />
+                                    <Border Background="{ThemeResource AccentSoftBrush}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                            Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="11.5"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                   Text="{x:Bind ActiveToken, Mode=OneWay}" />
+                                    </Border>
+                                </c:WrapPanel>
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind DisplayDescription}" TextWrapping="Wrap"
+                                           Visibility="{x:Bind local:Bind.Visible(HasDisplayDescription)}" />
+                            </StackPanel>
+                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind IsOn, Mode=OneWay}" Tag="{x:Bind}" Toggled="OnOptionFlagToggled"
+                                          OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                          HorizontalAlignment="Right" Margin="0,0,-12,0"
+                                          AutomationProperties.Name="{x:Bind Label}" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </views:OptionRowTemplateSelector.Flag>
 
-                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="3">
-                            <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
-                            <TextBlock Style="{StaticResource ParamHintStyle}" Text="{x:Bind Name}" VerticalAlignment="Center"
-                                       Visibility="{x:Bind local:Bind.Collapsed(IsSet), Mode=OneWay}" />
-                            <Border Background="{ThemeResource AccentSoftBrush}" CornerRadius="4" Padding="6,1"
-                                    VerticalAlignment="Center"
-                                    Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}">
-                                <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="11.5"
-                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                           Text="{x:Bind ActiveToken, Mode=OneWay}" />
-                            </Border>
-                        </c:WrapPanel>
-                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind DisplayDescription}" TextWrapping="Wrap"
-                                   Visibility="{x:Bind local:Bind.Visible(HasDisplayDescription)}" />
-                    </StackPanel>
-
-                    <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" Padding="6" MinWidth="28" MinHeight="28"
-                            VerticalAlignment="Center" Margin="0,0,-8,0" Tag="{x:Bind}" Click="OnResetOption"
-                            ToolTipService.ToolTip="Reset to default"
-                            AutomationProperties.Name="{x:Bind ResetAutomationName}"
-                            Visibility="{x:Bind local:Bind.Visible(CanReset), Mode=OneWay}">
-                        <c:GlyphIcon IconKey="rotate-ccw" GlyphSize="13" Tone="Muted" />
-                    </Button>
-
-                    <Grid Grid.Column="2" VerticalAlignment="Center">
-                        <ComboBox ItemsSource="{x:Bind Items}" SelectedItem="{x:Bind Selected, Mode=OneWay}"
-                                  SelectionChanged="OnOptionChoiceChanged"
-                                  HorizontalAlignment="Stretch"
-                                  AutomationProperties.Name="{x:Bind Label}"
-                                  Visibility="{x:Bind local:Bind.Visible(IsChoice)}" />
-                        <ToggleSwitch IsOn="{x:Bind IsOn, Mode=OneWay}" Toggled="OnOptionFlagToggled"
-                                      OnContent="" OffContent="" MinWidth="0"
-                                      HorizontalAlignment="Right" Margin="0,0,-12,0"
-                                      AutomationProperties.Name="{x:Bind Label}"
-                                      Visibility="{x:Bind local:Bind.Visible(IsFlag)}" />
-                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                 Text="{x:Bind Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                 PlaceholderText="{x:Bind Placeholder}"
-                                 KeyDown="OnOptionTextKeyDown"
-                                 AutomationProperties.Name="{x:Bind Label}"
-                                 Visibility="{x:Bind local:Bind.Visible(IsText)}" />
-                    </Grid>
-                </Grid>
-            </Border>
-        </DataTemplate>
+            <views:OptionRowTemplateSelector.Text>
+                <DataTemplate x:DataType="vm:InstallerOptionRowViewModel">
+                    <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"
+                            ToolTipService.ToolTip="{x:Bind SourceTooltip}">
+                        <Grid Padding="0,9" ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="228" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="3" CornerRadius="1.5" HorizontalAlignment="Left" Margin="-11,1,0,1"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}" />
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="3">
+                                    <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource ParamHintStyle}" Text="{x:Bind Name}" VerticalAlignment="Center"
+                                               Visibility="{x:Bind local:Bind.Collapsed(IsSet), Mode=OneWay}" />
+                                    <Border Background="{ThemeResource AccentSoftBrush}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                            Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="11.5"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                   Text="{x:Bind ActiveToken, Mode=OneWay}" />
+                                    </Border>
+                                </c:WrapPanel>
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind DisplayDescription}" TextWrapping="Wrap"
+                                           Visibility="{x:Bind local:Bind.Visible(HasDisplayDescription)}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" Padding="6" MinWidth="28" MinHeight="28"
+                                    VerticalAlignment="Center" Margin="0,0,-8,0" Tag="{x:Bind}" Click="OnResetOption"
+                                    ToolTipService.ToolTip="Reset to default"
+                                    AutomationProperties.Name="{x:Bind ResetAutomationName}"
+                                    Visibility="{x:Bind local:Bind.Visible(CanReset), Mode=OneWay}">
+                                <c:GlyphIcon IconKey="rotate-ccw" GlyphSize="13" Tone="Muted" />
+                            </Button>
+                            <TextBox Grid.Column="2" Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Text, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                     PlaceholderText="{x:Bind Placeholder}"
+                                     Tag="{x:Bind}" KeyDown="OnOptionTextKeyDown"
+                                     VerticalAlignment="Center"
+                                     AutomationProperties.Name="{x:Bind Label}" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </views:OptionRowTemplateSelector.Text>
+        </views:OptionRowTemplateSelector>
 
         <DataTemplate x:Key="OptionGroup" x:DataType="vm:InstallerOptionGroupViewModel">
             <StackPanel Spacing="2">
@@ -80,7 +148,7 @@
                     <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Subtitle}" TextWrapping="Wrap"
                                Visibility="{x:Bind local:Bind.Visible(HasSubtitle)}" />
                 </StackPanel>
-                <ItemsControl ItemsSource="{x:Bind Items}" ItemTemplate="{StaticResource OptionRow}">
+                <ItemsControl ItemsSource="{x:Bind Items}" ItemTemplateSelector="{StaticResource OptionRowTemplates}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel />
@@ -92,469 +160,469 @@
     </UserControl.Resources>
 
     <ScrollViewer>
-        <StackPanel Margin="40,4,40,48" MaxWidth="920" HorizontalAlignment="Left" Spacing="16">
+        <Grid Margin="28,16,28,32" MaxWidth="1220" HorizontalAlignment="Stretch" ColumnSpacing="20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-            <!-- No installer yet -->
-            <Border Style="{StaticResource CardStyle}" Padding="28,24"
-                    Visibility="{x:Bind local:Bind.Visible(Vm.IsEmpty), Mode=OneWay}">
-                <Grid ColumnSpacing="20">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <c:ToneBorder Width="52" Height="52" CornerRadius="12" Tone="AccentSoft" VerticalAlignment="Top">
-                        <c:GlyphIcon IconKey="file-plus" GlyphSize="24" Tone="Accent" />
-                    </c:ToneBorder>
-                    <StackPanel Grid.Column="1" Spacing="8">
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Add the installer you want to deploy" />
-                        <TextBlock Style="{StaticResource PageSubtitleStyle}" TextWrapping="Wrap"
-                                   Text="Packwright identifies the installer, suggests silent switches and sets up the available deployment steps." />
-                        <Button Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Left" Margin="0,6,0,0"
-                                Command="{x:Bind Vm.AddInstallerCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <c:GlyphIcon IconKey="file-plus" Tone="OnAccent" />
-                                <TextBlock Text="Choose an installer" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <!-- What the installer is -->
-            <Border Style="{StaticResource CardStyle}" Padding="22,18"
-                    Visibility="{x:Bind local:Bind.Visible(Vm.HasInstaller), Mode=OneWay}">
-                <StackPanel Spacing="12">
-                    <Grid ColumnSpacing="14">
+            <!-- Primary column -->
+            <StackPanel Spacing="16">
+                <!-- No installer yet -->
+                <Border Style="{StaticResource CardStyle}" Padding="24,20"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsEmpty), Mode=OneWay}">
+                    <Grid ColumnSpacing="20">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <c:ToneBorder Width="38" Height="38" CornerRadius="9" Tone="AccentSoft" VerticalAlignment="Center">
-                            <c:GlyphIcon IconKey="package" GlyphSize="19" Tone="Accent" />
+                        <c:ToneBorder Width="52" Height="52" CornerRadius="12" Tone="AccentSoft" VerticalAlignment="Top">
+                            <c:GlyphIcon IconKey="file-plus" GlyphSize="24" Tone="Accent" />
                         </c:ToneBorder>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="{x:Bind Vm.FileName, Mode=OneWay}" TextWrapping="Wrap" />
-                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.FileDetail, Mode=OneWay}" TextWrapping="Wrap" />
+                        <StackPanel Grid.Column="1" Spacing="8">
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Add the installer you want to deploy" />
+                            <TextBlock Style="{StaticResource PageSubtitleStyle}" TextWrapping="Wrap"
+                                       Text="Packwright identifies the installer, suggests silent switches and sets up the available deployment steps." />
+                            <Button Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Left" Margin="0,6,0,0"
+                                    Command="{x:Bind Vm.AddInstallerCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="file-plus" Tone="OnAccent" />
+                                    <TextBlock Text="Choose an installer" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
-                        <Button Grid.Column="2" VerticalAlignment="Center" Command="{x:Bind Vm.UpdateInstallerCommand}"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.SupportsUpdate), Mode=OneWay}"
-                                ToolTipService.ToolTip="Choose another release and review the changes before applying them.">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <c:GlyphIcon IconKey="refresh-cw" Tone="Accent" />
-                                <TextBlock Text="Update installer…" />
-                            </StackPanel>
-                        </Button>
                     </Grid>
+                </Border>
 
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="4" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Made with" VerticalAlignment="Center" />
-                            <TextBlock Text="{x:Bind Vm.Framework, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <c:StatusBadge Text="Sure" Tone="Accent" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsSure), Mode=OneWay}" />
-                            <c:StatusBadge Text="Likely" Tone="Default" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsLikely), Mode=OneWay}" />
-                            <c:StatusBadge Text="A guess" Tone="Warning" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsGuess), Mode=OneWay}" />
-                            <TextBlock Style="{StaticResource CaptionStyle}" Text="·" Margin="2,0" VerticalAlignment="Center"
-                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasKnownApp), Mode=OneWay}" />
-                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Recognised as" VerticalAlignment="Center"
-                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasKnownApp), Mode=OneWay}" />
-                            <TextBlock Text="{x:Bind Vm.KnownApp, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
-                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasKnownApp), Mode=OneWay}" />
-                        </c:WrapPanel>
-                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8,4" VerticalAlignment="Center"
-                                Command="{x:Bind Vm.ToggleEvidenceCommand}"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.HasEvidence), Mode=OneWay}">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <c:GlyphIcon IconKey="chevron-down" GlyphSize="12" Tone="Muted"
-                                             Visibility="{x:Bind local:Bind.Collapsed(Vm.IsEvidenceOpen), Mode=OneWay}" />
-                                <c:GlyphIcon IconKey="chevron-up" GlyphSize="12" Tone="Muted"
-                                             Visibility="{x:Bind local:Bind.Visible(Vm.IsEvidenceOpen), Mode=OneWay}" />
-                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.EvidenceToggleText, Mode=OneWay}" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-
-                    <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10"
-                            Visibility="{x:Bind local:Bind.Visible(Vm.ShowsEvidence), Mode=OneWay}">
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.Evidence, Mode=OneWay}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="4" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <c:GlyphIcon IconKey="check" GlyphSize="13" Tone="Muted" Margin="0,2,0,0" VerticalAlignment="Top" />
-                                        <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="{x:Bind}" TextWrapping="Wrap" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </Border>
-
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.Notes, Mode=OneWay}"
-                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasNotes), Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <StackLayout Spacing="6" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="x:String">
-                                <Border Style="{StaticResource SunkenCardStyle}" Padding="12,8">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <c:GlyphIcon IconKey="info" GlyphSize="14" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top" />
-                                        <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" FontSize="12.5"
-                                                   Text="{x:Bind}" TextWrapping="Wrap" />
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-
-                    <InfoBar IsOpen="True" IsClosable="False" Severity="Success"
-                             Message="{x:Bind Vm.AlwaysSilentText, Mode=OneWay}"
-                             Visibility="{x:Bind local:Bind.Visible(Vm.IsAlwaysSilent), Mode=OneWay}" />
-                </StackPanel>
-            </Border>
-
-            <!-- Switches in use and suggestions -->
-            <Border Style="{StaticResource CardStyle}" Padding="22,18"
-                    Visibility="{x:Bind local:Bind.Visible(Vm.NeedsSwitches), Mode=OneWay}">
-                <StackPanel Spacing="14">
-                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Silent switches" />
-
-                    <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.HasInstallStep), Mode=OneWay}">
-                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install switches" />
-                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                 Text="{x:Bind Vm.InstallArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 PlaceholderText="For example /S" AutomationProperties.Name="Install switches" />
-                        <TextBlock Style="{StaticResource HelpTextStyle}"
-                                   Text="These switches run the installer without prompts." />
-                    </StackPanel>
-
-                    <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
-                             Visibility="{x:Bind local:Bind.Visible(Vm.LacksInstallStep), Mode=OneWay}"
-                             Message="No install step runs this installer yet, so its switches aren't used.">
-                        <InfoBar.ActionButton>
-                            <Button Command="{x:Bind Vm.AddInstallStepCommand}" Content="Add the install step" />
-                        </InfoBar.ActionButton>
-                    </InfoBar>
-
-                    <!-- Compact selectable suggestions -->
-                    <StackPanel Spacing="6"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowSuggestions), Mode=OneWay}">
-                        <TextBlock Style="{StaticResource CaptionStyle}" Text="Suggested silent switches" />
-                        <ItemsControl ItemsSource="{x:Bind Vm.Candidates, Mode=OneWay}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="6" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SwitchCandidateViewModel">
-                                    <Grid ToolTipService.ToolTip="{x:Bind ToolTipText}">
-                                        <c:ToneBorder Tone="AccentSoft" CornerRadius="6" Padding="10,5"
-                                                      Visibility="{x:Bind local:Bind.Visible(IsInUse)}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <c:GlyphIcon IconKey="check" GlyphSize="13" Tone="Accent" VerticalAlignment="Center" />
-                                                <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12" FontWeight="SemiBold"
-                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                           Text="{x:Bind Install}" VerticalAlignment="Center" />
-                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind ShortSourceText}"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
-                                        </c:ToneBorder>
-                                        <Button Padding="10,5" Tag="{x:Bind}" Click="OnUseCandidate"
-                                                Visibility="{x:Bind local:Bind.Visible(CanUse)}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12"
-                                                           Text="{x:Bind Install}" VerticalAlignment="Center" />
-                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind ShortSourceText}"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-
-                    <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.UninstallTakesSwitches), Mode=OneWay}">
-                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Uninstall switches" />
-                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                 Text="{x:Bind Vm.UninstallArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 PlaceholderText="For example /S" AutomationProperties.Name="Uninstall switches" />
-                        <TextBlock Style="{StaticResource HelpTextStyle}" Text="{x:Bind Vm.UninstallHelp, Mode=OneWay}" />
-                    </StackPanel>
-
-                    <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                               Text="{x:Bind Vm.UninstallHelp, Mode=OneWay}"
-                               Visibility="{x:Bind local:Bind.Visible(Vm.UninstallUsesMsi), Mode=OneWay}" />
-
-                    <!-- Verification status + collapsible source checks -->
-                    <c:ToneBorder Tone="{x:Bind local:Bind.SoftAccentOrWarning(Vm.SwitchesUnverified), Mode=OneWay}"
-                                  CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,8"
-                                  Visibility="{x:Bind local:Bind.Visible(Vm.CanFoldHowFound), Mode=OneWay}">
-                        <Grid ColumnSpacing="10">
+                <!-- Installer identity -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,18"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.HasInstaller), Mode=OneWay}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <c:GlyphIcon IconKey="info" Tone="Accent" VerticalAlignment="Center"
-                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.SwitchesUnverified), Mode=OneWay}" />
-                            <c:GlyphIcon IconKey="triangle-alert" Tone="Warning" VerticalAlignment="Center"
-                                         Visibility="{x:Bind local:Bind.Visible(Vm.SwitchesUnverified), Mode=OneWay}" />
-                            <TextBlock Grid.Column="1" FontSize="13" TextWrapping="Wrap"
-                                       Text="{x:Bind Vm.HowFoundSummary, Mode=OneWay}" VerticalAlignment="Center" />
-                            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center"
-                                    Command="{x:Bind Vm.ToggleHowFoundCommand}"
-                                    ToolTipService.ToolTip="Review sources, check winget or read the installer's help">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="chevron-down" GlyphSize="14"
-                                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.IsHowFoundOpen), Mode=OneWay}" />
-                                    <c:GlyphIcon IconKey="chevron-up" GlyphSize="14"
-                                                 Visibility="{x:Bind local:Bind.Visible(Vm.IsHowFoundOpen), Mode=OneWay}" />
-                                    <TextBlock Text="{x:Bind Vm.HowFoundToggleText, Mode=OneWay}" />
+                            <c:ToneBorder Width="40" Height="40" CornerRadius="10" Tone="AccentSoft" VerticalAlignment="Center">
+                                <c:GlyphIcon IconKey="package" GlyphSize="20" Tone="Accent" />
+                            </c:ToneBorder>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="{x:Bind Vm.FileName, Mode=OneWay}" TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.FileDetail, Mode=OneWay}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="2" VerticalAlignment="Center" Command="{x:Bind Vm.UpdateInstallerCommand}"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.SupportsUpdate), Mode=OneWay}"
+                                    ToolTipService.ToolTip="Choose another release and review the changes before applying them.">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <c:GlyphIcon IconKey="refresh-cw" Tone="Accent" />
+                                    <TextBlock Text="Update installer…" />
                                 </StackPanel>
                             </Button>
                         </Grid>
-                    </c:ToneBorder>
 
-                    <!-- Sources (collapsed by default) -->
-                    <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsHowFound), Mode=OneWay}">
-                        <Grid ColumnSpacing="8">
+                        <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" VerticalAlignment="Center"
-                                       Text="Where Packwright looked" />
-                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
-                                    Command="{x:Bind Vm.ReadInstallerAgainCommand}"
-                                    ToolTipService.ToolTip="Read the installer file again with the latest checks">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" />
-                                    <TextBlock Text="Read the installer again" />
+                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="4" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="Made with" VerticalAlignment="Center" />
+                                <TextBlock Text="{x:Bind Vm.Framework, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <c:StatusBadge Text="Sure" Tone="Accent" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsSure), Mode=OneWay}" />
+                                <c:StatusBadge Text="Likely" Tone="Default" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsLikely), Mode=OneWay}" />
+                                <c:StatusBadge Text="A guess" Tone="Warning" Visibility="{x:Bind local:Bind.Visible(Vm.ShowsGuess), Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="·" Margin="2,0" VerticalAlignment="Center"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasKnownApp), Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="Recognised as" VerticalAlignment="Center"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasKnownApp), Mode=OneWay}" />
+                                <TextBlock Text="{x:Bind Vm.KnownApp, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasKnownApp), Mode=OneWay}" />
+                            </c:WrapPanel>
+                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8,4" VerticalAlignment="Center"
+                                    Command="{x:Bind Vm.ToggleEvidenceCommand}"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasEvidence), Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <c:GlyphIcon IconKey="chevron-down" GlyphSize="12" Tone="Muted"
+                                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.IsEvidenceOpen), Mode=OneWay}" />
+                                    <c:GlyphIcon IconKey="chevron-up" GlyphSize="12" Tone="Muted"
+                                                 Visibility="{x:Bind local:Bind.Visible(Vm.IsEvidenceOpen), Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.EvidenceToggleText, Mode=OneWay}" />
                                 </StackPanel>
                             </Button>
                         </Grid>
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.Sources, Mode=OneWay}">
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SwitchSourceRowViewModel">
-                                    <StackPanel Opacity="{x:Bind local:Bind.MutedOpacity(IsNothing)}">
-                                        <Border Style="{StaticResource HorizontalDividerStyle}" />
-                                        <Grid ColumnSpacing="12" Padding="0,8">
+
+                        <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowsEvidence), Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.Evidence, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="4" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <c:GlyphIcon IconKey="{x:Bind Icon}" Tone="{x:Bind local:Bind.SourceTone(State)}"
-                                                         Margin="0,2,0,0" VerticalAlignment="Top" />
-                                            <StackPanel Grid.Column="1" Spacing="2">
-                                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" TextWrapping="Wrap" />
-                                                <Border Style="{StaticResource CodeBlockStyle}" Padding="10,8" Margin="0,6,0,0"
-                                                        Visibility="{x:Bind local:Bind.Visible(HasHelpText)}">
-                                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12"
-                                                               Text="{x:Bind HelpText}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                                                </Border>
-                                            </StackPanel>
-                                            <Button Grid.Column="2" VerticalAlignment="Top"
-                                                    Visibility="{x:Bind local:Bind.Visible(HasAction)}"
-                                                    Command="{x:Bind Command}" Content="{x:Bind ActionText}" />
+                                            <c:GlyphIcon IconKey="check" GlyphSize="13" Tone="Muted" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                            <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="{x:Bind}" TextWrapping="Wrap" />
                                         </Grid>
-                                    </StackPanel>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </Border>
+
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.Notes, Mode=OneWay}"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasNotes), Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="6" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="12,8">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:GlyphIcon IconKey="info" GlyphSize="14" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                            <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" FontSize="12.5"
+                                                       Text="{x:Bind}" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </Border>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
 
-            <!-- Installer options -->
-            <Border Style="{StaticResource CardStyle}" Padding="22,18"
-                    Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionsCard), Mode=OneWay}">
+                        <c:ToneBorder Tone="SuccessSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,10"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.IsAlwaysSilent), Mode=OneWay}">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <c:GlyphIcon IconKey="circle-check" Tone="Success" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                <TextBlock Grid.Column="1" FontSize="13" TextWrapping="Wrap" Text="{x:Bind Vm.AlwaysSilentText, Mode=OneWay}" />
+                            </Grid>
+                        </c:ToneBorder>
+                    </StackPanel>
+                </Border>
+
+                <!-- Silent switches -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,18"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.NeedsSwitches), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Silent switches" />
+
+                        <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.HasInstallStep), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install switches" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.InstallArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="For example /S" AutomationProperties.Name="Install switches" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}"
+                                       Text="These switches run the installer without prompts." />
+                        </StackPanel>
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.LacksInstallStep), Mode=OneWay}"
+                                 Message="No install step runs this installer yet, so its switches aren't used.">
+                            <InfoBar.ActionButton>
+                                <Button Command="{x:Bind Vm.AddInstallStepCommand}" Content="Add the install step" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
+
+                        <!-- Suggested silent switches -->
+                        <StackPanel Spacing="6"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.ShowSuggestions), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Suggested silent switches" />
+                            <ItemsControl ItemsSource="{x:Bind Vm.Candidates, Mode=OneWay}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="6" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SwitchCandidateViewModel">
+                                        <Grid ToolTipService.ToolTip="{x:Bind ToolTipText}">
+                                            <c:ToneBorder Tone="AccentSoft" CornerRadius="6" Padding="10,5"
+                                                          Visibility="{x:Bind local:Bind.Visible(IsInUse)}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <c:GlyphIcon IconKey="check" GlyphSize="13" Tone="Accent" VerticalAlignment="Center" />
+                                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                               Text="{x:Bind Install}" VerticalAlignment="Center" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind ShortSourceText}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </c:ToneBorder>
+                                            <Button Padding="10,5" Tag="{x:Bind}" Click="OnUseCandidate"
+                                                    Visibility="{x:Bind local:Bind.Visible(CanUse)}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12"
+                                                               Text="{x:Bind Install}" VerticalAlignment="Center" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind ShortSourceText}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.UninstallTakesSwitches), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Uninstall switches" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.UninstallArguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="For example /S" AutomationProperties.Name="Uninstall switches" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Text="{x:Bind Vm.UninstallHelp, Mode=OneWay}" />
+                        </StackPanel>
+
+                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                   Text="{x:Bind Vm.UninstallHelp, Mode=OneWay}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.UninstallUsesMsi), Mode=OneWay}" />
+
+                        <!-- Confidence callout -->
+                        <c:ToneBorder Tone="{x:Bind local:Bind.SoftAccentOrWarning(Vm.SwitchesUnverified), Mode=OneWay}"
+                                      CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,10">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <c:GlyphIcon IconKey="info" Tone="Accent" VerticalAlignment="Center"
+                                             Visibility="{x:Bind local:Bind.Collapsed(Vm.SwitchesUnverified), Mode=OneWay}" />
+                                <c:GlyphIcon IconKey="triangle-alert" Tone="Warning" VerticalAlignment="Center"
+                                             Visibility="{x:Bind local:Bind.Visible(Vm.SwitchesUnverified), Mode=OneWay}" />
+                                <TextBlock Grid.Column="1" FontSize="13" TextWrapping="Wrap"
+                                           Text="{x:Bind Vm.HowFoundSummary, Mode=OneWay}" VerticalAlignment="Center" />
+                            </Grid>
+                        </c:ToneBorder>
+                    </StackPanel>
+                </Border>
+
+                <!-- Installer options -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,18"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionsCard), Mode=OneWay}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Installer options" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionsHeaderCount, Mode=OneWay}"
+                                               VerticalAlignment="Center"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.HasAnyOptions), Mode=OneWay}" />
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0" Text="{x:Bind Vm.OptionsIntro}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                                    Command="{x:Bind Vm.ScanOptionsCommand}"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasOptionFinding), Mode=OneWay}"
+                                    ToolTipService.ToolTip="{x:Bind Vm.OptionsSummary, Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" />
+                                    <TextBlock Text="Look again" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Button HorizontalAlignment="Left" Command="{x:Bind Vm.ScanOptionsCommand}"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowsLookInside), Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="package" />
+                                <TextBlock Text="Look inside the installer" />
+                            </StackPanel>
+                        </Button>
+
+                        <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.IsScanningOptions), Mode=OneWay}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Text="{x:Bind Vm.OptionScanText, Mode=OneWay}" />
+                                    <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center"
+                                            Command="{x:Bind Vm.CancelOptionScanCommand}" Content="Stop" />
+                                </Grid>
+                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind Vm.OptionScanPercent, Mode=OneWay}" />
+                            </StackPanel>
+                        </c:ToneBorder>
+
+                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionsSummary, Mode=OneWay}" TextWrapping="Wrap"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.ShowsEmptyOptionsSummary), Mode=OneWay}" />
+
+                        <!-- Active options strip -->
+                        <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,10"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.HasActiveOptions), Mode=OneWay}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource AccentCaptionStyle}" Text="Added to install switches" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8,2"
+                                            Command="{x:Bind Vm.ClearAllOptionsCommand}"
+                                            ToolTipService.ToolTip="Reset all options to the installer's defaults">
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="Clear all" />
+                                    </Button>
+                                </Grid>
+                                <ItemsControl ItemsSource="{x:Bind Vm.ActiveOptions, Mode=OneWay}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <c:WrapPanel HorizontalSpacing="6" VerticalSpacing="6" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:InstallerOptionRowViewModel">
+                                            <Button Padding="8,3" Tag="{x:Bind}" Click="OnResetOption"
+                                                    ToolTipService.ToolTip="{x:Bind RemoveChipTooltip, Mode=OneWay}"
+                                                    AutomationProperties.Name="{x:Bind RemoveChipTooltip, Mode=OneWay}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12"
+                                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                               Text="{x:Bind ActiveToken, Mode=OneWay}" VerticalAlignment="Center" />
+                                                    <c:GlyphIcon IconKey="x" GlyphSize="10" Tone="Muted" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </c:ToneBorder>
+
+                        <!-- Filter tabs + search toolbar -->
+                        <Grid ColumnSpacing="12"
+                              Visibility="{x:Bind local:Bind.VisibleAny(Vm.ShowsOptionTabs, Vm.ShowsOptionSearch), Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="240" />
+                            </Grid.ColumnDefinitions>
+
+                            <SelectorBar x:Name="OptionBar" SelectionChanged="OnOptionScopeSelected"
+                                         HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-12,0,0,0"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionTabs), Mode=OneWay}" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.IsSearchingOptions), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionSearchSummary, Mode=OneWay}"
+                                           VerticalAlignment="Center" />
+                                <HyperlinkButton Content="Clear" Padding="4,2"
+                                                 Command="{x:Bind Vm.ClearOptionSearchCommand}" />
+                            </StackPanel>
+
+                            <AutoSuggestBox x:Name="OptionSearchBox" Grid.Column="1" QueryIcon="Find"
+                                            Text="{x:Bind Vm.OptionSearch, Mode=OneWay}"
+                                            TextChanged="OnOptionSearchTextChanged"
+                                            PlaceholderText="Search options or switches…"
+                                            VerticalAlignment="Center"
+                                            AutomationProperties.Name="Search installer options"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionSearch), Mode=OneWay}" />
+                        </Grid>
+
+                        <!-- MSI pass-through notice -->
+                        <c:ToneBorder Tone="{x:Bind local:Bind.SoftAccentOrWarning(Vm.IsMsiPassThroughUncertain), Mode=OneWay}"
+                                      CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,8"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.ShowsMsiNotice), Mode=OneWay}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <c:GlyphIcon IconKey="info" GlyphSize="14" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top"
+                                             Visibility="{x:Bind local:Bind.Collapsed(Vm.IsMsiPassThroughUncertain), Mode=OneWay}" />
+                                <c:GlyphIcon IconKey="triangle-alert" GlyphSize="14" Tone="Warning" Margin="0,2,0,0" VerticalAlignment="Top"
+                                             Visibility="{x:Bind local:Bind.Visible(Vm.IsMsiPassThroughUncertain), Mode=OneWay}" />
+                                <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" FontSize="12.5"
+                                           Text="{x:Bind Vm.MsiOptionsIntro, Mode=OneWay}" TextWrapping="Wrap" />
+                            </Grid>
+                        </c:ToneBorder>
+
+                        <!-- Grouped options -->
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.VisibleOptionGroups, Mode=OneWay}"
+                                       ItemTemplate="{StaticResource OptionGroup}"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasVisibleOptions), Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="12" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+
+                        <!-- Empty state -->
+                        <StackPanel Spacing="8" Padding="0,12"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionEmptyState), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionEmptyStateText, Mode=OneWay}" TextWrapping="Wrap" />
+                            <Button Style="{StaticResource SubtleButtonStyle}" HorizontalAlignment="Left"
+                                    Command="{x:Bind Vm.ShowAllOptionsCommand}" Content="Show all options" />
+                        </StackPanel>
+
+                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionsSummary, Mode=OneWay}" TextWrapping="Wrap"
+                                   Margin="0,4,0,0" Opacity="0.8"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasAnyOptions), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Side-by-side Verification & Sources Rail (EXE installers only) -->
+            <Border Grid.Column="1" Width="360" VerticalAlignment="Top" Style="{StaticResource CardStyle}" Padding="20,18"
+                    Visibility="{x:Bind local:Bind.Visible(Vm.NeedsSwitches), Mode=OneWay}">
                 <StackPanel Spacing="12">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Installer options" VerticalAlignment="Center" />
-                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionsHeaderCount, Mode=OneWay}"
-                                           VerticalAlignment="Center"
-                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasAnyOptions), Mode=OneWay}" />
-                            </StackPanel>
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0" Text="{x:Bind Vm.OptionsIntro}" />
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Where Packwright looked" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Sources checked for silent switches" />
                         </StackPanel>
-                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
-                                Command="{x:Bind Vm.ScanOptionsCommand}"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.HasOptionFinding), Mode=OneWay}"
-                                IsEnabled="{x:Bind Vm.CanScanOptions, Mode=OneWay}"
-                                ToolTipService.ToolTip="{x:Bind Vm.OptionsSummary, Mode=OneWay}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" />
-                                <TextBlock Text="Look again" />
-                            </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Top"
+                                Command="{x:Bind Vm.ReadInstallerAgainCommand}"
+                                ToolTipService.ToolTip="Read the installer file again with the latest checks"
+                                AutomationProperties.Name="Read the installer again">
+                            <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" />
                         </Button>
                     </Grid>
-
-                    <Button HorizontalAlignment="Left" Command="{x:Bind Vm.ScanOptionsCommand}"
-                            Visibility="{x:Bind local:Bind.Visible(Vm.ShowsLookInside), Mode=OneWay}"
-                            IsEnabled="{x:Bind Vm.CanScanOptions, Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <c:GlyphIcon IconKey="package" />
-                            <TextBlock Text="Look inside the installer" />
-                        </StackPanel>
-                    </Button>
-
-                    <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12"
-                                  Visibility="{x:Bind local:Bind.Visible(Vm.IsScanningOptions), Mode=OneWay}">
-                        <StackPanel Spacing="10">
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"
-                                           Text="{x:Bind Vm.OptionScanText, Mode=OneWay}" />
-                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center"
-                                        Command="{x:Bind Vm.CancelOptionScanCommand}" Content="Stop" />
-                            </Grid>
-                            <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind Vm.OptionScanPercent, Mode=OneWay}" />
-                        </StackPanel>
-                    </c:ToneBorder>
-
-                    <!-- Summary shown inline only when no options were found or not yet read -->
-                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionsSummary, Mode=OneWay}" TextWrapping="Wrap"
-                               Visibility="{x:Bind local:Bind.Visible(Vm.ShowsEmptyOptionsSummary), Mode=OneWay}" />
-
-                    <!-- Active options strip -->
-                    <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,10"
-                                  Visibility="{x:Bind local:Bind.Visible(Vm.HasActiveOptions), Mode=OneWay}">
-                        <StackPanel Spacing="8">
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Style="{StaticResource AccentCaptionStyle}" Text="Added to install switches" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8,2"
-                                        Command="{x:Bind Vm.ClearAllOptionsCommand}"
-                                        ToolTipService.ToolTip="Reset all options to the installer's defaults">
-                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="Clear all" />
-                                </Button>
-                            </Grid>
-                            <ItemsControl ItemsSource="{x:Bind Vm.ActiveOptions, Mode=OneWay}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <c:WrapPanel HorizontalSpacing="6" VerticalSpacing="6" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:InstallerOptionRowViewModel">
-                                        <Button Padding="8,3" Tag="{x:Bind}" Click="OnResetOption"
-                                                ToolTipService.ToolTip="{x:Bind RemoveChipTooltip, Mode=OneWay}"
-                                                AutomationProperties.Name="{x:Bind RemoveChipTooltip, Mode=OneWay}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12"
-                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                           Text="{x:Bind ActiveToken, Mode=OneWay}" VerticalAlignment="Center" />
-                                                <c:GlyphIcon IconKey="x" GlyphSize="10" Tone="Muted" VerticalAlignment="Center" />
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Sources, Mode=OneWay}">
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SwitchSourceRowViewModel">
+                                <StackPanel Opacity="{x:Bind local:Bind.MutedOpacity(IsNothing)}">
+                                    <Border Style="{StaticResource HorizontalDividerStyle}" />
+                                    <StackPanel Spacing="6" Padding="0,10">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:GlyphIcon IconKey="{x:Bind Icon}" Tone="{x:Bind local:Bind.SourceTone(State)}"
+                                                         Margin="0,2,0,0" VerticalAlignment="Top" />
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" TextWrapping="Wrap" />
                                             </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </c:ToneBorder>
-
-                    <!-- Filter tabs + search toolbar -->
-                    <Grid ColumnSpacing="12"
-                          Visibility="{x:Bind local:Bind.VisibleAny(Vm.ShowsOptionTabs, Vm.ShowsOptionSearch), Mode=OneWay}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="260" />
-                        </Grid.ColumnDefinitions>
-
-                        <SelectorBar x:Name="OptionBar" SelectionChanged="OnOptionScopeSelected"
-                                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-12,0,0,0"
-                                     Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionTabs), Mode=OneWay}" />
-
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.IsSearchingOptions), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionSearchSummary, Mode=OneWay}"
-                                       VerticalAlignment="Center" />
-                            <HyperlinkButton Content="Clear" Padding="4,2"
-                                             Command="{x:Bind Vm.ClearOptionSearchCommand}" />
-                        </StackPanel>
-
-                        <AutoSuggestBox x:Name="OptionSearchBox" Grid.Column="1" QueryIcon="Find"
-                                        Text="{x:Bind Vm.OptionSearch, Mode=OneWay}"
-                                        TextChanged="OnOptionSearchTextChanged"
-                                        PlaceholderText="Search options or switches…"
-                                        VerticalAlignment="Center"
-                                        AutomationProperties.Name="Search installer options"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionSearch), Mode=OneWay}" />
-                    </Grid>
-
-                    <!-- MSI pass-through notice -->
-                    <c:ToneBorder Tone="{x:Bind local:Bind.SoftAccentOrWarning(Vm.IsMsiPassThroughUncertain), Mode=OneWay}"
-                                  CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,8"
-                                  Visibility="{x:Bind local:Bind.Visible(Vm.ShowsMsiNotice), Mode=OneWay}">
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <c:GlyphIcon IconKey="info" GlyphSize="14" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top"
-                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.IsMsiPassThroughUncertain), Mode=OneWay}" />
-                            <c:GlyphIcon IconKey="triangle-alert" GlyphSize="14" Tone="Warning" Margin="0,2,0,0" VerticalAlignment="Top"
-                                         Visibility="{x:Bind local:Bind.Visible(Vm.IsMsiPassThroughUncertain), Mode=OneWay}" />
-                            <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" FontSize="12.5"
-                                       Text="{x:Bind Vm.MsiOptionsIntro, Mode=OneWay}" TextWrapping="Wrap" />
-                        </Grid>
-                    </c:ToneBorder>
-
-                    <!-- Grouped options -->
-                    <ItemsControl ItemsSource="{x:Bind Vm.VisibleOptionGroups, Mode=OneWay}"
-                                  ItemTemplate="{StaticResource OptionGroup}"
-                                  Visibility="{x:Bind local:Bind.Visible(Vm.HasVisibleOptions), Mode=OneWay}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Spacing="12" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                    </ItemsControl>
-
-                    <!-- Calm empty state (no search matches or no changed options) -->
-                    <StackPanel Spacing="8" Padding="0,12"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowsOptionEmptyState), Mode=OneWay}">
-                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionEmptyStateText, Mode=OneWay}" TextWrapping="Wrap" />
-                        <Button Style="{StaticResource SubtleButtonStyle}" HorizontalAlignment="Left"
-                                Command="{x:Bind Vm.ShowAllOptionsCommand}" Content="Show all options" />
-                    </StackPanel>
-
-                    <!-- Quiet provenance footer -->
-                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.OptionsSummary, Mode=OneWay}" TextWrapping="Wrap"
-                               Margin="0,4,0,0" Opacity="0.8"
-                               Visibility="{x:Bind local:Bind.Visible(Vm.HasAnyOptions), Mode=OneWay}" />
+                                        </Grid>
+                                        <Border Style="{StaticResource CodeBlockStyle}" Padding="10,8"
+                                                Visibility="{x:Bind local:Bind.Visible(HasHelpText)}">
+                                            <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="11.5"
+                                                       Text="{x:Bind HelpText}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                        </Border>
+                                        <Button HorizontalAlignment="Left" Margin="26,2,0,0" Padding="10,4"
+                                                Visibility="{x:Bind local:Bind.Visible(HasAction)}"
+                                                Command="{x:Bind Command}" Content="{x:Bind ActionText}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
                 </StackPanel>
             </Border>
-        </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>

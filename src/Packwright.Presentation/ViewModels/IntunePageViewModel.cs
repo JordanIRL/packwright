@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
@@ -15,10 +16,62 @@ public sealed partial class IntunePageViewModel : PageViewModel
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
 
-    public IntunePageViewModel(MainWindowViewModel main, ProjectSession session)
+    public IntunePageViewModel(MainWindowViewModel main, ProjectSession session, AppIconViewModel appIcon)
     {
         _main = main;
         _session = session;
+        AppIcon = appIcon;
+        Intune.PropertyChanged += OnIntunePropertyChanged;
+        Project.App.PropertyChanged += OnAppPropertyChanged;
+    }
+
+    public override void Dispose()
+    {
+        Intune.PropertyChanged -= OnIntunePropertyChanged;
+        Project.App.PropertyChanged -= OnAppPropertyChanged;
+    }
+
+    private void OnIntunePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(IntuneSettings.InstallCommandOverride):
+            case nameof(IntuneSettings.UninstallCommandOverride):
+            case nameof(IntuneSettings.DeployMode):
+                OnPropertyChanged(nameof(InstallCommand));
+                OnPropertyChanged(nameof(UninstallCommand));
+                if (e.PropertyName == nameof(IntuneSettings.DeployMode))
+                {
+                    OnPropertyChanged(nameof(SelectedDeployMode));
+                }
+
+                break;
+            case nameof(IntuneSettings.InstallExperience):
+                OnPropertyChanged(nameof(SelectedInstallExperience));
+                OnPropertyChanged(nameof(HasRemovalConflict));
+                break;
+            case nameof(IntuneSettings.RestartBehavior):
+                OnPropertyChanged(nameof(SelectedRestartBehavior));
+                break;
+            case nameof(IntuneSettings.MaxRuntimeMinutes):
+                OnPropertyChanged(nameof(MaxRuntime));
+                break;
+            case nameof(IntuneSettings.RemovalScope):
+                RefreshRemoval(readTest: false);
+                break;
+        }
+    }
+
+    private void OnAppPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AppInfo.Name) or nameof(AppInfo.Vendor) or nameof(AppInfo.Version) or nameof(AppInfo.Description))
+        {
+            OnPropertyChanged(nameof(IntuneName));
+            OnPropertyChanged(nameof(IntunePublisher));
+            OnPropertyChanged(nameof(IntuneVersion));
+            OnPropertyChanged(nameof(IntuneDescription));
+            OnPropertyChanged(nameof(HasIntuneDescription));
+        }
     }
 
     public override string Title => "Intune";
@@ -31,6 +84,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public PackageProject Project => _session.Project;
 
+    public AppIconViewModel AppIcon { get; }
+
     public ObservableCollection<ReturnCodeEntry> ReturnCodes => Intune.ReturnCodes;
 
     /// <summary>The app's name in Intune and the Company Portal: its name alone, as the publisher has its own field.</summary>
@@ -39,6 +94,20 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public string IntunePublisher => IntuneArtifacts.Publisher(Project) is { Length: > 0 } publisher ? publisher : "Not set";
 
     public string IntuneVersion => Project.App.Version.Trim() is { Length: > 0 } version ? version : "Not set";
+
+    public string IntuneDescription => Project.App.Description.Trim();
+
+    public bool HasIntuneDescription => IntuneDescription.Length > 0;
+
+    public static string ReturnCodeTypeLabel(string? type) => (type ?? string.Empty).Trim() switch
+    {
+        "success" => "Success",
+        "softReboot" => "Soft reboot",
+        "hardReboot" => "Hard reboot",
+        "retry" => "Retry",
+        "failed" => "Failed",
+        var other => other,
+    };
 
     public string InstallCommand => IntuneArtifacts.InstallCommand(Project);
 
@@ -59,8 +128,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
             {
                 Intune.InstallExperience = value.Value;
                 Project.App.RequireAdmin = value.Value == "system";
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(HasRemovalConflict));
             }
         }
     }
@@ -81,7 +148,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
             if (value is not null && Intune.RestartBehavior != value.Value)
             {
                 Intune.RestartBehavior = value.Value;
-                OnPropertyChanged();
             }
         }
     }
@@ -102,8 +168,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
             if (value is not null && Intune.DeployMode != value.Value)
             {
                 Intune.DeployMode = value.Value;
-                OnPropertyChanged();
-                RefreshCommands();
             }
         }
     }
@@ -113,14 +177,19 @@ public sealed partial class IntunePageViewModel : PageViewModel
         get => Intune.MaxRuntimeMinutes;
         set
         {
-            var minutes = double.IsNaN(value) ? 60 : (int)Math.Clamp(Math.Round(value), 10, 1440);
+            var wasNaN = double.IsNaN(value);
+            var minutes = wasNaN ? 60 : (int)Math.Clamp(Math.Round(value), 1, 1440);
             if (Intune.MaxRuntimeMinutes == minutes)
             {
+                if (wasNaN)
+                {
+                    OnPropertyChanged();
+                }
+
                 return;
             }
 
             Intune.MaxRuntimeMinutes = minutes;
-            OnPropertyChanged();
         }
     }
 
@@ -178,6 +247,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
+    public bool HasUntestedRemediation => Removal.Test is null;
+
     /// <summary>The remediation would also remove what this package installs.</summary>
     public bool HasRemovalConflict => RemovesEveryCopy || string.Equals(Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase);
 
@@ -186,7 +257,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (Intune.RemovalScope != scope)
         {
             Intune.RemovalScope = scope;
-            RefreshRemoval(readTest: false);
         }
     }
 
@@ -206,6 +276,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(RemovalCanFind));
         OnPropertyChanged(nameof(RemovalSummary));
         OnPropertyChanged(nameof(RemovalTestText));
+        OnPropertyChanged(nameof(HasUntestedRemediation));
         OnPropertyChanged(nameof(HasRemovalConflict));
     }
 
@@ -217,12 +288,14 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public override void OnShown()
     {
+        AppIcon.Refresh();
         RefreshCommands();
         RefreshRemoval(readTest: true);
     }
 
     public override void OnProjectChanged()
     {
+        AppIcon.Refresh();
         RefreshCommands();
         RefreshRemoval(readTest: false);
     }
@@ -233,6 +306,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(IntuneName));
         OnPropertyChanged(nameof(IntunePublisher));
         OnPropertyChanged(nameof(IntuneVersion));
+        OnPropertyChanged(nameof(IntuneDescription));
+        OnPropertyChanged(nameof(HasIntuneDescription));
         OnPropertyChanged(nameof(InstallCommand));
         OnPropertyChanged(nameof(UninstallCommand));
     }
@@ -264,17 +339,10 @@ public sealed partial class IntunePageViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private async Task BrowseIcon()
-    {
-        var path = await _main.Dialogs.OpenFileAsync("Choose the Company Portal icon", FileTypes.Images);
-        if (path is not null && _main.Session == _session)
-        {
-            Intune.IconPath = path;
-        }
-    }
+    private void EditDetails() => _main.GoToSection("application");
 
     [RelayCommand]
-    private void ClearIcon() => Intune.IconPath = string.Empty;
+    private void OpenSandboxTest() => _main.GoToSection("test");
 
     [RelayCommand]
     private async Task CopyText(string? text)

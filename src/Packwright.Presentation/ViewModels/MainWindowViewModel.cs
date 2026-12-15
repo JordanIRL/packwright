@@ -17,8 +17,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly IUiTimer _timer;
     private readonly IUiTimer _toastTimer;
+    private OverviewPageViewModel? _overviewPage;
+    private InstallerHubViewModel? _installerHub;
+    private DeploymentHubViewModel? _deploymentHub;
+    private ExperiencePageViewModel? _experiencePage;
+    private IntuneHubViewModel? _intuneHub;
     private BuildPageViewModel? _buildPage;
+    private AppIconViewModel? _appIcon;
     private bool _disposed;
+    private bool _isOpeningProject;
 
     public MainWindowViewModel(IDialogs dialogs, AppSettings settings, ToolkitLibrary toolkits)
     {
@@ -26,8 +33,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Settings = settings;
         Toolkits = toolkits;
         UiPreferences.Current.Attach(settings);
-        Home = new HomeViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
+        Home = new HomeViewModel(this);
         SettingsPage.PropertyChanged += OnSettingsPagePropertyChanged;
         RebuildNavigation();
         SelectedNav = NavItems[0];
@@ -63,15 +70,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _toastTimer.Stop();
         SettingsPage.PropertyChanged -= OnSettingsPagePropertyChanged;
         Ui.PropertyChanged -= OnUiPropertyChanged;
-        Session?.CancelSourceCheck();
         DisposeSessionPages();
+        Session?.Dispose();
         Home.Dispose();
         SettingsPage.Dispose();
     }
 
     private void OnSettingsPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SettingsPage.HasToolkits))
+        if (e.PropertyName is nameof(SettingsPage.HasToolkits) or nameof(SettingsPage.DefaultToolkit))
         {
             UpdateBadges();
         }
@@ -84,12 +91,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (SelectedNav is { AdvancedOnly: true, HasErrors: false } && !Ui.ShowAdvanced)
-        {
-            Navigate<OverviewPageViewModel>();
-        }
-
-        RaiseNavigationChanged();
+        // Fixed 6-hub rail: toggling Advanced only updates in-page detail disclosures, never mutating navigation.
         foreach (var item in NavItems)
         {
             item.Page.OnAdvancedChanged();
@@ -98,19 +100,64 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void OnBuildPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is BuildPageViewModel build && build == _buildPage && Session == build.Session && e.PropertyName == nameof(build.CanUseBuild))
+        if (sender is BuildPageViewModel build && build == _buildPage && Session == build.Session
+            && e.PropertyName is nameof(build.CanUseBuild) or nameof(build.IsBuilding) or nameof(build.IsGettingToolkit)
+                or nameof(build.HasPublishFiles) or nameof(build.HasSandboxFiles) or nameof(build.LatestProgress))
         {
             RefreshStatus(build.Session, build);
+            RefreshWorkspaceHeader();
+        }
+    }
+
+    private void OnOverviewPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender == _overviewPage && e.PropertyName is nameof(OverviewPageViewModel.Next) or nameof(OverviewPageViewModel.ShowArchive))
+        {
+            RefreshWorkspaceHeader();
+        }
+    }
+
+    private void OnInstallerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender == _installerHub?.Installer && e.PropertyName is nameof(InstallerPageViewModel.IsCheckingInstaller) or nameof(InstallerPageViewModel.SupportsUpdate))
+        {
+            RefreshWorkspaceHeader();
         }
     }
 
     private void DisposeSessionPages()
     {
+        // Always call OnHidden() before disposing session pages (#9 P1.8).
+        if (SelectedNav is { Page: var active } && active != Home && active != SettingsPage)
+        {
+            active.OnHidden();
+            SelectedNav = null;
+        }
+
         if (_buildPage is not null)
         {
             _buildPage.PropertyChanged -= OnBuildPagePropertyChanged;
             _buildPage = null;
         }
+
+        if (_overviewPage is not null)
+        {
+            _overviewPage.PropertyChanged -= OnOverviewPagePropertyChanged;
+            _overviewPage = null;
+        }
+
+        if (_installerHub is not null)
+        {
+            _installerHub.Installer.PropertyChanged -= OnInstallerPropertyChanged;
+            _installerHub = null;
+        }
+
+        _deploymentHub = null;
+        _experiencePage = null;
+        _intuneHub = null;
+
+        _appIcon?.Dispose();
+        _appIcon = null;
 
         foreach (var item in NavItems)
         {
@@ -119,6 +166,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 item.Page.Dispose();
             }
         }
+
+        OnPropertyChanged(nameof(AppIcon));
     }
 
     public IDialogs Dialogs { get; }
@@ -133,6 +182,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public SettingsPageViewModel SettingsPage { get; }
 
+    public AppIconViewModel? AppIcon => _appIcon;
+
     public ObservableCollection<NavItem> NavItems { get; } = [];
 
     [ObservableProperty] public partial NavItem? SelectedNav { get; set; }
@@ -144,9 +195,43 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Shown briefly at the bottom of the window after an action.</summary>
     [ObservableProperty] public partial string? Toast { get; set; }
 
+    // ------------------------------------------------------------------ Persistent Workspace Command Header
+
+    [ObservableProperty] public partial string StagePillText { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string StagePillTone { get; private set; } = "Default";
+
+    [ObservableProperty] public partial string PrimaryCtaLabel { get; private set; } = "Save and build";
+
+    [ObservableProperty] public partial string PrimaryCtaIcon { get; private set; } = "hammer";
+
+    [ObservableProperty] public partial bool PrimaryCtaAccent { get; private set; } = true;
+
+    [ObservableProperty] public partial bool ShowPrimaryCta { get; private set; }
+
+    [ObservableProperty] public partial bool ShowQuickArchive { get; private set; }
+
+    [ObservableProperty] public partial bool IsBuilding { get; private set; }
+
+    [ObservableProperty] public partial bool IsBusyWorking { get; private set; }
+
+    [ObservableProperty] public partial string BuildProgressLine { get; private set; } = string.Empty;
+
+    public bool HasActiveBuild => _buildPage?.IsBuilding == true;
+
+    public void CancelActiveBuild()
+    {
+        if (_buildPage is { IsBuilding: true } build && build.CancelBuildCommand.CanExecute(null))
+        {
+            build.CancelBuildCommand.Execute(null);
+        }
+    }
+
     public PageViewModel? CurrentPage => SelectedNav?.Page;
 
     public bool HasProject => Session is not null;
+
+    public bool IsDirty => Session?.IsDirty == true;
 
     public bool IsStart => CurrentPage == Home;
 
@@ -154,11 +239,55 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool ShowRail => HasProject || !IsStart;
 
+    /// <summary>True on the 6 project hubs where the persistent workspace command bar sits at top.</summary>
+    public bool ShowWorkspaceBar => HasProject && SelectedNav?.Group is NavGroup.Package or NavGroup.Output;
+
+    /// <summary>True on utility pages like Settings that use a simple page title without package actions.</summary>
+    public bool ShowSimpleHeader => !IsStart && !ShowWorkspaceBar;
+
+    public string HeaderTitle => CurrentPage?.Title ?? string.Empty;
+
+    public string HeaderSubtitle => CurrentPage?.Subtitle ?? string.Empty;
+
+    public bool CanUpdateInstaller => _installerHub?.Installer.SupportsUpdate == true && !IsBuilding;
+
     public string WindowTitle => Session is null ? "Packwright" : $"{Session.DisplayName}{(Session.IsDirty ? " •" : string.Empty)} – Packwright";
 
     public string ProjectState => Session is null ? string.Empty
         : Session.IsDirty ? (Session.FilePath is null ? "Not saved yet" : "Unsaved changes")
         : "All changes saved";
+
+    /// <summary>Clean app name for the sidebar identity card without repeating the version.</summary>
+    public string ProjectPrimaryLabel
+    {
+        get
+        {
+            if (Session is not { } s)
+            {
+                return string.Empty;
+            }
+
+            var app = s.Project.App;
+            var name = string.Join(' ', new[] { app.Vendor, app.Name }.Where(p => !string.IsNullOrWhiteSpace(p)));
+            return name.Length > 0 ? name : s.DisplayName;
+        }
+    }
+
+    /// <summary>Compact version and save status shown under the sidebar app name.</summary>
+    public string ProjectSecondaryLabel
+    {
+        get
+        {
+            if (Session is not { } s)
+            {
+                return string.Empty;
+            }
+
+            var state = s.IsDirty ? (s.FilePath is null ? "Not saved yet" : "Unsaved") : "Saved";
+            var version = s.Project.App.Version.Trim();
+            return version.Length > 0 ? $"v{version} · {state}" : state;
+        }
+    }
 
     public bool HasPackageItems => NavItems.Any(n => n.Group == NavGroup.Package);
 
@@ -170,8 +299,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public IEnumerable<NavItem> ToolItems => VisibleItems.Where(n => n.Group == NavGroup.Tools);
 
-    /// <summary>Package pages offer the switch between essential and advanced settings.</summary>
-    public bool ShowsAdvancedToggle => SelectedNav?.Group is NavGroup.Package or NavGroup.Output;
+    /// <summary>Package and Deliver hubs show the Advanced options switch in the command header.</summary>
+    public bool ShowsAdvancedToggle => ShowWorkspaceBar;
 
     partial void OnSelectedNavChanged(NavItem? oldValue, NavItem? newValue)
     {
@@ -181,9 +310,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsStart));
         OnPropertyChanged(nameof(IsOverview));
         OnPropertyChanged(nameof(ShowRail));
+        OnPropertyChanged(nameof(ShowWorkspaceBar));
+        OnPropertyChanged(nameof(ShowSimpleHeader));
         OnPropertyChanged(nameof(ShowsAdvancedToggle));
-        RefreshVisibility();
-        if (Session is { } session && newValue?.Page is FilesPageViewModel or OverviewPageViewModel or BuildPageViewModel)
+        OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(HeaderSubtitle));
+
+        if (Session is { } session && newValue?.Page is InstallerHubViewModel or OverviewPageViewModel or BuildPageViewModel)
         {
             // Files can move outside Packwright without changing the project snapshot.
             RefreshSession(force: true);
@@ -194,52 +327,78 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         newValue?.Page.OnShown();
+        RefreshWorkspaceHeader();
     }
 
     partial void OnSessionChanged(ProjectSession? oldValue, ProjectSession? newValue)
     {
-        oldValue?.CancelSourceCheck();
+        oldValue?.Dispose();
         if (newValue is null)
         {
             StatusText = string.Empty;
         }
 
         OnPropertyChanged(nameof(HasProject));
+        OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(ShowRail));
+        OnPropertyChanged(nameof(ShowWorkspaceBar));
+        OnPropertyChanged(nameof(ShowSimpleHeader));
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(ProjectState));
+        OnPropertyChanged(nameof(ProjectPrimaryLabel));
+        OnPropertyChanged(nameof(ProjectSecondaryLabel));
+        RefreshWorkspaceHeader();
     }
 
-    // ------------------------------------------------------------------ navigation
+    // ------------------------------------------------------------------ navigation (fixed 6-hub model)
 
     private void RebuildNavigation()
     {
         DisposeSessionPages();
         NavItems.Clear();
-        NavItems.Add(new NavItem(Home, NavGroup.Start));
+
         if (Session is { } s)
         {
-            var installer = new InstallerPageViewModel(this, s);
-            var intune = new IntunePageViewModel(this, s);
-            var build = new BuildPageViewModel(this, s, installer);
+            var appIcon = new AppIconViewModel(this, s);
+            var application = new ApplicationPageViewModel(s, appIcon);
+            var installerHub = new InstallerHubViewModel(this, s);
+            var deploymentHub = new DeploymentHubViewModel(this, s);
+            var experience = new ExperiencePageViewModel(this, s, appIcon);
+            var intuneHub = new IntuneHubViewModel(this, s, appIcon);
+            var build = new BuildPageViewModel(this, s, installerHub.Installer);
+            var overview = new OverviewPageViewModel(this, s, build, intuneHub.Intune, application, appIcon);
+
+            _appIcon = appIcon;
+            _overviewPage = overview;
+            _installerHub = installerHub;
+            _deploymentHub = deploymentHub;
+            _experiencePage = experience;
+            _intuneHub = intuneHub;
             _buildPage = build;
+
             build.PropertyChanged += OnBuildPagePropertyChanged;
-            NavItems.Add(new NavItem(new OverviewPageViewModel(this, s, build, intune), NavGroup.Package));
-            NavItems.Add(new NavItem(installer, NavGroup.Package));
-            NavItems.Add(new NavItem(new ApplicationPageViewModel(s), NavGroup.Package, IssueArea.Application) { AdvancedOnly = true });
-            NavItems.Add(new NavItem(new FilesPageViewModel(this, s), NavGroup.Package, IssueArea.Files) { AdvancedOnly = true });
-            NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Install), NavGroup.Package, IssueArea.Install) { AdvancedOnly = true });
-            NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Uninstall), NavGroup.Package, IssueArea.Uninstall) { AdvancedOnly = true });
-            NavItems.Add(new NavItem(new FlowPageViewModel(this, s, DeploymentType.Repair), NavGroup.Package, IssueArea.Repair) { AdvancedOnly = true });
-            NavItems.Add(new NavItem(new ExperiencePageViewModel(this, s), NavGroup.Package, IssueArea.Experience));
-            NavItems.Add(new NavItem(new DetectionPageViewModel(this, s), NavGroup.Package, IssueArea.Detection));
-            NavItems.Add(new NavItem(intune, NavGroup.Package, IssueArea.Intune) { AdvancedOnly = true });
+            overview.PropertyChanged += OnOverviewPagePropertyChanged;
+            installerHub.Installer.PropertyChanged += OnInstallerPropertyChanged;
+
+            // Fixed 6-Hub Workspace (Package: 5, Deliver: 1, Footer: Start + Settings)
+            NavItems.Add(new NavItem(overview, NavGroup.Package, IssueArea.Application, IssueArea.Toolkit));
+            NavItems.Add(new NavItem(installerHub, NavGroup.Package, IssueArea.Files));
+            NavItems.Add(new NavItem(deploymentHub, NavGroup.Package, IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script));
+            NavItems.Add(new NavItem(experience, NavGroup.Package, IssueArea.Experience));
+            NavItems.Add(new NavItem(intuneHub, NavGroup.Package, IssueArea.Detection, IssueArea.Intune));
             NavItems.Add(new NavItem(build, NavGroup.Output));
-            NavItems.Add(new NavItem(new ScriptPageViewModel(this, s), NavGroup.Output, IssueArea.Script) { AdvancedOnly = true });
+            NavItems.Add(new NavItem(Home, NavGroup.Tools));
+            NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
+        }
+        else
+        {
+            NavItems.Add(new NavItem(Home, NavGroup.Start));
+            NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
         }
 
-        NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
+        OnPropertyChanged(nameof(AppIcon));
         RaiseNavigationChanged();
+        RefreshWorkspaceHeader();
     }
 
     private void RaiseNavigationChanged()
@@ -251,51 +410,110 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ToolItems));
     }
 
-    /// <summary>
-    /// The pages in the rail. Pages most packages never need, such as Files and Repair, show with advanced settings,
-    /// or when they have a problem to fix.
-    /// </summary>
-    private IEnumerable<NavItem> VisibleItems => NavItems.Where(n => !n.AdvancedOnly || Ui.ShowAdvanced || n.HasErrors || n == SelectedNav);
+    private IEnumerable<NavItem> VisibleItems => NavItems;
 
-    private string _visibleSignature = string.Empty;
-
-    /// <summary>Updates the rail when a page appears or disappears from it.</summary>
-    private void RefreshVisibility()
-    {
-        var signature = string.Join(',', VisibleItems.Select(n => n.Title));
-        if (signature != _visibleSignature)
-        {
-            _visibleSignature = signature;
-            RaiseNavigationChanged();
-        }
-    }
-
-    /// <summary>Opens an editor or a section of the build page from Overview.</summary>
+    /// <summary>Opens a hub and exact sub-tab from Overview or anywhere in the app.</summary>
     public void GoToSection(string key)
     {
-        PageViewModel? page = key switch
+        switch (key)
         {
-            "toolkit" => SettingsPage,
-            "installer" => NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault(),
-            "files" => NavItems.Select(n => n.Page).OfType<FilesPageViewModel>().FirstOrDefault(),
-            "application" => NavItems.Select(n => n.Page).OfType<ApplicationPageViewModel>().FirstOrDefault(),
-            "install" => NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault(f => f.Type == DeploymentType.Install),
-            "uninstall" => NavItems.Select(n => n.Page).OfType<FlowPageViewModel>().FirstOrDefault(f => f.Type == DeploymentType.Uninstall),
-            "experience" => NavItems.Select(n => n.Page).OfType<ExperiencePageViewModel>().FirstOrDefault(),
-            "detection" => NavItems.Select(n => n.Page).OfType<DetectionPageViewModel>().FirstOrDefault(),
-            "intune" => NavItems.Select(n => n.Page).OfType<IntunePageViewModel>().FirstOrDefault(),
-            "build" or "test" or "progress" or "warnings" => NavItems.Select(n => n.Page).OfType<BuildPageViewModel>().FirstOrDefault(),
-            _ => null,
-        };
-        if (page is null)
-        {
-            return;
-        }
-
-        Navigate(page);
-        if (page is BuildPageViewModel build && key != "warnings")
-        {
-            build.Focus(key);
+            case "toolkit":
+                Navigate(SettingsPage);
+                break;
+            case "overview":
+                if (_overviewPage is not null)
+                {
+                    _overviewPage.SelectSummary();
+                    Navigate(_overviewPage);
+                }
+                break;
+            case "application":
+                if (_overviewPage is not null)
+                {
+                    _overviewPage.SelectDetails();
+                    Navigate(_overviewPage);
+                }
+                break;
+            case "installer":
+                if (_installerHub is not null)
+                {
+                    _installerHub.SelectInstaller();
+                    Navigate(_installerHub);
+                }
+                break;
+            case "files":
+                if (_installerHub is not null)
+                {
+                    _installerHub.SelectFiles();
+                    Navigate(_installerHub);
+                }
+                break;
+            case "install":
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectFlow(DeploymentType.Install);
+                    Navigate(_deploymentHub);
+                }
+                break;
+            case "uninstall":
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectFlow(DeploymentType.Uninstall);
+                    Navigate(_deploymentHub);
+                }
+                break;
+            case "repair":
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectFlow(DeploymentType.Repair);
+                    Navigate(_deploymentHub);
+                }
+                break;
+            case "script":
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectScript();
+                    Navigate(_deploymentHub);
+                }
+                break;
+            case "experience":
+                if (_experiencePage is not null)
+                {
+                    Navigate(_experiencePage);
+                }
+                break;
+            case "detection":
+                if (_intuneHub is not null)
+                {
+                    _intuneHub.SelectDetection();
+                    Navigate(_intuneHub);
+                }
+                break;
+            case "intune":
+                if (_intuneHub is not null)
+                {
+                    _intuneHub.SelectCompanyPortal();
+                    Navigate(_intuneHub);
+                }
+                break;
+            case "remediation":
+                if (_intuneHub is not null)
+                {
+                    _intuneHub.SelectRemediation();
+                    Navigate(_intuneHub);
+                }
+                break;
+            case "build":
+            case "test":
+            case "publish":
+            case "progress":
+            case "warnings":
+                if (_buildPage is not null)
+                {
+                    Navigate(_buildPage);
+                    _buildPage.Focus(key == "warnings" ? "build" : key);
+                }
+                break;
         }
     }
 
@@ -328,12 +546,44 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         CurrentPage?.OnProjectChanged();
     }
 
+    /// <summary>Navigates to either a top-level hub or a child page inside its owning hub.</summary>
     public void Navigate<T>()
         where T : PageViewModel
     {
-        if (NavItems.FirstOrDefault(n => n.Page is T) is { } item)
+        if (NavItems.FirstOrDefault(n => n.Page is T) is { } direct)
         {
-            SelectedNav = item;
+            SelectedNav = direct;
+            return;
+        }
+
+        var target = typeof(T);
+        if (target == typeof(ApplicationPageViewModel))
+        {
+            GoToSection("application");
+        }
+        else if (target == typeof(InstallerPageViewModel))
+        {
+            GoToSection("installer");
+        }
+        else if (target == typeof(FilesPageViewModel))
+        {
+            GoToSection("files");
+        }
+        else if (target == typeof(FlowPageViewModel))
+        {
+            GoToSection("install");
+        }
+        else if (target == typeof(ScriptPageViewModel))
+        {
+            GoToSection("script");
+        }
+        else if (target == typeof(DetectionPageViewModel))
+        {
+            GoToSection("detection");
+        }
+        else if (target == typeof(IntunePageViewModel))
+        {
+            GoToSection("intune");
         }
     }
 
@@ -345,36 +595,101 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Opens the page where a problem can be fixed, selecting the step when there is one.</summary>
+    /// <summary>Opens the exact hub, sub-tab and item where a validation problem can be fixed.</summary>
     public void GoTo(ValidationIssue issue)
     {
-        var item = (issue.Area == IssueArea.Toolkit
-                ? NavItems.FirstOrDefault(n => n.Page == SettingsPage)
-                : NavItems.FirstOrDefault(n => n.Area == issue.Area))
-            ?? NavItems.FirstOrDefault(n => n.Page is BuildPageViewModel);
-        if (item is null)
+        switch (issue.Area)
         {
-            return;
-        }
+            case IssueArea.Toolkit:
+                Navigate(SettingsPage);
+                return;
+            case IssueArea.Application:
+                if (_overviewPage is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(Session?.Project.App.Name))
+                    {
+                        _overviewPage.SelectSummary();
+                    }
+                    else
+                    {
+                        _overviewPage.SelectDetails();
+                    }
 
-        SelectedNav = item;
-        if (issue.Step is not null && item.Page is FlowPageViewModel flow)
-        {
-            flow.Select(issue.Step);
-        }
-        else if (item.Page is FilesPageViewModel files && issue.Target is PackageFile file)
-        {
-            files.SelectedFile = files.Files.FirstOrDefault(f => f.File == file);
-        }
-        else if (item.Page is DetectionPageViewModel detection && issue.Target is DetectionRule rule)
-        {
-            detection.SelectedRule = detection.Rules.FirstOrDefault(r => r.Rule == rule);
+                    Navigate(_overviewPage);
+                }
+                return;
+            case IssueArea.Files:
+                if (_installerHub is not null)
+                {
+                    _installerHub.SelectFiles(issue.Target as PackageFile);
+                    Navigate(_installerHub);
+                }
+                return;
+            case IssueArea.Install:
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectFlow(DeploymentType.Install, issue.Step);
+                    Navigate(_deploymentHub);
+                }
+                return;
+            case IssueArea.Uninstall:
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectFlow(DeploymentType.Uninstall, issue.Step);
+                    Navigate(_deploymentHub);
+                }
+                return;
+            case IssueArea.Repair:
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectFlow(DeploymentType.Repair, issue.Step);
+                    Navigate(_deploymentHub);
+                }
+                return;
+            case IssueArea.Script:
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectScript();
+                    Navigate(_deploymentHub);
+                }
+                return;
+            case IssueArea.Experience:
+                if (_experiencePage is not null)
+                {
+                    Navigate(_experiencePage);
+                }
+                return;
+            case IssueArea.Detection:
+                if (_intuneHub is not null)
+                {
+                    _intuneHub.SelectDetection(issue.Target as DetectionRule);
+                    Navigate(_intuneHub);
+                }
+                return;
+            case IssueArea.Intune:
+                if (_intuneHub is not null)
+                {
+                    if (issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _intuneHub.SelectRemediation();
+                    }
+                    else
+                    {
+                        _intuneHub.SelectCompanyPortal();
+                    }
+
+                    Navigate(_intuneHub);
+                }
+                return;
+            default:
+                GoToSection("build");
+                return;
         }
     }
 
     /// <summary>
-    /// Rebuilds one deployment page after steps were added from elsewhere, such as from test results, without
-    /// leaving the page the user is on.
+    /// Rebuilds one deployment flow inside the Deployment hub after steps were added from elsewhere,
+    /// such as from Sandbox leftover results, without leaving the page the user is on.
     /// </summary>
     public void ReloadFlowPage(DeploymentType type)
     {
@@ -383,33 +698,49 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var index = NavItems.ToList().FindIndex(n => n.Page is FlowPageViewModel f && f.Type == type);
-        if (index >= 0)
-        {
-            var old = NavItems[index];
-            var wasSelected = SelectedNav == old;
-            old.Page.Dispose();
-            var replacement = new NavItem(new FlowPageViewModel(this, s, type), old.Group, old.Area) { AdvancedOnly = old.AdvancedOnly };
-            NavItems[index] = replacement;
-            if (wasSelected)
-            {
-                SelectedNav = replacement;
-            }
-
-            RaiseNavigationChanged();
-        }
-
+        _deploymentHub?.ReloadFlow(type);
         s.Refresh(force: true);
         UpdateBadges();
     }
 
-    /// <summary>Recreates the pages after a change made outside them, keeping the current page.</summary>
+    /// <summary>Recreates the hub pages after a bulk model change while preserving the current hub and sub-tab.</summary>
     public void RefreshPagesAfterBulkChange()
     {
-        var current = SelectedNav?.Page.GetType();
-        var currentTitle = SelectedNav?.Page.Title;
+        var currentType = SelectedNav?.Page.GetType();
+        var overviewTab = _overviewPage?.SelectedTab ?? OverviewTab.Summary;
+        var installerTab = _installerHub?.SelectedTab ?? InstallerHubTab.Installer;
+        var deployTab = _deploymentHub?.SelectedTab ?? DeploymentHubTab.Install;
+        var intuneTab = _intuneHub?.SelectedTab ?? IntuneHubTab.Detection;
+        var buildTab = _buildPage?.SelectedTab ?? BuildTab.Build;
+
         RebuildNavigation();
-        SelectedNav = NavItems.FirstOrDefault(n => n.Page.GetType() == current && n.Page.Title == currentTitle) ?? NavItems[0];
+
+        if (_overviewPage is not null)
+        {
+            _overviewPage.SelectedTab = overviewTab;
+        }
+
+        if (_installerHub is not null)
+        {
+            _installerHub.SelectedTab = installerTab;
+        }
+
+        if (_deploymentHub is not null)
+        {
+            _deploymentHub.SelectedTab = deployTab;
+        }
+
+        if (_intuneHub is not null)
+        {
+            _intuneHub.SelectedTab = intuneTab;
+        }
+
+        if (_buildPage is not null)
+        {
+            _buildPage.SelectedTab = buildTab;
+        }
+
+        SelectedNav = NavItems.FirstOrDefault(n => n.Page.GetType() == currentType) ?? NavItems[0];
         Session?.Refresh(force: true);
         UpdateBadges();
     }
@@ -421,7 +752,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _toastTimer.Start();
     }
 
-    // ------------------------------------------------------------------ session
+    // ------------------------------------------------------------------ session & badges
 
     internal void CheckSourcesInBackground(ProjectSession session, bool full = true) => _ = VerifySourcesSafeAsync(session, full);
 
@@ -495,21 +826,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         foreach (var item in NavItems)
         {
-            if (item.Area is { } area)
+            if (item.Areas.Count > 0)
             {
-                item.ErrorCount = s.Issues.Count(i => i.Area == area && i.Severity == IssueSeverity.Error);
-                item.WarningCount = s.Issues.Count(i => i.Area == area && i.Severity == IssueSeverity.Warning);
+                item.ErrorCount = s.Issues.Count(i => item.Covers(i.Area) && i.Severity == IssueSeverity.Error);
+                item.WarningCount = s.Issues.Count(i => item.Covers(i.Area) && i.Severity == IssueSeverity.Warning);
             }
             else if (item.Page is BuildPageViewModel)
             {
                 item.ErrorCount = s.ErrorCount;
+                item.WarningCount = s.WarningCount;
             }
         }
 
-        RefreshVisibility();
-        RefreshStatus(s, NavItems.Select(n => n.Page).OfType<BuildPageViewModel>().FirstOrDefault());
+        _overviewPage?.Refresh();
+        RefreshStatus(s, _buildPage);
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(ProjectState));
+        OnPropertyChanged(nameof(ProjectPrimaryLabel));
+        OnPropertyChanged(nameof(ProjectSecondaryLabel));
+        OnPropertyChanged(nameof(IsDirty));
+        RefreshWorkspaceHeader();
     }
 
     private void RefreshStatus(ProjectSession s, BuildPageViewModel? build)
@@ -521,6 +857,150 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : build is { IsBuiltForCurrentVersion: true } && (!build.HasPublishFiles || !build.HasSandboxFiles) ? "Rebuild needed"
             : s.Workflow?.StageTitle ?? string.Empty;
         StatusText = s.WarningCount == 0 ? status : $"{status}, {Plural(s.WarningCount, "warning")}";
+    }
+
+    private void RefreshWorkspaceHeader()
+    {
+        var s = Session;
+        var build = _buildPage;
+        var overview = _overviewPage;
+        if (s is null || build is null || overview is null)
+        {
+            StagePillText = string.Empty;
+            StagePillTone = "Default";
+            ShowPrimaryCta = false;
+            ShowQuickArchive = false;
+            IsBuilding = false;
+            IsBusyWorking = false;
+            BuildProgressLine = string.Empty;
+            OnPropertyChanged(nameof(CanUpdateInstaller));
+            PrimaryCtaCommand.NotifyCanExecuteChanged();
+            SaveAndBuildCommand.NotifyCanExecuteChanged();
+            UpdateInstallerCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        IsBuilding = build.IsBuilding;
+        IsBusyWorking = build.IsBuilding || build.Installer.IsCheckingInstaller || s.IsCheckingSources || build.IsGettingToolkit;
+        BuildProgressLine = build.LatestProgress;
+        ShowQuickArchive = overview.ShowArchive;
+
+        var wf = s.Workflow;
+        var next = overview.Next;
+        var built = wf?.Stage is WorkflowStage.Built or WorkflowStage.Tested && build.HasPublishFiles && build.HasSandboxFiles;
+        var tested = wf?.Stage == WorkflowStage.Tested && built;
+        var testFailed = built && wf?.Steps.FirstOrDefault(st => st.Key == "test")?.State == GuideState.Attention;
+
+        if (build.IsBuilding)
+        {
+            StagePillText = "Building…";
+            StagePillTone = "Accent";
+        }
+        else if (s.ErrorCount > 0)
+        {
+            StagePillText = Plural(s.ErrorCount, "problem");
+            StagePillTone = "Error";
+        }
+        else if (build.Installer.IsCheckingInstaller)
+        {
+            StagePillText = "Checking installer…";
+            StagePillTone = "Accent";
+        }
+        else if (!build.HasToolkits)
+        {
+            StagePillText = "Toolkit needed";
+            StagePillTone = "Warning";
+        }
+        else if (wf?.ChangedSinceBuild == true || (wf?.Stage is WorkflowStage.Built or WorkflowStage.Tested && (!build.HasPublishFiles || !build.HasSandboxFiles)))
+        {
+            StagePillText = "Rebuild needed";
+            StagePillTone = "Warning";
+        }
+        else if (testFailed)
+        {
+            StagePillText = "Test failed";
+            StagePillTone = "Error";
+        }
+        else if (tested)
+        {
+            StagePillText = "Tested";
+            StagePillTone = "Success";
+        }
+        else if (built)
+        {
+            StagePillText = "Built";
+            StagePillTone = "Success";
+        }
+        else if (s.WarningCount > 0)
+        {
+            StagePillText = $"Ready · {Plural(s.WarningCount, "warning")}";
+            StagePillTone = "Warning";
+        }
+        else
+        {
+            StagePillText = "Ready to build";
+            StagePillTone = "Accent";
+        }
+
+        // Context-aware Primary CTA in the workspace header.
+        if (next.Key is "progress" or "verifying")
+        {
+            ShowPrimaryCta = false;
+        }
+        else if (next.Key == "toolkit")
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = build.IsGettingToolkit ? "Downloading…" : "Download toolkit";
+            PrimaryCtaIcon = "download";
+            PrimaryCtaAccent = true;
+        }
+        else if (next.Key == "checking")
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = "Skip checks";
+            PrimaryCtaIcon = "close";
+            PrimaryCtaAccent = false;
+        }
+        else if (s.ErrorCount > 0)
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = $"Fix {Plural(s.ErrorCount, "problem")}";
+            PrimaryCtaIcon = "triangle-alert";
+            PrimaryCtaAccent = true;
+        }
+        else if (tested && !testFailed && build.CanPublish)
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = "Publish to Intune";
+            PrimaryCtaIcon = "cloud-upload";
+            PrimaryCtaAccent = true;
+        }
+        else if (built && !tested)
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = testFailed ? "View test results" : "Test in Sandbox";
+            PrimaryCtaIcon = testFailed ? "triangle-alert" : "shield-check";
+            PrimaryCtaAccent = true;
+        }
+        else if (next.Key == "switches" && CurrentPage != _installerHub)
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = "Review switches";
+            PrimaryCtaIcon = "scan-search";
+            PrimaryCtaAccent = true;
+        }
+        else
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = build.BuildLabel;
+            PrimaryCtaIcon = "hammer";
+            PrimaryCtaAccent = true;
+        }
+
+        OnPropertyChanged(nameof(CanUpdateInstaller));
+        PrimaryCtaCommand.NotifyCanExecuteChanged();
+        SaveAndBuildCommand.NotifyCanExecuteChanged();
+        UpdateInstallerCommand.NotifyCanExecuteChanged();
     }
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
@@ -561,7 +1041,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Session = Session!.WithChanges(update.Updated);
         RebuildNavigation();
         Navigate<OverviewPageViewModel>();
-        NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().Single().StartChecks();
+        _installerHub?.Installer.StartChecks();
         ShowToast("Installer updated. Review the package before saving.");
     }
 
@@ -593,9 +1073,146 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Select(NavItem item) => SelectedNav = item;
 
+    private bool CanRunPrimaryCta() => Session is not null && !Session.IsCheckingSources && !(_buildPage?.IsGettingToolkit == true);
+
+    [RelayCommand(CanExecute = nameof(CanRunPrimaryCta))]
+    private async Task PrimaryCta()
+    {
+        if (Session is null || _overviewPage is null || _buildPage is null)
+        {
+            return;
+        }
+
+        RefreshSession(force: true);
+        if (Session.ErrorCount > 0 && Session.Issues.FirstOrDefault(i => i.Severity == IssueSeverity.Error) is { } firstError)
+        {
+            GoTo(firstError);
+            return;
+        }
+
+        var wf = Session.Workflow;
+        var built = wf?.Stage is WorkflowStage.Built or WorkflowStage.Tested && _buildPage.HasPublishFiles && _buildPage.HasSandboxFiles;
+        var tested = wf?.Stage == WorkflowStage.Tested && built;
+        var testFailed = built && wf?.Steps.FirstOrDefault(st => st.Key == "test")?.State == GuideState.Attention;
+
+        if (tested && !testFailed && _buildPage.CanPublish)
+        {
+            GoToSection("publish");
+            return;
+        }
+
+        if (built && !tested)
+        {
+            GoToSection("test");
+            return;
+        }
+
+        if (_overviewPage.Next.Key == "switches" && CurrentPage != _installerHub)
+        {
+            GoToSection("installer");
+            return;
+        }
+
+        if (_overviewPage.Next.Key is "build" or "switches" or "warnings")
+        {
+            if (_buildPage.BuildCommand.CanExecute(null))
+            {
+                await _buildPage.BuildCommand.ExecuteAsync(null);
+            }
+            else
+            {
+                GoToSection("build");
+            }
+
+            return;
+        }
+
+        if (_overviewPage.ContinueCommand.CanExecute(null))
+        {
+            await _overviewPage.ContinueCommand.ExecuteAsync(null);
+        }
+    }
+
+    private bool CanSaveAndBuild() => Session is not null && !IsBuilding;
+
+    [RelayCommand(CanExecute = nameof(CanSaveAndBuild))]
+    private async Task SaveAndBuild()
+    {
+        if (Session is null || _buildPage is null)
+        {
+            return;
+        }
+
+        RefreshSession(force: true);
+        if (_buildPage.BuildCommand.CanExecute(null))
+        {
+            await _buildPage.BuildCommand.ExecuteAsync(null);
+        }
+        else if (Session.Issues.FirstOrDefault(i => i.Severity == IssueSeverity.Error) is { } error)
+        {
+            GoTo(error);
+        }
+        else
+        {
+            GoToSection("build");
+        }
+    }
+
+    [RelayCommand]
+    private void StagePill()
+    {
+        if (Session is null)
+        {
+            return;
+        }
+
+        if (Session.Issues.FirstOrDefault(i => i.Severity == IssueSeverity.Error) is { } error)
+        {
+            GoTo(error);
+        }
+        else if (Session.Workflow?.Stage == WorkflowStage.Tested && _buildPage?.CanPublish == true)
+        {
+            GoToSection("publish");
+        }
+        else if (Session.Workflow?.Stage == WorkflowStage.Built && _buildPage?.HasSandboxFiles == true)
+        {
+            GoToSection("test");
+        }
+        else
+        {
+            GoToSection("build");
+        }
+    }
+
+    [RelayCommand]
+    private void StopBuild() => CancelActiveBuild();
+
+    [RelayCommand]
+    private void OpenQuickArchive()
+    {
+        if (_buildPage?.OpenOutputCommand.CanExecute("Intune") == true)
+        {
+            _buildPage.OpenOutputCommand.Execute("Intune");
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUpdateInstaller))]
+    private async Task UpdateInstaller()
+    {
+        if (_installerHub?.Installer.UpdateInstallerCommand.CanExecute(null) == true)
+        {
+            await _installerHub.Installer.UpdateInstallerCommand.ExecuteAsync(null);
+        }
+    }
+
     [RelayCommand]
     private async Task NewFromInstaller()
     {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
         var path = await Dialogs.OpenFileAsync("Choose an installer", FileTypes.Installers, FileTypes.AllFiles);
         if (path is not null)
         {
@@ -605,24 +1222,40 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task CreateFromInstallerAsync(string path)
     {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
+        _isOpeningProject = true;
+        using var _ = Home.EnterBusy();
         try
         {
             var project = await Task.Run(() => ProjectFactory.CreateFromInstaller(path, Settings.Author, Settings.Company));
             project.Toolkit.Version = SettingsPage.DefaultToolkit?.Version ?? string.Empty;
             if (await OpenSessionAsync(project, null))
             {
-                NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()?.StartChecks();
+                _installerHub?.Installer.StartChecks();
             }
         }
         catch (Exception ex)
         {
             await Dialogs.AskAsync("Couldn't read the installer", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
         }
+        finally
+        {
+            _isOpeningProject = false;
+        }
     }
 
     [RelayCommand]
     private async Task OpenProject()
     {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
         var path = await Dialogs.OpenFileAsync("Open a Packwright project", FileTypes.Projects);
         if (path is not null)
         {
@@ -632,12 +1265,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task OpenProjectAsync(string path)
     {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
+        _isOpeningProject = true;
+        using var _ = Home.EnterBusy();
         try
         {
             // Opening the current project from Recent may save it in this dialog.
             if (await ConfirmDiscardAsync())
             {
-                OpenSession(ProjectSerializer.Load(path), path);
+                var project = await Task.Run(() => ProjectSerializer.Load(path));
+                OpenSession(project, path);
                 Navigate<OverviewPageViewModel>();
             }
         }
@@ -645,11 +1286,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             await Dialogs.AskAsync("Couldn't open the project", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
         }
+        finally
+        {
+            _isOpeningProject = false;
+        }
     }
 
     [RelayCommand]
     private async Task ImportPackage()
     {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
         var path = await Dialogs.OpenFileAsync("Choose Invoke-AppDeployToolkit.ps1 or Deploy-Application.ps1", FileTypes.Scripts);
         if (path is not null)
         {
@@ -659,6 +1309,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task ImportPackageAsync(string path)
     {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
+        _isOpeningProject = true;
+        using var _ = Home.EnterBusy();
         try
         {
             var result = await Task.Run(() => Directory.Exists(path) ? ScriptImporter.ImportFolder(path) : ScriptImporter.ImportFile(path));
@@ -672,10 +1329,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             result.Project.App.ScriptAuthor = string.IsNullOrWhiteSpace(result.Project.App.ScriptAuthor) ? Settings.Author : result.Project.App.ScriptAuthor;
             if (await OpenSessionAsync(result.Project, null, result.StepsToReview))
             {
-                Navigate<FlowPageViewModel>();
-                if (CurrentPage is FlowPageViewModel flow)
+                if (_deploymentHub is not null)
                 {
-                    flow.ImportSummary = new ImportSummaryViewModel(result);
+                    _deploymentHub.SelectFlow(DeploymentType.Install);
+                    _deploymentHub.Install.ImportSummary = new ImportSummaryViewModel(result);
+                    Navigate(_deploymentHub);
                 }
 
                 ShowToast($"Imported {result.StepCount} steps from a PSAppDeployToolkit {(result.Format == ScriptFormat.V3 ? "3" : "4")} package.");
@@ -684,6 +1342,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             await Dialogs.AskAsync("Couldn't import the package", ex.Message, "OK");
+        }
+        finally
+        {
+            _isOpeningProject = false;
         }
     }
 
@@ -756,6 +1418,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task CloseProject()
     {
+        if (HasActiveBuild)
+        {
+            var answer = await Dialogs.AskAsync("Stop the build?", "A package build is still running. Stop it and close this package?", "Stop and close", "Keep building");
+            if (answer != 0)
+            {
+                return;
+            }
+
+            CancelActiveBuild();
+        }
+
         if (!await ConfirmDiscardAsync())
         {
             return;

@@ -51,6 +51,8 @@ public sealed partial class InstallerPageViewModel
     private const int SearchThreshold = 6;
     private CancellationTokenSource? _optionScan;
     private readonly HashSet<string> _autoScanned = new(StringComparer.OrdinalIgnoreCase);
+    private bool _syncingOptionScope;
+    private bool _userPickedOptionScope;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
     public partial bool IsScanningOptions { get; set; }
@@ -87,6 +89,11 @@ public sealed partial class InstallerPageViewModel
 
     partial void OnSelectedOptionScopeChanged(OptionScope value)
     {
+        if (!_syncingOptionScope)
+        {
+            _userPickedOptionScope = true;
+        }
+
         RebuildVisibleOptionGroups();
         RaiseOptionFilterProperties();
     }
@@ -208,6 +215,7 @@ public sealed partial class InstallerPageViewModel
             OnPropertyChanged(name);
         }
 
+        ScanOptionsCommand.NotifyCanExecuteChanged();
         RaiseOptionFilterProperties();
     }
 
@@ -226,6 +234,7 @@ public sealed partial class InstallerPageViewModel
 
     private void RefreshOptions()
     {
+        var hadMain = MainOptions.Count > 0;
         var options = Analysis?.Options?.Options ?? [];
         var current = new HashSet<InstallerOption>(MainOptions.Concat(MsiOptions).Select(r => r.Option));
         var changedSet = !current.SetEquals(options);
@@ -246,6 +255,11 @@ public sealed partial class InstallerPageViewModel
         }
 
         UpdateActiveAndTabs();
+        if (!hadMain && MainOptions.Count > 0 && !_userPickedOptionScope)
+        {
+            SetOptionScopeInternal(OptionScope.Installer);
+        }
+
         EnsureValidOptionScope();
         if (changedSet || SelectedOptionScope == OptionScope.Changed)
         {
@@ -275,11 +289,30 @@ public sealed partial class InstallerPageViewModel
         RaiseOptionFilterProperties();
     }
 
+    private void SetOptionScopeInternal(OptionScope scope)
+    {
+        _syncingOptionScope = true;
+        try
+        {
+            SelectedOptionScope = scope;
+        }
+        finally
+        {
+            _syncingOptionScope = false;
+        }
+    }
+
     private void EnsureValidOptionScope()
     {
-        if (OptionTabs.Count == 0 || OptionTabs.All(t => t.Scope != SelectedOptionScope))
+        if (OptionTabs.Count == 0)
         {
-            SelectedOptionScope = MainOptions.Count > 0 ? OptionScope.Installer : OptionScope.Msi;
+            SetOptionScopeInternal(MainOptions.Count == 0 && MsiOptions.Count > 0 ? OptionScope.Msi : OptionScope.Installer);
+            return;
+        }
+
+        if (OptionTabs.All(t => t.Scope != SelectedOptionScope))
+        {
+            SetOptionScopeInternal(MainOptions.Count > 0 ? OptionScope.Installer : OptionScope.Msi);
         }
     }
 
@@ -495,7 +528,7 @@ public sealed partial class InstallerPageViewModel
     private void CancelOptionScan() => _optionScan?.Cancel();
 
     /// <summary>Unpacks the installer in the background and reads the options inside it.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanScanOptions))]
     private async Task ScanOptions()
     {
         if (Installer is not { } f || f.Analysis is not { } a || IsScanningOptions)
@@ -645,8 +678,6 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
 
     public string Description => Option.Description;
 
-    public bool HasDescription => Option.Description.Length > 0;
-
     /// <summary>Only real help descriptions are shown inline; generated provenance notes stay in the section header and tooltip.</summary>
     public string DisplayDescription => Option.Origin == OptionOrigin.Help && !string.Equals(Option.Description, BurnBoilerplate, StringComparison.Ordinal)
         ? Option.Description
@@ -724,8 +755,6 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
         }
     }
 
-    public string FlagText => $"Add {InstallerOptions.Token(Option, string.Empty)}";
-
     public string Text
     {
         get => IsText ? Current ?? string.Empty : string.Empty;
@@ -746,9 +775,6 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
     public string ActiveToken => Current is { } value
         ? InstallerOptions.Token(Option, value == "on" && IsFlag ? string.Empty : value)
         : Name;
-
-    /// <summary>What the option adds to the install switches, once set.</summary>
-    public string AddsText => Current is not null ? $"Adds {ActiveToken}" : Name;
 
     public bool IsSet => Current is not null;
 
@@ -805,16 +831,40 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
 
     private void EnsureChoice(string? value)
     {
-        if (IsChoice && value is not null && !_items.Any(i => i.Value is not null && string.Equals(i.Value, value, StringComparison.OrdinalIgnoreCase)))
+        if (!IsChoice)
         {
-            _items.Add(new OptionChoiceItem(value, value));
+            return;
         }
+
+        if (value is null || _items.Any(i => !ReferenceEquals(i, _customItem) && i.Value is not null && string.Equals(i.Value, value, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (_customItem is not null)
+            {
+                _items.Remove(_customItem);
+                _customItem = null;
+            }
+
+            return;
+        }
+
+        if (_customItem is not null && string.Equals(_customItem.Value, value, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (_customItem is not null)
+        {
+            _items.Remove(_customItem);
+        }
+
+        _customItem = new OptionChoiceItem(value, value);
+        _items.Add(_customItem);
     }
 
     public void Refresh()
     {
         EnsureChoice(Current);
-        foreach (var name in new[] { nameof(Selected), nameof(IsOn), nameof(Text), nameof(ActiveToken), nameof(AddsText), nameof(IsSet), nameof(CanReset), nameof(RemoveChipTooltip) })
+        foreach (var name in new[] { nameof(Selected), nameof(IsOn), nameof(Text), nameof(ActiveToken), nameof(IsSet), nameof(CanReset), nameof(RemoveChipTooltip) })
         {
             OnPropertyChanged(new PropertyChangedEventArgs(name));
         }

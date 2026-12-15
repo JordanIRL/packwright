@@ -164,8 +164,8 @@
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
                                        Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
                         </Grid>
-                        <ComboBox ItemsSource="{x:Bind Choices}" SelectedItem="{x:Bind SelectedChoice, Mode=OneWay}"
-                                  Tag="{x:Bind}" SelectionChanged="OnChoiceChanged"
+                        <ComboBox Tag="{x:Bind}" ItemsSource="{x:Bind Choices}" SelectedItem="{x:Bind SelectedChoice, Mode=OneWay}"
+                                  SelectionChanged="OnChoiceChanged"
                                   HorizontalAlignment="Stretch"
                                   AutomationProperties.Name="{x:Bind Label}" />
                         <TextBlock Style="{StaticResource HelpTextStyle}" Text="{x:Bind Help}"
@@ -188,9 +188,8 @@
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
                                        Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
                         </Grid>
-                        <AutoSuggestBox Text="{x:Bind Value, Mode=OneWay}"
+                        <AutoSuggestBox Tag="{x:Bind}" Text="{x:Bind Value, Mode=OneWay}"
                                         PlaceholderText="{x:Bind Placeholder}"
-                                        Tag="{x:Bind}"
                                         FontFamily="{StaticResource CodeFontFamily}" FontSize="13"
                                         AutomationProperties.Name="{x:Bind Label}"
                                         GotFocus="OnFileSuggestGotFocus"
@@ -215,12 +214,12 @@
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="440" />
+                <ColumnDefinition Width="390" />
             </Grid.ColumnDefinitions>
 
-            <!-- The route -->
-            <ScrollViewer Padding="40,4,24,40">
-                <StackPanel MaxWidth="780" HorizontalAlignment="Stretch" Spacing="8">
+            <!-- Deployment route -->
+            <ScrollViewer Padding="28,16,20,32">
+                <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Spacing="8">
 
                     <!-- Import summary -->
                     <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="16,14"
@@ -265,7 +264,7 @@
                             <DataTemplate x:DataType="vm:PhaseViewModel">
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="36" />
+                                        <ColumnDefinition Width="32" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
@@ -277,19 +276,19 @@
                                     </Grid.RowDefinitions>
 
                                     <!-- Vertical lane line -->
-                                    <c:ToneBorder Grid.RowSpan="5" Width="2" Margin="0,26,0,0" HorizontalAlignment="Center" CornerRadius="1"
+                                    <c:ToneBorder Grid.RowSpan="5" Width="2" Margin="0,24,0,0" HorizontalAlignment="Center" CornerRadius="1"
                                                   Tone="{x:Bind local:Bind.PhaseTone(Phase)}" Opacity="0.55" />
 
                                     <!-- Phase dot & header -->
-                                    <c:ToneBorder Width="16" Height="16" CornerRadius="8" VerticalAlignment="Top" HorizontalAlignment="Center"
-                                                  Margin="0,9,0,0" Tone="{x:Bind local:Bind.PhaseTone(Phase)}" />
-                                    <Grid Grid.Column="1" ColumnSpacing="8" Margin="8,4,0,10">
+                                    <c:ToneBorder Width="14" Height="14" CornerRadius="7" VerticalAlignment="Top" HorizontalAlignment="Center"
+                                                  Margin="0,8,0,0" Tone="{x:Bind local:Bind.PhaseTone(Phase)}" />
+                                    <Grid Grid.Column="1" ColumnSpacing="8" Margin="8,2,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="2">
-                                            <TextBlock FontSize="18" FontWeight="SemiBold" Text="{x:Bind Title}" />
+                                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind Title}" />
                                             <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Hint}" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind AddCommand}" VerticalAlignment="Center">
@@ -307,7 +306,7 @@
                                             <DataTemplate x:DataType="vm:ToolkitAction">
                                                 <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="36" />
+                                                        <ColumnDefinition Width="32" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
                                                     <Border Width="10" Height="10" CornerRadius="5" BorderThickness="2"
@@ -337,13 +336,13 @@
                                         </ItemsRepeater.ItemTemplate>
                                     </ItemsRepeater>
 
-                                    <!-- Steps -->
+                                    <!-- Steps (consistent 1px border + left accent bar for zero layout shift) -->
                                     <ItemsRepeater Grid.Row="2" Grid.ColumnSpan="2" ItemsSource="{x:Bind Steps}">
                                         <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="vm:StepViewModel">
                                                 <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="36" />
+                                                        <ColumnDefinition Width="32" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
                                                     <c:ToneBorder Width="12" Height="12" CornerRadius="6" BorderThickness="2.5"
@@ -352,43 +351,48 @@
                                                     <c:ToneBorder Grid.Column="1" Margin="8,0,0,0"
                                                                   CornerRadius="{StaticResource ControlCornerRadius}"
                                                                   Tone="{x:Bind local:Bind.StepTone(IsSelected), Mode=OneWay}"
-                                                                  BorderThickness="{x:Bind local:Bind.StepBorderThickness(IsSelected), Mode=OneWay}"
+                                                                  BorderThickness="1"
                                                                   Opacity="{x:Bind local:Bind.StepOpacity(IsDisabled), Mode=OneWay}">
-                                                        <Button Style="{StaticResource RowButtonStyle}" Padding="14,10"
-                                                                Tag="{x:Bind}" Click="OnSelectStep"
-                                                                AutomationProperties.Name="{x:Bind Summary, Mode=OneWay}">
-                                                            <Grid ColumnSpacing="12">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="*" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <c:ToneBorder Width="32" Height="32" CornerRadius="8" VerticalAlignment="Top"
-                                                                              Tone="{x:Bind local:Bind.PhaseSoftTone(Phase), Mode=OneWay}">
-                                                                    <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="16"
-                                                                                 Tone="{x:Bind local:Bind.PhaseTone(Phase), Mode=OneWay}" />
-                                                                </c:ToneBorder>
-                                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{x:Bind Summary, Mode=OneWay}" FontWeight="SemiBold"
-                                                                               TextTrimming="CharacterEllipsis" />
-                                                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
-                                                                        <Run Text="{x:Bind Title}" /><Run Text="&#x00A0;&#x00A0;" /><Run Text="{x:Bind ConditionSummary, Mode=OneWay}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                                                    </TextBlock>
-                                                                </StackPanel>
-                                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                                    <c:StatusBadge Text="Off"
-                                                                                   Visibility="{x:Bind local:Bind.Visible(IsDisabled), Mode=OneWay}" />
-                                                                    <c:StatusBadge Text="Check" Tone="Warning"
-                                                                                   Visibility="{x:Bind local:Bind.Visible(NeedsReview), Mode=OneWay}" />
-                                                                    <c:GlyphIcon IconKey="circle-x" Tone="Error"
-                                                                                 Visibility="{x:Bind local:Bind.Visible(HasErrors), Mode=OneWay}"
-                                                                                 ToolTipService.ToolTip="{x:Bind ProblemText, Mode=OneWay}" />
-                                                                    <c:GlyphIcon IconKey="triangle-alert" Tone="Warning"
-                                                                                 Visibility="{x:Bind local:Bind.Visible(HasWarningsOnly), Mode=OneWay}"
-                                                                                 ToolTipService.ToolTip="{x:Bind ProblemText, Mode=OneWay}" />
-                                                                </StackPanel>
-                                                            </Grid>
-                                                        </Button>
+                                                        <Grid>
+                                                            <Border Width="3" HorizontalAlignment="Left" Margin="0,6,0,6" CornerRadius="1.5"
+                                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                    Visibility="{x:Bind local:Bind.Visible(IsSelected), Mode=OneWay}" />
+                                                            <Button Style="{StaticResource RowButtonStyle}" Padding="14,10"
+                                                                    Tag="{x:Bind}" Click="OnSelectStep"
+                                                                    AutomationProperties.Name="{x:Bind Summary, Mode=OneWay}">
+                                                                <Grid ColumnSpacing="12">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <c:ToneBorder Width="32" Height="32" CornerRadius="8" VerticalAlignment="Top"
+                                                                                  Tone="{x:Bind local:Bind.PhaseSoftTone(Phase), Mode=OneWay}">
+                                                                        <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="16"
+                                                                                     Tone="{x:Bind local:Bind.PhaseTone(Phase), Mode=OneWay}" />
+                                                                    </c:ToneBorder>
+                                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{x:Bind Summary, Mode=OneWay}" FontWeight="SemiBold"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
+                                                                            <Run Text="{x:Bind Title}" /><Run Text="&#x00A0;&#x00A0;" /><Run Text="{x:Bind ConditionSummary, Mode=OneWay}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                                        </TextBlock>
+                                                                    </StackPanel>
+                                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                                        <c:StatusBadge Text="Off"
+                                                                                       Visibility="{x:Bind local:Bind.Visible(IsDisabled), Mode=OneWay}" />
+                                                                        <c:StatusBadge Text="Check" Tone="Warning"
+                                                                                       Visibility="{x:Bind local:Bind.Visible(NeedsReview), Mode=OneWay}" />
+                                                                        <c:GlyphIcon IconKey="circle-x" Tone="Error"
+                                                                                     Visibility="{x:Bind local:Bind.Visible(HasErrors), Mode=OneWay}"
+                                                                                     ToolTipService.ToolTip="{x:Bind ProblemText, Mode=OneWay}" />
+                                                                        <c:GlyphIcon IconKey="triangle-alert" Tone="Warning"
+                                                                                     Visibility="{x:Bind local:Bind.Visible(HasWarningsOnly), Mode=OneWay}"
+                                                                                     ToolTipService.ToolTip="{x:Bind ProblemText, Mode=OneWay}" />
+                                                                    </StackPanel>
+                                                                </Grid>
+                                                            </Button>
+                                                        </Grid>
                                                     </c:ToneBorder>
                                                 </Grid>
                                             </DataTemplate>
@@ -399,7 +403,7 @@
                                     <Grid Grid.Row="3" Grid.ColumnSpan="2" Margin="0,0,0,8"
                                           Visibility="{x:Bind local:Bind.Visible(IsEmpty), Mode=OneWay}">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="36" />
+                                            <ColumnDefinition Width="32" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <Button Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource SubtleButtonStyle}"
@@ -417,7 +421,7 @@
                                             <DataTemplate x:DataType="vm:ToolkitAction">
                                                 <Grid Margin="0,0,0,8">
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="36" />
+                                                        <ColumnDefinition Width="32" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
                                                     <Border Width="10" Height="10" CornerRadius="5" BorderThickness="2"
@@ -453,13 +457,12 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- Step editor -->
+            <!-- Step inspector (390px) -->
             <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0"
-                    CornerRadius="12,0,0,0">
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
                 <Grid>
                     <StackPanel Visibility="{x:Bind local:Bind.Collapsed(Vm.HasSelection), Mode=OneWay}"
-                                VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Margin="32">
+                                VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" Margin="28">
                         <c:GlyphIcon IconKey="sliders-horizontal" GlyphSize="28" Tone="Muted" HorizontalAlignment="Center" />
                         <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Select a step to edit it" HorizontalAlignment="Center" />
                         <TextBlock Style="{StaticResource HelpTextStyle}" TextAlignment="Center" MaxWidth="280"
@@ -472,16 +475,16 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="24,20,16,14">
-                            <StackPanel Spacing="12">
+                        <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="20,16,16,12">
+                            <StackPanel Spacing="10">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <c:ToneBorder Width="36" Height="36" CornerRadius="9" VerticalAlignment="Top"
+                                    <c:ToneBorder Width="34" Height="34" CornerRadius="8" VerticalAlignment="Top"
                                                   Tone="{x:Bind local:Bind.PhaseSoftTone(Vm.SelectedStep.Phase), Mode=OneWay, FallbackValue='PhaseMainSoft'}">
-                                        <c:GlyphIcon IconKey="{x:Bind Vm.SelectedStep.Icon, Mode=OneWay, FallbackValue='code'}" GlyphSize="18"
+                                        <c:GlyphIcon IconKey="{x:Bind Vm.SelectedStep.Icon, Mode=OneWay, FallbackValue='code'}" GlyphSize="17"
                                                      Tone="{x:Bind local:Bind.PhaseTone(Vm.SelectedStep.Phase), Mode=OneWay, FallbackValue='PhaseMain'}" />
                                     </c:ToneBorder>
                                     <StackPanel Grid.Column="1" Spacing="2">
@@ -517,7 +520,7 @@
                         </Border>
 
                         <ScrollViewer Grid.Row="1">
-                            <StackPanel Margin="24,18,24,32" Spacing="18">
+                            <StackPanel Margin="20,16,20,32" Spacing="16">
                                 <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
                                          Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.IsDisabled), Mode=OneWay, FallbackValue=Collapsed}"
                                          Message="This step is off. It stays in the package but is left out of the script." />
@@ -535,7 +538,8 @@
                                     </InfoBar.ActionButton>
                                 </InfoBar>
 
-                                <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                <InfoBar IsOpen="True" IsClosable="False"
+                                         Severity="{x:Bind local:Bind.SeverityOf(Vm.SelectedStep.HasErrors, Vm.SelectedStep.HasWarningsOnly), Mode=OneWay, FallbackValue=Error}"
                                          Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasProblems), Mode=OneWay, FallbackValue=Collapsed}"
                                          Message="{x:Bind Vm.SelectedStep.ProblemText, Mode=OneWay, FallbackValue=''}" />
 
@@ -543,7 +547,7 @@
                                               ItemTemplateSelector="{StaticResource FieldTemplates}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <StackPanel Spacing="16" />
+                                            <StackPanel Spacing="14" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
@@ -559,52 +563,57 @@
                                     </Grid>
                                 </HyperlinkButton>
 
-                                <Border Style="{StaticResource HorizontalDividerStyle}" />
+                                <!-- Condition disclosure -->
+                                <Expander Header="When to run" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          IsExpanded="{x:Bind Vm.SelectedStep.HasCondition, Mode=OneWay, FallbackValue=False}"
+                                          Visibility="{x:Bind local:Bind.VisibleAny(Vm.Ui.ShowAdvanced, Vm.SelectedStep.HasCondition), Mode=OneWay, FallbackValue=Collapsed}">
+                                    <StackPanel Spacing="10">
+                                        <ComboBox ItemsSource="{x:Bind Vm.SelectedStep.ConditionOptions, Mode=OneWay, FallbackValue={x:Null}}"
+                                                  SelectedItem="{x:Bind Vm.SelectedStep.SelectedCondition, Mode=OneWay, FallbackValue={x:Null}}"
+                                                  SelectionChanged="OnConditionChanged"
+                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="When to run" />
+                                        <StackPanel Spacing="6"
+                                                    Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.SelectedCondition.HasValue), Mode=OneWay, FallbackValue=Collapsed}">
+                                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                                       Text="{x:Bind Vm.SelectedStep.SelectedCondition.ValueLabel, Mode=OneWay, FallbackValue=''}" />
+                                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                                     Text="{x:Bind Vm.SelectedStep.ConditionValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
+                                                     PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.ValuePlaceholder, Mode=OneWay, FallbackValue=''}" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="6"
+                                                    Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.SelectedCondition.HasValue2), Mode=OneWay, FallbackValue=Collapsed}">
+                                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                                       Text="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Label, Mode=OneWay, FallbackValue=''}" />
+                                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                                     Text="{x:Bind Vm.SelectedStep.ConditionValue2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
+                                                     PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Placeholder, Mode=OneWay, FallbackValue=''}" />
+                                        </StackPanel>
+                                        <CheckBox IsChecked="{x:Bind Vm.SelectedStep.ConditionNegate, Mode=TwoWay, Converter={StaticResource NullableBool}, FallbackValue=False}"
+                                                  Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasCondition), Mode=OneWay, FallbackValue=Collapsed}"
+                                                  Content="Run only when this is not true" />
+                                    </StackPanel>
+                                </Expander>
 
-                                <StackPanel Spacing="10"
-                                            Visibility="{x:Bind local:Bind.VisibleAny(Vm.Ui.ShowAdvanced, Vm.SelectedStep.HasCondition), Mode=OneWay, FallbackValue=Collapsed}">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="When to run" />
-                                    <ComboBox ItemsSource="{x:Bind Vm.SelectedStep.ConditionOptions, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedStep.SelectedCondition, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectionChanged="OnConditionChanged"
-                                              HorizontalAlignment="Stretch" AutomationProperties.Name="When to run" />
-                                    <StackPanel Spacing="6"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.SelectedCondition.HasValue), Mode=OneWay, FallbackValue=Collapsed}">
-                                        <TextBlock Style="{StaticResource CaptionStyle}"
-                                                   Text="{x:Bind Vm.SelectedStep.SelectedCondition.ValueLabel, Mode=OneWay, FallbackValue=''}" />
-                                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                 Text="{x:Bind Vm.SelectedStep.ConditionValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
-                                                 PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.ValuePlaceholder, Mode=OneWay, FallbackValue=''}" />
-                                    </StackPanel>
-                                    <StackPanel Spacing="6"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.SelectedCondition.HasValue2), Mode=OneWay, FallbackValue=Collapsed}">
-                                        <TextBlock Style="{StaticResource CaptionStyle}"
-                                                   Text="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Label, Mode=OneWay, FallbackValue=''}" />
-                                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                 Text="{x:Bind Vm.SelectedStep.ConditionValue2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
-                                                 PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Placeholder, Mode=OneWay, FallbackValue=''}" />
-                                    </StackPanel>
-                                    <CheckBox IsChecked="{x:Bind Vm.SelectedStep.ConditionNegate, Mode=TwoWay, Converter={StaticResource NullableBool}, FallbackValue=False}"
-                                              Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasCondition), Mode=OneWay, FallbackValue=Collapsed}"
-                                              Content="Run only when this is not true" />
-                                </StackPanel>
-
-                                <Grid ColumnSpacing="12"
-                                      Visibility="{x:Bind local:Bind.VisibleAny(Vm.Ui.ShowAdvanced, Vm.SelectedStep.ContinueOnError), Mode=OneWay, FallbackValue=Collapsed}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Carry on if this step fails" />
-                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
-                                                   Text="Log the error and continue instead of stopping the deployment." />
-                                    </StackPanel>
-                                    <ToggleSwitch Grid.Column="1"
-                                                  IsOn="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=TwoWay, FallbackValue=False}"
-                                                  OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
-                                                  AutomationProperties.Name="Carry on if this step fails" />
-                                </Grid>
+                                <!-- Error handling disclosure -->
+                                <Expander Header="Failure handling" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          IsExpanded="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=OneWay, FallbackValue=False}"
+                                          Visibility="{x:Bind local:Bind.VisibleAny(Vm.Ui.ShowAdvanced, Vm.SelectedStep.ContinueOnError), Mode=OneWay, FallbackValue=Collapsed}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Carry on if this step fails" />
+                                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
+                                                       Text="Log the error and continue instead of stopping the deployment." />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1"
+                                                      IsOn="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=TwoWay, FallbackValue=False}"
+                                                      OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="Carry on if this step fails" />
+                                    </Grid>
+                                </Expander>
 
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Note" />
@@ -614,38 +623,36 @@
                                              AutomationProperties.Name="Step note" />
                                 </StackPanel>
 
-                                <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                                    <Grid ColumnSpacing="4">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="PowerShell" VerticalAlignment="Center" />
-                                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyPreviewCommand}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <c:GlyphIcon IconKey="copy" GlyphSize="14" />
-                                                <TextBlock Text="Copy" FontSize="13" />
-                                            </StackPanel>
-                                        </Button>
-                                        <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}"
-                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.SelectedStep.IsCustom), Mode=OneWay, FallbackValue=Collapsed}"
-                                                Command="{x:Bind Vm.ConvertToScriptCommand}"
-                                                ToolTipService.ToolTip="Replace this step with its PowerShell so you can edit it freely">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <c:GlyphIcon IconKey="code" GlyphSize="14" />
-                                                <TextBlock Text="Edit as PowerShell" FontSize="13" />
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
-                                    <Border Style="{StaticResource CodeBlockStyle}">
-                                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                            <TextBlock Style="{StaticResource CodeTextBlockStyle}"
-                                                       Text="{x:Bind Vm.SelectedStep.Preview, Mode=OneWay, FallbackValue=''}"
-                                                       IsTextSelectionEnabled="True" />
-                                        </ScrollViewer>
-                                    </Border>
-                                </StackPanel>
+                                <!-- Generated PowerShell disclosure -->
+                                <Expander Header="Generated PowerShell" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                                    <StackPanel Spacing="10">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyPreviewCommand}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                                    <TextBlock Text="Copy" FontSize="13" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button Style="{StaticResource SubtleButtonStyle}"
+                                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.SelectedStep.IsCustom), Mode=OneWay, FallbackValue=Collapsed}"
+                                                    Command="{x:Bind Vm.ConvertToScriptCommand}"
+                                                    ToolTipService.ToolTip="Replace this step with its PowerShell so you can edit it freely">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <c:GlyphIcon IconKey="code" GlyphSize="14" />
+                                                    <TextBlock Text="Edit as PowerShell" FontSize="13" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                        <Border Style="{StaticResource CodeBlockStyle}">
+                                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                                <TextBlock Style="{StaticResource CodeTextBlockStyle}"
+                                                           Text="{x:Bind Vm.SelectedStep.Preview, Mode=OneWay, FallbackValue=''}"
+                                                           IsTextSelectionEnabled="True" />
+                                            </ScrollViewer>
+                                        </Border>
+                                    </StackPanel>
+                                </Expander>
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>
@@ -653,14 +660,16 @@
             </Border>
         </Grid>
 
-        <!-- Step picker modal -->
+        <!-- Step picker modal (click backdrop or Esc to close) -->
         <Grid Background="{ThemeResource SmokeFillColorDefaultBrush}"
+              PointerPressed="OnBackdropPressed"
               Visibility="{x:Bind local:Bind.Visible(Vm.Palette.IsOpen), Mode=OneWay}">
             <Border Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                     CornerRadius="{StaticResource OverlayCornerRadius}"
-                    Width="600" MaxHeight="640" Margin="40"
-                    VerticalAlignment="Center" HorizontalAlignment="Center">
+                    Width="680" MaxHeight="620" Margin="32"
+                    VerticalAlignment="Center" HorizontalAlignment="Center"
+                    PointerPressed="OnModalCardPressed">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -693,24 +702,28 @@
                                 <DataTemplate x:DataType="vm:PaletteGroup">
                                     <StackPanel Margin="0,4,0,6">
                                         <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
-                                                   Text="{x:Bind Name}" Margin="10,8,0,4" />
+                                                   Text="{x:Bind Name}" Margin="10,8,0,6" />
                                         <ItemsRepeater ItemsSource="{x:Bind Items}">
+                                            <ItemsRepeater.Layout>
+                                                <UniformGridLayout MinItemWidth="290" MinColumnSpacing="6" MinRowSpacing="4" ItemsStretch="Fill" />
+                                            </ItemsRepeater.Layout>
                                             <ItemsRepeater.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:PaletteItem">
-                                                    <Button Style="{StaticResource RowButtonStyle}"
+                                                    <Button Style="{StaticResource RowButtonStyle}" Padding="10,8"
+                                                            VerticalAlignment="Stretch" VerticalContentAlignment="Top"
                                                             Tag="{x:Bind}" Click="OnPickPaletteItem">
-                                                        <Grid ColumnSpacing="12">
+                                                        <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="*" />
                                                             </Grid.ColumnDefinitions>
-                                                            <c:ToneBorder Width="32" Height="32" CornerRadius="8" VerticalAlignment="Top">
-                                                                <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="16" Tone="Muted" />
+                                                            <c:ToneBorder Width="30" Height="30" CornerRadius="7" VerticalAlignment="Top">
+                                                                <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="15" Tone="Muted" />
                                                             </c:ToneBorder>
                                                             <StackPanel Grid.Column="1" Spacing="2">
-                                                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" />
+                                                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
                                                                 <TextBlock Style="{StaticResource CaptionStyle}"
-                                                                           Text="{x:Bind Description}" TextWrapping="Wrap" />
+                                                                           Text="{x:Bind Description}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                         </Grid>
                                                     </Button>

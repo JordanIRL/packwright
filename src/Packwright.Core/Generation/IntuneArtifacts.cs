@@ -633,8 +633,7 @@ public static class IntuneArtifacts
 
     private static string Bool(bool value) => value ? "$true" : "$false";
 
-    private static string IconType(string fileName) =>
-        Path.GetExtension(fileName).ToLowerInvariant() is ".jpg" or ".jpeg" ? "image/jpeg" : "image/png";
+    private static string IconType(string fileName) => AppIcon.MimeType(fileName);
 
     /// <summary>The properties of a detection rule as Microsoft Graph takes them, as PowerShell values.</summary>
     public static IEnumerable<(string Key, string Value)> DetectionRuleFields(DetectionRule r, string? scriptFile)

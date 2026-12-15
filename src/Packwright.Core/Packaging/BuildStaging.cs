@@ -15,7 +15,8 @@ internal sealed class BuildStaging(string output) : IDisposable
     public void Commit()
     {
         // Two builds can prepare files independently, but their renames must never interleave.
-        using var guard = new FileStream(Path.Combine(output, ".packwright.lock"), FileMode.CreateNew,
+        // OpenOrCreate with FileShare.None still blocks concurrent commits while recovering if a crash left the lock file.
+        using var guard = new FileStream(Path.Combine(output, ".packwright.lock"), FileMode.OpenOrCreate,
             FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
         var undo = new Stack<Action>();
 
@@ -34,8 +35,9 @@ internal sealed class BuildStaging(string output) : IDisposable
         }
 
         // Intune may contain earlier archives and Sandbox may contain user configurations and reports.
-        // Replace only the generated files, leaving all other items in place.
-        void PublishFiles(string staged, string destination)
+        // Replace only the generated files, leaving all other items in place. Optional generated files
+        // that this build no longer produces are backed up (and restored if commit rolls back).
+        void PublishFiles(string staged, string destination, params string[] optionalFiles)
         {
             if (!Directory.Exists(destination))
             {
@@ -43,15 +45,32 @@ internal sealed class BuildStaging(string output) : IDisposable
                 return;
             }
 
+            var published = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var file in Directory.GetFiles(staged))
             {
-                var target = Path.Combine(destination, Path.GetFileName(file));
+                var name = Path.GetFileName(file);
+                published.Add(name);
+                var target = Path.Combine(destination, name);
                 if (File.Exists(target))
                 {
                     Backup(target);
                 }
 
                 Move(file, target);
+            }
+
+            foreach (var name in optionalFiles)
+            {
+                if (published.Contains(name))
+                {
+                    continue;
+                }
+
+                var stale = Path.Combine(destination, name);
+                if (File.Exists(stale))
+                {
+                    Backup(stale);
+                }
             }
         }
 
@@ -75,8 +94,8 @@ internal sealed class BuildStaging(string output) : IDisposable
             }
 
             Move(Package, package, directory: true);
-            PublishFiles(Intune, intune);
-            PublishFiles(Sandbox, sandbox);
+            PublishFiles(Intune, intune, Generation.DetectionTestGenerator.DetectionScriptFileName, "Icon.png", "Icon.jpg", "Icon.jpeg");
+            PublishFiles(Sandbox, sandbox, Generation.DetectionTestGenerator.DetectionScriptFileName);
             var results = Path.Combine(sandbox, "Results");
             if (!Directory.Exists(results))
             {

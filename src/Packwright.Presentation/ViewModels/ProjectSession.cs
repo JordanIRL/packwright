@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Packwright.Core;
 using Packwright.Core.Models;
@@ -9,13 +11,18 @@ using Packwright.Core.Workflow;
 namespace Packwright.App.ViewModels;
 
 /// <summary>The open project, its file, unsaved changes and current problems.</summary>
-public sealed partial class ProjectSession : ObservableObject
+public sealed partial class ProjectSession : ObservableObject, IDisposable
 {
+    private readonly Dictionary<string, string> _linkedBefore = [];
+    private readonly HashSet<INotifyPropertyChanged> _trackedObjects = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<INotifyCollectionChanged> _trackedCollections = new(ReferenceEqualityComparer.Instance);
     private string _savedSnapshot;
     private string _lastSnapshot;
     private string _sourceHash = string.Empty;
     private string? _sourceMetadata;
     private CancellationTokenSource? _sourceCheck;
+    private bool _modelDirty = true;
+    private bool _disposed;
 
     public ProjectSession(PackageProject project, string? path)
     {
@@ -25,22 +32,165 @@ public sealed partial class ProjectSession : ObservableObject
         _lastSnapshot = string.Empty;
 
         // Values filled in from the app's details follow them when they change.
-        var before = new Dictionary<string, string>();
-        project.App.PropertyChanging += (_, e) =>
-        {
-            if (LinkedValue(e.PropertyName) is { } value)
-            {
-                before[e.PropertyName!] = value;
-            }
-        };
-        project.App.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is { } name && before.Remove(name, out var old))
-            {
-                ProjectLinks.Follow(project, name, old, LinkedValue(name));
-            }
-        };
+        project.App.PropertyChanging += OnAppPropertyChanging;
+        project.App.PropertyChanged += OnAppPropertyChanged;
+        TrackProject(project);
     }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        CancelSourceCheck();
+        Project.App.PropertyChanging -= OnAppPropertyChanging;
+        Project.App.PropertyChanged -= OnAppPropertyChanged;
+        foreach (var obj in _trackedObjects)
+        {
+            obj.PropertyChanged -= OnModelPropertyChanged;
+        }
+
+        foreach (var col in _trackedCollections)
+        {
+            col.CollectionChanged -= OnModelCollectionChanged;
+        }
+
+        _trackedObjects.Clear();
+        _trackedCollections.Clear();
+    }
+
+    private void OnAppPropertyChanging(object? sender, PropertyChangingEventArgs e)
+    {
+        if (LinkedValue(e.PropertyName) is { } value)
+        {
+            _linkedBefore[e.PropertyName!] = value;
+        }
+    }
+
+    private void OnAppPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is { } name && _linkedBefore.Remove(name, out var old))
+        {
+            ProjectLinks.Follow(Project, name, old, LinkedValue(name));
+        }
+    }
+
+    private void TrackProject(PackageProject project)
+    {
+        TrackObject(project);
+        TrackObject(project.App);
+        TrackCollection(project.Files);
+        TrackObject(project.Experience);
+        TrackCollection(project.Experience.ProcessesToClose);
+        TrackObject(project.Experience.InstallWelcome);
+        TrackObject(project.Experience.UninstallWelcome);
+        TrackObject(project.Experience.RepairWelcome);
+        TrackObject(project.Experience.InstallProgress);
+        TrackObject(project.Experience.UninstallProgress);
+        TrackObject(project.Experience.RepairProgress);
+        TrackObject(project.Experience.CompletionPrompt);
+        TrackObject(project.Experience.RestartPrompt);
+        TrackFlow(project.Install);
+        TrackFlow(project.Uninstall);
+        TrackFlow(project.Repair);
+        TrackObject(project.Detection);
+        TrackObject(project.Detection.Requirements);
+        TrackCollection(project.Detection.Rules);
+        TrackObject(project.Intune);
+        TrackCollection(project.Intune.ReturnCodes);
+        TrackObject(project.Toolkit);
+        TrackObject(project.Status);
+    }
+
+    private void TrackFlow(DeploymentFlow flow)
+    {
+        TrackObject(flow);
+        TrackCollection(flow.Pre);
+        TrackCollection(flow.Main);
+        TrackCollection(flow.Post);
+    }
+
+    private void TrackObject(INotifyPropertyChanged? obj)
+    {
+        if (obj is null || !_trackedObjects.Add(obj))
+        {
+            return;
+        }
+
+        obj.PropertyChanged += OnModelPropertyChanged;
+        if (obj is Step step)
+        {
+            TrackObject(step.Condition);
+        }
+    }
+
+    private void UntrackObject(INotifyPropertyChanged? obj)
+    {
+        if (obj is null || !_trackedObjects.Remove(obj))
+        {
+            return;
+        }
+
+        obj.PropertyChanged -= OnModelPropertyChanged;
+        if (obj is Step step)
+        {
+            UntrackObject(step.Condition);
+        }
+    }
+
+    private void TrackCollection<T>(ObservableCollection<T>? collection)
+        where T : INotifyPropertyChanged
+    {
+        if (collection is null || !_trackedCollections.Add(collection))
+        {
+            return;
+        }
+
+        collection.CollectionChanged += OnModelCollectionChanged;
+        foreach (var item in collection)
+        {
+            TrackObject(item);
+        }
+    }
+
+    private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _modelDirty = true;
+        if (sender is Step step && e.PropertyName == nameof(Step.Condition))
+        {
+            TrackObject(step.Condition);
+        }
+        else if (sender is PackageProject project)
+        {
+            TrackProject(project);
+        }
+    }
+
+    private void OnModelCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        _modelDirty = true;
+        if (e.OldItems is not null)
+        {
+            foreach (var item in e.OldItems.OfType<INotifyPropertyChanged>())
+            {
+                UntrackObject(item);
+            }
+        }
+
+        if (e.NewItems is not null)
+        {
+            foreach (var item in e.NewItems.OfType<INotifyPropertyChanged>())
+            {
+                TrackObject(item);
+            }
+        }
+    }
+
+    /// <summary>Signals that non-observable project state changed (such as installer analysis).</summary>
+    public void MarkDirty() => _modelDirty = true;
 
     private string? LinkedValue(string? property) => property switch
     {
@@ -90,6 +240,12 @@ public sealed partial class ProjectSession : ObservableObject
     /// <summary>Compares the project with the last check and refreshes problems when it changed. Returns true when it changed.</summary>
     public bool Refresh(bool force = false)
     {
+        if (!force && !_modelDirty)
+        {
+            return false;
+        }
+
+        _modelDirty = false;
         var snapshot = ProjectSerializer.Serialize(Project);
         if (!force && snapshot == _lastSnapshot)
         {
@@ -205,6 +361,7 @@ public sealed partial class ProjectSession : ObservableObject
 
         _savedSnapshot = ProjectSerializer.Serialize(Project);
         _lastSnapshot = string.Empty;
+        _modelDirty = true;
         OnPropertyChanged(nameof(FilePath));
         Refresh(force: true);
     }

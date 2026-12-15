@@ -105,7 +105,7 @@ public sealed class PsadtCommandCatalog
         var asm = typeof(PsadtCommandCatalog).Assembly;
         var name = asm.GetManifestResourceNames().Single(n => n.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && n.Contains("psadt-commands", StringComparison.OrdinalIgnoreCase));
         using var stream = asm.GetManifestResourceStream(name)!;
-        var raw = JsonSerializer.Deserialize<RawCatalog>(stream) ?? throw new InvalidOperationException("Command catalog is empty.");
+        var raw = JsonSerializer.Deserialize<RawCatalog>(stream) ?? throw new InvalidOperationException("Command catalogue is empty.");
         var commands = raw.Commands.ToDictionary(
             kv => kv.Key,
             kv => new CommandInfo(kv.Key, kv.Value.Default, kv.Value.Params.Select(p => new ParameterInfo(p.Name, p.Type, p.Sets, p.ValidValues ?? [], p.Aliases ?? [])).ToList()));

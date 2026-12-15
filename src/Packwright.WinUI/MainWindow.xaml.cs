@@ -15,10 +15,12 @@ namespace Packwright.WinUI;
 public sealed partial class MainWindow : Window
 {
     private readonly List<(NavItem Item, NavigationViewItem Container, PropertyChangedEventHandler Handler)> _navItems = [];
+    private readonly Dictionary<PageViewModel, UserControl> _pageCache = new(ReferenceEqualityComparer.Instance);
     private int _syncingNav;
     private bool _navRebuildQueued;
     private bool _closing;
     private bool _closeConfirmed;
+    private bool _closed;
 
     public MainWindow(MainWindowViewModel vm)
     {
@@ -32,13 +34,14 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "packwright.ico"));
         PlaceWindow(width: 1380, height: 880, minWidth: 1080, minHeight: 680);
 
-        Root.ActualThemeChanged += (_, _) => UpdateCaptionButtons();
+        Root.ActualThemeChanged += OnActualThemeChanged;
         UpdateCaptionButtons();
         AppWindow.Closing += OnClosing;
         Closed += OnClosed;
         Vm.PropertyChanged += OnViewModelChanged;
         RebuildNavigation();
         ShowPage();
+        UpdateProjectPillLayout();
     }
 
     public MainWindowViewModel Vm { get; }
@@ -49,8 +52,39 @@ public sealed partial class MainWindow : Window
     public string TitleBarSubtitle(string? name, bool dirty) =>
         string.IsNullOrEmpty(name) ? string.Empty : dirty ? name + " •" : name;
 
+    public string SaveLabel(bool dirty) => dirty ? "Save" : "Saved";
+
+    public string SaveIconTone(bool dirty) => dirty ? "Accent" : "Muted";
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args) => UpdateCaptionButtons();
+
+    private void OnPaneToggleRequested(TitleBar sender, object args)
+    {
+        Nav.IsPaneOpen = !Nav.IsPaneOpen;
+        UpdateProjectPillLayout();
+    }
+
+    private void OnPaneOpening(NavigationView sender, object args) => SetProjectPillExpanded(true);
+
+    private void OnPaneClosing(NavigationView sender, NavigationViewPaneClosingEventArgs args) => SetProjectPillExpanded(false);
+
+    private void OnDisplayModeChanged(NavigationView sender, NavigationViewDisplayModeChangedEventArgs args) => UpdateProjectPillLayout();
+
+    private void UpdateProjectPillLayout() => SetProjectPillExpanded(Nav.IsPaneOpen);
+
+    private void SetProjectPillExpanded(bool expanded)
+    {
+        ExpandedProjectPill.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        CompactProjectPill.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_closed)
+        {
+            return;
+        }
+
         switch (e.PropertyName)
         {
             case nameof(MainWindowViewModel.StartItems):
@@ -64,10 +98,6 @@ public sealed partial class MainWindow : Window
                 break;
             case nameof(MainWindowViewModel.WindowTitle):
                 AppWindow.Title = Vm.WindowTitle;
-                if (Vm.IsOverview)
-                {
-                    PageTitle.Text = Vm.Session?.DisplayName ?? string.Empty;
-                }
                 break;
             case nameof(MainWindowViewModel.Toast):
                 Toast.Message = Vm.Toast ?? string.Empty;
@@ -81,19 +111,31 @@ public sealed partial class MainWindow : Window
     /// <summary>The view model raises one change per group, so the pane is rebuilt once after all of them.</summary>
     private void QueueNavigationRebuild()
     {
-        if (!_navRebuildQueued)
+        if (_closed || _navRebuildQueued)
         {
-            _navRebuildQueued = true;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _navRebuildQueued = false;
-                RebuildNavigation();
-            });
+            return;
         }
+
+        _navRebuildQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _navRebuildQueued = false;
+            if (!_closed)
+            {
+                RebuildNavigation();
+            }
+        });
     }
 
     private void RebuildNavigation()
     {
+        if (_closed)
+        {
+            return;
+        }
+
+        PruneStalePageCache();
+
         _syncingNav++;
         try
         {
@@ -110,7 +152,7 @@ public sealed partial class MainWindow : Window
             {
                 Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Package" });
                 AddItems(Nav.MenuItems, Vm.PackageItems);
-                Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Output" });
+                Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Deliver" });
                 AddItems(Nav.MenuItems, Vm.OutputItems);
             }
 
@@ -128,6 +170,7 @@ public sealed partial class MainWindow : Window
         foreach (var item in items)
         {
             var container = new NavigationViewItem { Content = item.Title, Tag = item, Icon = Icons.Create(item.Icon) };
+            ToolTipService.SetToolTip(container, item.Title);
             UpdateBadge(container, item);
             PropertyChangedEventHandler handler = (_, e) =>
             {
@@ -181,37 +224,73 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Evicts cached views for pages no longer in NavItems and stops their x:Bind trackers.</summary>
+    private void PruneStalePageCache()
+    {
+        var active = new HashSet<PageViewModel>(Vm.NavItems.Select(n => n.Page), ReferenceEqualityComparer.Instance);
+        var stale = _pageCache.Keys.Where(k => !active.Contains(k)).ToList();
+        foreach (var key in stale)
+        {
+            if (_pageCache.Remove(key, out var view))
+            {
+                if (ReferenceEquals(PageHost.Content, view))
+                {
+                    PageHost.Content = null;
+                }
+
+                (view as IStoppableView)?.StopTracking();
+            }
+        }
+    }
+
     private void ShowPage()
     {
-        var page = Vm.CurrentPage;
-        PageTitle.Text = Vm.IsOverview ? Vm.Session?.DisplayName ?? string.Empty : page?.Title ?? string.Empty;
-        PageSubtitle.Text = page?.Subtitle ?? string.Empty;
-        PageSubtitle.Visibility = Vm.IsOverview ? Visibility.Collapsed : Visibility.Visible;
-        PageHost.Content = page switch
+        if (_closed)
         {
-            null => null,
-            HomeViewModel home => new HomePage(home),
-            OverviewPageViewModel overview => new OverviewPage(overview),
-            InstallerPageViewModel installer => new InstallerPage(installer),
-            ApplicationPageViewModel application => new ApplicationPage(application),
-            FilesPageViewModel files => new FilesPage(files),
-            ExperiencePageViewModel experience => new ExperiencePage(experience),
-            FlowPageViewModel flow => new FlowPage(flow),
-            DetectionPageViewModel detection => new DetectionPage(detection),
-            IntunePageViewModel intune => new IntunePage(intune),
-            BuildPageViewModel build => new BuildPage(build),
-            ScriptPageViewModel script => new ScriptPage(script),
-            SettingsPageViewModel settings => new SettingsPage(settings),
-            _ => null,
-        };
+            return;
+        }
+
+        var page = Vm.CurrentPage;
+        if (page is null)
+        {
+            PageHost.Content = null;
+            SelectCurrentItem();
+            return;
+        }
+
+        if (!_pageCache.TryGetValue(page, out var view))
+        {
+            view = CreatePageView(page);
+            if (view is not null)
+            {
+                _pageCache[page] = view;
+            }
+        }
+
+        PageHost.Content = view;
         SelectCurrentItem();
     }
+
+    private static UserControl? CreatePageView(PageViewModel page) => page switch
+    {
+        HomeViewModel home => new HomePage(home),
+        OverviewPageViewModel overview => new OverviewPage(overview),
+        InstallerHubViewModel installerHub => new InstallerHubPage(installerHub),
+        DeploymentHubViewModel deploymentHub => new DeploymentHubPage(deploymentHub),
+        ExperiencePageViewModel experience => new ExperiencePage(experience),
+        IntuneHubViewModel intuneHub => new IntuneHubPage(intuneHub),
+        BuildPageViewModel build => new BuildPage(build),
+        SettingsPageViewModel settings => new SettingsPage(settings),
+        _ => null,
+    };
 
     // ------------------------------------------------------------------ commands and closing
 
     private void OnSave(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.SaveCommand, args);
 
     private void OnSaveAs(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.SaveAsCommand, args);
+
+    private void OnSaveAndBuild(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.SaveAndBuildCommand, args);
 
     private void OnOpen(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.OpenProjectCommand, args);
 
@@ -229,7 +308,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_closeConfirmed || Vm.Session is null)
+        if (_closeConfirmed || _closed || Vm.Session is null)
         {
             return;
         }
@@ -243,11 +322,26 @@ public sealed partial class MainWindow : Window
         _closing = true;
         try
         {
+            if (Vm.HasActiveBuild)
+            {
+                var answer = await Vm.Dialogs.AskAsync("Stop the build?", "A package build is still running. Stop it and exit Packwright?", "Stop and exit", "Keep building");
+                if (answer != 0)
+                {
+                    return;
+                }
+
+                Vm.CancelActiveBuild();
+            }
+
             if (await Vm.ConfirmDiscardAsync())
             {
                 _closeConfirmed = true;
                 Close();
             }
+        }
+        catch (Exception)
+        {
+            // Guard async void against unexpected dialog/close failures.
         }
         finally
         {
@@ -257,6 +351,9 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _closed = true;
+        AppWindow.Closing -= OnClosing;
+        Root.ActualThemeChanged -= OnActualThemeChanged;
         Vm.PropertyChanged -= OnViewModelChanged;
         foreach (var (item, _, handler) in _navItems)
         {
@@ -264,7 +361,16 @@ public sealed partial class MainWindow : Window
         }
 
         _navItems.Clear();
-        ((object)Vm as IDisposable)?.Dispose();
+
+        PageHost.Content = null;
+        foreach (var view in _pageCache.Values)
+        {
+            (view as IStoppableView)?.StopTracking();
+        }
+
+        _pageCache.Clear();
+        Bindings.StopTracking();
+        Vm.Dispose();
     }
 
     // ------------------------------------------------------------------ window

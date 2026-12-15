@@ -51,9 +51,11 @@ public static class DetectionScriptGenerator
         sb.AppendLine("function ConvertTo-DetectionVersion([string]$Value)");
         sb.AppendLine("{");
         sb.AppendLine("    $clean = ($Value -replace '[^0-9\\.].*$', '').Trim('.')");
-        sb.AppendLine("    if ($clean -notmatch '\\.') { $clean = \"$clean.0\" }");
+        sb.AppendLine("    $parts = @($clean -split '\\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)");
+        sb.AppendLine("    if ($parts.Count -eq 0) { return $null }");
+        sb.AppendLine("    while ($parts.Count -lt 4) { $parts += '0' }");
         sb.AppendLine("    $parsed = $null");
-        sb.AppendLine("    if ([System.Version]::TryParse($clean, [ref]$parsed)) { return $parsed }");
+        sb.AppendLine("    if ([System.Version]::TryParse(($parts -join '.'), [ref]$parsed)) { return $parsed }");
         sb.AppendLine("    return $null");
         sb.AppendLine("}");
         sb.AppendLine();

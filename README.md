@@ -8,11 +8,11 @@ Download **Packwright-win-x64.zip** from the [latest release](https://github.com
 
 ## What it does
 
-**Build from Overview.** Edit the publisher, name, version and install account in one place. Select a row to change the installer, deployment steps, prompts, detection or Intune settings. **More details** opens the Application page. **Advanced settings** puts every editor in the sidebar, including **Repair** and **Script**.
+**Work from a focused six-section workspace.** Every open package keeps the same collapsible sidebar — **Overview**, **Installer & files**, **Deployment**, **User experience**, **Intune & detection**, and **Build & test** — with a persistent top bar showing live readiness, **Save**, **Save and build** (`Ctrl+B`), and the **Advanced** toggle. On **Overview**, set the app icon, publisher, name, version, description and install account in one place. Choose or drop a PNG or JPG icon once and Packwright uses it for both installer dialogs (light and dark mode) and Company Portal. Select any readiness tile to jump straight to that area, or switch to **App & toolkit details** for notes, permissions and toolkit settings. Turning on **Advanced** reveals extra fields inside each section without changing the sidebar.
 
 ![Overview with editable app details, the package settings and Save and build](docs/images/overview.png)
 
-**Update an existing package.** Open a saved project and select **Update installer…** on **Overview** or **Installer**. Choose another release of the same installer type. Compare the files, versions and any changed MSI product code, then select **Apply update**. You can do this even if the original file has been moved or deleted.
+**Update an existing package.** Open a saved project and select **Update installer…** from the package menu, **Overview**, or **Installer & files**. Choose another release of the same installer type. Compare the files, versions and any changed MSI product code, then select **Apply update**. You can do this even if the original file has been moved or deleted.
 
 ![Reviewing a new Contoso Agent MSI before updating three steps and one detection rule](docs/images/installer-update.png)
 
@@ -22,7 +22,7 @@ Packwright updates matching file paths, linked versions and MSI product codes in
 
 **Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam, Citrix's setup engine, IExpress and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
 
-**Finds silent switches.** For EXE installers, Packwright checks the file and the winget catalogue in the background. **Skip checks** keeps the current settings and lets you build offline. Late results from skipped checks are ignored. The **Installer** page shows the switches in use. Select **Show checks** to see the sources and try other checks.
+**Finds silent switches.** For EXE installers, Packwright checks the file and the winget catalogue in the background. **Skip checks** keeps the current settings and lets you build offline. Late results from skipped checks are ignored. **Installer & files** shows the switches in use alongside the sources Packwright checked, where you can review details or try other checks.
 
 - **Installer type.** The marks the tool that built the installer leaves in the file, mapped to the switches that tool always accepts.
 - **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC.
@@ -41,11 +41,11 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 **Imports the packages you already have.** Open an `Invoke-AppDeployToolkit.ps1` from toolkit 4 or a `Deploy-Application.ps1` from toolkit 3. Toolkit 3 functions are mapped to their 4.1 equivalents. Anything that can't be turned into a step is kept as PowerShell and marked for you to check.
 
-**Shows the whole route.** Install, uninstall and repair each run in three phases: before, during and after. The toolkit's own dialogs sit on the route where they appear. Add steps from 45 kinds of action, including MSI and EXE installs, patches, MSIX, files, folders, permissions, registry values for the machine and for every user, shortcuts, services, environment variables, Active Setup, INI files, Edge extensions, dialogs and restarts. Reorder steps, run them only when an app, file, folder, registry key or process is present, or write your own PowerShell.
+**Shows the whole route.** Open **Deployment** to edit **Install**, **Uninstall**, **Repair** and inspect the generated **Script** in one place. Each deployment runs in three phases: before, during and after. The toolkit's own dialogs sit on the route where they appear. Add steps from 45 kinds of action, including MSI and EXE installs, patches, MSIX, files, folders, permissions, registry values for the machine and for every user, shortcuts, services, environment variables, Active Setup, INI files, Edge extensions, dialogs and restarts. Reorder steps, run them only when an app, file, folder, registry key or process is present, or write your own PowerShell.
 
 ![The install route, with the steps that run before, during and after the install](docs/images/install-route.png)
 
-**Choose when to show a prompt.** New packages never show the welcome dialog and show a movable progress window in the bottom-right corner while they install, uninstall and repair. By default, live progress shows the Windows Installer percentage and current task for MSI packages, and the stage and elapsed time while silent EXE installers run; turn off **Show live progress** on **User experience** for a static progress bar instead. Dialogs show the app's own name as the title with the version underneath, and use short default messages. Add process names on **User experience** and any of those apps that are running are closed without asking. To give people time to save their work instead, choose **Ask to close apps**, **Allow deferrals** or **Always ask first**. Use **Advanced settings** to customise the prompts, position and behaviour for install, uninstall and repair separately.
+**Choose when to show a prompt.** New packages never show the welcome dialog and show a movable progress window in the bottom-right corner while they install, uninstall and repair. By default, live progress shows the Windows Installer percentage and current task for MSI packages, and the stage and elapsed time while silent EXE installers run; turn off **Show live progress** on **User experience** for a static progress bar instead. Dialogs show the app's own name as the title with the version underneath, and use short default messages. Add process names on **User experience** and any of those apps that are running are closed without asking. To give people time to save their work instead, choose **Ask to close apps**, **Allow deferrals** or **Always ask first**, and switch the live preview between **Light** and **Dark** mode to check your icon and accent colour. Turn on **Advanced** to customise the prompts, position and behaviour for install, uninstall and repair separately.
 
 ![Apps to close, the install prompt choices with Close without asking as the default, and the live progress window preview](docs/images/user-experience.png)
 
@@ -53,7 +53,7 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Detection by the app's name in Installed apps, filled in from the installer](docs/images/detection.png)
 
-**Create a custom registry entry.** Registry rules are read-only by default. If the installer already writes the value you want to check, leave the rule that way. To have the package create its own entry, open **Detection**, turn on **Advanced settings** and choose **Registry**.
+**Create a custom registry entry.** Registry rules are read-only by default. If the installer already writes the value you want to check, leave the rule that way. To have the package create its own entry, open **Intune & detection**, turn on **Advanced** and choose **Registry**.
 
 1. Use a dedicated key such as `HKLM\Software\Contoso\Agent` for a System installation. For a signed-in user installation, use `HKCU\Software\Contoso\Agent`.
 2. For example, enter `InstalledVersion` as the value name, select **Version comparison**, choose **Greater than or equal to** and enter `2.4.1`. For a key-only check, choose **Key or value exists** and leave the name blank.
@@ -61,9 +61,9 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 The package records ownership in a separate `Packwright.<id>` value. It refuses to overwrite an existing entry it doesn't own. Uninstall removes its own unchanged entry and deletes a key it created only if the key is empty. Keep the same rule when updating the package version so upgrades retain that ownership.
 
-**Prepares the Intune app.** The Company Portal name, publisher and description come from **Application**. The app's name in Intune is its name alone, such as Citrix Workspace, since the publisher has a field of its own. **Intune** shows the name, publisher and version as Intune lists them. Set the install experience, restart behaviour, return codes, maximum run time and icon on **Intune**. Every build includes an `.intunewin` file, an app definition and a publish script.
+**Prepares the Intune app.** The Company Portal icon, name, publisher and description come from **Overview** and **App & toolkit details**. The app's name in Intune is its name alone, such as Citrix Workspace, since the publisher has a field of its own. Open **Intune & detection** and switch to **Company Portal & runtime** to preview how Intune lists the app and set the install experience, restart behaviour, return codes and maximum run time. Every build includes an `.intunewin` file, an app definition and a publish script.
 
-**Creates removal scripts for all matching versions.** Every build writes `Detect.ps1` and `Remediate.ps1` to the `Remediation` folder. Open it from **Build & test**. New projects default to **Every copy**, including user profiles, PC-wide installs and copies installed by Intune. To keep PC-wide installs, choose **User profiles only** on **Intune**. Projects that already generated removal scripts keep their previous scope.
+**Creates removal scripts for all matching versions.** Every build writes `Detect.ps1` and `Remediate.ps1` to the `Remediation` folder. Open it from **Build & test**. New projects default to **Every copy**, including user profiles, PC-wide installs and copies installed by Intune. To keep PC-wide installs, choose **User profiles only** on **Intune & detection → Removal remediation**. Projects that already generated removal scripts keep their previous scope.
 
 Run both scripts as System in 64-bit PowerShell. They check Installed apps names, publishers and MSI product and upgrade codes. Each matching copy uses its own uninstall command or MSI product code. The package's minimum version and the version tested in Sandbox do not limit removal. A product code alone can miss releases with a different code. If Packwright cannot identify the app, it writes the files with a warning and blocks removal and publication until you add a rule and rebuild.
 
@@ -77,9 +77,9 @@ Building leaves the scripts on disk. Run `Publish-Remediation.ps1` to add them t
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.
 
-**Tests in Windows Sandbox.** Choose **Full lifecycle** to install, reinstall, repair when configured, and uninstall the package. When the install fails, the test skips the reinstall and repair and goes straight to the uninstall. Packwright checks exit codes, run time, logs, detection, Installed apps, shortcuts, pending restarts and anything left behind. Choose **Install as people see it** to review the dialogs. Results appear on **Build & test** during the run, with how long the test took. Select **Open the log** to read the toolkit log in your default viewer.
+**Tests in Windows Sandbox.** On **Build & test**, switch between **Build & outputs**, **Sandbox test**, and **Publish**. Under **Sandbox test**, choose **Full lifecycle** to install, reinstall, repair when configured, and uninstall the package. When the install fails, the test skips the reinstall and repair and goes straight to the uninstall. Packwright checks exit codes, run time, logs, detection, Installed apps, shortcuts, pending restarts and anything left behind. Choose **Install as people see it** to review the dialogs. Results appear live beside the leftover analysis, with how long the test took. Select **Open the log** to read the toolkit log in your default viewer.
 
-New EXE packages leave **Repair** empty. Add a vendor's repair command under **Advanced settings** if available. For Citrix Workspace, Sandbox skips an older duplicate repair command and reports reinstall code `40032` as “already up to date” only when detection passes. This leaves Intune return codes unchanged.
+New EXE packages leave **Repair** empty. Add a vendor's repair command under **Deployment → Repair** if available. For Citrix Workspace, Sandbox skips an older duplicate repair command and reports reinstall code `40032` as “already up to date” only when detection passes. This leaves Intune return codes unchanged.
 
 **Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test or copy the publish command. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
 
@@ -108,18 +108,18 @@ Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default vers
 ## Getting started
 
 1. Choose or drop an installer on **Start**. Check the app details on **Overview** and follow any prompts to fix issues.
-2. If you need PSAppDeployToolkit, select **Download toolkit** on **Overview** for the stable release or **Use a local copy** to import a ZIP or folder.
-3. Select **Save and build**. Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
-4. Follow progress on **Overview**. When the build finishes, select **Show .intunewin** to locate the archive, or **View tests** and then **Run the test** for a full lifecycle check in Windows Sandbox. Review the results before publishing.
-5. To publish, copy the command, run it from the Intune folder and sign in as an Intune administrator. Check the upload in Intune.
+2. If you need PSAppDeployToolkit, select **Download toolkit** on **Start** or **Overview** for the stable release, or **Use a local copy** to import a ZIP or folder.
+3. Select **Save and build** in the top bar (or press `Ctrl+B`). Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
+4. When the build finishes, open the `.intunewin` folder or select **Test in Sandbox** to run a full lifecycle check on **Build & test → Sandbox test**. Review the results before publishing.
+5. Switch to **Build & test → Publish**, copy the command, run it from the Intune folder and sign in as an Intune administrator. Check the upload in Intune.
 
-For a direct MSI with a valid version, detection checks the product code and requires that version or newer. Clear **Also check the version** on **Detection** to use the product code alone. New packages run as System by default, except for Squirrel installers, which run as the signed-in user. Changing **Install as** on **Overview** or **Intune** also updates **Needs administrator rights** in Application. Packwright flags a signed-in user install if the MSI step still specifies `ALLUSERS=1`.
+For a direct MSI with a valid version, detection checks the product code and requires that version or newer. Clear **Also check the version** on **Intune & detection** to use the product code alone. New packages run as System by default, except for Squirrel installers, which run as the signed-in user. Changing **Install as** on **Overview** or **Intune & detection** also updates **Needs administrator rights** in **App & toolkit details**. Packwright flags a signed-in user install if the MSI step still specifies `ALLUSERS=1`.
 
-New projects use the author from **Settings**, the creation date and script version `1.0.0`. Imported scripts keep their existing author, date and valid version. Older projects still open. If a project had separate Company Portal details, review **Application** before rebuilding. Saving the project drops the old overrides and manual publication status.
+New projects use the author from **Settings**, the creation date and script version `1.0.0`. Imported scripts keep their existing author, date and valid version. Older projects still open: any icon saved previously on Intune or toolkit settings carries over into **App & toolkit details**. If a project had separate Company Portal details, review **App & toolkit details** before rebuilding. Saving the project drops the old overrides and manual publication status.
 
-Packwright stores paths to files, folders and branding images inside the project folder as relative paths. Move the whole folder to share those files with the project. **Save as…** on **Overview** creates a project that still points to the original files. It doesn't copy them.
+Packwright stores paths to files, folders and branding images inside the project folder as relative paths. Move the whole folder to share those files with the project. **Save as…** in the package menu or on **Overview** creates a project that still points to the original files. It doesn't copy them.
 
-If a source moves, open **Files**, select the missing item and choose **Locate file** or **Locate folder**. Pick the original item under the same name to keep its destination and deployment steps. If you already moved it back, use the refresh button to check again.
+If a source moves, open **Installer & files → Package files**, select the missing item and choose **Locate file** or **Locate folder**. Pick the original item under the same name to keep its destination and deployment steps. If you already moved it back, use the refresh button to check again.
 
 ## What a build contains
 
@@ -138,7 +138,7 @@ To publish, run the script from the `Intune` folder:
 
 The publish scripts open the Windows sign-in window. Sign in as an Intune administrator. They use Microsoft Graph Command Line Tools, so you don't need an app registration or tenant ID. `Publish-IntuneApp.ps1` asks for the `DeviceManagementApps.ReadWrite.All` delegated permission, plus `DeviceManagementRBAC.Read.All` when the app has scope tags. `Publish-Remediation.ps1` asks for `DeviceManagementScripts.ReadWrite.All`. If the tenant hasn't allowed these yet, an administrator who can grant consent approves them at the first sign-in.
 
-The script adds the app unassigned with the requirements set on **Detection**, including the `WindowsBuild.ps1` requirement script that checks for Windows 11 24H2 or later, and the return codes listed on **Intune**. If the upload fails, it removes the unfinished app again.
+The script adds the app unassigned with the requirements set on **Intune & detection**, including the `WindowsBuild.ps1` requirement script that checks for Windows 11 24H2 or later, and the return codes listed under **Company Portal & runtime**. If the upload fails, it removes the unfinished app again.
 
 ## Building from source
 

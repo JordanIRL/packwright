@@ -7,43 +7,19 @@
              xmlns:vm="using:Packwright.App.ViewModels"
              xmlns:pk="using:Packwright.Core.Packaging">
     <ScrollViewer>
-        <StackPanel Margin="40,4,40,48" MaxWidth="860" HorizontalAlignment="Left" Spacing="20">
+        <Grid Margin="28,8,28,40" MaxWidth="1120" HorizontalAlignment="Stretch" ColumnSpacing="20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.15*" />
+                <ColumnDefinition Width="0.85*" />
+            </Grid.ColumnDefinitions>
 
-            <Border Style="{StaticResource CardStyle}" Padding="24,20">
-                <StackPanel Spacing="16">
-                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="New packages" />
-                    <Grid ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Author" />
-                            <TextBox Text="{x:Bind Vm.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Your name or team" AutomationProperties.Name="Author" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation" />
-                            <TextBox Text="{x:Bind Vm.Company, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Shown in deployment dialogs" AutomationProperties.Name="Organisation" />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource CardStyle}" Padding="24,20">
-                <StackPanel Spacing="12">
-                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Appearance" />
-                    <SelectorBar x:Name="ThemeBar" SelectionChanged="OnThemeSelected" HorizontalAlignment="Left" />
-                </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource CardStyle}" Padding="24,20">
+            <!-- Left column: PSAppDeployToolkit library -->
+            <Border Style="{StaticResource CardStyle}" Padding="22,20" VerticalAlignment="Top">
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="4">
                         <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="PSAppDeployToolkit versions" />
                         <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                   Text="Every build uses the default version. Choose Make default to change it." />
+                                   Text="Every build uses the default version. Choose Make default to switch versions." />
                     </StackPanel>
 
                     <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
@@ -90,21 +66,21 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
 
+                    <!-- Action buttons rely purely on Command.CanExecute (zero IsEnabled conflicts) -->
                     <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                        <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.CheckReleasesCommand}"
-                                IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}">
+                        <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.CheckReleasesCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:GlyphIcon IconKey="download" Tone="OnAccent" />
                                 <TextBlock Text="Download from GitHub" />
                             </StackPanel>
                         </Button>
-                        <Button Command="{x:Bind Vm.ImportZipCommand}" IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}">
+                        <Button Command="{x:Bind Vm.ImportZipCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:GlyphIcon IconKey="file-archive" />
                                 <TextBlock Text="Add from a zip" />
                             </StackPanel>
                         </Button>
-                        <Button Command="{x:Bind Vm.ImportFolderCommand}" IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}">
+                        <Button Command="{x:Bind Vm.ImportFolderCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:GlyphIcon IconKey="folder-plus" />
                                 <TextBlock Text="Add from a folder" />
@@ -118,52 +94,91 @@
                         </Button>
                     </c:WrapPanel>
 
-                    <ProgressBar IsIndeterminate="True" Visibility="{x:Bind local:Bind.Visible(Vm.IsBusy), Mode=OneWay}" />
+                    <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind Vm.DownloadProgress, Mode=OneWay}"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadDeterminate), Mode=OneWay}" />
+                    <ProgressBar IsIndeterminate="True"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadIndeterminate), Mode=OneWay}" />
 
                     <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                              Message="{x:Bind Vm.LibraryMessage, Mode=OneWay}"
                              Visibility="{x:Bind local:Bind.Visible(Vm.HasLibraryMessage), Mode=OneWay}" />
 
                     <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.HasReleases), Mode=OneWay}">
+                        <Border Style="{StaticResource HorizontalDividerStyle}" Margin="0,4,0,4" />
                         <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Releases on GitHub" />
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.Releases}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="8" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="pk:ToolkitRelease">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind AssetName}" />
-                                        </StackPanel>
-                                        <Button Grid.Column="1" Tag="{x:Bind}" Click="OnDownloadRelease" Content="Download" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
+                        <ContentControl IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}"
+                                        HorizontalContentAlignment="Stretch" IsTabStop="False">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.Releases}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="pk:ToolkitRelease">
+                                        <Border Style="{StaticResource SunkenCardStyle}" Padding="12,9">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind AssetName}" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Tag="{x:Bind}" Click="OnDownloadRelease" Content="Download" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </ContentControl>
                     </StackPanel>
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardStyle}" Padding="24,20">
-                <StackPanel Spacing="10">
-                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="About" />
-                    <TextBlock>
-                        <Run Text="Packwright " /><Run Text="{x:Bind Vm.AppVersion}" />
-                    </TextBlock>
-                    <TextBlock Style="{StaticResource PageSubtitleStyle}" TextWrapping="Wrap"
-                               Text="Builds deployment packages for PSAppDeployToolkit, an open-source project licensed under the GNU Lesser General Public License 3.0. Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team." />
-                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="-10,2,0,0">
-                        <HyperlinkButton Content="Toolkit documentation" NavigateUri="https://psappdeploytoolkit.com/docs" />
-                        <HyperlinkButton Content="Toolkit releases" NavigateUri="https://github.com/PSAppDeployToolkit/PSAppDeployToolkit/releases" />
+            <!-- Right column: Defaults, Appearance and About -->
+            <StackPanel Grid.Column="1" Spacing="16" VerticalAlignment="Top">
+                <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="New packages" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Pre-filled when you start a package from an installer." />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Author" />
+                            <TextBox Text="{x:Bind Vm.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="Your name or team" AutomationProperties.Name="Author" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation" />
+                            <TextBox Text="{x:Bind Vm.Company, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="Shown in deployment dialogs" AutomationProperties.Name="Organisation" />
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
-            </Border>
-        </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                    <StackPanel Spacing="10">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Appearance" />
+                        <SelectorBar x:Name="ThemeBar" SelectionChanged="OnThemeSelected" HorizontalAlignment="Left" Margin="-10,0,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                    <StackPanel Spacing="10">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="About" />
+                        <TextBlock FontWeight="SemiBold">
+                            <Run Text="Packwright " /><Run Text="{x:Bind Vm.AppVersion}" />
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5" TextWrapping="Wrap"
+                                   Text="Builds deployment packages for PSAppDeployToolkit, an open-source project licensed under the GNU Lesser General Public License 3.0. Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team." />
+                        <StackPanel Orientation="Horizontal" Spacing="12" Margin="-10,2,0,0">
+                            <HyperlinkButton Content="Toolkit documentation" NavigateUri="https://psappdeploytoolkit.com/docs" />
+                            <HyperlinkButton Content="Toolkit releases" NavigateUri="https://github.com/PSAppDeployToolkit/PSAppDeployToolkit/releases" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>

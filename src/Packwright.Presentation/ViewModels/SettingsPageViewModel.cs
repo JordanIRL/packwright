@@ -103,7 +103,26 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public bool HasLibraryMessage => LibraryMessage.Length > 0;
 
+    public bool IsDownloadDeterminate => IsBusy && DownloadProgress > 0;
+
+    public bool IsDownloadIndeterminate => IsBusy && DownloadProgress <= 0;
+
     public string AppVersion => typeof(SettingsPageViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.0";
+
+    /// <summary>Claims the shared toolkit library busy lock so Settings and Build/Start downloads cannot race.</summary>
+    public bool TryEnterBusy()
+    {
+        if (IsBusy)
+        {
+            return false;
+        }
+
+        IsBusy = true;
+        return true;
+    }
+
+    /// <summary>Releases the shared toolkit library busy lock.</summary>
+    public void ExitBusy() => IsBusy = false;
 
     partial void OnIsBusyChanged(bool value)
     {
@@ -111,6 +130,14 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         ImportFolderCommand.NotifyCanExecuteChanged();
         CheckReleasesCommand.NotifyCanExecuteChanged();
         DownloadCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(IsDownloadDeterminate));
+        OnPropertyChanged(nameof(IsDownloadIndeterminate));
+    }
+
+    partial void OnDownloadProgressChanged(double value)
+    {
+        OnPropertyChanged(nameof(IsDownloadDeterminate));
+        OnPropertyChanged(nameof(IsDownloadIndeterminate));
     }
 
     partial void OnLibraryMessageChanged(string value) => OnPropertyChanged(nameof(HasLibraryMessage));
@@ -146,6 +173,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
 
         OnPropertyChanged(nameof(HasToolkits));
+        OnPropertyChanged(nameof(DefaultToolkit));
     }
 
     internal void MakeDefault(ToolkitRowViewModel row)
@@ -156,27 +184,41 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         {
             t.IsDefault = t == row;
         }
+
+        OnPropertyChanged(nameof(DefaultToolkit));
     }
 
     internal async Task RemoveAsync(ToolkitRowViewModel row)
     {
-        var answer = await _main.Dialogs.AskAsync($"Remove PSAppDeployToolkit {row.Toolkit.Display}?", "Future builds will use the default version from the remaining toolkits.", "Remove", "Cancel");
-        if (answer != 0)
+        if (!TryEnterBusy())
         {
             return;
         }
 
         try
         {
-            _main.Toolkits.Remove(row.Toolkit);
-            LibraryMessage = string.Empty;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            LibraryMessage = $"Couldn't remove PSAppDeployToolkit {row.Toolkit.Display}: {ex.Message}";
-        }
+            var answer = await _main.Dialogs.AskAsync($"Remove PSAppDeployToolkit {row.Toolkit.Display}?", "Future builds will use the default version from the remaining toolkits.", "Remove", "Cancel");
+            if (answer != 0)
+            {
+                return;
+            }
 
-        RefreshToolkits();
+            try
+            {
+                _main.Toolkits.Remove(row.Toolkit);
+                LibraryMessage = string.Empty;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LibraryMessage = $"Couldn't remove PSAppDeployToolkit {row.Toolkit.Display}: {ex.Message}";
+            }
+
+            RefreshToolkits();
+        }
+        finally
+        {
+            ExitBusy();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanManageToolkits))]
@@ -201,12 +243,11 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     private async Task ImportAsync(string path)
     {
-        if (IsBusy)
+        if (!TryEnterBusy())
         {
             return;
         }
 
-        IsBusy = true;
         LibraryMessage = string.Empty;
         try
         {
@@ -220,19 +261,18 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
         finally
         {
-            IsBusy = false;
+            ExitBusy();
         }
     }
 
     [RelayCommand(CanExecute = nameof(CanManageToolkits))]
     private async Task CheckReleases()
     {
-        if (IsBusy)
+        if (!TryEnterBusy())
         {
             return;
         }
 
-        IsBusy = true;
         LibraryMessage = string.Empty;
         try
         {
@@ -254,7 +294,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
         finally
         {
-            IsBusy = false;
+            ExitBusy();
             OnPropertyChanged(nameof(HasReleases));
         }
     }
@@ -262,17 +302,16 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanManageToolkits))]
     private async Task Download(ToolkitRelease? release)
     {
-        if (IsBusy || release is null)
+        if (release is null || !TryEnterBusy())
         {
             return;
         }
 
-        IsBusy = true;
         LibraryMessage = string.Empty;
         DownloadProgress = 0;
         try
         {
-            var progress = new Progress<double>(p => DownloadProgress = p * 100);
+            var progress = new Progress<double>(p => DownloadProgress = Math.Clamp(p * 100, 0, 100));
             var info = await _main.Toolkits.DownloadAsync(Http, release, progress);
             RefreshToolkits();
             _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
@@ -283,8 +322,8 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
         finally
         {
-            IsBusy = false;
             DownloadProgress = 0;
+            ExitBusy();
         }
     }
 

@@ -81,12 +81,18 @@ public partial class PackageProject : ObservableObject
     /// <summary>Resolves a path stored in the project (relative to the project folder) to an absolute path.</summary>
     public string ResolvePath(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || ProjectDirectory is null)
+        if (string.IsNullOrWhiteSpace(path))
         {
             return path;
         }
 
-        return Path.GetFullPath(Path.Combine(ProjectDirectory, path));
+        var trimmed = path.Trim();
+        if (Path.IsPathRooted(trimmed) || ProjectDirectory is null)
+        {
+            return trimmed;
+        }
+
+        return Path.GetFullPath(Path.Combine(ProjectDirectory, trimmed));
     }
 }
 
@@ -137,6 +143,7 @@ public partial class AppInfo : ObservableObject
     [ObservableProperty] public partial string RebootExitCodes { get; set; } = "1641, 3010";
     [ObservableProperty] public partial bool RequireAdmin { get; set; } = true;
     [ObservableProperty] public partial string Description { get; set; } = string.Empty;
+    [ObservableProperty] public partial string IconPath { get; set; } = string.Empty;
 
     [JsonIgnore]
     public string DisplayTitle => string.Join(' ', new[] { Vendor, Name, Version }.Where(s => !string.IsNullOrWhiteSpace(s)));

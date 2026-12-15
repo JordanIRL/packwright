@@ -37,6 +37,17 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
     public bool IsEmpty => Files.Count == 0;
 
+    public int ItemCount => Files.Count;
+
+    public string ItemCountText => Files.Count switch
+    {
+        0 => "No items",
+        1 => "1 item",
+        var n => $"{n} items",
+    };
+
+    public bool HasMissing => Files.Any(f => !f.Exists);
+
     public static IReadOnlyList<PackageFolder> Folders { get; } = [PackageFolder.Files, PackageFolder.SupportFiles];
 
     private void Reload()
@@ -48,7 +59,15 @@ public sealed partial class FilesPageViewModel : PageViewModel
         }
 
         SelectedFile ??= Files.FirstOrDefault();
+        RaiseCountProperties();
+    }
+
+    private void RaiseCountProperties()
+    {
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(ItemCount));
+        OnPropertyChanged(nameof(ItemCountText));
+        OnPropertyChanged(nameof(HasMissing));
     }
 
     public override void OnShown() => RefreshFiles();
@@ -61,6 +80,8 @@ public sealed partial class FilesPageViewModel : PageViewModel
         {
             file.RefreshExists();
         }
+
+        OnPropertyChanged(nameof(HasMissing));
     }
 
     [RelayCommand]
@@ -117,7 +138,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
     private async Task AddFiles()
     {
         var path = await _main.Dialogs.OpenFileAsync("Add a file", FileTypes.AllFiles);
-        if (path is not null)
+        if (path is not null && _main.Session == Session)
         {
             await AddPathsAsync([path]);
         }
@@ -127,7 +148,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
     private async Task AddFolder()
     {
         var path = await _main.Dialogs.PickFolderAsync("Add a folder");
-        if (path is not null)
+        if (path is not null && _main.Session == Session)
         {
             await AddPathsAsync([path]);
         }
@@ -135,9 +156,20 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
     public async Task AddPathsAsync(IEnumerable<string> paths)
     {
+        if (_main.Session != Session)
+        {
+            return;
+        }
+
+        var added = false;
         foreach (var raw in paths)
         {
-            var path = raw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (_main.Session != Session)
+            {
+                return;
+            }
+
+            var path = Path.TrimEndingDirectorySeparator(raw);
             if (path.Length == 0 || HasPath(path))
             {
                 continue;
@@ -171,9 +203,14 @@ public sealed partial class FilesPageViewModel : PageViewModel
             var vm = new PackageFileViewModel(file, Session);
             Files.Add(vm);
             SelectedFile = vm;
+            added = true;
         }
 
-        OnPropertyChanged(nameof(IsEmpty));
+        RaiseCountProperties();
+        if (added)
+        {
+            _main.RefreshSession();
+        }
     }
 
     private bool HasPath(string path) =>
@@ -208,7 +245,8 @@ public sealed partial class FilesPageViewModel : PageViewModel
             SelectedFile = Files.Count == 0 ? null : Files[Math.Clamp(index, 0, Files.Count - 1)];
         }
 
-        OnPropertyChanged(nameof(IsEmpty));
+        RaiseCountProperties();
+        _main.RefreshSession();
     }
 
     [RelayCommand]
@@ -243,6 +281,8 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
 public sealed partial class PackageFileViewModel : ObservableObject
 {
+    private long _cachedBytes;
+
     public PackageFileViewModel(PackageFile file, ProjectSession session)
     {
         File = file;
@@ -277,11 +317,14 @@ public sealed partial class PackageFileViewModel : ObservableObject
 
             File.Folder = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(FolderBadge));
             OnPropertyChanged(nameof(Destination));
             OnPropertyChanged(nameof(HasValidTarget));
             OnPropertyChanged(nameof(Description));
         }
     }
+
+    public string FolderBadge => Folder == PackageFolder.Files ? "Files" : "SupportFiles";
 
     public string SubFolder
     {
@@ -306,7 +349,7 @@ public sealed partial class PackageFileViewModel : ObservableObject
     public bool HasValidTarget => PackageBuilder.IsValidTarget(File);
 
     public string Size => !Exists || File.IsDirectory ? string.Empty
-        : FormatSize(File.Analysis?.FileSize ?? (System.IO.File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0));
+        : FormatSize(File.Analysis?.FileSize ?? _cachedBytes);
 
     public string LocateLabel => File.IsDirectory ? "Locate folder" : "Locate file";
 
@@ -358,8 +401,32 @@ public sealed partial class PackageFileViewModel : ObservableObject
 
     public void RefreshExists()
     {
+        var resolved = SourcePath;
         OnPropertyChanged(nameof(SourcePath));
-        Exists = File.ExistsAt(SourcePath);
+        var exists = File.ExistsAt(resolved);
+        long bytes = 0;
+        if (exists && !File.IsDirectory && File.Analysis is null)
+        {
+            try
+            {
+                var info = new FileInfo(resolved);
+                if (info.Exists)
+                {
+                    bytes = info.Length;
+                }
+                else
+                {
+                    exists = false;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                exists = false;
+            }
+        }
+
+        _cachedBytes = bytes;
+        Exists = exists;
         OnPropertyChanged(nameof(Size));
     }
 

@@ -8,7 +8,7 @@ using Packwright.App.ViewModels;
 namespace Packwright.WinUI.Views;
 
 /// <summary>Install, uninstall or repair route with pre, main and post steps and step editor.</summary>
-public sealed partial class FlowPage : UserControl
+public sealed partial class FlowPage : UserControl, IStoppableView
 {
     public FlowPage(FlowPageViewModel vm)
     {
@@ -25,6 +25,12 @@ public sealed partial class FlowPage : UserControl
 
     public FlowPageViewModel Vm { get; }
 
+    public void StopTracking()
+    {
+        Vm.Palette.PropertyChanged -= OnPaletteChanged;
+        Bindings.StopTracking();
+    }
+
     private void OnPaletteChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(StepPaletteViewModel.IsOpen) && Vm.Palette.IsOpen)
@@ -32,6 +38,17 @@ public sealed partial class FlowPage : UserControl
             DispatcherQueue.TryEnqueue(() => PaletteSearch.Focus(FocusState.Programmatic));
         }
     }
+
+    private void OnBackdropPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (Vm.Palette.IsOpen)
+        {
+            Vm.Palette.CloseCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void OnModalCardPressed(object sender, PointerRoutedEventArgs e) => e.Handled = true;
 
     private void OnSelectStep(object sender, RoutedEventArgs e)
     {
@@ -72,9 +89,19 @@ public sealed partial class FlowPage : UserControl
         }
     }
 
+    private bool IsTextInputFocused()
+    {
+        if (XamlRoot is null)
+        {
+            return false;
+        }
+
+        return FocusManager.GetFocusedElement(XamlRoot) is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or NumberBox;
+    }
+
     private void RunStepCommand(ICommand command, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Vm.Palette.IsOpen || !Vm.HasSelection)
+        if (Vm.Palette.IsOpen || !Vm.HasSelection || IsTextInputFocused())
         {
             return;
         }
@@ -109,8 +136,8 @@ public sealed partial class FlowPage : UserControl
     {
         if (sender is AutoSuggestBox box && box.Tag is FieldViewModel field)
         {
-            UpdateFileSuggestions(box, field, box.Text);
-            box.IsSuggestionListOpen = true;
+            var count = UpdateFileSuggestions(box, field, box.Text);
+            box.IsSuggestionListOpen = count > 0;
         }
     }
 
@@ -136,11 +163,13 @@ public sealed partial class FlowPage : UserControl
         }
     }
 
-    private static void UpdateFileSuggestions(AutoSuggestBox box, FieldViewModel field, string query)
+    private static int UpdateFileSuggestions(AutoSuggestBox box, FieldViewModel field, string query)
     {
         var items = field.FileSuggestions;
-        box.ItemsSource = string.IsNullOrWhiteSpace(query)
+        var filtered = string.IsNullOrWhiteSpace(query)
             ? items.ToList()
             : items.Where(s => s.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        box.ItemsSource = filtered;
+        return filtered.Count;
     }
 }

@@ -303,7 +303,7 @@ public static partial class DetectionSuggestions
                 target = RegistryTarget.Parse(UninstallKey + key);
             }
 
-            var numeric = Regex.IsMatch(displayVersion, @"^\d+(\.\d+){0,3}$");
+            var numeric = Regex.IsMatch(displayVersion, @"^\d+(\.\d+){1,3}$");
             return new DetectionFill
             {
                 Rule = new DetectionRule

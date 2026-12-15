@@ -13,7 +13,6 @@ public partial class IntuneSettings : ObservableObject
     [ObservableProperty] public partial string Categories { get; set; } = string.Empty;
     [ObservableProperty] public partial string ScopeTags { get; set; } = string.Empty;
     [ObservableProperty] public partial bool FeaturedInCompanyPortal { get; set; }
-    [ObservableProperty] public partial string IconPath { get; set; } = string.Empty;
 
     /// <summary>system or user.</summary>
     [ObservableProperty] public partial string InstallExperience { get; set; } = "system";
@@ -103,8 +102,6 @@ public partial class ToolkitOptions : ObservableObject
     [ObservableProperty] public partial bool BalloonNotifications { get; set; } = true;
     [ObservableProperty] public partial int? DialogTimeoutSeconds { get; set; }
 
-    [ObservableProperty] public partial string LogoPath { get; set; } = string.Empty;
-    [ObservableProperty] public partial string LogoDarkPath { get; set; } = string.Empty;
     [ObservableProperty] public partial string BannerPath { get; set; } = string.Empty;
 
     public static readonly string[] DialogStyles = ["Fluent", "Classic"];

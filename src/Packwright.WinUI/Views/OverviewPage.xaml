@@ -5,204 +5,342 @@
              xmlns:local="using:Packwright.WinUI"
              xmlns:c="using:Packwright.WinUI.Controls"
              xmlns:vm="using:Packwright.App.ViewModels">
-    <ScrollViewer>
-        <StackPanel Margin="40,4,40,32" MaxWidth="940" HorizontalAlignment="Stretch" Spacing="16">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-            <!-- Next action -->
-            <Border Style="{StaticResource CardStyle}" Padding="22,18">
-                <StackPanel Spacing="14">
-                    <Grid ColumnSpacing="16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <c:ToneBorder Width="44" Height="44" CornerRadius="10" VerticalAlignment="Center"
-                                      Tone="{x:Bind local:Bind.SoftAccentOrWarning(Vm.Next.Attention), Mode=OneWay}">
-                            <c:GlyphIcon IconKey="{x:Bind Vm.Next.Icon, Mode=OneWay}" GlyphSize="22"
-                                         Tone="{x:Bind local:Bind.AccentOrWarning(Vm.Next.Attention), Mode=OneWay}" />
-                        </c:ToneBorder>
-                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind Vm.Next.Title, Mode=OneWay}"
-                                       TextWrapping="Wrap" />
-                            <TextBlock Style="{StaticResource PageSubtitleStyle}"
-                                       Visibility="{x:Bind local:Bind.Collapsed(Vm.Build.IsBuilding), Mode=OneWay}"
-                                       Text="{x:Bind Vm.Next.Summary, Mode=OneWay}"
-                                       ToolTipService.ToolTip="{x:Bind Vm.Next.Summary, Mode=OneWay}"
-                                       TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Style="{StaticResource PageSubtitleStyle}"
-                                       Visibility="{x:Bind local:Bind.Visible(Vm.Build.IsBuilding), Mode=OneWay}"
-                                       Text="{x:Bind Vm.Build.LatestProgress, Mode=OneWay}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                            <HyperlinkButton Content="Use a local copy" Padding="0,2"
-                                             Command="{x:Bind Vm.OpenCommand}" CommandParameter="toolkit"
-                                             Visibility="{x:Bind local:Bind.Visible(Vm.NeedsToolkit), Mode=OneWay}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <Button Style="{StaticResource SubtleButtonStyle}"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.Build.IsBuilding), Mode=OneWay}"
-                                    Command="{x:Bind Vm.OpenCommand}" CommandParameter="progress" Content="View log" />
-                            <Button Visibility="{x:Bind local:Bind.Visible(Vm.Build.IsBuilding), Mode=OneWay}"
-                                    Command="{x:Bind Vm.Build.CancelBuildCommand}" Content="Stop" />
-                            <Button Style="{StaticResource AccentButtonStyle}"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.NeedsName), Mode=OneWay}"
-                                    Click="FocusName" Content="{x:Bind Vm.Next.Label, Mode=OneWay}" />
-                            <Button Visibility="{x:Bind local:Bind.Visible(Vm.ShowArchive), Mode=OneWay}"
-                                    IsEnabled="{x:Bind local:Bind.Not(Vm.Session.IsCheckingSources), Mode=OneWay}"
-                                    Command="{x:Bind Vm.Build.OpenOutputCommand}" CommandParameter="Intune"
-                                    ToolTipService.ToolTip="{x:Bind Vm.Build.IntuneWinName, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <c:GlyphIcon IconKey="folder-open" Tone="Accent" />
-                                    <TextBlock Text="Show .intunewin" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource AccentButtonStyle}" Padding="18,9"
-                                    Command="{x:Bind Vm.OpenCommand}" CommandParameter="installer"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.ReviewSwitches), Mode=OneWay}"
-                                    Content="Review switches" />
-                            <Button Style="{x:Bind local:Bind.ButtonStyle(Vm.PrimaryAction), Mode=OneWay}" Padding="18,9"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.ShowContinue), Mode=OneWay}"
-                                    IsEnabled="{x:Bind local:Bind.Not(Vm.Session.IsCheckingSources), Mode=OneWay}"
-                                    Command="{x:Bind Vm.ContinueCommand}" Content="{x:Bind Vm.Next.Label, Mode=OneWay}" />
-                        </StackPanel>
-                    </Grid>
+        <!-- Sub-tab bar: Summary | App & toolkit details -->
+        <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="20,2,20,0">
+            <SelectorBar x:Name="OverviewBar" SelectionChanged="OnTabSelected">
+                <SelectorBarItem Text="Summary" Tag="Summary" />
+                <SelectorBarItem Text="App &amp; toolkit details" Tag="Details" />
+            </SelectorBar>
+        </Border>
 
-                    <ProgressBar IsIndeterminate="True"
-                                 Visibility="{x:Bind local:Bind.VisibleAny(Vm.Build.IsBuilding, Vm.Build.Installer.IsCheckingInstaller, Vm.Session.IsCheckingSources), Mode=OneWay}" />
+        <!-- Tab 1: Summary 2-column executive dashboard -->
+        <ScrollViewer Grid.Row="1" Visibility="{x:Bind local:Bind.Visible(Vm.IsSummaryTab), Mode=OneWay}">
+            <Grid Margin="28,20,28,36" MaxWidth="1220" HorizontalAlignment="Stretch" ColumnSpacing="20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.35*" />
+                    <ColumnDefinition Width="0.85*" />
+                </Grid.ColumnDefinitions>
 
-                    <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
-                             Message="{x:Bind Vm.Build.BuildError, Mode=OneWay}"
-                             Visibility="{x:Bind local:Bind.Visible(Vm.Build.HasBuildError), Mode=OneWay}">
-                        <InfoBar.ActionButton>
-                            <HyperlinkButton Content="Build details" Command="{x:Bind Vm.OpenCommand}" CommandParameter="progress" />
-                        </InfoBar.ActionButton>
-                    </InfoBar>
+                <!-- Left column: App identity + 2x3 readiness tiles -->
+                <StackPanel Spacing="16">
+                    <!-- App Identity Hero Card -->
+                    <Border Style="{StaticResource CardStyle}" Padding="20,16,20,20">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Application" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{x:Bind Vm.Build.Installer.UpdateInstallerCommand}"
+                                        Visibility="{x:Bind local:Bind.VisibleAll(Vm.HasProjectFile, Vm.Build.Installer.SupportsUpdate), Mode=OneWay}"
+                                        ToolTipService.ToolTip="Choose another release and review the changes before applying them.">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="Update installer…" FontSize="13" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasProjectFile), Mode=OneWay}"
+                                        Command="{x:Bind Vm.SaveAsCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:GlyphIcon IconKey="save" GlyphSize="14" />
+                                        <TextBlock Text="Save as…" FontSize="13" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}"
+                                        Click="OnOpenDetails" AutomationProperties.Name="More details">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:GlyphIcon IconKey="sliders-horizontal" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="More details" FontSize="13" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
 
-                    <TextBlock Style="{StaticResource PageSubtitleStyle}"
-                               Text="{x:Bind Vm.Build.ToolkitMessage, Mode=OneWay}"
-                               TextWrapping="Wrap"
-                               Visibility="{x:Bind local:Bind.Visible(Vm.Build.HasToolkitMessage), Mode=OneWay}" />
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <c:AppIconPicker x:Name="AppIconTile"
+                                                 ViewModel="{x:Bind Vm.AppIcon, Mode=OneWay}"
+                                                 Compact="True"
+                                                 VerticalAlignment="Center" />
 
-                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                             Message="{x:Bind Vm.Session.Workflow.RebuildReason, Mode=OneWay, FallbackValue=''}"
-                             Visibility="{x:Bind local:Bind.Visible(Vm.Session.ShowRebuildNotice), Mode=OneWay}" />
-                </StackPanel>
-            </Border>
-
-            <!-- Application -->
-            <Border Style="{StaticResource CardStyle}" Padding="24,14,24,20">
-                <StackPanel Spacing="12">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Application" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
-                                Command="{x:Bind Vm.OpenCommand}" CommandParameter="application">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <c:GlyphIcon IconKey="sliders-horizontal" Tone="Accent" />
-                                <TextBlock Text="More details" />
-                            </StackPanel>
-                        </Button>
-                        <Button Grid.Column="2" Visibility="{x:Bind local:Bind.Visible(Vm.HasProjectFile), Mode=OneWay}"
-                                Command="{x:Bind Vm.SaveAsCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <c:GlyphIcon IconKey="save" />
-                                <TextBlock Text="Save as…" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                    <Grid ColumnSpacing="14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1.35*" />
-                            <ColumnDefinition Width="0.72*" />
-                            <ColumnDefinition Width="182" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Publisher" />
-                            <TextBox Text="{x:Bind Vm.App.Vendor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     AutomationProperties.Name="Publisher" />
-                            <TextBlock Style="{StaticResource WarningTextStyle}" Text="Add a publisher for Intune."
-                                       Visibility="{x:Bind local:Bind.Visible(Vm.NeedsPublisher), Mode=OneWay}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="App name" />
-                            <TextBox x:Name="AppName" Text="{x:Bind Vm.App.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Required" AutomationProperties.Name="App name" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Version" />
-                            <TextBox Text="{x:Bind Vm.App.Version, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     AutomationProperties.Name="Version" />
-                            <TextBlock Style="{StaticResource WarningTextStyle}" Text="Add a version."
-                                       Visibility="{x:Bind local:Bind.Visible(Vm.NeedsVersion), Mode=OneWay}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="3">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install as" />
-                            <ComboBox ItemsSource="{x:Bind Vm.Intune.InstallExperiences}"
-                                      SelectedItem="{x:Bind Vm.Intune.SelectedInstallExperience, Mode=TwoWay}"
-                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Install as"
-                                      ToolTipService.ToolTip="Also updates the administrator requirement." />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <!-- Package settings -->
-            <Border Style="{StaticResource CardStyle}" Padding="14,12,14,10">
-                <StackPanel>
-                    <Grid ColumnSpacing="8" Margin="10,0,4,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Package settings" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
-                                Command="{x:Bind Vm.Build.Installer.UpdateInstallerCommand}"
-                                Visibility="{x:Bind local:Bind.VisibleAll(Vm.HasProjectFile, Vm.Build.Installer.SupportsUpdate), Mode=OneWay}"
-                                ToolTipService.ToolTip="Choose another release and review the changes before applying them.">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <c:GlyphIcon IconKey="refresh-cw" Tone="Accent" />
-                                <TextBlock Text="Update installer…" />
-                            </StackPanel>
-                        </Button>
-                        <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}"
-                                Command="{x:Bind Vm.OpenCommand}" CommandParameter="files">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <c:GlyphIcon IconKey="folder-open" Tone="Accent" />
-                                <TextBlock Text="Package files" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                    <Border Style="{StaticResource HorizontalDividerStyle}" Margin="10,0,10,4" />
-                    <ItemsRepeater ItemsSource="{x:Bind Vm.Rows, Mode=OneWay}">
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="vm:PackageRow">
-                                <Button Style="{StaticResource RowButtonStyle}" Tag="{x:Bind}" Click="OnRowClick"
-                                        AutomationProperties.Name="{x:Bind Title}">
+                                <StackPanel Grid.Column="1" Spacing="12">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="24" />
-                                            <ColumnDefinition Width="156" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="1.3*" />
+                                            <ColumnDefinition Width="0.72*" />
+                                            <ColumnDefinition Width="168" />
                                         </Grid.ColumnDefinitions>
-                                        <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="18" Tone="Accent" HorizontalAlignment="Left" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" Style="{StaticResource CaptionStyle}" FontSize="13"
-                                                   Text="{x:Bind Summary}" ToolTipService.ToolTip="{x:Bind Summary}"
-                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                        <c:GlyphIcon Grid.Column="3" IconKey="arrow-right" GlyphSize="14" Tone="Muted" VerticalAlignment="Center" />
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Publisher" />
+                                            <TextBox Text="{x:Bind Vm.App.Vendor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     AutomationProperties.Name="Publisher" />
+                                            <TextBlock Style="{StaticResource WarningTextStyle}" Text="Add a publisher for Intune."
+                                                       Visibility="{x:Bind local:Bind.Visible(Vm.NeedsPublisher), Mode=OneWay}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="App name" />
+                                            <TextBox x:Name="AppName" Text="{x:Bind Vm.App.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     PlaceholderText="Required" AutomationProperties.Name="App name" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Version" />
+                                            <TextBox Text="{x:Bind Vm.App.Version, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     AutomationProperties.Name="Version" />
+                                            <TextBlock Style="{StaticResource WarningTextStyle}" Text="Add a version."
+                                                       Visibility="{x:Bind local:Bind.Visible(Vm.NeedsVersion), Mode=OneWay}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3">
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install as" />
+                                            <ComboBox ItemsSource="{x:Bind Vm.Intune.InstallExperiences}"
+                                                      SelectedItem="{x:Bind Vm.Intune.SelectedInstallExperience, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Install as"
+                                                      ToolTipService.ToolTip="Also updates the administrator requirement." />
+                                        </StackPanel>
                                     </Grid>
+
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Description" />
+                                        <TextBox Text="{x:Bind Vm.App.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 TextWrapping="Wrap"
+                                                 PlaceholderText="Short summary shown in Company Portal (optional)"
+                                                 AutomationProperties.Name="Description" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Style="{StaticResource WarningTextStyle}" Margin="0,-4,0,0"
+                                       Text="{x:Bind Vm.AppIcon.ProblemText, Mode=OneWay}"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasProblem), Mode=OneWay}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 2x3 Readiness Tiles Card -->
+                    <Border Style="{StaticResource CardStyle}" Padding="20,16,20,20">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Package configuration" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="Select any area to review or customise." />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center"
+                                        Command="{x:Bind Vm.OpenCommand}" CommandParameter="files">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:GlyphIcon IconKey="folder-open" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="Package files" FontSize="13" />
+                                    </StackPanel>
                                 </Button>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
+                            </Grid>
+
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.Rows}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout MinItemWidth="250" MinItemHeight="104" MinColumnSpacing="10" MinRowSpacing="10" ItemsStretch="Fill" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PackageRow">
+                                        <Button Style="{StaticResource TileButtonStyle}" Tag="{x:Bind}" Click="OnRowClick"
+                                                AutomationProperties.Name="{x:Bind Title}">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <c:ToneBorder Width="30" Height="30" CornerRadius="7"
+                                                                  Tone="{x:Bind local:Bind.SoftTone(StatusTone), Mode=OneWay}">
+                                                        <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="15"
+                                                                     Tone="{x:Bind StatusTone, Mode=OneWay}" />
+                                                    </c:ToneBorder>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" FontWeight="SemiBold"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <c:StatusBadge Grid.Column="2" Text="{x:Bind StatusText, Mode=OneWay}"
+                                                                   Tone="{x:Bind StatusTone, Mode=OneWay}" />
+                                                </Grid>
+                                                <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5"
+                                                           Text="{x:Bind Summary, Mode=OneWay}"
+                                                           ToolTipService.ToolTip="{x:Bind Summary, Mode=OneWay}"
+                                                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+
+                <!-- Right column: Pipeline & Next action + Issues -->
+                <StackPanel Grid.Column="1" Spacing="16">
+                    <!-- Next Action & 4-Stage Pipeline Card -->
+                    <Border Style="{StaticResource CardStyle}" Padding="20,18">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <c:ToneBorder Width="40" Height="40" CornerRadius="10" VerticalAlignment="Top"
+                                              Tone="{x:Bind local:Bind.SoftAccentOrWarning(Vm.Next.Attention), Mode=OneWay}">
+                                    <c:GlyphIcon IconKey="{x:Bind Vm.Next.Icon, Mode=OneWay}" GlyphSize="20"
+                                                 Tone="{x:Bind local:Bind.AccentOrWarning(Vm.Next.Attention), Mode=OneWay}" />
+                                </c:ToneBorder>
+                                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" FontSize="16"
+                                               Text="{x:Bind Vm.Next.Title, Mode=OneWay}" TextWrapping="Wrap" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5"
+                                               Visibility="{x:Bind local:Bind.Collapsed(Vm.Build.IsBuilding), Mode=OneWay}"
+                                               Text="{x:Bind Vm.Next.Summary, Mode=OneWay}"
+                                               ToolTipService.ToolTip="{x:Bind Vm.Next.Summary, Mode=OneWay}"
+                                               TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.Build.IsBuilding), Mode=OneWay}"
+                                               Text="{x:Bind Vm.Build.LatestProgress, Mode=OneWay}"
+                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+
+                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button Padding="14,7"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.NeedsName), Mode=OneWay}"
+                                        Click="FocusName" Content="{x:Bind Vm.Next.Label, Mode=OneWay}" />
+                                <Button Padding="14,7"
+                                        Command="{x:Bind Vm.OpenCommand}" CommandParameter="installer"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.ReviewSwitches), Mode=OneWay}"
+                                        Content="Review switches" />
+                                <Button Padding="14,7"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowContinue), Mode=OneWay}"
+                                        Command="{x:Bind Vm.ContinueCommand}"
+                                        Content="{x:Bind Vm.Next.Label, Mode=OneWay}" />
+                                <Button Visibility="{x:Bind local:Bind.Visible(Vm.ShowArchive), Mode=OneWay}"
+                                        Command="{x:Bind Vm.OpenArchiveCommand}"
+                                        ToolTipService.ToolTip="{x:Bind Vm.Build.IntuneWinName, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <c:GlyphIcon IconKey="folder-open" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="Show .intunewin" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Build.IsBuilding), Mode=OneWay}"
+                                        Command="{x:Bind Vm.OpenCommand}" CommandParameter="progress" Content="View log" />
+                                <Button Visibility="{x:Bind local:Bind.Visible(Vm.Build.IsBuilding), Mode=OneWay}"
+                                        Command="{x:Bind Vm.Build.CancelBuildCommand}" Content="Stop" />
+                                <HyperlinkButton Content="Use a local copy" Padding="4,6"
+                                                 Command="{x:Bind Vm.OpenCommand}" CommandParameter="toolkit"
+                                                 Visibility="{x:Bind local:Bind.Visible(Vm.NeedsToolkit), Mode=OneWay}" />
+                            </c:WrapPanel>
+
+                            <ProgressBar IsIndeterminate="True"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.IsProgressBusy), Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                     Message="{x:Bind Vm.Build.BuildError, Mode=OneWay}"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.Build.HasBuildError), Mode=OneWay}">
+                                <InfoBar.ActionButton>
+                                    <HyperlinkButton Content="Build details" Command="{x:Bind Vm.OpenCommand}" CommandParameter="progress" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="{x:Bind Vm.Build.ToolkitMessage, Mode=OneWay}"
+                                       TextWrapping="Wrap"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.Build.HasToolkitMessage), Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                     Message="{x:Bind Vm.Session.Workflow.RebuildReason, Mode=OneWay, FallbackValue=''}"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.Session.ShowRebuildNotice), Mode=OneWay}" />
+
+                            <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                            <!-- 4-Stage Pipeline Stepper -->
+                            <StackPanel Spacing="10">
+                                <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Packaging pipeline" />
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.PipelineSteps}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="10" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:PipelineStageItem">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <c:GlyphIcon IconKey="{x:Bind local:Bind.StatusIcon(Tone), Mode=OneWay}"
+                                                             GlyphSize="16"
+                                                             Tone="{x:Bind Tone, Mode=OneWay}"
+                                                             VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Subtitle}"
+                                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                                           Text="{x:Bind Detail, Mode=OneWay}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Clickable issues / warnings summary -->
+                    <Border Style="{StaticResource CardStyle}" Padding="20,16"
+                            Visibility="{x:Bind local:Bind.Visible(Vm.HasAttentionIssues), Mode=OneWay}">
+                        <StackPanel Spacing="10">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Items to check" />
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.AttentionIssues, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="8" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ValidationIssueView">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:GlyphIcon IconKey="{x:Bind Icon}"
+                                                         Tone="{x:Bind local:Bind.ToneOf(IsError, IsWarning)}"
+                                                         Margin="0,2,0,0" VerticalAlignment="Top" />
+                                            <TextBlock Grid.Column="1" FontSize="13" Text="{x:Bind Message}" TextWrapping="Wrap" />
+                                            <HyperlinkButton Grid.Column="2" Content="Fix" Padding="4,0" VerticalAlignment="Top"
+                                                             Tag="{x:Bind}" Click="OnGoToIssue"
+                                                             AutomationProperties.Name="{x:Bind Message}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <!-- Tab 2: App & toolkit details -->
+        <ContentControl x:Name="DetailsHost" Grid.Row="1"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsDetailsTab), Mode=OneWay}"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                        IsTabStop="False" />
+    </Grid>
 </UserControl>

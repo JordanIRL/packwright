@@ -16,15 +16,23 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
+    private readonly HashSet<ProcessToClose> _watchedProcesses = [];
 
-    public ExperiencePageViewModel(MainWindowViewModel main, ProjectSession session)
+    public ExperiencePageViewModel(MainWindowViewModel main, ProjectSession session, AppIconViewModel appIcon)
     {
         _main = main;
         _session = session;
+        AppIcon = appIcon;
         Welcome = new WelcomeEditorViewModel(Experience.InstallWelcome);
         Preview = new WelcomePreviewViewModel();
         Processes.CollectionChanged += OnProcessesChanged;
+        WatchProcesses();
+        Experience.PropertyChanged += OnExperiencePropertyChanged;
+        Experience.InstallWelcome.PropertyChanged += OnWelcomeModelPropertyChanged;
+        Experience.UninstallWelcome.PropertyChanged += OnWelcomeModelPropertyChanged;
+        Experience.RepairWelcome.PropertyChanged += OnWelcomeModelPropertyChanged;
         Toolkit.PropertyChanged += OnToolkitPropertyChanged;
+        Project.App.PropertyChanged += OnAppPropertyChanged;
         Experience.InstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged += OnProgressPropertyChanged;
@@ -35,14 +43,94 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     public override void Dispose()
     {
         Processes.CollectionChanged -= OnProcessesChanged;
+        UnwatchProcesses();
+        Experience.PropertyChanged -= OnExperiencePropertyChanged;
+        Experience.InstallWelcome.PropertyChanged -= OnWelcomeModelPropertyChanged;
+        Experience.UninstallWelcome.PropertyChanged -= OnWelcomeModelPropertyChanged;
+        Experience.RepairWelcome.PropertyChanged -= OnWelcomeModelPropertyChanged;
         Toolkit.PropertyChanged -= OnToolkitPropertyChanged;
+        Project.App.PropertyChanged -= OnAppPropertyChanged;
         Experience.InstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged -= OnProgressPropertyChanged;
         Welcome.Detach();
     }
 
-    private void OnProcessesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshPreview();
+    private void WatchProcesses()
+    {
+        foreach (var p in Processes)
+        {
+            if (_watchedProcesses.Add(p))
+            {
+                p.PropertyChanged += OnProcessItemPropertyChanged;
+            }
+        }
+    }
+
+    private void UnwatchProcesses()
+    {
+        foreach (var p in _watchedProcesses)
+        {
+            p.PropertyChanged -= OnProcessItemPropertyChanged;
+        }
+
+        _watchedProcesses.Clear();
+    }
+
+    private void OnProcessesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            UnwatchProcesses();
+            WatchProcesses();
+        }
+        else
+        {
+            if (e.OldItems is not null)
+            {
+                foreach (ProcessToClose p in e.OldItems)
+                {
+                    if (_watchedProcesses.Remove(p))
+                    {
+                        p.PropertyChanged -= OnProcessItemPropertyChanged;
+                    }
+                }
+            }
+
+            if (e.NewItems is not null)
+            {
+                foreach (ProcessToClose p in e.NewItems)
+                {
+                    if (_watchedProcesses.Add(p))
+                    {
+                        p.PropertyChanged += OnProcessItemPropertyChanged;
+                    }
+                }
+            }
+        }
+
+        RefreshPreview();
+    }
+
+    private void OnProcessItemPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshPreview();
+
+    private void OnExperiencePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(UserExperience.WelcomeCustomMessage))
+        {
+            RefreshPreview();
+        }
+    }
+
+    private void OnWelcomeModelPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshPreview();
+
+    private void OnAppPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AppInfo.Name) or nameof(AppInfo.Vendor) or nameof(AppInfo.Version) or nameof(AppInfo.InstallTitle))
+        {
+            RefreshPreview();
+        }
+    }
 
     private void OnProgressPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshPreview();
 
@@ -51,6 +139,10 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
         {
             OnPropertyChanged(nameof(IsFluent));
+        }
+        else if (e.PropertyName is nameof(ToolkitOptions.CompanyName) or nameof(ToolkitOptions.FluentAccentColor))
+        {
+            RefreshPreview();
         }
     }
 
@@ -98,6 +190,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public ToolkitOptions Toolkit => _session.Project.Toolkit;
 
+    public AppIconViewModel AppIcon { get; }
+
     public ObservableCollection<ProcessToClose> Processes => Experience.ProcessesToClose;
 
     public bool HasProcesses => Processes.Count > 0;
@@ -107,6 +201,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     [ObservableProperty] public partial DeploymentType SelectedType { get; set; } = DeploymentType.Install;
 
     [ObservableProperty] public partial WelcomeEditorViewModel Welcome { get; set; }
+
+    [ObservableProperty] public partial bool PreviewDarkMode { get; set; }
 
     partial void OnWelcomeChanged(WelcomeEditorViewModel oldValue, WelcomeEditorViewModel newValue) => oldValue?.Detach();
 
@@ -225,6 +321,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             }
             else
             {
+                OnPropertyChanged();
                 return;
             }
 
@@ -270,6 +367,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public override void OnShown()
     {
+        AppIcon.Refresh();
         OnAdvancedChanged();
         RefreshPreview();
     }
@@ -282,10 +380,20 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         }
     }
 
-    public override void OnProjectChanged() => RefreshPreview();
+    public override void OnProjectChanged()
+    {
+        AppIcon.Refresh();
+        RefreshPreview();
+    }
 
     private void RefreshPreview()
     {
+        var selectedPreset = SelectedPreset;
+        foreach (var option in Presets)
+        {
+            option.IsSelected = ReferenceEquals(option, selectedPreset);
+        }
+
         OnPropertyChanged(nameof(SelectedPreset));
         OnPropertyChanged(nameof(IsCustomPreset));
         OnPropertyChanged(nameof(AppsToCloseHint));
@@ -301,7 +409,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     [RelayCommand]
     private void AddProcess()
     {
-        var names = (NewProcessName ?? string.Empty).Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var names = (NewProcessName ?? string.Empty).Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var raw in names)
         {
             var name = ScriptGenerator.NormalizeProcessName(raw);
@@ -321,48 +429,27 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     private void UseSwatch(string hex) => AccentColor = hex;
 
     [RelayCommand]
-    private async Task BrowseAsset(string which)
+    private async Task BrowseBanner()
     {
-        var path = await _main.Dialogs.OpenFileAsync("Choose an image", FileTypes.Images);
+        var path = await _main.Dialogs.OpenFileAsync("Choose a banner image", FileTypes.Images);
         if (path is null || _main.Session != _session)
         {
             return;
         }
 
-        switch (which)
-        {
-            case "Logo":
-                Toolkit.LogoPath = path;
-                break;
-            case "LogoDark":
-                Toolkit.LogoDarkPath = path;
-                break;
-            case "Banner":
-                Toolkit.BannerPath = path;
-                break;
-        }
-
+        Toolkit.BannerPath = path;
         RefreshPreview();
     }
 
     [RelayCommand]
-    private void ClearAsset(string which)
+    private void ClearBanner()
     {
-        switch (which)
-        {
-            case "Logo":
-                Toolkit.LogoPath = string.Empty;
-                break;
-            case "LogoDark":
-                Toolkit.LogoDarkPath = string.Empty;
-                break;
-            case "Banner":
-                Toolkit.BannerPath = string.Empty;
-                break;
-        }
-
+        Toolkit.BannerPath = string.Empty;
         RefreshPreview();
     }
+
+    [RelayCommand]
+    private void EditAppIcon() => _main.GoToSection("application");
 
     [RelayCommand]
     private async Task CopyWelcomeCall()
@@ -439,8 +526,8 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
         {
             if (value)
             {
-                Options.Silent = false;
                 Options.Mode = WelcomeMode.Always;
+                Options.Silent = false;
             }
         }
     }
@@ -452,8 +539,8 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
         {
             if (value)
             {
-                Options.Silent = false;
                 Options.Mode = WelcomeMode.WhenAppsToClose;
+                Options.Silent = false;
             }
         }
     }
@@ -469,8 +556,8 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
         {
             if (value && !IsNever)
             {
-                Options.Mode = WelcomeMode.WhenAppsToClose;
                 Options.Silent = true;
+                Options.Mode = WelcomeMode.WhenAppsToClose;
             }
         }
     }
@@ -700,7 +787,7 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 }
 
 /// <summary>A ready-made choice for how much people see.</summary>
-public sealed class PresetOptionViewModel(ExperiencePreset preset)
+public sealed partial class PresetOptionViewModel(ExperiencePreset preset) : ObservableObject
 {
     public ExperiencePreset Preset { get; } = preset;
 
@@ -709,4 +796,6 @@ public sealed class PresetOptionViewModel(ExperiencePreset preset)
     public string Description => ExperiencePresets.Description(Preset);
 
     public bool IsDefault => Preset == ExperiencePresets.Default;
+
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 }

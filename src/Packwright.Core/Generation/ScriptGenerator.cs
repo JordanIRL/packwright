@@ -302,12 +302,15 @@ public static class ScriptGenerator
                 }
                 else if (plan.UsesProcessTimer && LiveProgress.IsLiveProcessStep(step))
                 {
+                    int? stepPercent = null;
                     if (plan.UsesStepPercentages && plan.StepRanges.TryGetValue(step, out var range))
                     {
+                        stepPercent = range.Start;
                         WriteProgressUpdate(w, progress, percent: range.Start, stageMessage: null);
                     }
 
-                    var extra = LiveWrapperParams(progress, step);
+                    var stageOverride = plan.UsesStages && phase != Phase.Main ? LiveProgress.PhaseStageMessage(type, phase) : null;
+                    var extra = LiveWrapperParams(progress, step, progressPercent: stepPercent, stageMessage: stageOverride);
                     foreach (var line in StepEmitter.Emit(step, commandOverride: "Invoke-PackwrightProcess", extraParameters: extra))
                     {
                         w.Line(line.Length == 0 ? string.Empty : "    " + line);
@@ -387,7 +390,9 @@ public static class ScriptGenerator
         ProgressOptions progress,
         Step step,
         int? progressStart = null,
-        int? progressEnd = null)
+        int? progressEnd = null,
+        int? progressPercent = null,
+        string? stageMessage = null)
     {
         var inv = CultureInfo.InvariantCulture;
         var extra = new List<(string, string)>();
@@ -401,9 +406,15 @@ public static class ScriptGenerator
             extra.Add(("ProgressEnd", end.ToString(inv)));
         }
 
-        if (!string.IsNullOrWhiteSpace(progress.StatusMessage))
+        if (progressPercent is { } percent)
         {
-            extra.Add(("ProgressMessage", Ps.Quote(progress.StatusMessage)));
+            extra.Add(("ProgressPercent", percent.ToString(inv)));
+        }
+
+        var message = !string.IsNullOrWhiteSpace(stageMessage) ? stageMessage : progress.StatusMessage;
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            extra.Add(("ProgressMessage", Ps.Quote(message)));
         }
 
         if (!string.IsNullOrWhiteSpace(progress.StatusMessageDetail))

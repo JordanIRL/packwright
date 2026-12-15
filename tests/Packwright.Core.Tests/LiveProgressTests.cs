@@ -213,12 +213,16 @@ public class LiveProgressTests
             $script:progressCalls = New-Object 'System.Collections.Generic.List[hashtable]'
             $script:fallbackMsiCalls = New-Object 'System.Collections.Generic.List[hashtable]'
             $script:fallbackProcessCalls = New-Object 'System.Collections.Generic.List[hashtable]'
+            $script:logEntries = New-Object 'System.Collections.Generic.List[string]'
             $script:closedCode = $null
             $script:sessionExitCode = $null
             $script:silent = $false
             $script:suppressReboot = $false
             $script:installedApps = @()
+            $script:mutexAvailable = $true
             $script:nextProcessExit = 0
+            $script:nextProcessStdOut = @()
+            $script:nextProcessStdErr = @()
             $script:processDelayMs = 0
 
             $adtSession = New-Object PSObject -Property @{
@@ -236,15 +240,15 @@ public class LiveProgressTests
 
             function Get-ADTConfig { return @{ MSI = @{ InstallParams = 'REBOOT=ReallySuppress /QN'; UninstallParams = 'REBOOT=ReallySuppress /QN'; MutexWaitTime = 10; LogPath = ''; LogPathNoAdminRights = '' } } }
             function Get-ADTStringTable { return @{ ProgressPrompt = @{ Message = @{ Install = 'Installing…'; Uninstall = 'Uninstalling…'; Repair = 'Repairing…' }; MessageDetail = @{ Install = 'This window closes automatically when finished.' } } } }
-            function Write-ADTLogEntry { param([string[]]$Message, [int]$Severity = 1) }
+            function Write-ADTLogEntry { param([string[]]$Message, [int]$Severity = 1) foreach ($m in $Message) { $script:logEntries.Add($m) } }
             function Show-ADTInstallationProgress { param([string]$StatusMessage = '', [string]$StatusMessageDetail = '', [Nullable[double]]$StatusBarPercentage = $null) $script:progressCalls.Add(@{ Message = $StatusMessage; Detail = $StatusMessageDetail; Percent = $StatusBarPercentage }) }
             function Close-ADTSession { param([Nullable[int]]$ExitCode = $null) $script:closedCode = $ExitCode }
             function Remove-ADTInvalidFileNameChars { param([string]$Name) return $Name }
-            function Test-ADTMutexAvailability { param([string]$MutexName, [TimeSpan]$MutexWaitTime) return $true }
+            function Test-ADTMutexAvailability { param([string]$MutexName, [TimeSpan]$MutexWaitTime) return $script:mutexAvailable }
             function Get-ADTMsiExitCodeMessage { param([uint32]$MsiExitCode) return "Code $MsiExitCode" }
             function Get-ADTMsiTableProperty { param([string]$LiteralPath, [string[]]$TransformPath, [string]$Table) return @{ ProductCode = '{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}' } }
             function Get-ADTApplication { param([Guid[]]$ProductCode, [switch]$IncludeUpdatesAndHotfixes) return $script:installedApps }
-            function Start-ADTMsiProcess { param([string]$Action, [string]$FilePath, [string]$ProductCode, [string[]]$ArgumentList, [string[]]$AdditionalArgumentList) $script:fallbackMsiCalls.Add(@{} + $PSBoundParameters) }
+            function Start-ADTMsiProcess { param([string]$Action, [string]$FilePath, [string]$ProductCode, [string[]]$ArgumentList, [string[]]$AdditionalArgumentList, [string[]]$Transforms, [switch]$SkipMSIAlreadyInstalledCheck) $script:fallbackMsiCalls.Add(@{} + $PSBoundParameters) }
             function Start-ADTProcess
             {
                 param([string]$FilePath, [string[]]$ArgumentList, [switch]$NoWait, [switch]$PassThru, [Nullable[TimeSpan]]$Timeout, [int[]]$SuccessExitCodes, [int[]]$RebootExitCodes, [string[]]$IgnoreExitCodes)
@@ -256,7 +260,7 @@ public class LiveProgressTests
                 $delay = $script:processDelayMs
                 $code = $script:nextProcessExit
                 $tcs = New-Object 'System.Threading.Tasks.TaskCompletionSource[object]'
-                $res = [PSCustomObject]@{ ExitCode = $code }
+                $res = [PSCustomObject]@{ ExitCode = $code; StdOut = $script:nextProcessStdOut; StdErr = $script:nextProcessStdErr }
                 if ($delay -le 0)
                 {
                     $tcs.SetResult($res)
@@ -293,6 +297,12 @@ public class LiveProgressTests
             Invoke-PackwrightMsi -Action 'Install' -FilePath 'dummy.msi' -ArgumentList '/a'
             $unsupportedSwitchCount = $script:fallbackMsiCalls.Count
 
+            # Repair skips cleanly when the product is not installed, matching Start-ADTMsiProcess.
+            $script:progressCalls.Clear()
+            $script:installedApps = @()
+            Invoke-PackwrightMsi -Action 'Repair' -FilePath 'dummy.msi' -ProgressStart 15 -ProgressEnd 85
+            $repairNotInstalledSkippedPct = if ($script:progressCalls.Count -gt 0) { $script:progressCalls[$script:progressCalls.Count - 1].Percent } else { -1 }
+
             # Compile PackwrightMsiRunner by extracting its Add-Type block from Invoke-PackwrightMsi.
             $fnText = (Get-Command Invoke-PackwrightMsi).Definition
             $startTag = "@'" + "`r`n"
@@ -301,6 +311,15 @@ public class LiveProgressTests
             $csEnd = $fnText.IndexOf("'@", $csStart)
             $csSource = $fnText.Substring($csStart, $csEnd - $csStart)
             Add-Type -Language CSharp -TypeDefinition $csSource
+
+            # Uninstall honours -SkipMSIAlreadyInstalledCheck: skips without it, reaches mutex check with it.
+            $script:mutexAvailable = $false
+            $beforeUninstallGuard = $script:fallbackMsiCalls.Count
+            Invoke-PackwrightMsi -Action 'Uninstall' -FilePath 'dummy.msi' -ProgressStart 0 -ProgressEnd 100
+            $uninstallWithoutSkipStayedOut = $script:fallbackMsiCalls.Count -eq $beforeUninstallGuard
+            Invoke-PackwrightMsi -Action 'Uninstall' -FilePath 'dummy.msi' -SkipMSIAlreadyInstalledCheck
+            $uninstallSkipCheckBypassedGuard = $uninstallWithoutSkipStayedOut -and ($script:fallbackMsiCalls.Count -gt $beforeUninstallGuard)
+            $script:mutexAvailable = $true
 
             $runner = New-Object PackwrightMsiRunner
             $runner.ProcessMessage([uint32]0x08000000, 'Action 21:55:12: CostFinalize. Computing space requirements')
@@ -332,6 +351,24 @@ public class LiveProgressTests
             $rebootRecorded = $script:sessionExitCode
 
             $script:processDelayMs = 0
+            $script:nextProcessExit = 0
+            $script:nextProcessStdOut = @('Installer stdout line')
+            $script:nextProcessStdErr = @('Installer stderr line')
+            $script:logEntries.Clear()
+            Invoke-PackwrightProcess -FilePath 'setup.exe'
+            $loggedStdOut = ($script:logEntries -join "`n") -like '*Installer stdout line*'
+            $loggedStdErr = ($script:logEntries -join "`n") -like '*Installer stderr line*'
+            $script:nextProcessStdOut = @()
+            $script:nextProcessStdErr = @()
+
+            $script:progressCalls.Clear()
+            $script:processDelayMs = 5400
+            $script:nextProcessExit = 0
+            Invoke-PackwrightProcess -FilePath 'setup.exe' -ProgressPercent 91 -ProgressMessage 'Installing…'
+            $exePercentMessage = if ($script:progressCalls.Count -gt 0) { $script:progressCalls[0].Message } else { '' }
+            $exePercentBar = if ($script:progressCalls.Count -gt 0) { $script:progressCalls[0].Percent } else { -1 }
+
+            $script:processDelayMs = 0
             $script:nextProcessExit = 1603
             $threwMessage = ''
             try { Invoke-PackwrightProcess -FilePath 'setup.exe' -ThrowOnFailure } catch { $threwMessage = $_.Exception.Message }
@@ -352,6 +389,8 @@ public class LiveProgressTests
                 silentMsiCount = $silentMsiCount
                 silentHasProgressKey = $silentHasProgressKey
                 unsupportedSwitchCount = $unsupportedSwitchCount
+                repairNotInstalledSkippedPct = $repairNotInstalledSkippedPct
+                uninstallSkipCheckBypassedGuard = $uninstallSkipCheckBypassedGuard
                 act1 = $act1
                 act2 = $act2
                 colonAction = $colonAction
@@ -361,6 +400,10 @@ public class LiveProgressTests
                 pctCleanup = $pctCleanup
                 exeElapsedDetail = $exeElapsedDetail
                 exeElapsedPercent = $exeElapsedPercent
+                exePercentMessage = $exePercentMessage
+                exePercentBar = $exePercentBar
+                loggedStdOut = $loggedStdOut
+                loggedStdErr = $loggedStdErr
                 rebootRecorded = $rebootRecorded
                 threwMessage = $threwMessage
                 failedClosedCode = $failedClosedCode
@@ -395,6 +438,8 @@ public class LiveProgressTests
         Assert.Equal(1, root.GetProperty("silentMsiCount").GetInt32());
         Assert.False(root.GetProperty("silentHasProgressKey").GetBoolean());
         Assert.Equal(2, root.GetProperty("unsupportedSwitchCount").GetInt32());
+        Assert.Equal(85, root.GetProperty("repairNotInstalledSkippedPct").GetInt32());
+        Assert.True(root.GetProperty("uninstallSkipCheckBypassedGuard").GetBoolean());
         Assert.Equal("Computing space requirements", root.GetProperty("act1").GetString());
         Assert.Equal("Copying new files", root.GetProperty("act2").GetString());
         Assert.Equal("Rolling back action: Copying new files", root.GetProperty("colonAction").GetString());
@@ -404,11 +449,52 @@ public class LiveProgressTests
         Assert.Equal(99, root.GetProperty("pctCleanup").GetInt32());
         Assert.Equal("Elapsed time: 0:05", root.GetProperty("exeElapsedDetail").GetString());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("exeElapsedPercent").ValueKind);
+        Assert.Equal("Installing… 91%", root.GetProperty("exePercentMessage").GetString());
+        Assert.Equal(91, root.GetProperty("exePercentBar").GetInt32());
+        Assert.True(root.GetProperty("loggedStdOut").GetBoolean());
+        Assert.True(root.GetProperty("loggedStdErr").GetBoolean());
         Assert.Equal(3010, root.GetProperty("rebootRecorded").GetInt32());
         Assert.Contains("1603", root.GetProperty("threwMessage").GetString());
         Assert.Equal(1603, root.GetProperty("failedClosedCode").GetInt32());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("ignoredClosedCode").ValueKind);
         Assert.Equal("Installing… 42%", root.GetProperty("fmtEllipsis").GetString());
         Assert.Equal("Installing Contoso (42%)", root.GetProperty("fmtPlain").GetString());
+    }
+
+    [Fact]
+    public void MixedMsiAndExeAndMultiPhaseExePreservePercentagesAndStageMessages()
+    {
+        var mixed = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var postExe = StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "post.exe", ["ArgumentList"] = "/S" });
+        mixed.Install.Post.Add(postExe);
+
+        var mixedPlan = LiveProgress.PlanFor(mixed, DeploymentType.Install);
+        Assert.True(mixedPlan.UsesPercentage);
+        Assert.True(mixedPlan.UsesProcessTimer);
+        Assert.True(mixedPlan.UsesStepPercentages);
+        var expectedStart = mixedPlan.StepRanges[postExe].Start;
+
+        var mixedScript = ScriptGenerator.Generate(mixed);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(mixedScript));
+        Assert.Empty(ScriptAnalyzer.Analyze(mixedScript));
+        Assert.Contains($"-ProgressPercent {expectedStart}", mixedScript);
+
+        var mixedImported = ScriptImporter.ImportText(mixedScript);
+        Assert.DoesNotContain(mixedImported.Messages, i => i.Severity == IssueSeverity.Warning);
+        Assert.Equal(mixedScript, ScriptGenerator.Generate(mixedImported.Project));
+
+        var staged = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        staged.Install.Pre.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "prep.exe", ["ArgumentList"] = "/S" }));
+        staged.Install.Post.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "finish.exe", ["ArgumentList"] = "/S" }));
+
+        var stagedScript = ScriptGenerator.Generate(staged);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(stagedScript));
+        Assert.Empty(ScriptAnalyzer.Analyze(stagedScript));
+        Assert.Contains("-ProgressMessage 'Preparing…'", stagedScript);
+        Assert.Contains("-ProgressMessage 'Finishing up…'", stagedScript);
+
+        var stagedImported = ScriptImporter.ImportText(stagedScript);
+        Assert.DoesNotContain(stagedImported.Messages, i => i.Severity == IssueSeverity.Warning);
+        Assert.Equal(stagedScript, ScriptGenerator.Generate(stagedImported.Project));
     }
 }

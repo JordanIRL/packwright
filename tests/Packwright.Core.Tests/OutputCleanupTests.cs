@@ -49,6 +49,29 @@ public class OutputCleanupTests
     }
 
     [Fact]
+    public void ABuildDoesNotDeleteArchivesOfOtherAppsSharingTheSameNamePrefix()
+    {
+        var intune = TestPaths.NewTempDirectory();
+        foreach (var name in new[]
+        {
+            "Contoso_Agent_1.0.intunewin",
+            "Contoso_Agent.intunewin",
+            "Contoso_Agent_2.0.intunewin",
+            "Contoso_Agent_Helper_1.0.intunewin",
+            "Contoso_Agent_Pro_2.0.intunewin",
+        })
+        {
+            File.WriteAllText(Path.Combine(intune, name), "x");
+        }
+
+        Assert.Equal(2, OutputCleanup.Clean(Project(), intune, TestPaths.NewTempDirectory(), "Contoso_Agent_2.0.intunewin", Guid.NewGuid()));
+
+        Assert.Equal(
+            ["Contoso_Agent_2.0.intunewin", "Contoso_Agent_Helper_1.0.intunewin", "Contoso_Agent_Pro_2.0.intunewin"],
+            Directory.GetFiles(intune).Select(Path.GetFileName).Order());
+    }
+
+    [Fact]
     public void ABuildKeepsTheTestsStillUsefulAndRemovesTheAppsOlderOnes()
     {
         var sandbox = TestPaths.NewTempDirectory();

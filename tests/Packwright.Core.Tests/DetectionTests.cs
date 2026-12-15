@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json.Nodes;
 using Packwright.Core.Analysis;
+using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
@@ -364,5 +367,85 @@ public class DetectionTests
         Assert.Equal("5.2.0", fill.Rule.ProductVersion);
         Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
         Assert.Contains("winget catalogue", fill.Caution);
+    }
+
+    [Fact]
+    public void UninstallEntryDetectionScriptComparesThreePartAndFourPartVersionsConsistently()
+    {
+        var rule = new DetectionRule
+        {
+            Kind = DetectionKind.UninstallEntry,
+            DisplayName = "Contoso Agent*",
+            MinimumVersion = "2.4.1.0",
+            Operator = ComparisonOperator.GreaterThanOrEqual,
+        };
+        var script = DetectionScriptGenerator.UninstallEntryScript(rule);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+
+        var fnStart = script.IndexOf("function ConvertTo-DetectionVersion", StringComparison.Ordinal);
+        var fnEnd = script.IndexOf("\r\n}", fnStart, StringComparison.Ordinal) + 3;
+        var helper = script[fnStart..fnEnd];
+
+        var harness = $$"""
+            $ErrorActionPreference = 'Stop'
+            {{helper}}
+            $a = ConvertTo-DetectionVersion '2.4.1'
+            $b = ConvertTo-DetectionVersion '2.4.1.0'
+            $c = ConvertTo-DetectionVersion '2'
+            $d = ConvertTo-DetectionVersion '2.0.0.0'
+            $e = ConvertTo-DetectionVersion '2.4.0'
+            Write-Output ("{0}|{1}|{2}|{3}" -f ($a -ge $b), ($a -eq $b), ($c -eq $d), ($e -lt $b))
+            """;
+        var file = Path.Combine(TestPaths.NewTempDirectory(), "check.ps1");
+        File.WriteAllText(file, harness, new UTF8Encoding(true));
+
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+        {
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        using var process = Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEnd().Trim();
+        var stderr = process.StandardError.ReadToEnd();
+        Assert.True(process.WaitForExit(15_000), "PowerShell check timed out.");
+        Assert.True(process.ExitCode == 0, $"PowerShell exited with {process.ExitCode}: {stderr}");
+        Assert.Equal("True|True|True|True", stdout);
+    }
+
+    [Fact]
+    public void SandboxDetectionTestScriptChecksCurrentUserForPerUserMsiInstalls()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var script = DetectionTestGenerator.Script(project);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+        Assert.Contains("[Microsoft.Win32.RegistryHive]::CurrentUser", script);
+    }
+
+    [Fact]
+    public void ProjectValidatorRejectsInvalidDetectionVersions()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var entry = Assert.Single(project.Detection.Rules);
+        entry.MinimumVersion = "not-a-version";
+        Assert.Contains(ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false),
+            i => i.Area == IssueArea.Detection && i.Severity == IssueSeverity.Error && i.Message.Contains("not-a-version"));
+
+        entry.MinimumVersion = "5";
+        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false),
+            i => i.Area == IssueArea.Detection && i.Severity == IssueSeverity.Error);
+
+        project.Detection.Rules.Clear();
+        project.Detection.Rules.Add(new DetectionRule
+        {
+            Kind = DetectionKind.Msi,
+            ProductCode = "{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}",
+            CheckProductVersion = true,
+            ProductVersion = "1",
+        });
+        Assert.Contains(ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false),
+            i => i.Area == IssueArea.Detection && i.Severity == IssueSeverity.Error && i.Message.Contains("MSI version '1'"));
     }
 }

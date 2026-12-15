@@ -211,18 +211,28 @@ public static partial class ScriptImporter
                 t.LanguageOverride = language;
             }
 
-            if (Psd1Reader.Get(data, "UI.DefaultTimeout") is long timeout && timeout != 3300)
+            if (Psd1Reader.Get(data, "UI.DefaultTimeout") is long timeout && timeout != 3300 && timeout is > 0 and <= int.MaxValue)
             {
                 t.DialogTimeoutSeconds = (int)timeout;
             }
 
-            t.LogoPath = CustomAsset(folder, Str("Assets.Logo"), DefaultAppIconSha256);
-            t.LogoDarkPath = CustomAsset(folder, Str("Assets.LogoDark"), DefaultAppIconSha256);
-            t.BannerPath = CustomAsset(folder, Str("Assets.Banner"), DefaultBannerSha256);
-            if (t.LogoDarkPath == t.LogoPath)
+            var logo = CustomAsset(folder, Str("Assets.Logo"), DefaultAppIconSha256);
+            var logoDark = CustomAsset(folder, Str("Assets.LogoDark"), DefaultAppIconSha256);
+            if (AppIcon.IsSupportedPath(logo))
             {
-                t.LogoDarkPath = string.Empty;
+                project.App.IconPath = logo;
             }
+            else if (AppIcon.IsSupportedPath(logoDark))
+            {
+                project.App.IconPath = logoDark;
+            }
+            else if (logo.Length > 0 || logoDark.Length > 0)
+            {
+                var unsupported = logo.Length > 0 ? logo : logoDark;
+                result.Add(IssueSeverity.Warning, $"Skipped custom logo {Path.GetFileName(unsupported)}: Packwright app icons must be PNG or JPG.");
+            }
+
+            t.BannerPath = CustomAsset(folder, Str("Assets.Banner"), DefaultBannerSha256);
         }
 
         var strings = Path.Combine(folder, "Strings", "strings.psd1");
@@ -254,8 +264,17 @@ public static partial class ScriptImporter
             return string.Empty;
         }
 
-        var relative = configured.Replace('\\', Path.DirectorySeparatorChar);
-        var path = Path.GetFullPath(Path.Combine(folder, "Config", relative));
+        var relative = configured.Trim().Replace('\\', Path.DirectorySeparatorChar);
+        string path;
+        try
+        {
+            path = Path.GetFullPath(Path.Combine(folder, "Config", relative));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return string.Empty;
+        }
+
         if (!File.Exists(path))
         {
             return string.Empty;

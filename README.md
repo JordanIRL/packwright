@@ -63,7 +63,11 @@ The package records ownership in a separate `Packwright.<id>` value. It refuses 
 
 **Prepares the Intune app.** The Company Portal name, publisher and description come from **Application**. Set the install experience, restart behaviour, return codes, maximum run time and icon on **Intune**. Every build includes an `.intunewin` file, an app definition and a publish script.
 
-**Removes copies people installed themselves.** Turn on **Removal remediation** on **Intune** and each build adds an Intune remediation to the `Remediation` folder. Its detection script finds the app the way the package's uninstall does: by the names in Installed apps, the product code and the MSI's upgrade code, which every version shares. A publisher check keeps other vendors' apps with similar names out. The remediation closes the app, runs the uninstall silently with the switches the package uses, and then deletes what the latest full lifecycle test found left behind. Choose **Copies people installed for themselves** to remove only copies in people's own profiles, along with each copy's folder, shortcuts and startup entry, and keep copies installed for the whole PC, such as the package's own. Choose **Every copy** to retire an app everywhere. Both scripts run as System, find copies for people who are signed out too, and write a log to the Intune Management Extension's log folder. `Publish-Remediation.ps1` adds them to Intune unassigned, ready for you to assign. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5.
+**Creates removal scripts for all matching versions.** Every build writes `Detect.ps1` and `Remediate.ps1` to the `Remediation` folder. Open it from **Build & test**. New projects default to **Every copy**, including user profiles, PC-wide installs and copies installed by Intune. To keep PC-wide installs, choose **User profiles only** on **Intune**. Projects that already generated removal scripts keep their previous scope.
+
+The scripts run as System and check Installed apps names, publishers and MSI product and upgrade codes. Each matching copy uses its own uninstall command or MSI product code. The package's minimum version and the version tested in Sandbox do not limit removal. Rebuild after a full lifecycle test to include the entries and cleanup it found. Review the matching rules before deploying. A product code alone can miss releases with a different code. If Packwright cannot identify the app, it writes the files with a warning and blocks removal and publication until you add a rule and rebuild.
+
+Building leaves the scripts on disk. Run `Publish-Remediation.ps1` to add them to Intune unassigned. Avoid assigning the remediation to devices that still need the app. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5.
 
 ![The removal remediation on Intune: which copies to remove, and what it looks for and cleans up](docs/images/intune-removal.png)
 
@@ -118,7 +122,7 @@ If a source moves, open **Files**, select the missing item and choose **Locate f
 | `Package` | The toolkit with your `Invoke-AppDeployToolkit.ps1`, your files in `Files` and `SupportFiles`, and your toolkit settings. Run `Invoke-AppDeployToolkit.exe` to deploy. |
 | `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. |
 | `Sandbox` | `Test-Lifecycle.wsb`, `Test-Interactive.wsb`, the scripts they run, the detection test and the small package that checks the sandbox can install apps. Each test writes its results and logs to `Sandbox\Results`. |
-| `Remediation` | With **Removal remediation** on: `Detect.ps1`, `Remediate.ps1`, `Publish-Remediation.ps1` and a README with the settings to use if you add the scripts in the Intune admin center yourself. |
+| `Remediation` | Every build includes `Detect.ps1`, `Remediate.ps1`, `Publish-Remediation.ps1` and `README.txt` with the matching rules and Intune settings. |
 
 To publish, run the script from the `Intune` folder:
 

@@ -242,14 +242,15 @@ foreach (var item in vm.NavItems.ToList())
                 // The removal remediation, using what the test found.
                 ShowPage<IntunePageViewModel>();
                 var intunePage = (IntunePageViewModel)vm.CurrentPage!;
-                intunePage.BuildRemovalRemediation = true;
-                Pump();
-                Check(intunePage.RemovalCanFind && !intunePage.HasRemovalConflict, "The removal remediation should find the app.");
+                Check(intunePage.RemovalCanFind && intunePage.RemovesEveryCopy && intunePage.HasRemovalConflict,
+                    "The removal remediation should cover every copy by default and warn about the package itself.");
                 Check(intunePage.RemovalSummary.Any(line => line.StartsWith("Then deletes what the uninstall leaves behind", StringComparison.Ordinal)),
                     "The removal remediation should clean up what the test found: " + string.Join(" | ", intunePage.RemovalSummary));
                 Check(intunePage.RemovalTestText.Contains("full lifecycle test on", StringComparison.Ordinal), "The removal remediation should name the test it uses.");
-                Tall(1010, () => Shoot("intune-removal"));
-                intunePage.BuildRemovalRemediation = false;
+                Tall(1050, () => Shoot("intune-removal"));
+                intunePage.RemovesUserCopies = true;
+                Check(!intunePage.HasRemovalConflict, "User-only removal should keep this machine installation.");
+                intunePage.RemovesEveryCopy = true;
                 Pump();
 
                 vm.SelectedNav = vm.NavItems.First(n => n.Page is BuildPageViewModel);
@@ -477,6 +478,7 @@ Check(overview.Session.Project.Detection.Rules[0].ProductVersion == "2.4.1", "Re
 dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
 Wait(overview.ContinueCommand.ExecuteAsync(null));
 Check(overview.Build.Result is { } built && File.Exists(built.IntuneWinFile), overview.Build.BuildError ?? "No .intunewin generated.");
+Check(overview.Build.HasRemediationFiles, "Save and build should create the removal scripts without opening Intune.");
 Check(overview.Session.IsSavedAndClean && ProjectSerializer.Load(dialogs.SavePath).Status.LastBuildId == overview.Build.Result!.BuildId,
     "Build status must be saved with the new project.");
 Check(overview.Build.OutputPath == Path.Combine(work, "Projects", "Output", "Agent"), "Expected the project-specific output folder.");

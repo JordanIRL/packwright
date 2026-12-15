@@ -121,20 +121,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     private RemovalPlan Removal => _removal ??= RemovalPlan.For(Project, _latestTest);
 
-    public bool BuildRemovalRemediation
-    {
-        get => Intune.BuildRemovalRemediation;
-        set
-        {
-            if (Intune.BuildRemovalRemediation != value)
-            {
-                Intune.BuildRemovalRemediation = value;
-                OnPropertyChanged();
-                RefreshRemoval(readTest: true);
-            }
-        }
-    }
-
     public bool RemovesUserCopies
     {
         get => Intune.RemovalScope == RemovalScope.InstalledByUsers;
@@ -161,7 +147,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool RemovalCanFind => Removal.CanFind;
 
-    public string RemovalCantFindText => RemovalPlan.CantFindMessage.Replace("The removal remediation wasn't built because Packwright", "Packwright", StringComparison.Ordinal);
+    public string RemovalCantFindText => RemovalPlan.CantFindMessage;
 
     public IReadOnlyList<string> RemovalSummary => Removal.Summary();
 
@@ -183,8 +169,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     }
 
     /// <summary>The remediation would also remove what this package installs.</summary>
-    public bool HasRemovalConflict => Intune.RemovalScope == RemovalScope.InstalledByUsers
-        && string.Equals(Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase);
+    public bool HasRemovalConflict => RemovesEveryCopy || string.Equals(Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase);
 
     private void SetRemovalScope(RemovalScope scope)
     {
@@ -200,13 +185,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (readTest)
         {
             var output = Project.Status.LastBuildOutput;
-            _latestTest = Intune.BuildRemovalRemediation && !string.IsNullOrWhiteSpace(output)
-                ? RemovalPlan.LatestTest(Path.Combine(output, "Sandbox"))
+            _latestTest = !string.IsNullOrWhiteSpace(output)
+                ? RemovalPlan.LatestTest(Path.Combine(output, "Sandbox"), Project)
                 : null;
         }
 
         _removal = null;
-        OnPropertyChanged(nameof(BuildRemovalRemediation));
         OnPropertyChanged(nameof(RemovesUserCopies));
         OnPropertyChanged(nameof(RemovesEveryCopy));
         OnPropertyChanged(nameof(RemovalCanFind));

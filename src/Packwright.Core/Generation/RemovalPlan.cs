@@ -93,7 +93,7 @@ public sealed partial class RemovalPlan
     /// <summary>Cleanup items that use toolkit variables a script outside the toolkit doesn't have.</summary>
     public List<string> LeftOut { get; } = [];
 
-    public const string CantFindMessage = "The removal remediation wasn't built because Packwright can't tell how to find the app. Name it in an Uninstall application step, or detect it by its Installed apps entry.";
+    public const string CantFindMessage = "The removal scripts are disabled because Packwright cannot identify the app. Add an Installed apps name or MSI product code to Uninstall or Detection and rebuild.";
 
     /// <summary>True when the remediation has something to look for.</summary>
     public bool CanFind => Names.Count > 0 || ProductCodes.Count > 0 || UpgradeCodes.Count > 0;
@@ -102,8 +102,8 @@ public sealed partial class RemovalPlan
     public string DisplayName => Scope == RemovalScope.Everywhere ? $"Remove {AppName}" : $"Remove {AppName} installed by users";
 
     public string Description => Scope == RemovalScope.Everywhere
-        ? $"Finds every copy of {AppName} on the PC and uninstalls it silently, then deletes what its uninstall leaves behind."
-        : $"Finds copies of {AppName} that people installed for themselves and uninstalls them silently, then deletes what's left in their profile. Copies installed for the whole PC stay.";
+        ? $"Silently uninstalls all matching versions of {AppName} from user profiles and the whole PC, including copies installed by Intune."
+        : $"Silently uninstalls all matching versions of {AppName} from user profiles. Copies installed for the whole PC stay.";
 
     /// <summary>The plan for <paramref name="project"/>, adding what <paramref name="test"/> found when there is one.</summary>
     public static RemovalPlan For(PackageProject project, TestReport? test = null)
@@ -117,7 +117,7 @@ public sealed partial class RemovalPlan
         {
             if (type == DeploymentType.Uninstall && step.Enabled)
             {
-                plan.AddStep(step, vendor, installer);
+                plan.AddStep(step, vendor, installer, project.App.Version);
             }
         }
 
@@ -128,7 +128,7 @@ public sealed partial class RemovalPlan
             {
                 var name = rule.DisplayName.Trim();
                 var publisher = string.IsNullOrWhiteSpace(rule.PublisherFilter) ? vendor : WildcardToRegex(rule.PublisherFilter.Trim());
-                plan.AddName(WildcardToRegex(name), Label(name, wildcard: true), publisher, string.Empty, plan.ArgumentsFor(name));
+                plan.AddDisplayName(name, "Wildcard", publisher, string.Empty, plan.ArgumentsFor(name), rule.MinimumVersion, project.App.Version);
             }
             else if (rule.Kind == DetectionKind.Msi)
             {
@@ -136,21 +136,22 @@ public sealed partial class RemovalPlan
             }
         }
 
-        // Every version of an MSI shares its upgrade code, and Installed apps shows the MSI's product name.
+        // Include releases with different product codes, including a selected MSI inside an EXE.
         if (installer is { Kind: InstallerKind.Msi })
         {
-            if (Guid.TryParse(installer.UpgradeCode, out var upgrade))
+            plan.AddProductCode(installer.ProductCode);
+            plan.AddMsi(installer.ProductName, installer.ProductVersion, installer.Manufacturer, installer.UpgradeCode, vendor);
+        }
+        else if (installer?.InstalledApp is { } seen)
+        {
+            if (seen.WindowsInstaller)
             {
-                plan.UpgradeCodes.Add(PackGuid(upgrade));
+                plan.AddProductCode(seen.ProductCode);
             }
 
-            plan.AddProductCode(installer.ProductCode);
-            if (!string.IsNullOrWhiteSpace(installer.ProductName))
-            {
-                var pattern = NamePattern(installer.ProductName, installer.ProductVersion);
-                var publisher = PublisherPattern(installer.Manufacturer) is { Length: > 0 } maker ? maker : vendor;
-                plan.AddName(WildcardToRegex(pattern), Label(pattern, wildcard: pattern.EndsWith('*')), publisher, "MSI", null);
-            }
+            var publisher = PublisherPattern(seen.Publisher) is { Length: > 0 } maker ? maker : vendor;
+            plan.AddDisplayName(seen.DisplayName, "Exact", publisher, seen.WindowsInstaller ? "MSI" : "EXE",
+                plan.ArgumentsFor(seen.DisplayName), seen.DisplayVersion);
         }
 
         // What the latest full lifecycle test saw: the entries the install added and the uninstall removed, other apps
@@ -165,24 +166,26 @@ public sealed partial class RemovalPlan
                     plan.AddProductCode(app.Key);
                 }
 
-                // A name an existing rule already finds, with this publisher, adds nothing.
-                if (plan.Names.Any(n => Matches(n.Pattern, app.Name) && (n.Publisher.Length == 0 || app.Publisher.Length == 0 || Matches(n.Publisher, app.Publisher))))
-                {
-                    continue;
-                }
-
-                var pattern = NamePattern(app.Name, app.Version);
-                var wildcard = pattern.EndsWith('*');
-                plan.AddName(WildcardToRegex(pattern), Label(pattern, wildcard), wildcard ? vendor : string.Empty,
-                    app.Msi switch { true => "MSI", false => "EXE", _ => string.Empty }, plan.ArgumentsFor(app.Name));
+                var publisher = PublisherPattern(app.Publisher) is { Length: > 0 } maker ? maker : vendor;
+                plan.AddDisplayName(app.Name, "Exact", publisher, app.Msi switch { true => "MSI", false => "EXE", _ => string.Empty },
+                    plan.ArgumentsFor(app.Name), app.Version, project.App.Version);
             }
 
             foreach (var group in leftovers.Groups.Where(g => g.Kind is LeftoverGroupKind.LeftBehind or LeftoverGroupKind.StillInstalled))
             {
                 foreach (var step in group.Fix)
                 {
-                    plan.AddStep(step, vendor, installer);
+                    var observed = test.Apps.FirstOrDefault(a => a.Name == step.Get("Name"));
+                    plan.AddStep(step, PublisherPattern(observed?.Publisher), installer, observed?.Version ?? project.App.Version);
                 }
+            }
+        }
+
+        foreach (var msi in installer?.Options?.Msis ?? [])
+        {
+            if (Guid.TryParse(msi.ProductCode, out var code) && plan.ProductCodes.Contains(code.ToString("B"), StringComparer.OrdinalIgnoreCase))
+            {
+                plan.AddMsi(msi.ProductName, msi.ProductVersion, msi.Manufacturer, msi.UpgradeCode, vendor);
             }
         }
 
@@ -204,15 +207,23 @@ public sealed partial class RemovalPlan
     }
 
     /// <summary>The newest finished full lifecycle test in <paramref name="sandboxDir"/> that uninstalled the package.</summary>
-    public static TestReport? LatestTest(string? sandboxDir)
+    public static TestReport? LatestTest(string? sandboxDir, PackageProject project)
     {
         if (string.IsNullOrWhiteSpace(sandboxDir))
         {
             return null;
         }
 
+        // A shared output folder can hold reports for other apps. Never inherit their removal rules.
+        var title = IntuneArtifacts.DisplayName(project);
+        bool IsSameApp(string? name) => !string.IsNullOrWhiteSpace(name)
+            && (name.Equals(project.App.DisplayTitle, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(title, StringComparison.OrdinalIgnoreCase)
+                || (name.StartsWith(title + " ", StringComparison.OrdinalIgnoreCase) && Version.TryParse(name[(title.Length + 1)..], out _)));
+
         return TestReport.ReadAll(sandboxDir)
             .Where(r => r.IsFinished && r.ScenarioValue == TestScenario.Lifecycle && r.Checks.Any(c => c.Id == "uninstall-apps"))
+            .Where(r => IsSameApp(r.AppName))
             .MaxBy(r => r.Finished);
     }
 
@@ -236,10 +247,14 @@ public sealed partial class RemovalPlan
 
             if (UpgradeCodes.Count > 0)
             {
-                parts.Add("the upgrade code every version of the MSI shares");
+                parts.Add("a matching MSI upgrade code");
             }
 
-            lines.Add("Windows Installer products with " + StepCatalog.JoinWords(parts));
+            lines.Add("Windows Installer products with " + string.Join(" or ", parts));
+            if (Names.Count == 0 && UpgradeCodes.Count == 0)
+            {
+                lines.Add("Only these product codes are known. Add an Installed apps name to find releases with other codes");
+            }
         }
 
         if (Processes.Count > 0)
@@ -281,7 +296,7 @@ public sealed partial class RemovalPlan
 
     // ------------------------------------------------------------------ building
 
-    private void AddStep(Step step, string vendor, InstallerAnalysis? installer)
+    private void AddStep(Step step, string vendor, InstallerAnalysis? installer, string version)
     {
         switch (step.Type)
         {
@@ -292,17 +307,7 @@ public sealed partial class RemovalPlan
                 var additional = step.Get("AdditionalArgumentList").Trim();
                 foreach (var name in Ps.SplitList(step.Get("Name")))
                 {
-                    var (pattern, label, publisher) = step.Get("NameMatch") switch
-                    {
-                        "Exact" => ("^" + Escape(name) + "$", $"named {name}", string.Empty),
-                        "Wildcard" => (WildcardToRegex(name), Label(name, wildcard: true), vendor),
-                        "Regex" => (name, $"matching {name}", vendor),
-                        _ => (Escape(name), $"with {name} in the name", vendor),
-                    };
-                    if (Meaningful(name))
-                    {
-                        AddName(pattern, label, publisher, type, (arguments, additional));
-                    }
+                    AddDisplayName(name, step.Get("NameMatch"), vendor, type, (arguments, additional), version, installer?.BestVersion);
                 }
 
                 foreach (var code in Ps.SplitList(step.Get("ProductCode")))
@@ -331,18 +336,20 @@ public sealed partial class RemovalPlan
         }
     }
 
-    private void AddName(string pattern, string label, string publisher, string type, (string? Arguments, string Additional) arguments)
+    private void AddMsi(string name, string version, string manufacturer, string upgradeCode, string vendor)
     {
-        if (Names.Any(n => string.Equals(n.Pattern, pattern, StringComparison.OrdinalIgnoreCase)))
+        if (Guid.TryParse(upgradeCode, out var upgrade))
         {
-            return;
+            var packed = PackGuid(upgrade);
+            if (!UpgradeCodes.Contains(packed))
+            {
+                UpgradeCodes.Add(packed);
+            }
         }
 
-        Names.Add(new RemovalNameRule(pattern, label, publisher, type, type == "MSI" ? null : arguments.Arguments, arguments.Additional));
+        var publisher = PublisherPattern(manufacturer) is { Length: > 0 } maker ? maker : vendor;
+        AddDisplayName(name, "Exact", publisher, "MSI", (null, string.Empty), version);
     }
-
-    private void AddName(string pattern, string label, string publisher, string type, string? arguments)
-        => AddName(pattern, label, publisher, type, (arguments, string.Empty));
 
     /// <summary>The switches the package's uninstall uses for an app with this name, so the remediation runs what the test checked.</summary>
     private (string? Arguments, string Additional) ArgumentsFor(string name)
@@ -462,33 +469,72 @@ public sealed partial class RemovalPlan
         return string.IsNullOrWhiteSpace(name) ? "the app" : name;
     }
 
-    private static string Label(string pattern, bool wildcard) => wildcard ? $"named like {pattern}" : $"named {pattern}";
+    private const string Release = @"(?:[\s_-]+\(?|\()(?:v(?:ersion)?\.?\s*)?(?<number>\d+(?:\.\d+)*)\)?";
+    private const string Architecture = @"\s*\(?(?:x86|x64|arm64|(?:32|64)[ -]?bit)\)?";
 
-    /// <summary>"Contoso Agent 2.4.1" with version 2.4.1 becomes "Contoso Agent*", so other versions match too.</summary>
-    public static string NamePattern(string displayName, string version)
+    [GeneratedRegex(Release + @"(?=$|[\s_(*?-]|\.[*?])", RegexOptions.IgnoreCase)]
+    private static partial Regex ReleaseInName();
+
+    [GeneratedRegex(Architecture + "$", RegexOptions.IgnoreCase)]
+    private static partial Regex TrailingArchitecture();
+
+    // A standalone number can be a product name (Microsoft 365) or a short release (2610 for 26.10).
+    private static bool IsRelease(string number, string?[] versions) => number.Contains('.')
+        || versions.Any(v => number == v?.Trim() || (Version.TryParse(v, out var version)
+            && (number == $"{version.Major}" || number == $"{version.Major}{version.Minor:D2}")));
+
+    private void AddDisplayName(string displayName, string match, string publisher, string type,
+        (string? Arguments, string Additional) arguments, params string?[] versions)
     {
         var name = displayName.Trim();
-        var shown = version?.Trim() ?? string.Empty;
-        if (shown.Length > 0)
+        if (!Meaningful(name))
         {
-            var index = name.IndexOf(shown, StringComparison.OrdinalIgnoreCase);
-            if (index < 0)
-            {
-                var shortVersion = string.Join('.', shown.Split('.').Take(2));
-                index = shortVersion.Contains('.') ? name.IndexOf(shortVersion, StringComparison.OrdinalIgnoreCase) : -1;
-            }
-
-            if (index > 0)
-            {
-                var stem = name[..index].TrimEnd(' ', '-', 'v', 'V', '(');
-                if (Meaningful(stem))
-                {
-                    return stem + "*";
-                }
-            }
+            return;
         }
 
-        return name;
+        var (pattern, label) = DisplayNamePattern(name, match, versions);
+        if (!Names.Any(n => n.Pattern.Equals(pattern, StringComparison.OrdinalIgnoreCase) && (n.Type.Length == 0 || n.Type == type)))
+        {
+            Names.Add(new RemovalNameRule(pattern, label, publisher, type, type == "MSI" ? null : arguments.Arguments, arguments.Additional));
+        }
+    }
+
+    /// <summary>Vary the release in a display name without turning "Agent 2.4" into a match for "Agent Viewer".</summary>
+    private static (string Pattern, string Label) DisplayNamePattern(string name, string match, string?[] versions)
+    {
+        if (match == "Regex")
+        {
+            return (name, $"matching {name}");
+        }
+
+        var release = ReleaseInName().Matches(name).LastOrDefault(m => IsRelease(m.Groups["number"].Value, versions));
+        var wildcard = match == "Wildcard";
+        var contains = !wildcard && match != "Exact";
+        if (release is null && contains)
+        {
+            return (Escape(name), $"with {name} in the name");
+        }
+
+        if (release is null && wildcard && (name.Contains('*') || name.Contains('?')))
+        {
+            return (WildcardToRegex(name), $"named like {name}");
+        }
+
+        var stem = release is null ? TrailingArchitecture().Replace(name, "") : name[..release.Index];
+        if (!Meaningful(stem))
+        {
+            return ("^" + Escape(name) + "$", $"named {name}");
+        }
+
+        // A trailing wildcard on the version (2.4.*) must not widen the product name.
+        // Keep edition text such as "Pro" if it follows the version.
+        var suffix = release is null ? "" : name[(release.Index + release.Length)..];
+        var arch = suffix.Length == 0 || (wildcard && suffix is "*" or ".*")
+            || TrailingArchitecture().Match(suffix) is { Success: true, Index: 0 };
+        string Part(string text) => wildcard ? WildcardPart(text) : Escape(text);
+        var end = arch ? $"(?:{Architecture})?" : Part(suffix);
+        var start = contains ? "" : "^";
+        return ($"{start}{Part(stem)}(?:{Release})?{end}$", $"named {stem}" + (arch ? "" : suffix));
     }
 
     /// <summary>"Contoso Ltd." becomes Contoso: a publisher must contain the company's first distinctive word.</summary>
@@ -500,11 +546,10 @@ public sealed partial class RemovalPlan
     }
 
     /// <summary>A wildcard pattern (* and ?) as an anchored regular expression.</summary>
-    public static string WildcardToRegex(string wildcard)
-    {
-        var escaped = Escape(wildcard.Trim()).Replace("\\*", ".*", StringComparison.Ordinal).Replace("\\?", ".", StringComparison.Ordinal);
-        return "^" + escaped + "$";
-    }
+    public static string WildcardToRegex(string wildcard) => "^" + WildcardPart(wildcard.Trim()) + "$";
+
+    private static string WildcardPart(string text) =>
+        Escape(text).Replace("\\*", ".*", StringComparison.Ordinal).Replace("\\?", ".", StringComparison.Ordinal);
 
     /// <summary>Text as a regular expression that matches it literally. Spaces stay as they are, so the pattern stays readable.</summary>
     private static string Escape(string text) => Regex.Escape(text).Replace("\\ ", " ", StringComparison.Ordinal);

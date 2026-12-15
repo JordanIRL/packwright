@@ -1,6 +1,6 @@
 namespace Packwright.Core.Packaging;
 
-/// <summary>Prepare all three outputs on the destination volume before replacing any of the previous build.</summary>
+/// <summary>Prepare all outputs on the destination volume before replacing any of the previous build.</summary>
 internal sealed class BuildStaging(string output) : IDisposable
 {
     private readonly string _root = Directory.CreateDirectory(Path.Combine(output, $".packwright-{Guid.NewGuid():N}")).FullName;
@@ -10,7 +10,6 @@ internal sealed class BuildStaging(string output) : IDisposable
     public string Intune => Path.Combine(_root, "Intune");
     public string Sandbox => Path.Combine(_root, "Sandbox");
 
-    /// <summary>The removal remediation. Each build replaces the previous one, or removes it when there's none.</summary>
     public string Remediation => Path.Combine(_root, Generation.RemovalRemediation.FolderName);
 
     public void Commit()
@@ -89,15 +88,7 @@ internal sealed class BuildStaging(string output) : IDisposable
                 Backup(path);
             }
 
-            if (Directory.Exists(remediation))
-            {
-                Backup(remediation, directory: true);
-            }
-
-            if (Directory.Exists(Remediation))
-            {
-                Move(Remediation, remediation, directory: true);
-            }
+            PublishFiles(Remediation, remediation);
         }
         catch (Exception failure)
         {

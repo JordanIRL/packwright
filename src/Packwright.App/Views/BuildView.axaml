@@ -171,12 +171,20 @@
                             </Grid>
                         </Button>
                     </Grid>
+                    <Button Classes="row" Background="{DynamicResource SunkenBrush}" IsVisible="{Binding HasRemediationFiles}"
+                            Command="{Binding OpenOutputCommand}" CommandParameter="Remediation">
+                        <Grid ColumnDefinitions="Auto,Auto,*">
+                            <c:LucideIcon NameKey="folder-open" Width="20" Height="20" Classes="accent" Margin="0,0,12,0" />
+                            <TextBlock Grid.Column="1" Text="Remediation" FontWeight="Medium" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Classes="caption" Margin="12,0,0,0" Text="Detect.ps1, Remediate.ps1 and publishing instructions" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
                     <ItemsControl ItemsSource="{Binding Result.Warnings, FallbackValue={x:Null}}" IsVisible="{Binding HasResultWarnings}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="x:String">
                                 <Grid ColumnDefinitions="Auto,*" Margin="0,2">
                                     <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
-                                    <TextBlock Grid.Column="1" Classes="body" FontSize="13" Text="{Binding}" />
+                                    <TextBlock Grid.Column="1" Classes="body" FontSize="13" Text="{Binding}" TextWrapping="Wrap" />
                                 </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

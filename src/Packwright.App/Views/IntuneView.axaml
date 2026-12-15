@@ -139,6 +139,61 @@
                 </StackPanel>
             </Border>
 
+            <Border Classes="card">
+                <StackPanel Spacing="16">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="3" Margin="0,0,16,0">
+                            <TextBlock Classes="h3" Text="Removal remediation" />
+                            <TextBlock Classes="help" Margin="0" TextWrapping="Wrap" Text="An Intune remediation that finds the app on PCs and uninstalls it silently, using what this package and its Sandbox test know about it." />
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="1" IsChecked="{Binding BuildRemovalRemediation}" VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Spacing="16" IsVisible="{Binding BuildRemovalRemediation}">
+                        <StackPanel Spacing="6">
+                            <RadioButton GroupName="RemovalScope" IsChecked="{Binding RemovesUserCopies}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Copies people installed for themselves" />
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Only copies in someone's own profile. Copies installed for the whole PC, such as this package's, stay." />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="RemovalScope" IsChecked="{Binding RemovesEveryCopy}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Every copy" />
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="Including copies installed for the whole PC. For an app you're retiring, not one you deploy." />
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+                        <Border Classes="notice warning" IsVisible="{Binding HasRemovalConflict}">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
+                                <TextBlock Grid.Column="1" Classes="body" FontSize="13" TextWrapping="Wrap" Text="This package installs for the signed-in user, so its own copies count as installed by people too. Don't assign the remediation to devices that get the package." />
+                            </Grid>
+                        </Border>
+                        <Border Classes="notice warning" IsVisible="{Binding !RemovalCanFind}">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <c:LucideIcon NameKey="triangle-alert" Classes="warning" Margin="0,1,10,0" VerticalAlignment="Top" />
+                                <TextBlock Grid.Column="1" Classes="body" FontSize="13" TextWrapping="Wrap" Text="{Binding RemovalCantFindText}" />
+                            </Grid>
+                        </Border>
+                        <StackPanel Spacing="8" IsVisible="{Binding RemovalCanFind}">
+                            <TextBlock Classes="label" Margin="0" Text="What it looks for and removes" />
+                            <ItemsControl ItemsSource="{Binding RemovalSummary}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                                            <c:LucideIcon NameKey="check" Width="14" Height="14" Margin="0,2,10,0" VerticalAlignment="Top" />
+                                            <TextBlock Grid.Column="1" Classes="body" FontSize="13" TextWrapping="Wrap" Text="{Binding}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Classes="help" Margin="0" TextWrapping="Wrap" Text="{Binding RemovalTestText}" />
+                        </StackPanel>
+                        <TextBlock Classes="help" Margin="0" TextWrapping="Wrap" Text="Each build puts it in the Remediation folder beside the package, with a script that adds it to Intune. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5." />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <Border Classes="card advanced">
                 <StackPanel Spacing="14">
                     <Grid ColumnDefinitions="*,Auto,Auto">

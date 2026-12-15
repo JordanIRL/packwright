@@ -238,6 +238,20 @@ foreach (var item in vm.NavItems.ToList())
                 uninstallPage.SelectedStep = uninstallPage.Phases.SelectMany(p => p.Steps).FirstOrDefault(st => st.Step.Type == "remove-leftovers");
                 Pump();
                 Tall(1500, () => Shoot("uninstall-cleanup"));
+
+                // The removal remediation, using what the test found.
+                ShowPage<IntunePageViewModel>();
+                var intunePage = (IntunePageViewModel)vm.CurrentPage!;
+                intunePage.BuildRemovalRemediation = true;
+                Pump();
+                Check(intunePage.RemovalCanFind && !intunePage.HasRemovalConflict, "The removal remediation should find the app.");
+                Check(intunePage.RemovalSummary.Any(line => line.StartsWith("Then deletes what the uninstall leaves behind", StringComparison.Ordinal)),
+                    "The removal remediation should clean up what the test found: " + string.Join(" | ", intunePage.RemovalSummary));
+                Check(intunePage.RemovalTestText.Contains("full lifecycle test on", StringComparison.Ordinal), "The removal remediation should name the test it uses.");
+                Tall(1010, () => Shoot("intune-removal"));
+                intunePage.BuildRemovalRemediation = false;
+                Pump();
+
                 vm.SelectedNav = vm.NavItems.First(n => n.Page is BuildPageViewModel);
                 Pump();
             }

@@ -51,6 +51,10 @@ The package records ownership in a separate `Packwright.<id>` value. It refuses 
 
 **Prepares the Intune app.** The Company Portal name, publisher and description come from **Application**. Set the install experience, restart behaviour, return codes, maximum run time and icon on **Intune**. Every build includes an `.intunewin` file, an app definition and a publish script.
 
+**Removes copies people installed themselves.** Turn on **Removal remediation** on **Intune** and each build adds an Intune remediation to the `Remediation` folder. Its detection script finds the app the way the package's uninstall does: by the names in Installed apps, the product code and the MSI's upgrade code, which every version shares. A publisher check keeps other vendors' apps with similar names out. The remediation closes the app, runs the uninstall silently with the switches the package uses, and then deletes what the latest full lifecycle test found left behind. Choose **Copies people installed for themselves** to remove only copies in people's own profiles, along with each copy's folder, shortcuts and startup entry, and keep copies installed for the whole PC, such as the package's own. Choose **Every copy** to retire an app everywhere. Both scripts run as System, find copies for people who are signed out too, and write a log to the Intune Management Extension's log folder. `Publish-Remediation.ps1` adds them to Intune unassigned, ready for you to assign. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5.
+
+![The removal remediation on Intune: which copies to remove, and what it looks for and cleans up](docs/images/intune-removal.png)
+
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.
 
 **Tests in Windows Sandbox.** Choose **Full lifecycle** to install, reinstall, repair when configured, and uninstall the package. Packwright checks exit codes, run time, logs, detection, Installed apps, shortcuts, pending restarts and anything left behind. Choose **Install as people see it** to review the dialogs. Results appear on **Build & test** during the run. Select **Open the log** to read the toolkit log in your default viewer.
@@ -74,6 +78,7 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 | Create and build packages | Windows 10 or 11, or macOS |
 | Test in Windows Sandbox | Windows 10 or 11 Pro, Enterprise or Education with Windows Sandbox turned on |
 | Publish to Intune | The [IntuneWin32App](https://github.com/MSEndpointMgr/IntuneWin32App) PowerShell module and an Entra ID app registration with the `DeviceManagementApps.ReadWrite.All` delegated permission |
+| Publish the removal remediation | The Microsoft.Graph.Authentication PowerShell module and the `DeviceManagementScripts.ReadWrite.All` delegated permission on the same app registration |
 | Build from source | The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
 Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default version in **Settings**. To change it, download another release or add a `PSAppDeployToolkit_Template_v4.zip` file or extracted template folder, then select **Make default**.
@@ -101,6 +106,7 @@ If a source moves, open **Files**, select the missing item and choose **Locate f
 | `Package` | The toolkit with your `Invoke-AppDeployToolkit.ps1`, your files in `Files` and `SupportFiles`, and your toolkit settings. Run `Invoke-AppDeployToolkit.exe` to deploy. |
 | `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. |
 | `Sandbox` | `Test-Lifecycle.wsb`, `Test-Interactive.wsb`, the scripts they run, the detection test and the small package that checks the sandbox can install apps. Each test writes its results and logs to `Sandbox\Results`. |
+| `Remediation` | With **Removal remediation** on: `Detect.ps1`, `Remediate.ps1`, `Publish-Remediation.ps1` and a README with the settings to use if you add the scripts in the Intune admin center yourself. |
 
 To publish, run the script from the `Intune` folder:
 

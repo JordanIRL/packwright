@@ -94,6 +94,12 @@ public sealed partial class LeftoverAnalysis
 
     public IReadOnlyList<string> KeptApps { get; private set; } = [];
 
+    /// <summary>
+    /// What the package itself puts in Installed apps: the entries the install added and the uninstall removed,
+    /// leaving out runtimes, hidden parts of bundles and entries Windows adds on its own.
+    /// </summary>
+    public IReadOnlyList<TestApp> RemovedApps { get; private set; } = [];
+
     /// <summary>True when something needs fixing: the app left things behind, or apps it added are still installed.</summary>
     public bool NeedsCleanup => LeftBehindCount > 0 || StillInstalledApps.Count > 0;
 
@@ -231,6 +237,11 @@ public sealed partial class LeftoverAnalysis
         }
 
         analysis.StillInstalledApps = stillApps.Select(a => a.Name).ToList();
+        analysis.RemovedApps = report.Checks.Any(c => c.Id == "uninstall-apps")
+            ? apps.Where(a => a.Removed && !a.Hidden && !a.Runtime && !a.Noise)
+                .Select(a => new TestApp { Key = a.Key, Name = a.Name, Version = a.Version, Publisher = a.Publisher, InstallLocation = a.InstallLocation, Msi = a.Msi, Removed = true })
+                .ToList()
+            : [];
         analysis.KeptApps = keptApps.Select(a => a.Name).ToList();
 
         // Left behind by the app: the cleanup step.

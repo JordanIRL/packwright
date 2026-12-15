@@ -25,6 +25,9 @@ public sealed class BuildResult
     public string IntunePath { get; set; } = string.Empty;
     public string IntuneWinFile { get; set; } = string.Empty;
     public string SandboxPath { get; set; } = string.Empty;
+
+    /// <summary>The removal remediation's folder, or empty when the build has none.</summary>
+    public string RemediationPath { get; set; } = string.Empty;
     public List<string> Log { get; } = [];
     public List<string> Warnings { get; } = [];
     public TimeSpan Duration { get; set; }
@@ -208,6 +211,21 @@ public static partial class PackageBuilder
 
         SandboxConfig.WriteFiles(project, result.PackagePath, staging.Sandbox, result.SandboxPath, result.BuildId);
         Report("Wrote Windows Sandbox test files");
+
+        if (project.Intune.BuildRemovalRemediation)
+        {
+            var plan = RemovalPlan.For(project, RemovalPlan.LatestTest(result.SandboxPath));
+            if (plan.CanFind)
+            {
+                RemovalRemediation.WriteTo(staging.Remediation, project, plan);
+                result.RemediationPath = Path.Combine(output, RemovalRemediation.FolderName);
+                Report(plan.Test is null ? "Wrote the removal remediation" : "Wrote the removal remediation, with what the latest full lifecycle test found");
+            }
+            else
+            {
+                result.Warnings.Add(RemovalPlan.CantFindMessage);
+            }
+        }
 
         // Once the first rename starts, finish the swap or roll back as a unit.
         ct.ThrowIfCancellationRequested();

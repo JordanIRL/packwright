@@ -10,6 +10,9 @@ internal sealed class BuildStaging(string output) : IDisposable
     public string Intune => Path.Combine(_root, "Intune");
     public string Sandbox => Path.Combine(_root, "Sandbox");
 
+    /// <summary>The removal remediation. Each build replaces the previous one, or removes it when there's none.</summary>
+    public string Remediation => Path.Combine(_root, Generation.RemovalRemediation.FolderName);
+
     public void Commit()
     {
         // Two builds can prepare files independently, but their renames must never interleave.
@@ -56,7 +59,8 @@ internal sealed class BuildStaging(string output) : IDisposable
         var package = Path.Combine(output, "Package");
         var intune = Path.Combine(output, "Intune");
         var sandbox = Path.Combine(output, "Sandbox");
-        foreach (var folder in new[] { package, intune, sandbox })
+        var remediation = Path.Combine(output, Generation.RemovalRemediation.FolderName);
+        foreach (var folder in new[] { package, intune, sandbox, remediation })
         {
             if (Directory.Exists(folder) && new DirectoryInfo(folder).LinkTarget is not null)
             {
@@ -83,6 +87,16 @@ internal sealed class BuildStaging(string output) : IDisposable
             foreach (var path in SandboxConfig.RetiredLaunchers(package, sandbox))
             {
                 Backup(path);
+            }
+
+            if (Directory.Exists(remediation))
+            {
+                Backup(remediation, directory: true);
+            }
+
+            if (Directory.Exists(Remediation))
+            {
+                Move(Remediation, remediation, directory: true);
             }
         }
         catch (Exception failure)

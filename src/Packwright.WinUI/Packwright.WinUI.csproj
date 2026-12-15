@@ -15,6 +15,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWinUI>true</UseWinUI>
     <Platforms>x64</Platforms>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'AnyCPU' or '$(Platform)' == 'Any CPU'">x64</Platform>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <!-- Packwright targets 64-bit x64 Windows, and the Windows App SDK needs a runtime identifier. -->
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
@@ -28,14 +29,42 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
-    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
 
-  <!-- Debug symbols and the signing manifest of PowerShell's native library aren't needed to run. -->
+  <!-- Keep only English WinUI native MUI packs and drop compile-time metadata / unused SDK helpers from build and publish output. -->
+  <Target Name="TrimWindowsAppSdkPayload"
+          DependsOnTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"
+          AfterTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"
+          BeforeTargets="AssignTargetPaths;CoreCompile">
+    <ItemGroup>
+      <None Remove="@(None)"
+            Condition="('%(None.Extension)' == '.mui' and !$([System.String]::Copy('%(None.Link)').StartsWith('en-', System.StringComparison.OrdinalIgnoreCase)))
+                       or '%(None.Extension)' == '.winmd'
+                       or '%(None.Filename)%(None.Extension)' == 'RestartAgent.exe'
+                       or '%(None.Filename)%(None.Extension)' == 'map.html'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="TrimUnusedWinUiCopyLocal" AfterTargets="ResolveReferences" BeforeTargets="_CopyFilesMarkedCopyLocal">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+                               Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'map.html'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Debug symbols, non-English MUI packs and files not needed at runtime stay out of the published package. -->
   <Target Name="LeaveOutFilesNotNeededToRun" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb' or '%(Filename)%(Extension)' == 'build.manifest' or '%(Filename)%(Extension)' == 'build.manifest.sig'" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'
+                                        or '%(ResolvedFileToPublish.Extension)' == '.winmd'
+                                        or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'build.manifest'
+                                        or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'build.manifest.sig'
+                                        or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'RestartAgent.exe'
+                                        or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'map.html'
+                                        or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'createdump.exe'
+                                        or ('%(ResolvedFileToPublish.Extension)' == '.mui' and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('en-', System.StringComparison.OrdinalIgnoreCase)))" />
     </ItemGroup>
   </Target>
 

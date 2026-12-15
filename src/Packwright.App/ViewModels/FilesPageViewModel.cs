@@ -207,7 +207,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
         }
 
         _main.RefreshPagesAfterBulkChange();
-        _main.ShowToast($"Added install, uninstall and repair steps for {file.Name}.");
+        _main.ShowToast($"Added default deployment steps for {file.Name}.");
     }
 }
 

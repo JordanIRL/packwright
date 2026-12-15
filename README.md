@@ -79,6 +79,8 @@ Building leaves the scripts on disk. Run `Publish-Remediation.ps1` to add them t
 
 **Tests in Windows Sandbox.** Choose **Full lifecycle** to install, reinstall, repair when configured, and uninstall the package. Packwright checks exit codes, run time, logs, detection, Installed apps, shortcuts, pending restarts and anything left behind. Choose **Install as people see it** to review the dialogs. Results appear on **Build & test** during the run. Select **Open the log** to read the toolkit log in your default viewer.
 
+New EXE packages leave **Repair** empty. Add a vendor's repair command under **Advanced settings** if available. For Citrix Workspace, Sandbox skips an older duplicate repair command and reports reinstall code `40032` as “already up to date” only when detection passes. This leaves Intune return codes unchanged.
+
 **Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test or copy the publish command. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
 
 Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a successful test of the current build moves the package to **Tested**. Packwright checks the app definition, archive metadata, publish script and any referenced detection script or icon before offering the publish command.

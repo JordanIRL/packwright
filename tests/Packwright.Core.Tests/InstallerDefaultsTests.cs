@@ -42,14 +42,14 @@ public class InstallerDefaultsTests
         });
 
     [Fact]
-    public void AutomaticSuggestionsUpdateTheOriginalThreeSteps()
+    public void ExeSuggestionsDoNotCreateARepairCommand()
     {
         var (project, installer, previous) = NewExe();
         FindBetterSwitches(installer);
 
         Assert.True(InstallerSwitches.TryAdoptSuggestion(project, installer, previous));
         Assert.Equal("/S", Assert.Single(project.Install.Main).Get("ArgumentList"));
-        Assert.Equal("/S", Assert.Single(project.Repair.Main).Get("ArgumentList"));
+        Assert.Empty(project.Repair.Main);
         Assert.Equal("/S", Assert.Single(project.Uninstall.Main).Get("ArgumentList"));
     }
 
@@ -57,6 +57,7 @@ public class InstallerDefaultsTests
     public void EditedInstallKeepsTheWholeSetOfSwitches()
     {
         var (project, installer, previous) = NewExe();
+        project.Repair.Main.Add(project.Install.Main[0].Clone());
         project.Install.Main[0].Set("ArgumentList", "/quiet /custom");
         FindBetterSwitches(installer);
 
@@ -83,6 +84,7 @@ public class InstallerDefaultsTests
     public void AutomaticSuggestionsPreserveEditedRepairAndUninstall(string repair, string uninstall)
     {
         var (project, installer, previous) = NewExe();
+        project.Repair.Main.Add(project.Install.Main[0].Clone());
         project.Repair.Main[0].Set("ArgumentList", repair);
         project.Uninstall.Main[0].Set("ArgumentList", uninstall);
         FindBetterSwitches(installer);
@@ -91,6 +93,9 @@ public class InstallerDefaultsTests
         Assert.Equal("/S", project.Install.Main[0].Get("ArgumentList"));
         Assert.Equal(repair, project.Repair.Main[0].Get("ArgumentList"));
         Assert.Equal(uninstall, project.Uninstall.Main[0].Get("ArgumentList"));
+
+        InstallerSwitches.SetInstallArguments(project, installer, "/silent");
+        Assert.Equal(repair, project.Repair.Main[0].Get("ArgumentList"));
     }
 
     [Theory]

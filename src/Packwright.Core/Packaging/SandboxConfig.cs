@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
@@ -92,12 +93,27 @@ public static class SandboxConfig
 
     public static string TestConfigJson(PackageProject project, Guid? buildId = null)
     {
+        // Only interpret a vendor exit code if we can attribute it to this installer.
+        var install = project.Install.Main.FirstOrDefault(s => s.Enabled);
+        var citrixWorkspace = project.Install.EnabledStepCount == 1 && install is { Type: "exe" }
+            && project.Files.Any(f => f.Analysis is { Kind: InstallerKind.Exe, Framework: InstallerFramework.CitrixSetup } a
+                && a.BestName.StartsWith("Citrix Workspace", StringComparison.OrdinalIgnoreCase)
+                && InstallerSwitches.IsSameFile(install.Get("FilePath"), f));
+
+        // Older projects copied the install command into Repair. Leave the saved steps intact.
+        var duplicateRepair = citrixWorkspace && install is { Values.Count: 2, Condition.IsActive: false, ContinueOnError: false }
+            && project.Repair.Pre.Count == 0 && project.Repair.Post.Count == 0
+            && project.Repair.Main is [{ Type: "exe", Enabled: true, ContinueOnError: false, Note: "", Condition.IsActive: false } repair]
+            && repair.Values.Count == 2 && repair.Get("FilePath") == install.Get("FilePath")
+            && repair.Get("ArgumentList") == install.Get("ArgumentList");
         var config = new
         {
             buildId,
             appName = project.App.DisplayTitle,
             maxRuntimeMinutes = project.Intune.MaxRuntimeMinutes <= 0 ? 60 : project.Intune.MaxRuntimeMinutes,
-            hasRepair = project.Repair.Main.Count + project.Repair.Pre.Count + project.Repair.Post.Count > 0,
+            citrixWorkspace,
+            duplicateRepair,
+            hasRepair = project.Repair.EnabledStepCount > 0 && !duplicateRepair,
             returnCodes = project.Intune.ReturnCodes.Select(r => new { code = r.Code, type = r.Type }).ToList(),
             logPath = project.Toolkit.LogPath.Trim(),
             sandboxCheck = new { msi = SandboxPrep.CheckMsiFileName, productCode = SandboxPrep.CheckProductCode },
@@ -254,11 +270,13 @@ public static class SandboxConfig
             Save-Report
         }
 
-        function Get-ResultType([System.Int32]$Code)
+        function Get-ConfiguredResultType([System.Int32]$Code)
         {
-            $match = @($config.returnCodes | Where-Object { $_.code -eq $Code }) | Select-Object -First 1
-            if ($match) { return [System.String]$match.type }
-            return 'failed'
+            foreach ($entry in $config.returnCodes)
+            {
+                if ($entry.code -eq $Code) { return [System.String]$entry.type }
+            }
+            return $null
         }
 
         # Every Installed apps entry, including the parts of bundles and updates that Installed apps hides.
@@ -397,13 +415,20 @@ public static class SandboxConfig
                 try { $process.Kill() } catch { }
                 $report.runs.Add([pscustomobject]@{ run = $Run; deploymentType = $DeploymentType; deployMode = $DeployMode; exitCode = $null; result = 'timedOut'; seconds = $seconds; started = $start.ToString('o') })
                 Add-Check -Id "$Run-exit" -Title "$Run finished" -Status 'failed' -Detail "Still running after $limitMinutes minutes, so the test stopped it. Intune stops a package after $($config.maxRuntimeMinutes) minutes. The logs show what it was doing." -Run $Run
+                Test-Detected -Run $Run -Expected ($DeploymentType -ne 'Uninstall')
                 return 'failed'
             }
             $code = $process.ExitCode
-            $type = Get-ResultType -Code $code
+            $type = Get-ConfiguredResultType -Code $code
+            # Citrix CTX695019. Check detection once and keep the original code in the report.
+            $detection = Get-DetectionResult
+            $alreadyCurrent = -not $type -and $config.citrixWorkspace -and $Run -eq 'Reinstall' -and $code -eq 40032 -and $detection.detected
+            if ($alreadyCurrent) { $type = 'success' }
+            elseif (-not $type) { $type = 'failed' }
             $report.runs.Add([pscustomobject]@{ run = $Run; deploymentType = $DeploymentType; deployMode = $DeployMode; exitCode = $code; result = $type; seconds = $seconds; started = $start.ToString('o') })
 
             $meaning = switch ($type) { 'success' { 'success' } 'softReboot' { 'success, restart needed' } 'hardReboot' { 'success, the device restarts' } 'retry' { 'Intune tries again later' } default { 'failure' } }
+            if ($alreadyCurrent) { $meaning = 'Citrix Workspace is already up to date' }
             $status = switch ($type) { 'success' { 'passed' } 'softReboot' { 'passed' } 'hardReboot' { 'warning' } 'retry' { 'warning' } default { 'failed' } }
             Add-Check -Id "$Run-exit" -Title "$Run finished" -Status $status -Detail "Exit code $code ($meaning) after $seconds s." -Run $Run
 
@@ -415,6 +440,7 @@ public static class SandboxConfig
             }
 
             Test-ToolkitLog -Run $Run -Since $start
+            Test-Detected -Run $Run -Expected ($DeploymentType -ne 'Uninstall') -Detection $detection
             return $type
         }
 
@@ -455,10 +481,14 @@ public static class SandboxConfig
             Add-Check -Id "$Run-log" -Title "Toolkit log for $($Run.ToLowerInvariant())" -Status $status -Detail "$errors errors and $warnings warnings in $($log.Name)." -Run $Run
         }
 
-        function Test-Detected([System.String]$Run, [System.Boolean]$Expected)
+        function Get-DetectionResult
         {
-            try { $detection = Test-PackwrightDetection }
-            catch { $detection = [pscustomobject]@{ detected = $false; rules = @([pscustomobject]@{ rule = 'Detection'; passed = $false; detail = "The check stopped with an error: $($_.Exception.Message)" }) } }
+            try { Test-PackwrightDetection }
+            catch { [pscustomobject]@{ detected = $false; rules = @([pscustomobject]@{ rule = 'Detection'; passed = $false; detail = "The check stopped with an error: $($_.Exception.Message)" }) } }
+        }
+
+        function Test-Detected([System.String]$Run, [System.Boolean]$Expected, $Detection = (Get-DetectionResult))
+        {
             $detail = (@($detection.rules) | ForEach-Object { "$(if ($_.passed) { 'Met' } else { 'Not met' }): $($_.rule). $($_.detail)" }) -join ' '
             if (-not $detail) { $detail = 'The package has no detection rules.' }
             if ($Expected)
@@ -521,8 +551,7 @@ public static class SandboxConfig
                 $entriesBefore = @(Get-UninstallEntries | ForEach-Object { $_.key })
                 $mode = if ($Scenario -eq 'Interactive') { 'Interactive' } else { 'Silent' }
 
-                $installType = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
-                Test-Detected -Run 'Install' -Expected $true
+                $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
                 $added = @(Get-InstalledApps | Where-Object { $appsBefore -notcontains $_.key })
 
                 # Everything the install added to Installed apps, so Packwright can tell runtimes and add-ons apart.
@@ -554,19 +583,20 @@ public static class SandboxConfig
                 if ($Scenario -eq 'Lifecycle')
                 {
                     $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode 'Silent' -Run 'Reinstall'
-                    Test-Detected -Run 'Reinstall' -Expected $true
                     if ($config.hasRepair)
                     {
                         $null = Invoke-Deployment -DeploymentType 'Repair' -DeployMode 'Silent' -Run 'Repair'
-                        Test-Detected -Run 'Repair' -Expected $true
+                    }
+                    elseif ($config.duplicateRepair)
+                    {
+                        Add-Check -Id 'repair-exit' -Title 'Repair skipped' -Status 'skipped' -Detail 'The repair command repeats the Citrix Workspace install command already tested by Reinstall.' -Run 'Repair'
                     }
                     else
                     {
-                        Add-Check -Id 'repair-exit' -Title 'Repair' -Status 'skipped' -Detail 'The package has no repair steps.' -Run 'Repair'
+                        Add-Check -Id 'repair-exit' -Title 'Repair skipped' -Status 'skipped' -Detail 'The package has no enabled repair steps.' -Run 'Repair'
                     }
 
                     $null = Invoke-Deployment -DeploymentType 'Uninstall' -DeployMode 'Silent' -Run 'Uninstall'
-                    Test-Detected -Run 'Uninstall' -Expected $false
                     $remaining = @($added | Where-Object { $key = $_.key; @(Get-InstalledApps | Where-Object { $_.key -eq $key }).Count -gt 0 })
                     $entriesAfter = @(Get-UninstallEntries | ForEach-Object { $_.key })
                     for ($i = 0; $i -lt $addedEntries.Count; $i++)

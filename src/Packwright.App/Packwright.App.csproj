@@ -52,7 +52,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Packwright.Core\Packwright.Core.csproj" />
+    <ProjectReference Include="..\Packwright.Presentation\Packwright.Presentation.csproj" />
   </ItemGroup>
 
 </Project>

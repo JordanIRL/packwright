@@ -678,11 +678,11 @@ internal sealed class NoDialogs : IDialogs
     public string? InstallerPath { get; set; }
     public Func<InstallerUpdate, bool>? Review { get; set; }
 
-    public Task<string?> OpenFileAsync(string title, params FilePickerFileType[] types) => Task.FromResult(InstallerPath);
+    public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult(InstallerPath);
 
     public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(Review?.Invoke(update) ?? false);
 
-    public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FilePickerFileType[] types) => Task.FromResult(SavePath);
+    public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types) => Task.FromResult(SavePath);
 
     public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
 

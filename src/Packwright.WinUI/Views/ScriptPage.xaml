@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Views.ScriptPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:vm="using:Packwright.App.ViewModels">
+    <Grid Margin="40,0,40,28" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <SelectorBar x:Name="FileBar" SelectionChanged="OnFileSelected" />
+            <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.Summary, Mode=OneWay}"
+                       VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyCommand}" AutomationProperties.Name="Copy">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                    <TextBlock Text="Copy" />
+                </StackPanel>
+            </Button>
+            <Button Grid.Column="3" Command="{x:Bind Vm.ExportCommand}" AutomationProperties.Name="Save a copy">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                    <TextBlock Text="Save a copy" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <c:CodeView x:Name="Code" Text="{x:Bind Vm.Text, Mode=OneWay}" />
+            <Border Grid.Column="1" Style="{StaticResource CardStyle}" Width="300" VerticalAlignment="Top" Padding="8,14,8,8"
+                    Visibility="{x:Bind local:Bind.Visible(Vm.HasProblems), Mode=OneWay}">
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="8,0,0,0">
+                        <FontIcon Glyph="&#xEA39;" FontSize="16" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Problems in the script" />
+                    </StackPanel>
+                    <ListView ItemsSource="{x:Bind Vm.Problems, Mode=OneWay}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnProblemClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ScriptProblemViewModel">
+                                <StackPanel Padding="0,6" Spacing="2">
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Location}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{x:Bind Message}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

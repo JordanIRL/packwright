@@ -63,3 +63,14 @@ public sealed class NullableDoubleConverter : IValueConverter
         return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var d) ? d : new BindingNotification(new FormatException("Enter a number."), BindingErrorType.DataValidationError);
     }
 }
+
+/// <summary>Turns a #RRGGBB colour from a view model into a brush.</summary>
+public sealed class HexToBrushConverter : IValueConverter
+{
+    public static readonly HexToBrushConverter Instance = new();
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is string text && Avalonia.Media.Color.TryParse(text, out var color) ? new Avalonia.Media.SolidColorBrush(color) : null;
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => BindingOperations.DoNothing;
+}

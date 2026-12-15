@@ -31,7 +31,7 @@
 
         <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
             <Border Classes="card" Padding="0" ClipToBounds="True" Background="{DynamicResource CodeBackgroundBrush}">
-                <ae:TextEditor x:Name="Editor" Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
+                <ae:TextEditor x:Name="Editor" IsReadOnly="True" ShowLineNumbers="True"
                                FontFamily="{StaticResource CodeFont}" FontSize="13" Padding="8,10,8,10"
                                HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                Background="Transparent" Foreground="{DynamicResource InkBrush}"

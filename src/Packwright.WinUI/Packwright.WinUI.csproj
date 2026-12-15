@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The WinUI 3 version of the app: a proof of concept beside the Avalonia app, on the same view models. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Packwright.WinUI</AssemblyName>
+    <RootNamespace>Packwright.WinUI</RootNamespace>
+    <ApplicationIcon>..\Packwright.App\Assets\packwright.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseWinUI>true</UseWinUI>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <!-- Build for this machine's architecture unless a runtime is given, as the Windows App SDK needs one. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <!-- No MSIX package and no runtime to install: the app carries .NET and the Windows App SDK, and publishes as one exe. -->
+  <PropertyGroup>
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <SelfContained>true</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+
+  <!-- Debug symbols and the signing manifest of PowerShell's native library aren't needed to run. -->
+  <Target Name="LeaveOutFilesNotNeededToRun" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb' or '%(Filename)%(Extension)' == 'build.manifest' or '%(Filename)%(Extension)' == 'build.manifest.sig'" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <Content Include="..\Packwright.App\Assets\packwright-256.png" Link="Assets\packwright-256.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Packwright.App\Assets\packwright.ico" Link="Assets\packwright.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\licenses\**" LinkBase="licenses" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- WinUI and what it needs, without the AI, machine learning, search and widgets parts of the full Windows App SDK. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="TextMateSharp.Grammars" Version="2.0.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Packwright.Presentation\Packwright.Presentation.csproj" />
+  </ItemGroup>
+
+</Project>

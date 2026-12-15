@@ -1,7 +1,7 @@
 using System.Text;
-using AvaloniaEdit.Document;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.App.Services;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -37,7 +37,8 @@ public sealed partial class ScriptPageViewModel : PageViewModel
 
     [ObservableProperty] public partial GeneratedFile SelectedFile { get; set; }
 
-    public TextDocument Document { get; } = new();
+    /// <summary>The selected file, with \n line endings.</summary>
+    [ObservableProperty] public partial string Text { get; set; } = string.Empty;
 
     [ObservableProperty] public partial IReadOnlyList<ScriptProblemViewModel> Problems { get; set; } = [];
 
@@ -82,13 +83,10 @@ public sealed partial class ScriptPageViewModel : PageViewModel
         }
 
         text = text.Replace("\r\n", "\n");
-        if (Document.Text != text)
-        {
-            Document.Replace(0, Document.TextLength, text);
-        }
+        Text = text;
 
         Problems = problems;
-        var lines = Document.LineCount;
+        var lines = text.Count(c => c == '\n') + 1;
         Summary = SelectedFile.Kind == GeneratedFileKind.Settings
             ? SelectedFile.Description
             : $"{lines} lines, for PSAppDeployToolkit {ToolkitVersion}";
@@ -148,7 +146,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
     [RelayCommand]
     private async Task Copy()
     {
-        await _main.Dialogs.CopyTextAsync(Document.Text.Replace("\n", "\r\n"));
+        await _main.Dialogs.CopyTextAsync(Text.Replace("\n", "\r\n"));
         _main.ShowToast($"Copied {SelectedFile.Name}.");
     }
 
@@ -156,13 +154,13 @@ public sealed partial class ScriptPageViewModel : PageViewModel
     private async Task Export()
     {
         var name = SelectedFile.Kind == GeneratedFileKind.Settings ? "Toolkit-settings.txt" : SelectedFile.Name;
-        var path = await _main.Dialogs.SaveFileAsync($"Save {SelectedFile.Name}", name, Path.GetExtension(name).TrimStart('.'), Services.Dialogs.PowerShell, Services.Dialogs.AllFiles);
+        var path = await _main.Dialogs.SaveFileAsync($"Save {SelectedFile.Name}", name, Path.GetExtension(name).TrimStart('.'), FileTypes.PowerShell, FileTypes.AllFiles);
         if (path is null)
         {
             return;
         }
 
-        await File.WriteAllTextAsync(path, Document.Text.Replace("\n", "\r\n"), new UTF8Encoding(true));
+        await File.WriteAllTextAsync(path, Text.Replace("\n", "\r\n"), new UTF8Encoding(true));
         _main.ShowToast($"Saved {Path.GetFileName(path)}.");
     }
 }

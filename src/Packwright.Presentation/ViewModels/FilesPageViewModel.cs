@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.App.Services;
 using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
@@ -73,7 +74,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
         var title = $"Locate {item.Name}";
         var path = item.File.IsDirectory
             ? await _main.Dialogs.PickFolderAsync(title)
-            : await _main.Dialogs.OpenFileAsync(title, Services.Dialogs.AllFiles);
+            : await _main.Dialogs.OpenFileAsync(title, FileTypes.AllFiles);
         if (path is null)
         {
             return;
@@ -108,7 +109,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
     [RelayCommand]
     private async Task AddFiles()
     {
-        var path = await _main.Dialogs.OpenFileAsync("Add a file", Services.Dialogs.AllFiles);
+        var path = await _main.Dialogs.OpenFileAsync("Add a file", FileTypes.AllFiles);
         if (path is not null)
         {
             await AddPathsAsync([path]);

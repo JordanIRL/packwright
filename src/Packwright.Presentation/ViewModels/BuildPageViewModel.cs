@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
@@ -17,7 +16,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
-    private readonly DispatcherTimer _resultsTimer;
+    private readonly IUiTimer _resultsTimer;
     private CancellationTokenSource? _cts;
 
     public BuildPageViewModel(MainWindowViewModel main, ProjectSession session, InstallerPageViewModel installer)
@@ -40,15 +39,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
         };
         Scenarios = SandboxConfig.Scenarios.Select(s => new TestScenarioOption(s)).ToList();
         SelectedScenario = Scenarios[0];
-        _resultsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        _resultsTimer.Tick += (_, _) => RefreshReports();
+        _resultsTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(3), RefreshReports);
         RefreshReports();
     }
 
     /// <summary>Raised when another page asks to show the build or test section.</summary>
     public event EventHandler<string>? FocusRequested;
 
-    public void Focus(string section) => Dispatcher.UIThread.Post(() => FocusRequested?.Invoke(this, section), DispatcherPriority.Background);
+    public void Focus(string section) => UiPlatform.Current.Post(() => FocusRequested?.Invoke(this, section));
 
     // ------------------------------------------------------------------ tests
 

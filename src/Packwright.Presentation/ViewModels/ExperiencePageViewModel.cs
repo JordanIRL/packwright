@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.App.Services;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
@@ -121,9 +121,9 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             {
                 Toolkit.FluentAccentColor = string.Empty;
             }
-            else if (TryParseColor(text, out var color))
+            else if (ColorText.TryParse(text, out var a, out var r, out var g, out var b))
             {
-                Toolkit.FluentAccentColor = $"0x{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+                Toolkit.FluentAccentColor = $"0x{a:X2}{r:X2}{g:X2}{b:X2}";
             }
             else
             {
@@ -131,12 +131,15 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             }
 
             OnPropertyChanged();
-            OnPropertyChanged(nameof(AccentBrush));
+            OnPropertyChanged(nameof(AccentSwatch));
             RefreshPreview();
         }
     }
 
-    public IBrush AccentBrush => TryParseColor(ToHex(Toolkit.FluentAccentColor), out var c) ? new SolidColorBrush(c) : new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
+    /// <summary>The accent colour as #RRGGBB for the swatch, with the toolkit blue when none is set.</summary>
+    public string AccentSwatch => ColorText.ToRgbHex(ToHex(Toolkit.FluentAccentColor), DefaultAccent);
+
+    internal const string DefaultAccent = "#0078D4";
 
     public IReadOnlyList<string> AccentSwatches { get; } = ["#0078D4", "#1E6B5A", "#4A4FB5", "#A4262C", "#CA5010", "#5C2E91", "#038387", "#393939"];
 
@@ -189,7 +192,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
         OnPropertyChanged(nameof(IsFluent));
-        OnPropertyChanged(nameof(AccentBrush));
+        OnPropertyChanged(nameof(AccentSwatch));
     }
 
     [RelayCommand]
@@ -217,7 +220,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     [RelayCommand]
     private async Task BrowseAsset(string which)
     {
-        var path = await _main.Dialogs.OpenFileAsync("Choose an image", Services.Dialogs.Images);
+        var path = await _main.Dialogs.OpenFileAsync("Choose an image", FileTypes.Images);
         if (path is null)
         {
             return;
@@ -286,23 +289,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         }
 
         return text;
-    }
-
-    internal static bool TryParseColor(string text, out Color color)
-    {
-        color = default;
-        text = text.Trim();
-        if (text.Length == 0)
-        {
-            return false;
-        }
-
-        if (!text.StartsWith('#') && text.Length is 6 or 8 && text.All(Uri.IsHexDigit))
-        {
-            text = "#" + text;
-        }
-
-        return Color.TryParse(text, out color);
     }
 }
 
@@ -465,7 +451,8 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial string CountdownText { get; set; } = string.Empty;
 
-    [ObservableProperty] public partial IBrush Accent { get; set; } = new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
+    /// <summary>The accent colour as #RRGGBB.</summary>
+    [ObservableProperty] public partial string Accent { get; set; } = ExperiencePageViewModel.DefaultAccent;
 
     [ObservableProperty] public partial string NotShownReason { get; set; } = string.Empty;
 
@@ -540,9 +527,7 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             : canDefer && welcome.ForceCountdown is > 0 ? welcome.ForceCountdown
             : null;
         CountdownText = countdown is { } seconds ? $"Automatic Start Countdown  {TimeSpan.FromSeconds(seconds):hh\\:mm\\:ss}" : string.Empty;
-        Accent = ExperiencePageViewModel.TryParseColor(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), out var c)
-            ? new SolidColorBrush(c)
-            : new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
+        Accent = ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), ExperiencePageViewModel.DefaultAccent);
     }
 }
 

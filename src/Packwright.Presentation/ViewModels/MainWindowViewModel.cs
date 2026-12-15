@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
@@ -15,7 +14,7 @@ namespace Packwright.App.ViewModels;
 
 public sealed partial class MainWindowViewModel : ObservableObject
 {
-    private readonly DispatcherTimer _timer;
+    private readonly IUiTimer _timer;
 
     public MainWindowViewModel(IDialogs dialogs, AppSettings settings, ToolkitLibrary toolkits)
     {
@@ -50,16 +49,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
             CurrentPage?.OnAdvancedChanged();
         };
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
         var ticks = 0;
-        _timer.Tick += (_, _) =>
+        _timer = UiPlatform.Current.CreateTimer(TimeSpan.FromMilliseconds(900), () =>
         {
             RefreshSession();
             if (++ticks % 6 == 0 && Session is { } session)
             {
                 _ = VerifySourcesAsync(session, full: false);
             }
-        };
+        });
         _timer.Start();
     }
 
@@ -359,7 +357,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void ShowToast(string message)
     {
         Toast = message;
-        DispatcherTimer.RunOnce(() =>
+        UiPlatform.Current.RunOnce(() =>
         {
             if (Toast == message)
             {
@@ -517,7 +515,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task NewFromInstaller()
     {
-        var path = await Dialogs.OpenFileAsync("Choose an installer", Services.Dialogs.Installers, Services.Dialogs.AllFiles);
+        var path = await Dialogs.OpenFileAsync("Choose an installer", FileTypes.Installers, FileTypes.AllFiles);
         if (path is not null)
         {
             await Home.OpenDroppedAsync(path);
@@ -544,7 +542,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task OpenProject()
     {
-        var path = await Dialogs.OpenFileAsync("Open a Packwright project", Services.Dialogs.Projects);
+        var path = await Dialogs.OpenFileAsync("Open a Packwright project", FileTypes.Projects);
         if (path is not null)
         {
             await OpenProjectAsync(path);
@@ -571,7 +569,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task ImportPackage()
     {
-        var path = await Dialogs.OpenFileAsync("Choose Invoke-AppDeployToolkit.ps1 or Deploy-Application.ps1", Services.Dialogs.Scripts);
+        var path = await Dialogs.OpenFileAsync("Choose Invoke-AppDeployToolkit.ps1 or Deploy-Application.ps1", FileTypes.Scripts);
         if (path is not null)
         {
             await ImportPackageAsync(path);
@@ -634,7 +632,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         var suggested = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(s.Project.App.DisplayTitle) ? "Package" : s.Project.App.DisplayTitle) + ProjectSerializer.Extension;
-        var path = await Dialogs.SaveFileAsync("Save project", suggested, ProjectSerializer.Extension.TrimStart('.'), Services.Dialogs.Projects);
+        var path = await Dialogs.SaveFileAsync("Save project", suggested, ProjectSerializer.Extension.TrimStart('.'), FileTypes.Projects);
         if (path is null)
         {
             return false;

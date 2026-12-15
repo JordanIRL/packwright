@@ -74,23 +74,7 @@ public static class ProjectLinks
                 continue;
             }
 
-            switch (rule.Kind)
-            {
-                case DetectionKind.UninstallEntry when rule.MinimumVersion == before:
-                    rule.MinimumVersion = after;
-                    break;
-                case DetectionKind.Msi when rule.ProductVersion == before:
-                    rule.ProductVersion = after;
-                    break;
-                case DetectionKind.File when rule.FileType == FileDetectionType.Version && rule.Value == before:
-                case DetectionKind.Registry when rule.RegistryType == RegistryDetectionType.Version && rule.Value == before:
-                    rule.Value = after;
-                    break;
-                default:
-                    continue;
-            }
-
-            if (after.Length == 0)
+            if (UpdateVersion(rule, before, after) && after.Length == 0)
             {
                 cleared.Versions.Add(rule);
             }
@@ -100,6 +84,27 @@ public static class ProjectLinks
         {
             cleared.Versions.Clear();
         }
+    }
+
+    internal static bool UpdateVersion(DetectionRule rule, string before, string after)
+    {
+        switch (rule.Kind)
+        {
+            case DetectionKind.UninstallEntry when rule.MinimumVersion == before:
+                rule.MinimumVersion = after;
+                break;
+            case DetectionKind.Msi when rule.ProductVersion == before:
+                rule.ProductVersion = after;
+                break;
+            case DetectionKind.File when rule.FileType == FileDetectionType.Version && rule.Value == before:
+            case DetectionKind.Registry when rule.RegistryType == RegistryDetectionType.Version && rule.Value == before:
+                rule.Value = after;
+                break;
+            default:
+                return false;
+        }
+
+        return true;
     }
 
     private static void FollowName(PackageProject project, string before, string after, ClearedValues cleared)

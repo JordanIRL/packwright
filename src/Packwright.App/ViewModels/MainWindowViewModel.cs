@@ -477,6 +477,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    public void ApplyInstallerUpdate(InstallerUpdate update)
+    {
+        Session = Session!.WithChanges(update.Updated);
+        RebuildNavigation();
+        Navigate<OverviewPageViewModel>();
+        NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().Single().StartChecks();
+        ShowToast("Installer updated. Review the package before saving.");
+    }
+
     /// <summary>Asks to save unsaved changes. Returns false when the user cancels.</summary>
     public async Task<bool> ConfirmDiscardAsync()
     {

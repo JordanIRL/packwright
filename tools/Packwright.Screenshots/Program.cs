@@ -502,6 +502,7 @@ vm.RefreshSession(force: true);
 Check(overview.Next.Label == "Save and build" && !overview.ShowArchive, "Edits must hide the previous build and explain that they will be saved.");
 var rebuilding = overview.ContinueCommand.ExecuteAsync(null);
 Check(overview.Build.IsBuilding && overview.Next.Key == "progress", "Progress should be visible while rebuilding.");
+Check(!overview.Build.Installer.UpdateInstallerCommand.CanExecute(null), "An update must wait for the build to finish.");
 overview.Build.CancelBuildCommand.Execute(null);
 Wait(rebuilding);
 Check(overview.Session.Project.Status.LastBuildId == previousBuild && File.Exists(archive), "Stopping must keep the previous archive.");
@@ -570,6 +571,87 @@ Check(overview.ReviewSwitches && overview.Next.Attention, "An unverified EXE mus
 vm.Toast = null;
 Shoot("overview-unverified");
 
+// A saved project for a previous release. Only the new installer is still available.
+var old = InstallerAnalyzer.Analyze(msi);
+old.FileName = "ContosoAgent-2.3.0-x64.msi";
+old.ProductName = "Contoso Agent 2.3.0 (x64)";
+old.ProductVersion = "2.3.0";
+old.ProductCode = "{C70F1731-61FE-41E2-8A78-B237E4A4CD52}";
+var prior = ProjectFactory.CreateEmpty();
+ProjectFactory.AddInstaller(prior, Path.Combine(projectDir, old.FileName), old, populateMetadata: true);
+var priorPath = Path.Combine(projectDir, "Previous.pwproj");
+ProjectSerializer.Save(prior, priorPath);
+vm.OpenSession(prior, priorPath, [prior.Install.Main[0].Id]);
+ShowPage<OverviewPageViewModel>();
+overview = (OverviewPageViewModel)vm.CurrentPage!;
+var command = overview.Build.Installer.UpdateInstallerCommand;
+Check(window.GetVisualDescendants().OfType<Button>().Any(b => b.Command == command && b.IsEffectivelyVisible),
+    "Update installer should be available on a saved project even when the previous installer is missing.");
+dialogs.InstallerPath = msi;
+bool ReviewUpdate(InstallerUpdate update, bool accept)
+{
+    var review = new InstallerUpdateWindow(update);
+    var result = review.ShowDialog<bool>(window);
+    Pump();
+    if (!accept && (filter is null || "installer-update".Contains(filter, StringComparison.OrdinalIgnoreCase)))
+    {
+        review.CaptureRenderedFrame()!.Save(Path.Combine(output, $"installer-update-{theme.ToLowerInvariant()}.png"),
+            new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    }
+
+    var button = review.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, accept ? "Apply update" : "Cancel"));
+    button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    Pump();
+    Check(result.IsCompletedSuccessfully && result.Result == accept, "The review dialog returned the wrong decision.");
+    return result.Result;
+}
+
+dialogs.Review = update => ReviewUpdate(update, false);
+Wait(command.ExecuteAsync(null));
+Check(vm.Session == overview.Session && vm.Session!.IsSavedAndClean && prior.App.Version == "2.3.0", "Cancel changed the open project.");
+dialogs.Review = _ =>
+{
+    vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+    vm.Navigate<OverviewPageViewModel>();
+    return true;
+};
+Wait(command.ExecuteAsync(null));
+Check(vm.Session?.FilePath is null && vm.Session?.Project != prior, "A late confirmation overwrote a different project.");
+vm.OpenSession(prior, priorPath, [prior.Install.Main[0].Id]);
+ShowPage<OverviewPageViewModel>();
+overview = (OverviewPageViewModel)vm.CurrentPage!;
+command = overview.Build.Installer.UpdateInstallerCommand;
+dialogs.Review = _ =>
+{
+    prior.App.Description = "Keep this change during review.";
+    return true;
+};
+Wait(command.ExecuteAsync(null));
+Check(vm.Session == overview.Session && prior.App.Version == "2.3.0", "Applying a stale preview lost an edit.");
+dialogs.Review = update => ReviewUpdate(update, true);
+Wait(command.ExecuteAsync(null));
+overview = (OverviewPageViewModel)vm.CurrentPage!;
+Check(overview.App.Version == "2.4.1" && overview.Session.IsDirty && overview.Next.Label == "Save and build",
+    "Applying the new version should leave it open and ready to save.");
+Check(overview.App.Description == prior.App.Description && overview.Session.StepsToReview.Contains(prior.Install.Main[0].Id)
+    && ProjectSerializer.Load(priorPath).App.Version == "2.3.0", "The update lost edits or wrote the previous project.");
+vm.Toast = null;
+Shoot("overview-updated");
+overview.App.Version = "2.4.2";
+Check(overview.Session.Project.Detection.Rules[0].ProductVersion == "2.4.2", "Version links were lost after the update.");
+overview.App.Version = "2.4.1";
+dialogs.SavePath = Path.Combine(projectDir, "Updated.pwproj");
+Wait(vm.SaveAsAsync());
+Check(overview.Build.OutputPath == Path.Combine(projectDir, "Output", "Updated")
+    && ProjectSerializer.Load(priorPath).Intune.OutputFolder == "Output", "Save as must give a legacy copy a separate default output.");
+Wait(overview.ContinueCommand.ExecuteAsync(null));
+Check(overview.Build.Result is { } updated && File.Exists(updated.IntuneWinFile)
+    && File.Exists(Path.Combine(updated.PackagePath, "Files", Path.GetFileName(msi)))
+    && !File.Exists(Path.Combine(updated.PackagePath, "Files", old.FileName))
+    && ProjectSerializer.Load(priorPath).App.Version == "2.3.0", "Building the update should keep the prior project and package only the new MSI.");
+dialogs.SavePath = dialogs.InstallerPath = null;
+dialogs.Review = null;
+
 // A first build with no toolkit yet: one button downloads it.
 foreach (var toolkitFolder in Directory.GetDirectories(Path.Combine(work, "toolkits")))
 {
@@ -591,8 +673,12 @@ Pump();
 internal sealed class NoDialogs : IDialogs
 {
     public string? SavePath { get; set; }
+    public string? InstallerPath { get; set; }
+    public Func<InstallerUpdate, bool>? Review { get; set; }
 
-    public Task<string?> OpenFileAsync(string title, params FilePickerFileType[] types) => Task.FromResult<string?>(null);
+    public Task<string?> OpenFileAsync(string title, params FilePickerFileType[] types) => Task.FromResult(InstallerPath);
+
+    public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(Review?.Invoke(update) ?? false);
 
     public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FilePickerFileType[] types) => Task.FromResult(SavePath);
 

@@ -129,7 +129,8 @@ public static class PackageWorkflow
             _ => string.Empty,
         };
 
-        if (a.Kind == InstallerKind.Exe && a.Confidence is Confidence.Low or Confidence.None)
+        if (a.Kind == InstallerKind.Exe && (a.Confidence is Confidence.Low or Confidence.None
+            || (a.KeepSwitches && !Analysis.InstallerSwitches.MatchingCandidates(a, args).Any(c => c.Confidence >= Confidence.Medium))))
         {
             return new("installer", "Check the silent install", $"Packwright couldn't verify the switches for {installer.FileName}.", GuideState.Attention, "Find switches");
         }

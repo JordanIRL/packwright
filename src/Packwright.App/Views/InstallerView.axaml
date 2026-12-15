@@ -72,7 +72,7 @@
             <!-- What the installer is -->
             <Border Classes="card" IsVisible="{Binding HasInstaller}">
                 <StackPanel Spacing="16">
-                    <Grid ColumnDefinitions="Auto,*">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
                         <Border Width="40" Height="40" CornerRadius="9" Background="{DynamicResource AccentSoftBrush}" Margin="0,0,14,0" VerticalAlignment="Top">
                             <c:LucideIcon NameKey="package" Width="20" Height="20" Foreground="{DynamicResource AccentBrush}" />
                         </Border>
@@ -80,6 +80,13 @@
                             <TextBlock Classes="h3" Text="{Binding FileName}" TextWrapping="Wrap" />
                             <TextBlock Classes="caption" Text="{Binding FileDetail}" TextWrapping="Wrap" />
                         </StackPanel>
+                        <Button Grid.Column="2" Margin="14,0,0,0" VerticalAlignment="Center" Command="{Binding UpdateInstallerCommand}"
+                                IsVisible="{Binding SupportsUpdate}" ToolTip.Tip="Choose another release and review the changes before applying them.">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <c:LucideIcon NameKey="refresh-cw" Classes="accent" />
+                                <TextBlock Text="Update installer…" />
+                            </StackPanel>
+                        </Button>
                     </Grid>
 
                     <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">

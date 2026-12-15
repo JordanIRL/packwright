@@ -119,10 +119,6 @@ public sealed partial class InstallerPageViewModel
         RaiseOptionProperties();
     }
 
-    /// <summary>The switches without the installer options set in them.</summary>
-    private string WithoutOptions(string arguments) =>
-        (Analysis?.Options?.Options ?? []).Aggregate(arguments, (args, option) => InstallerOptions.CurrentValue(args, option) is null ? args : InstallerOptions.Apply(args, option, null));
-
     /// <summary>Adds the installer options <paramref name="previous"/> set to <paramref name="arguments"/>, so picking other silent switches keeps them.</summary>
     private string WithOptionsFrom(string arguments, string previous) =>
         (Analysis?.Options?.Options ?? []).Aggregate(arguments, (args, option) => InstallerOptions.CurrentValue(previous, option) is { } value ? InstallerOptions.Apply(args, option, value) : args);

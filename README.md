@@ -12,6 +12,14 @@ Download **Packwright-win-x64.zip** from the [latest release](https://github.com
 
 ![Overview with editable app details, the package settings and Save and build](docs/images/overview.png)
 
+**Update an existing package.** Open a saved project and select **Update installer…** on **Overview** or **Installer**. Choose another release of the same installer type. Compare the files, versions and any changed MSI product code, then select **Apply update**. You can do this even if the original file has been moved or deleted.
+
+![Reviewing a new Contoso Agent MSI before updating three steps and one detection rule](docs/images/installer-update.png)
+
+Packwright updates matching file paths, linked versions and MSI product codes in uninstall, repair and detection. It keeps your switches, prompts, supporting files and custom scripts. Review any warnings about old references or changed installer details. For an EXE, Packwright checks the new file and suggests switches without replacing yours.
+
+**Apply update** leaves the changes unsaved. Select **Save and build** to update the open project, or **Save as…** to keep a separate project for the previous release. A copy gets its own default output folder, even when the original used the older shared `Output` folder. If you set a custom destination, check it on **Build & test** before building the copy.
+
 **Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam, Citrix's setup engine, IExpress and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
 
 **Finds silent switches.** For EXE installers, Packwright checks the file and the winget catalogue in the background. **Skip checks** keeps the current settings and lets you build offline. Late results from skipped checks are ignored. The **Installer** page shows the switches in use. Select **Show checks** to see the sources and try other checks.

@@ -107,9 +107,22 @@
 
                 <Border Classes="card" Padding="12,10,12,8">
                     <StackPanel>
-                        <Grid ColumnDefinitions="*,Auto" Margin="12,0,4,8">
+                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="12,0,4,8">
                             <TextBlock Classes="h3" Text="Package settings" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Classes="ghost" Command="{Binding OpenCommand}" CommandParameter="files">
+                            <Button Grid.Column="1" Classes="ghost" Margin="0,0,8,0" Command="{Binding Build.Installer.UpdateInstallerCommand}"
+                                    ToolTip.Tip="Choose another release and review the changes before applying them.">
+                                <Button.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="HasProjectFile" />
+                                        <Binding Path="Build.Installer.SupportsUpdate" />
+                                    </MultiBinding>
+                                </Button.IsVisible>
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <c:LucideIcon NameKey="refresh-cw" Classes="accent" />
+                                    <TextBlock Text="Update installer…" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Classes="ghost" Command="{Binding OpenCommand}" CommandParameter="files">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <c:LucideIcon NameKey="folder-open" Classes="accent" />
                                     <TextBlock Text="Package files" />

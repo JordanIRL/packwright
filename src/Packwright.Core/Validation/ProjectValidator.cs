@@ -138,7 +138,7 @@ public static class ProjectValidator
                 || Changed(original.BestVersion, candidate.BestVersion)
                 || Changed(original.BestName, candidate.BestName))
             {
-                return $"This copy of {name} has different installer details. Choose the original installer or add the new one separately.";
+                return $"This copy of {name} has different installer details. Choose the original file. For a new release of the main installer, choose Update installer on the Installer page.";
             }
         }
 

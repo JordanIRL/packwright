@@ -49,7 +49,7 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 ![Apps to close, the install prompt choices with Close without asking as the default, and the progress window](docs/images/user-experience.png)
 
-**Detects the app properly.** Pick how Intune finds the app: by its MSI product code, by its name in Installed apps, or by a file or folder. Packwright fills in the details from the installer, an MSI packed inside it or the winget catalogue, and shows where they came from. Pick another way and the rule is replaced and filled in again. Every rule Packwright fills in finds the app's version or later, so a device that already has a newer build isn't sent this one again. When you change the app's name, version or publisher, the details filled in from them follow. With advanced settings, combine rules, use registry rules or write a detection script. Each rule is checked before you build. Set the architecture and minimum Windows release the app needs: Windows 11 24H2, 25H2 or 26H2, with 25H2 for new packages.
+**Detects the app properly.** Pick how Intune finds the app: by its MSI product code, by its name in Installed apps, or by a file or folder. Packwright fills in the details from the installer, an MSI packed inside it or the winget catalogue, and shows where they came from. Pick another way and the rule is replaced and filled in again. Every rule Packwright fills in finds the app's version or later, so a device that already has a newer build isn't sent this one again. When you change the app's name, version or publisher, the details filled in from them follow. With advanced settings, combine rules, use registry rules or write a detection script. Each rule is checked before you build. Set the architecture and minimum Windows release the app needs: Windows 11 24H2, 25H2 or 26H2, with 25H2 for new packages. Intune takes Windows 11 23H2 at most as a minimum release, so for a later one the app is published with 23H2 and a requirement rule that checks the device's Windows build.
 
 ![Detection by the app's name in Installed apps, filled in from the installer](docs/images/detection.png)
 
@@ -138,7 +138,7 @@ To publish, run the script from the `Intune` folder:
 
 The publish scripts open the Windows sign-in window. Sign in as an Intune administrator. They use Microsoft Graph Command Line Tools, so you don't need an app registration or tenant ID. `Publish-IntuneApp.ps1` asks for the `DeviceManagementApps.ReadWrite.All` delegated permission, plus `DeviceManagementRBAC.Read.All` when the app has scope tags. `Publish-Remediation.ps1` asks for `DeviceManagementScripts.ReadWrite.All`. If the tenant hasn't allowed these yet, an administrator who can grant consent approves them at the first sign-in.
 
-The script adds the app unassigned with the return codes listed on **Intune**. If the upload fails, it removes the unfinished app again.
+The script adds the app unassigned with the requirements set on **Detection**, including the `WindowsBuild.ps1` requirement script for Windows 11 24H2 or later, and the return codes listed on **Intune**. If the upload fails, it removes the unfinished app again.
 
 ## Building from source
 

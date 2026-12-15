@@ -146,4 +146,11 @@ public class GeneratorTests
         Assert.Equal(["W11_24H2", "W11_25H2", "W11_26H2"], RequirementSettings.WindowsReleases);
         Assert.Equal("Windows 11 26H2", RequirementSettings.WindowsReleaseTitle("W11_26H2"));
     }
+
+    [Fact]
+    public void EveryOfferedReleaseThatIntuneRefusesAsAMinimumHasABuildToRequire()
+    {
+        Assert.All(RequirementSettings.WindowsReleases, r => Assert.NotNull(RequirementSettings.RequiredWindowsBuild(r)));
+        Assert.Null(RequirementSettings.RequiredWindowsBuild(RequirementSettings.NewestIntuneWindowsRelease));
+    }
 }

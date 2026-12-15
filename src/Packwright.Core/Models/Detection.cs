@@ -165,9 +165,34 @@ public partial class RequirementSettings : ObservableObject
     /// <summary>Windows 10 releases before 21H2, which Intune stores by their number alone.</summary>
     private static readonly string[] NumberedWindows10Releases = ["1607", "1703", "1709", "1803", "1809", "1903", "1909", "2004", "21H1"];
 
-    /// <summary>The value Intune stores for a release, such as Windows11_25H2 for W11_25H2 and 2H20 for W10_20H2.</summary>
+    /// <summary>The newest release Intune takes as a minimum Windows release. It refuses later ones, such as Windows11_25H2.</summary>
+    public const string NewestIntuneWindowsRelease = "W11_23H2";
+
+    /// <summary>The build number of each release newer than Intune takes, as Windows writes it in CurrentBuild.</summary>
+    private static readonly Dictionary<string, int> BuildsNewerThanIntune = new(StringComparer.Ordinal)
+    {
+        ["W11_24H2"] = 26100,
+        ["W11_25H2"] = 26200,
+        ["W11_26H2"] = 26300,
+    };
+
+    /// <summary>
+    /// The Windows build a device needs for a release that Intune doesn't take as a minimum, such as 26200 for
+    /// W11_25H2, or null when Intune takes the release itself.
+    /// </summary>
+    public static int? RequiredWindowsBuild(string release) => BuildsNewerThanIntune.TryGetValue(release, out var build) ? build : null;
+
+    /// <summary>
+    /// The minimum release Intune is given, such as Windows11_22H2 for W11_22H2 and 2H20 for W10_20H2. A release
+    /// newer than Intune takes is given as Windows11_23H2, and <see cref="RequiredWindowsBuild"/> says which build to require.
+    /// </summary>
     public static string GraphWindowsRelease(string release)
     {
+        if (RequiredWindowsBuild(release) is not null)
+        {
+            release = NewestIntuneWindowsRelease;
+        }
+
         if (!release.StartsWith("W10_", StringComparison.Ordinal))
         {
             return release.StartsWith("W11_", StringComparison.Ordinal) ? "Windows11_" + release[4..] : release;

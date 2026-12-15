@@ -207,11 +207,12 @@ public static class SandboxConfig
         Tests a PSAppDeployToolkit package in Windows Sandbox.
 
         .DESCRIPTION
-        Gets Windows Sandbox ready to install apps and checks that it can, with a small test package. Then runs the
-        package, checks the result after each step and writes Results\<time>-<scenario>\results.json, with the
-        toolkit logs and the logs installers wrote in Logs. Checks: exit code against the Intune return codes, run
-        time against the Intune limit, detection, the Installed apps entry, the toolkit log, a second install,
-        repair, uninstall and leftovers.
+        Gets Windows Sandbox ready to install apps and checks that it can, with a small test package. Then copies the
+        package into the sandbox, as Intune copies it to a device, runs it, checks the result after each step and
+        writes Results\<time>-<scenario>\results.json, with the toolkit logs and the logs installers wrote in Logs.
+        Checks: exit code against the Intune return codes, run time against the Intune limit, detection, the
+        Installed apps entry, the toolkit log, a second install, repair, uninstall and leftovers. After a failed
+        install it skips the second install and the repair.
 
         .PARAMETER Scenario
         Lifecycle (install, install again, repair, uninstall) or Interactive.
@@ -442,6 +443,24 @@ public static class SandboxConfig
             return $type
         }
 
+        # Intune copies a package to the device before it runs it, so the test does too. Running it from the folder
+        # shared with the PC reads every file across that share again in each run.
+        function Copy-PackageToSandbox
+        {
+            $source = Split-Path -Path $package -Parent
+            $target = Join-Path -Path $env:SystemRoot -ChildPath 'IMECache\Packwright'
+            Write-Host 'Copying the package into Windows Sandbox' -ForegroundColor Cyan
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            $null = & robocopy.exe $source $target /E /MT:16 /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+            if ($LASTEXITCODE -ge 8)
+            {
+                Write-Host "Couldn't copy the package (robocopy exit code $LASTEXITCODE), so it runs from $source." -ForegroundColor Yellow
+                return $package
+            }
+            $report.sandbox.packageCopySeconds = [System.Math]::Round($watch.Elapsed.TotalSeconds, 1)
+            Join-Path -Path $target -ChildPath (Split-Path -Path $package -Leaf)
+        }
+
         # The toolkit's log folders, with the package's own log folder when it sets one.
         function Get-ToolkitLogFolders
         {
@@ -544,12 +563,13 @@ public static class SandboxConfig
 
             if ($sandboxReady)
             {
+                $package = Copy-PackageToSandbox
                 $before = Get-Snapshot
                 $appsBefore = @(Get-InstalledApps | ForEach-Object { $_.key })
                 $entriesBefore = @(Get-UninstallEntries | ForEach-Object { $_.key })
                 $mode = if ($Scenario -eq 'Interactive') { 'Interactive' } else { 'Silent' }
 
-                $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
+                $installed = Invoke-Deployment -DeploymentType 'Install' -DeployMode $mode -Run 'Install'
                 $added = @(Get-InstalledApps | Where-Object { $appsBefore -notcontains $_.key })
 
                 # Everything the install added to Installed apps, so Packwright can tell runtimes and add-ons apart.
@@ -580,18 +600,28 @@ public static class SandboxConfig
 
                 if ($Scenario -eq 'Lifecycle')
                 {
-                    $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode 'Silent' -Run 'Reinstall'
-                    if ($config.hasRepair)
+                    # After a failed install, a second install and a repair only repeat the failure. Go straight to
+                    # the uninstall, which still shows what a failed install leaves behind.
+                    if ($installed -eq 'failed')
                     {
-                        $null = Invoke-Deployment -DeploymentType 'Repair' -DeployMode 'Silent' -Run 'Repair'
-                    }
-                    elseif ($config.duplicateRepair)
-                    {
-                        Add-Check -Id 'repair-exit' -Title 'Repair skipped' -Status 'skipped' -Detail 'The repair command repeats the Citrix Workspace install command already tested by Reinstall.' -Run 'Repair'
+                        Add-Check -Id 'reinstall-exit' -Title 'Reinstall skipped' -Status 'skipped' -Detail 'The install failed, so the test went straight to the uninstall.' -Run 'Reinstall'
+                        Add-Check -Id 'repair-exit' -Title 'Repair skipped' -Status 'skipped' -Detail 'The install failed, so the test went straight to the uninstall.' -Run 'Repair'
                     }
                     else
                     {
-                        Add-Check -Id 'repair-exit' -Title 'Repair skipped' -Status 'skipped' -Detail 'The package has no enabled repair steps.' -Run 'Repair'
+                        $null = Invoke-Deployment -DeploymentType 'Install' -DeployMode 'Silent' -Run 'Reinstall'
+                        if ($config.hasRepair)
+                        {
+                            $null = Invoke-Deployment -DeploymentType 'Repair' -DeployMode 'Silent' -Run 'Repair'
+                        }
+                        elseif ($config.duplicateRepair)
+                        {
+                            Add-Check -Id 'repair-exit' -Title 'Repair skipped' -Status 'skipped' -Detail 'The repair command repeats the Citrix Workspace install command already tested by Reinstall.' -Run 'Repair'
+                        }
+                        else
+                        {
+                            Add-Check -Id 'repair-exit' -Title 'Repair skipped' -Status 'skipped' -Detail 'The package has no enabled repair steps.' -Run 'Repair'
+                        }
                     }
 
                     $null = Invoke-Deployment -DeploymentType 'Uninstall' -DeployMode 'Silent' -Run 'Uninstall'

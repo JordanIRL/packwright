@@ -36,7 +36,8 @@ public static class IntuneWinPacker
         try
         {
             var contentZip = Path.Combine(work, "content.zip");
-            await ZipFile.CreateFromDirectoryAsync(sourceFolder, contentZip, CompressionLevel.Optimal,
+            // Installers are compressed already, so the strongest compression takes much longer for almost no gain.
+            await ZipFile.CreateFromDirectoryAsync(sourceFolder, contentZip, CompressionLevel.Fastest,
                 includeBaseDirectory: false, ct).ConfigureAwait(false);
 
             var encrypted = Path.Combine(work, "IntunePackage.intunewin");

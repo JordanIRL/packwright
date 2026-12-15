@@ -36,8 +36,9 @@ public static class SandboxPrep
         Dot-sourced by Packwright's Windows Sandbox scripts.
 
         Initialize-Sandbox turns off the Smart App Control check that makes every Windows Installer package wait for
-        minutes in Windows Sandbox on current Windows 11 builds (github.com/microsoft/Windows-Sandbox/issues/68), turns
-        on Windows Installer logging, and records what the sandbox is like. It changes nothing outside Windows Sandbox.
+        minutes in Windows Sandbox on current Windows 11 builds (github.com/microsoft/Windows-Sandbox/issues/68) and
+        Microsoft Defender's scanning of every file an installer writes, turns on Windows Installer logging, and records
+        what the sandbox is like. It changes nothing outside Windows Sandbox.
 
         Test-SandboxInstall installs and removes a tiny package, to show the sandbox can install apps at all.
 
@@ -61,6 +62,7 @@ public static class SandboxPrep
                 isSandbox = ($env:USERNAME -eq 'WDAGUtilityAccount')
                 isAdmin = $false
                 smartAppControl = ''
+                realtimeScanning = ''
                 msiLogging = $false
                 internet = ''
                 webView2 = ''
@@ -87,6 +89,7 @@ public static class SandboxPrep
             if ($info.isSandbox)
             {
                 $info.smartAppControl = Disable-SlowPackageCheck
+                $info.realtimeScanning = Disable-RealtimeScanning
                 $info.msiLogging = Enable-InstallerLogging
             }
             else
@@ -134,6 +137,27 @@ public static class SandboxPrep
             catch
             {
                 return 'TurnedOffNotRefreshed'
+            }
+        }
+
+        # Microsoft Defender scans every file an installer writes, which adds minutes to a large install. The sandbox is
+        # thrown away after the test, so the scanning only costs time here.
+        function Disable-RealtimeScanning
+        {
+            if (-not (Get-Command -Name 'Set-MpPreference' -ErrorAction SilentlyContinue)) { return 'NotPresent' }
+            try
+            {
+                if (-not (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled) { return 'AlreadyOff' }
+                Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
+                if (-not (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled) { return 'TurnedOff' }
+
+                # Tamper Protection keeps scanning on. Leaving the system drive out of it saves nearly as much.
+                Add-MpPreference -ExclusionPath "$env:SystemDrive\" -ErrorAction Stop
+                return 'Excluded'
+            }
+            catch
+            {
+                return "Failed: $($_.Exception.Message)"
             }
         }
 

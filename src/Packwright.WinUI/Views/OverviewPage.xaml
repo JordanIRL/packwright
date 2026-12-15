@@ -32,7 +32,7 @@
                                        TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
                             <TextBlock Style="{StaticResource PageSubtitleStyle}"
                                        Visibility="{x:Bind local:Bind.Visible(Vm.Build.IsBuilding), Mode=OneWay}"
-                                       Text="{x:Bind Vm.Build.LatestProgress, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                       Text="{x:Bind Vm.Build.LatestProgress, Mode=OneWay}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                             <HyperlinkButton Content="Use a local copy" Padding="0,2"
                                              Command="{x:Bind Vm.OpenCommand}" CommandParameter="toolkit"
                                              Visibility="{x:Bind local:Bind.Visible(Vm.NeedsToolkit), Mode=OneWay}" />
@@ -194,7 +194,7 @@
                                         <TextBlock Grid.Column="1" Text="{x:Bind Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="2" Style="{StaticResource CaptionStyle}" FontSize="13"
                                                    Text="{x:Bind Summary}" ToolTipService.ToolTip="{x:Bind Summary}"
-                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         <c:GlyphIcon Grid.Column="3" IconKey="arrow-right" GlyphSize="14" Tone="Muted" VerticalAlignment="Center" />
                                     </Grid>
                                 </Button>

@@ -79,31 +79,59 @@ public sealed partial class WrapPanel : Panel
         var hSpacing = HorizontalSpacing;
         var vSpacing = VerticalSpacing;
 
-        double x = 0;
         double y = 0;
-        double lineHeight = 0;
-
-        foreach (var child in Children)
+        var lineStart = 0;
+        while (lineStart < Children.Count)
         {
-            if (child.Visibility == Visibility.Collapsed)
+            double lineWidth = 0;
+            double lineHeight = 0;
+            var lineEnd = lineStart;
+            while (lineEnd < Children.Count)
             {
-                continue;
+                var child = Children[lineEnd];
+                if (child.Visibility == Visibility.Collapsed)
+                {
+                    lineEnd++;
+                    continue;
+                }
+
+                var desired = child.DesiredSize;
+                var step = lineWidth > 0 ? hSpacing + desired.Width : desired.Width;
+                if (lineWidth > 0 && lineWidth + step > maxWidth)
+                {
+                    break;
+                }
+
+                lineWidth += step;
+                lineHeight = Math.Max(lineHeight, desired.Height);
+                lineEnd++;
             }
 
-            var desired = child.DesiredSize;
-            var offset = x > 0 ? hSpacing : 0;
-            if (x > 0 && x + offset + desired.Width > maxWidth)
+            double x = 0;
+            for (var i = lineStart; i < lineEnd; i++)
             {
-                x = 0;
+                var child = Children[i];
+                if (child.Visibility == Visibility.Collapsed)
+                {
+                    continue;
+                }
+
+                var desired = child.DesiredSize;
+                if (x > 0)
+                {
+                    x += hSpacing;
+                }
+
+                child.Arrange(new Rect(x, y, desired.Width, lineHeight));
+                x += desired.Width;
+            }
+
+            if (lineHeight > 0)
+            {
                 y += lineHeight + vSpacing;
-                lineHeight = 0;
-                offset = 0;
             }
 
-            x += offset;
-            child.Arrange(new Rect(x, y, desired.Width, desired.Height));
-            x += desired.Width;
-            lineHeight = Math.Max(lineHeight, desired.Height);
+            lineStart = lineEnd;
         }
 
         return finalSize;

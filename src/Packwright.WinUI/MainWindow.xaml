@@ -36,8 +36,9 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis"
-                                   Text="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue=''}" />
+                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                   Text="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue=''}"
+                                   ToolTipService.ToolTip="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue=''}" />
                         <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.ProjectState, Mode=OneWay}" />
                     </StackPanel>
                     <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8" Command="{x:Bind Vm.SaveCommand}"
@@ -66,7 +67,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <TextBlock x:Name="PageTitle" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PageTitle" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="PageSubtitle" Style="{StaticResource PageSubtitleStyle}" MaxWidth="760" HorizontalAlignment="Left" TextWrapping="Wrap" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Spacing="12"

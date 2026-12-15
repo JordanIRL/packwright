@@ -15,7 +15,11 @@ public sealed partial class FlowPage : UserControl
         Vm = vm;
         InitializeComponent();
 
-        Loaded += (_, _) => Vm.Palette.PropertyChanged += OnPaletteChanged;
+        Loaded += (_, _) =>
+        {
+            Vm.Palette.PropertyChanged -= OnPaletteChanged;
+            Vm.Palette.PropertyChanged += OnPaletteChanged;
+        };
         Unloaded += (_, _) => Vm.Palette.PropertyChanged -= OnPaletteChanged;
     }
 
@@ -53,11 +57,11 @@ public sealed partial class FlowPage : UserControl
         }
     }
 
-    private void OnMoveUp(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.MoveUpCommand, args);
+    private void OnMoveUp(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.MoveUpCommand, args);
 
-    private void OnMoveDown(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.MoveDownCommand, args);
+    private void OnMoveDown(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.MoveDownCommand, args);
 
-    private void OnDuplicate(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.DuplicateCommand, args);
+    private void OnDuplicate(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.DuplicateCommand, args);
 
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
@@ -68,14 +72,27 @@ public sealed partial class FlowPage : UserControl
         }
     }
 
-    private static void Run(ICommand command, KeyboardAcceleratorInvokedEventArgs args)
+    private void RunStepCommand(ICommand command, KeyboardAcceleratorInvokedEventArgs args)
     {
+        if (Vm.Palette.IsOpen || !Vm.HasSelection)
+        {
+            return;
+        }
+
         if (command.CanExecute(null))
         {
             command.Execute(null);
+            args.Handled = true;
         }
+    }
 
-        args.Handled = true;
+    private void OnChoiceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox { Tag: FieldViewModel field, SelectedItem: ChoiceItem chosen } &&
+            !string.Equals(field.SelectedChoice?.Value, chosen.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            field.SelectedChoice = chosen;
+        }
     }
 
     private void OnFileSuggestGotFocus(object sender, RoutedEventArgs e)

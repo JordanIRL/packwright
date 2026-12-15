@@ -141,18 +141,6 @@
                                         <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
                                     </VisualState.Setters>
                                 </VisualState>
-                                <VisualState x:Name="ErrorSoft">
-                                    <VisualState.Setters>
-                                        <Setter Target="PART_Border.Background" Value="{ThemeResource SystemFillColorCriticalBackgroundBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="SuccessSoft">
-                                    <VisualState.Setters>
-                                        <Setter Target="PART_Border.Background" Value="{ThemeResource SystemFillColorSuccessBackgroundBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
-                                    </VisualState.Setters>
-                                </VisualState>
                                 <VisualState x:Name="PhasePre">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource PhaseBeforeBrush}" />

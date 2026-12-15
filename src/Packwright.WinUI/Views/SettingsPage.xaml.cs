@@ -26,7 +26,12 @@ public sealed partial class SettingsPage : UserControl
             });
         }
 
-        Loaded += (_, _) => Vm.PropertyChanged += OnViewModelChanged;
+        Loaded += (_, _) =>
+        {
+            Vm.PropertyChanged -= OnViewModelChanged;
+            Vm.PropertyChanged += OnViewModelChanged;
+            SyncThemeSelection();
+        };
         Unloaded += (_, _) => Vm.PropertyChanged -= OnViewModelChanged;
     }
 
@@ -36,12 +41,23 @@ public sealed partial class SettingsPage : UserControl
     {
         if (e.PropertyName == nameof(SettingsPageViewModel.SelectedTheme))
         {
-            _syncing = true;
+            SyncThemeSelection();
+        }
+    }
+
+    private void SyncThemeSelection()
+    {
+        _syncing = true;
+        try
+        {
             var match = ThemeBar.Items.FirstOrDefault(i => Equals(i.Tag, Vm.SelectedTheme));
             if (match is not null && !ReferenceEquals(ThemeBar.SelectedItem, match))
             {
                 ThemeBar.SelectedItem = match;
             }
+        }
+        finally
+        {
             _syncing = false;
         }
     }

@@ -38,11 +38,18 @@ public sealed partial class HomePage : UserControl
             return;
         }
 
-        var items = await e.DataView.GetStorageItemsAsync();
-        var path = items.Select(i => i.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p));
-        if (path is not null)
+        try
         {
-            await Vm.OpenDroppedAsync(path);
+            var items = await e.DataView.GetStorageItemsAsync();
+            var path = items.Select(i => i.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p));
+            if (path is not null)
+            {
+                await Vm.OpenDroppedAsync(path);
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore unreadable or virtual shell items dragged from other apps.
         }
     }
 }

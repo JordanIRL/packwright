@@ -20,7 +20,7 @@
             </Grid.ColumnDefinitions>
             <SelectorBar x:Name="FileBar" SelectionChanged="OnFileSelected" />
             <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.Summary, Mode=OneWay}"
-                       VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis" />
+                       VerticalAlignment="Center" Margin="12,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
             <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyCommand}" AutomationProperties.Name="Copy">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE8C8;" FontSize="14" />

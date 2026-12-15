@@ -51,7 +51,7 @@ public sealed partial class CodeView : UserControl
 
     private void Render()
     {
-        var lines = (Text ?? string.Empty).Split('\n');
+        var lines = (Text ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         LineNumbers.Text = string.Join('\n', Enumerable.Range(1, lines.Length));
         LineHighlight.Visibility = Visibility.Collapsed;
 
@@ -91,8 +91,31 @@ public sealed partial class CodeView : UserControl
         public IStateStack AddLine(Paragraph paragraph, string line, IStateStack? state)
         {
             var result = _grammar.TokenizeLine(line, state, TimeSpan.MaxValue);
-            Run? last = null;
+            var runStart = -1;
+            var runEnd = -1;
             var lastStyle = (Foreground: 0, Italic: false);
+
+            void Flush()
+            {
+                if (runStart < 0 || runEnd <= runStart)
+                {
+                    return;
+                }
+
+                var run = new Run { Text = line[runStart..runEnd] };
+                if (lastStyle.Foreground > 0)
+                {
+                    run.Foreground = BrushFor(lastStyle.Foreground);
+                }
+
+                if (lastStyle.Italic)
+                {
+                    run.FontStyle = Windows.UI.Text.FontStyle.Italic;
+                }
+
+                paragraph.Inlines.Add(run);
+            }
+
             foreach (var token in result.Tokens)
             {
                 var start = Math.Min(token.StartIndex, line.Length);
@@ -103,27 +126,19 @@ public sealed partial class CodeView : UserControl
                 }
 
                 var style = StyleOf(token.Scopes);
-                if (last is not null && style == lastStyle)
+                if (runStart >= 0 && start == runEnd && style == lastStyle)
                 {
-                    last.Text += line[start..end];
+                    runEnd = end;
                     continue;
                 }
 
-                last = new Run { Text = line[start..end] };
-                if (style.Foreground > 0)
-                {
-                    last.Foreground = BrushFor(style.Foreground);
-                }
-
-                if (style.Italic)
-                {
-                    last.FontStyle = Windows.UI.Text.FontStyle.Italic;
-                }
-
-                paragraph.Inlines.Add(last);
+                Flush();
+                runStart = start;
+                runEnd = end;
                 lastStyle = style;
             }
 
+            Flush();
             return result.RuleStack;
         }
 

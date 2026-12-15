@@ -245,7 +245,7 @@
                                             <Run Text="Intune" /><Run Text="&#x00A0;&#x00A0;" /><Run Text="{x:Bind Vm.IntuneWinSize, Mode=OneWay}" FontWeight="Normal" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </TextBlock>
                                         <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.IntuneWinName, Mode=OneWay}"
-                                                   TextTrimming="CharacterEllipsis" />
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                         <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
                                                    Text="Detection script, app definition and Publish-IntuneApp.ps1 to upload it." />
                                     </StackPanel>

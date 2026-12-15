@@ -75,7 +75,7 @@
                                     <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}" />
                                     <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description, Mode=OneWay}"
-                                               TextTrimming="CharacterEllipsis" />
+                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <Grid Grid.Column="2" VerticalAlignment="Center">
                                     <c:StatusBadge Text="Missing" Tone="Error"
@@ -93,7 +93,7 @@
         <!-- Details -->
         <ScrollViewer Grid.Column="1">
             <Border Style="{StaticResource CardStyle}" Padding="20,18" VerticalAlignment="Top"
-                    Visibility="{x:Bind local:Bind.NotNull(Vm.SelectedFile), Mode=OneWay}">
+                    Visibility="{x:Bind Vm.SelectedFile, Mode=OneWay, Converter={StaticResource NotNullToVisibility}}">
                 <StackPanel Spacing="16">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
@@ -154,7 +154,7 @@
                                 Visibility="{x:Bind local:Bind.Visible(Vm.SelectedFile.IsInstaller), Mode=OneWay, FallbackValue=Collapsed}">
                         <Border Style="{StaticResource HorizontalDividerStyle}" />
                         <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="What Packwright found" />
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.SelectedFile.Details, Mode=OneWay}">
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.SelectedFile.Details, Mode=OneWay, FallbackValue={x:Null}}">
                             <ItemsRepeater.Layout>
                                 <StackLayout Spacing="6" />
                             </ItemsRepeater.Layout>
@@ -172,7 +172,7 @@
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.SelectedFile.Notes, Mode=OneWay}">
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.SelectedFile.Notes, Mode=OneWay, FallbackValue={x:Null}}">
                             <ItemsRepeater.Layout>
                                 <StackLayout Spacing="6" />
                             </ItemsRepeater.Layout>

@@ -20,6 +20,10 @@ dotnet build tools/Packwright.Screenshots
 dotnet tools/Packwright.Screenshots/bin/Debug/net10.0-windows/Packwright.Screenshots.dll tests/Packwright.Core.Tests/Fixtures screenshots Light
 ```
 
+## Committing
+
+Commit every change to `main` and push it there. Don't work on other branches or open pull requests unless asked.
+
 ## Layout
 
 | Path | Contents |

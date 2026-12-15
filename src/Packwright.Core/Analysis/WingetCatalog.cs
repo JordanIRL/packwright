@@ -681,7 +681,10 @@ public static partial class WingetCatalog
             {
                 var pa = i < a.Length ? a[i] : "0";
                 var pb = i < b.Length ? b[i] : "0";
-                var c = long.TryParse(pa, out var na) && long.TryParse(pb, out var nb) ? na.CompareTo(nb) : string.CompareOrdinal(pa, pb);
+                var c = long.TryParse(pa, NumberStyles.Integer, CultureInfo.InvariantCulture, out var na)
+                    && long.TryParse(pb, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nb)
+                    ? na.CompareTo(nb)
+                    : string.CompareOrdinal(pa, pb);
                 if (c != 0)
                 {
                     return c;
@@ -705,7 +708,8 @@ public static partial class WingetCatalog
             return ids;
         }
 
-        var idStart = lines[header].IndexOf(" Id ", StringComparison.Ordinal) + 1;
+        var idMatch = Regex.Match(lines[header], @"\bId\b");
+        var idStart = idMatch.Success ? idMatch.Index : 0;
         foreach (var line in lines.Skip(header + 1))
         {
             if (line.TrimStart().StartsWith('-') || line.Length <= idStart)
@@ -740,6 +744,11 @@ public static partial class WingetCatalog
         }
 
         var query = string.Join(' ', (a.BestName ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !w.Any(char.IsDigit) || w.Any(char.IsLetter)).Take(4));
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return [];
+        }
+
         var start = new ProcessStartInfo(winget)
         {
             UseShellExecute = false,
@@ -764,18 +773,31 @@ public static partial class WingetCatalog
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(45));
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            _ = process.StandardError.ReadToEndAsync(timeout.Token);
+            var error = process.StandardError.ReadToEndAsync(timeout.Token);
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
             }
             catch (OperationCanceledException)
             {
-                process.Kill(entireProcessTree: true);
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // Already exited.
+                }
+
+                await Task.WhenAll(
+                    output.ContinueWith(_ => { }, TaskContinuationOptions.ExecuteSynchronously),
+                    error.ContinueWith(_ => { }, TaskContinuationOptions.ExecuteSynchronously));
                 return [];
             }
 
-            var ids = ParseSearchOutput(await output);
+            var text = await output;
+            await error.ContinueWith(_ => { }, TaskContinuationOptions.ExecuteSynchronously);
+            var ids = ParseSearchOutput(text);
             var company = CompanyWords(a.BestPublisher);
 
             // Prefer identifiers whose publisher part matches the installer's company.

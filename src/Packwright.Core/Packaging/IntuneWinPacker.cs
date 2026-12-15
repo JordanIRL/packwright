@@ -44,26 +44,45 @@ public static class IntuneWinPacker
             var encryption = await EncryptAsync(contentZip, encrypted, ct).ConfigureAwait(false);
 
             var target = Path.Combine(outputFolder, Path.GetFileNameWithoutExtension(setupName) + ".intunewin");
-            if (File.Exists(target))
+            var tempTarget = Path.Combine(outputFolder, Path.GetRandomFileName());
+            try
             {
-                File.Delete(target);
+                await using (var stream = new FileStream(tempTarget, FileMode.CreateNew, FileAccess.Write))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
+                {
+                    var content = archive.CreateEntry(ContentEntry, CompressionLevel.NoCompression);
+                    await using (var entryStream = content.Open())
+                    await using (var source = File.OpenRead(encrypted))
+                    {
+                        await source.CopyToAsync(entryStream, ct).ConfigureAwait(false);
+                    }
+
+                    var metadata = archive.CreateEntry(MetadataEntry, CompressionLevel.NoCompression);
+                    await using (var entryStream = metadata.Open())
+                    {
+                        await DetectionXml(name ?? setupName, setupName, encryption).SaveAsync(entryStream, SaveOptions.None, ct).ConfigureAwait(false);
+                    }
+                }
+
+                File.Move(tempTarget, target, overwrite: true);
             }
-
-            await using (var stream = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
-            using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
+            catch
             {
-                var content = archive.CreateEntry(ContentEntry, CompressionLevel.NoCompression);
-                await using (var entryStream = content.Open())
-                await using (var source = File.OpenRead(encrypted))
+                try
                 {
-                    await source.CopyToAsync(entryStream, ct).ConfigureAwait(false);
+                    if (File.Exists(tempTarget))
+                    {
+                        File.Delete(tempTarget);
+                    }
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
                 }
 
-                var metadata = archive.CreateEntry(MetadataEntry, CompressionLevel.NoCompression);
-                await using (var entryStream = metadata.Open())
-                {
-                    await DetectionXml(name ?? setupName, setupName, encryption).SaveAsync(entryStream, SaveOptions.None, ct).ConfigureAwait(false);
-                }
+                throw;
             }
 
             return target;
@@ -160,6 +179,11 @@ public static class IntuneWinPacker
             await entryStream.CopyToAsync(buffer, ct).ConfigureAwait(false);
         }
 
+        if (buffer.Length < MacLength + IvLength)
+        {
+            throw new InvalidDataException("The package content is incomplete.");
+        }
+
         var data = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
         var storedMac = data[..MacLength];
         var signed = data[MacLength..];
@@ -167,6 +191,11 @@ public static class IntuneWinPacker
         if (!CryptographicOperations.FixedTimeEquals(mac, storedMac) || !CryptographicOperations.FixedTimeEquals(mac, encryption.Mac))
         {
             throw new CryptographicException("The package signature doesn't match. The file is damaged or was changed.");
+        }
+
+        if (!CryptographicOperations.FixedTimeEquals(signed[..IvLength], encryption.InitializationVector))
+        {
+            throw new CryptographicException("The package initialisation vector doesn't match its metadata.");
         }
 
         var iv = signed[..IvLength].ToArray();

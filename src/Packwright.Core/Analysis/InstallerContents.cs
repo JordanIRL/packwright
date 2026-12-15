@@ -283,8 +283,12 @@ public static partial class InstallerContents
         var position = 0L;
         foreach (var cab in cabinets.OrderBy(c => c.Offset))
         {
-            ranges.Add((position, cab.Offset));
-            position = cab.Offset + cab.Size;
+            if (cab.Offset > position)
+            {
+                ranges.Add((position, cab.Offset));
+            }
+
+            position = Math.Max(position, cab.Offset + cab.Size);
         }
 
         ranges.Add((position, stream.Length));

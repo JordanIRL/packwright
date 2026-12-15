@@ -136,7 +136,6 @@ internal sealed partial class Importer
             var key = keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text;
             var value = ScriptImporter.PureExpression(valueAst);
             var text = value is null ? null : Scalar(value);
-            known.Add(key);
             switch (key.ToLowerInvariant())
             {
                 case "appvendor": SetIfValue(text, v => app.Vendor = v); break;
@@ -155,7 +154,7 @@ internal sealed partial class Importer
                 case "apprebootexitcodes": app.RebootExitCodes = IntListText(value) ?? app.RebootExitCodes; break;
                 case "appprocessestoclose": ImportProcesses(value); break;
                 default:
-                    if (!known.Contains(key) || key.StartsWith("DeployApp", StringComparison.OrdinalIgnoreCase))
+                    if (known.Contains(key) || key.StartsWith("DeployApp", StringComparison.OrdinalIgnoreCase))
                     {
                         break;
                     }
@@ -782,7 +781,6 @@ internal sealed partial class Importer
             return null;
         }
 
-        var review = false;
         if (IsV3)
         {
             if (!ConvertV3Call(call))
@@ -828,7 +826,7 @@ internal sealed partial class Importer
                 completion.Enabled = true;
                 completion.Message = message;
                 completion.ButtonText = ArgText(call, "ButtonRightText") ?? "OK";
-                completion.NoWait = call.Has("NoWait");
+                completion.NoWait = SwitchOn(call, "NoWait");
                 return new Outcome();
             }
 
@@ -838,7 +836,7 @@ internal sealed partial class Importer
             {
                 var restart = _project.Experience.RestartPrompt;
                 restart.Enabled = true;
-                restart.NoCountdown = call.Has("NoCountdown");
+                restart.NoCountdown = SwitchOn(call, "NoCountdown");
                 restart.CountdownSeconds = ArgInt(call, "CountdownSeconds") ?? (restart.NoCountdown ? null : 60);
                 restart.CountdownNoHideSeconds = ArgInt(call, "CountdownNoHideSeconds") ?? (restart.NoCountdown ? null : 30);
                 restart.SilentRestart = SwitchOn(call, "SilentRestart");
@@ -874,7 +872,7 @@ internal sealed partial class Importer
             }
 
             step.ContinueOnError = call.ContinueOnError;
-            var outcome = new Outcome { Review = review };
+            var outcome = new Outcome();
             outcome.Steps.Add(step);
             return outcome;
         }
@@ -1406,12 +1404,26 @@ internal sealed partial class Importer
                 continue;
             }
 
-            var v4Name = map.V4Name.Contains('$') ? (command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase)) ? "Remove-ADTEdgeExtension" : "Add-ADTEdgeExtension") : map.V4Name;
+            var isEdge = nameAst.Value.Equals("Configure-EdgeExtension", StringComparison.OrdinalIgnoreCase);
+            var v4Name = isEdge
+                ? (command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase) && (p.Argument is null || BoolValue(p.Argument) != false)) ? "Remove-ADTEdgeExtension" : "Add-ADTEdgeExtension")
+                : map.V4Name;
             edits.Add((nameAst.Extent.StartOffset, nameAst.Extent.EndOffset - nameAst.Extent.StartOffset, v4Name));
             var elements = command.CommandElements;
             for (var i = 1; i < elements.Count; i++)
             {
-                if (elements[i] is not CommandParameterAst parameter || !map.Parameters.TryGetValue(parameter.ParameterName, out var to))
+                if (elements[i] is not CommandParameterAst parameter)
+                {
+                    continue;
+                }
+
+                var isEdgeActionSwitch = isEdge && (parameter.ParameterName.Equals("Add", StringComparison.OrdinalIgnoreCase) || parameter.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase));
+                string? to;
+                if (isEdgeActionSwitch)
+                {
+                    to = null;
+                }
+                else if (!map.Parameters.TryGetValue(parameter.ParameterName, out to))
                 {
                     continue;
                 }
@@ -1420,7 +1432,7 @@ internal sealed partial class Importer
                 {
                     // Parameters that no longer exist are dropped with their value; ContinueOnError becomes -ErrorAction.
                     var argument = parameter.Argument;
-                    if (argument is null && i + 1 < elements.Count && elements[i + 1] is ExpressionAst next && !IsSwitch(nameAst.Value, parameter.ParameterName))
+                    if (argument is null && i + 1 < elements.Count && elements[i + 1] is ExpressionAst next && !isEdgeActionSwitch && !IsSwitch(nameAst.Value, parameter.ParameterName))
                     {
                         argument = next;
                     }
@@ -1468,9 +1480,24 @@ internal sealed partial class Importer
             edits.Add((variable.Extent.StartOffset, variable.Extent.EndOffset - variable.Extent.StartOffset, inString ? $"$(${replacement})" : "$" + replacement));
         }
 
-        var sb = new StringBuilder(_text[start..end]);
-        foreach (var (editStart, length, replacement) in edits.OrderByDescending(e => e.Start))
+        // Discard edits nested inside a wider removal/replacement so offsets never overlap.
+        var nonOverlapping = new List<(int Start, int Length, string Replacement)>();
+        var lastEnd = -1;
+        foreach (var edit in edits.OrderBy(e => e.Start).ThenByDescending(e => e.Length))
         {
+            if (edit.Start < lastEnd)
+            {
+                continue;
+            }
+
+            nonOverlapping.Add(edit);
+            lastEnd = edit.Start + edit.Length;
+        }
+
+        var sb = new StringBuilder(_text[start..end]);
+        for (var i = nonOverlapping.Count - 1; i >= 0; i--)
+        {
+            var (editStart, length, replacement) = nonOverlapping[i];
             sb.Remove(editStart - start, length).Insert(editStart - start, replacement);
         }
 
@@ -1663,7 +1690,7 @@ internal sealed partial class Importer
     {
         if (arg.Raw is not null)
         {
-            return int.TryParse(arg.Raw, out var r) ? r : null;
+            return int.TryParse(arg.Raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ? r : null;
         }
 
         if (Unwrap(arg.Value) is InvokeMemberExpressionAst { Static: true, Expression: TypeExpressionAst type, Member: StringConstantExpressionAst member, Arguments.Count: 1 } invoke
@@ -1740,7 +1767,7 @@ internal sealed partial class Importer
         return items;
     }
 
-    private string? IntListText(ExpressionAst? value) => value is not null && ListOf(value) is { } list && list.All(v => int.TryParse(v, out _)) ? string.Join(", ", list) : null;
+    private string? IntListText(ExpressionAst? value) => value is not null && ListOf(value) is { } list && list.All(v => int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) ? string.Join(", ", list) : null;
 
     private static bool? BoolValue(ExpressionAst value) => Unwrap(value) switch
     {
@@ -1758,7 +1785,7 @@ internal sealed partial class Importer
             StringConstantExpressionAst s => s.Value,
             ExpandableStringExpressionAst x => x.Value,
             ConstantExpressionAst c => Convert.ToString(c.Value, CultureInfo.InvariantCulture),
-            VariableExpressionAst v when v.VariablePath.UserPath is "true" or "false" or "null" => null,
+            VariableExpressionAst v when v.VariablePath.UserPath.ToLowerInvariant() is "true" or "false" or "null" => null,
             VariableExpressionAst v => "$" + v.VariablePath.UserPath,
             MemberExpressionAst { Static: false, Expression: VariableExpressionAst, Member: StringConstantExpressionAst } m when !m.Extent.Text.Contains('"') && !m.Extent.Text.Contains('\'') => $"$({m.Extent.Text})",
             _ => null,
@@ -1818,7 +1845,7 @@ internal sealed partial class Importer
         var map = new Dictionary<string, List<StepDefinition>>(StringComparer.OrdinalIgnoreCase);
         foreach (var definition in StepCatalog.All)
         {
-            if (definition.Command is null || (definition.Emit is not null && definition.Id != "set-reg"))
+            if (definition.Command is null || (definition.Emit is not null && definition.Id is not ("set-reg" or "dialog-box")))
             {
                 continue;
             }

@@ -12,7 +12,7 @@ public readonly record struct RegistryTarget(string Path, bool Is32Bit)
     public bool IsUser => Path.StartsWith(@"HKEY_CURRENT_USER\", StringComparison.OrdinalIgnoreCase);
     public bool IsValid => (IsMachine || IsUser || Path.StartsWith(@"HKEY_CLASSES_ROOT\", StringComparison.OrdinalIgnoreCase)
         || Path.StartsWith(@"HKEY_USERS\", StringComparison.OrdinalIgnoreCase))
-        && !string.IsNullOrWhiteSpace(ItemPath) && !ItemPath.Contains(@"\\") && !Path.Contains('\0');
+        && !string.IsNullOrWhiteSpace(ItemPath) && !Path.Contains(@"\\") && !Path.Contains('\0');
 
     public string EditorPath => Is32Bit && Path.StartsWith(MachineSoftware, StringComparison.OrdinalIgnoreCase)
         ? Redirected + Path[MachineSoftware.Length..] : Path;

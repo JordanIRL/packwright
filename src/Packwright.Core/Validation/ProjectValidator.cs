@@ -1,3 +1,4 @@
+using System.Globalization;
 using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
@@ -93,6 +94,12 @@ public static class ProjectValidator
                 $"Check the destination for {file.FileName}. Use a subfolder inside Files or SupportFiles, or leave it blank.", Target: file));
         }
 
+        var duplicates = project.Files.GroupBy(f => (f.Folder, f.RelativeTarget.ToLowerInvariant())).Where(g => g.Count() > 1);
+        foreach (var dup in duplicates)
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{dup.Key.Item2} is added more than once to {dup.Key.Folder}."));
+        }
+
         if (!onDisk)
         {
             return;
@@ -105,12 +112,6 @@ public static class ProjectValidator
             {
                 issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{file.FileName} can't be found at {path}.", Target: file));
             }
-        }
-
-        var duplicates = project.Files.GroupBy(f => (f.Folder, f.RelativeTarget.ToLowerInvariant())).Where(g => g.Count() > 1);
-        foreach (var dup in duplicates)
-        {
-            issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{dup.Key.Item2} is added more than once to {dup.Key.Folder}."));
         }
     }
 
@@ -220,7 +221,7 @@ public static class ProjectValidator
                 }
             }
 
-            foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.PackageFile && step.Has(f.Name)))
+            foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind == FieldKind.PackageFile && step.Has(f.Name)))
             {
                 var value = step.Get(field.Name).Trim();
                 if (!value.Contains('$') && !Path.IsPathRooted(value) && !(value.Length > 1 && value[1] == ':') && !files.Contains(value.Replace('/', '\\')))
@@ -229,7 +230,7 @@ public static class ProjectValidator
                 }
             }
 
-            foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Guid && step.Has(f.Name)))
+            foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind == FieldKind.Guid && step.Has(f.Name)))
             {
                 if (!Guid.TryParse(step.Get(field.Name).Trim(), out _))
                 {
@@ -237,11 +238,27 @@ public static class ProjectValidator
                 }
             }
 
-            foreach (var field in def.Fields.Where(f => f.Kind is FieldKind.Integer or FieldKind.Seconds && step.Has(f.Name)))
+            foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind is FieldKind.Integer or FieldKind.Seconds or FieldKind.Minutes && step.Has(f.Name)))
             {
-                if (!int.TryParse(step.Get(field.Name).Trim(), out _))
+                if (!int.TryParse(step.Get(field.Name).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
                 {
                     issues.Add(new(IssueSeverity.Error, area, $"{where}: {field.Label} must be a whole number.", step));
+                }
+            }
+
+            foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind == FieldKind.Number && step.Has(f.Name)))
+            {
+                if (!double.TryParse(step.Get(field.Name).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: {field.Label} must be a number.", step));
+                }
+            }
+
+            foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind == FieldKind.IntList && step.Has(f.Name)))
+            {
+                if (Ps.SplitCsv(step.Get(field.Name)).Any(v => !int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: {field.Label} must be whole numbers separated by commas.", step));
                 }
             }
 
@@ -403,7 +420,8 @@ public static class ProjectValidator
         var i = project.Intune;
         foreach (var (label, url) in new[] { ("Information URL", i.InformationUrl), ("Privacy URL", i.PrivacyUrl) })
         {
-            if (!string.IsNullOrWhiteSpace(url) && !Uri.TryCreate(url.Trim(), UriKind.Absolute, out _))
+            if (!string.IsNullOrWhiteSpace(url) && (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)))
             {
                 issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"{label} must be a full URL starting with https://."));
             }

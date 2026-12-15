@@ -46,12 +46,14 @@ public static partial class Ps
     public static string DoubleQuote(string value) => DoubleQuote(value, literal: false);
 
     /// <summary>
-    /// A double-quoted string. With <paramref name="literal"/>, every <c>$</c> and backtick is escaped so the text stays
-    /// exactly as typed; otherwise variable references such as <c>$envProgramFiles</c> or <c>$($adtSession.AppName)</c>
-    /// expand, and only a <c>$</c> that can't start one (such as in "$5") is escaped.
+    /// A double-quoted string. Backticks and double quotes are always escaped so user text cannot break out of the
+    /// string or trigger unintended escape sequences. With <paramref name="literal"/>, every <c>$</c> is also escaped
+    /// so the text stays exactly as typed; otherwise variable references such as <c>$envProgramFiles</c> or
+    /// <c>$($adtSession.AppName)</c> expand, and only a <c>$</c> that can't start one (such as in "$5") is escaped.
     /// </summary>
     public static string DoubleQuote(string value, bool literal)
     {
+        value ??= string.Empty;
         var sb = new StringBuilder(value.Length + 2);
         sb.Append('"');
         for (var i = 0; i < value.Length; i++)
@@ -62,7 +64,7 @@ public static partial class Ps
                 case '"' or '“' or '”' or '„':
                     sb.Append('`').Append(c);
                     break;
-                case '`' when literal:
+                case '`':
                     sb.Append("``");
                     break;
                 case '$' when literal || !StartsVariable(value, i + 1):

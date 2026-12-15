@@ -279,7 +279,7 @@ public static class PackageWorkflow
         {
             0 => $"today at {local:HH:mm}",
             1 => "yesterday",
-            < 7 => $"on {local:dddd}",
+            >= 2 and < 7 => $"on {local:dddd}",
             _ => $"on {local:d MMM}",
         };
     }

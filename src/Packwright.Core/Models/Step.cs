@@ -106,6 +106,12 @@ public partial class Step : ObservableObject
             oldValue.PropertyChanged -= OnConditionPropertyChanged;
         }
 
+        if (newValue is null)
+        {
+            Condition = new StepCondition();
+            return;
+        }
+
         newValue.PropertyChanged += OnConditionPropertyChanged;
     }
 

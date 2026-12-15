@@ -73,7 +73,9 @@ public sealed class PeInfo
         }
 
         var section = headers.SectionHeaders.FirstOrDefault(s => resDir.RelativeVirtualAddress >= s.VirtualAddress && resDir.RelativeVirtualAddress < s.VirtualAddress + Math.Max(s.VirtualSize, s.SizeOfRawData));
-        if (section.SizeOfRawData == 0)
+        if (section.SizeOfRawData <= 0 || section.PointerToRawData < 0
+            || (long)section.PointerToRawData + section.SizeOfRawData > stream.Length
+            || section.SizeOfRawData > 64 * 1024 * 1024)
         {
             return info;
         }
@@ -82,44 +84,48 @@ public sealed class PeInfo
         stream.Position = section.PointerToRawData;
         stream.ReadExactly(raw);
         var resBase = resDir.RelativeVirtualAddress - section.VirtualAddress;
+        if (resBase < 0 || resBase >= raw.Length)
+        {
+            return info;
+        }
 
         byte[]? ReadData(int dataEntryOffset)
         {
-            var p = resBase + dataEntryOffset;
-            if (p + 8 > raw.Length)
+            var p = resBase + (long)dataEntryOffset;
+            if (p < 0 || p + 8 > raw.Length)
             {
                 return null;
             }
 
-            var rva = BitConverter.ToInt32(raw, p);
-            var size = BitConverter.ToInt32(raw, p + 4);
-            var fileOffset = rva - section.VirtualAddress;
+            var rva = BitConverter.ToInt32(raw, (int)p);
+            var size = BitConverter.ToInt32(raw, (int)p + 4);
+            var fileOffset = rva - (long)section.VirtualAddress;
             if (fileOffset < 0 || size <= 0 || fileOffset + size > raw.Length)
             {
                 return null;
             }
 
-            return raw.AsSpan(fileOffset, size).ToArray();
+            return raw.AsSpan((int)fileOffset, size).ToArray();
         }
 
         byte[]? FirstLeaf(int dirOffset, int depth)
         {
-            var p = resBase + dirOffset;
-            if (p + 16 > raw.Length || depth > 3)
+            var p = resBase + (long)dirOffset;
+            if (p < 0 || p + 16 > raw.Length || depth > 3)
             {
                 return null;
             }
 
-            var entries = BitConverter.ToUInt16(raw, p + 12) + BitConverter.ToUInt16(raw, p + 14);
+            var entries = BitConverter.ToUInt16(raw, (int)p + 12) + BitConverter.ToUInt16(raw, (int)p + 14);
             for (var i = 0; i < entries; i++)
             {
-                var e = p + 16 + (i * 8);
+                var e = p + 16 + (i * 8L);
                 if (e + 8 > raw.Length)
                 {
                     return null;
                 }
 
-                var target = BitConverter.ToUInt32(raw, e + 4);
+                var target = BitConverter.ToUInt32(raw, (int)e + 4);
                 var result = (target & 0x80000000) != 0 ? FirstLeaf((int)(target & 0x7FFFFFFF), depth + 1) : ReadData((int)target);
                 if (result is not null)
                 {
@@ -188,7 +194,7 @@ public sealed class PeInfo
             return;
         }
 
-        if (valueLength >= 52 && BitConverter.ToUInt32(data, valueStart) == 0xFEEF04BD)
+        if (valueLength >= 52 && valueStart + 52 <= data.Length && BitConverter.ToUInt32(data, valueStart) == 0xFEEF04BD)
         {
             FileVersion = ToVersion(BitConverter.ToUInt32(data, valueStart + 8), BitConverter.ToUInt32(data, valueStart + 12));
             ProductVersion = ToVersion(BitConverter.ToUInt32(data, valueStart + 16), BitConverter.ToUInt32(data, valueStart + 20));
@@ -208,7 +214,7 @@ public sealed class PeInfo
                     while (strPos < table.End)
                     {
                         var str = ReadHeader(data, strPos, isText: true);
-                        if (str.ValueLength > 0 && !VersionStrings.ContainsKey(str.Key))
+                        if (str.ValueLength > 0 && str.ValueStart < data.Length && !VersionStrings.ContainsKey(str.Key))
                         {
                             var chars = Math.Min(str.ValueLength * 2, data.Length - str.ValueStart);
                             var text = Encoding.Unicode.GetString(data, str.ValueStart, Math.Max(0, chars)).Split('\0')[0];

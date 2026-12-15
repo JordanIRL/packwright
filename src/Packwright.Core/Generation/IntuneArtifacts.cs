@@ -111,8 +111,10 @@ public static class IntuneArtifacts
             root["packageMac"] = packageMac;
         }
 
-        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        return root.ToJsonString(IndentedJson);
     }
+
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
 
     private static JsonObject RequirementsJson(RequirementSettings r)
     {
@@ -630,7 +632,6 @@ public static class IntuneArtifacts
     /// <summary>The permission Publish-IntuneApp.ps1 also asks for to find scope tags by name.</summary>
     public const string ScopeTagPermission = "DeviceManagementRBAC.Read.All";
 
-    /// <summary>Such as "x64,x86" for x64x86: the architectures Intune installs the app on.</summary>
     private static string Bool(bool value) => value ? "$true" : "$false";
 
     private static string IconType(string fileName) =>

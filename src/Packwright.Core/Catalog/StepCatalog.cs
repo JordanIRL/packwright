@@ -306,7 +306,7 @@ public static class StepCatalog
                 var name = Ps.Quote(s.Get("PackageName"));
                 return
                 [
-                    $"Write-ADTLogEntry -Message \"Removing package [{s.Get("PackageName").Replace("\"", "`\"")}] for all users.\"",
+                    $"Write-ADTLogEntry -Message {Ps.SingleQuote($"Removing package [{s.Get("PackageName")}] for all users.")}",
                     $"Get-AppxProvisionedPackage -Online | Where-Object {{ $_.DisplayName -eq {name} }} | ForEach-Object {{ $null = Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -AllUsers }}",
                     $"Get-AppxPackage -AllUsers -Name {name} | Remove-AppxPackage -AllUsers",
                 ];
@@ -436,6 +436,12 @@ public static class StepCatalog
                 if (perUser > 0)
                 {
                     parts.Add(perUser == 1 ? "1 item in each user's profile" : $"{perUser} items in each user's profile");
+                }
+
+                if (parts.Count == 0)
+                {
+                    Count("EmptyFolders", "empty folder", "empty folders");
+                    Count("EmptyKeys", "empty registry key", "empty registry keys");
                 }
 
                 return parts.Count == 0 ? "Clean up leftovers (add what to delete)" : $"Clean up leftovers: {JoinWords(parts)}";
@@ -1092,7 +1098,13 @@ public static class StepCatalog
 
         foreach (var task in tasks)
         {
-            var full = task.StartsWith('\\') ? task : "\\" + task;
+            var trimmed = task.Trim().TrimEnd('\\');
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            var full = trimmed.StartsWith('\\') ? trimmed : "\\" + trimmed;
             var cut = full.LastIndexOf('\\');
             lines.Add($"Get-ScheduledTask -TaskPath {Ps.Quote(full[..(cut + 1)])} -TaskName {Ps.Quote(full[(cut + 1)..])} -ErrorAction Ignore | Unregister-ScheduledTask -Confirm:$false");
         }
@@ -1172,7 +1184,8 @@ public static class StepCatalog
             && !trimmed.Contains('$') && !System.IO.Path.IsPathRooted(trimmed) && !trimmed.StartsWith("\\\\", StringComparison.Ordinal)
             && !(trimmed.Length > 1 && trimmed[1] == ':'))
         {
-            return Ps.DoubleQuote($"$($adtSession.DirFiles)\\{trimmed.Replace('/', '\\').TrimStart('\\')}");
+            var relative = trimmed.Replace('/', '\\').TrimStart('\\');
+            return "\"$($adtSession.DirFiles)\\" + Ps.DoubleQuote(relative, literal: true)[1..];
         }
 
         return Ps.Quote(trimmed);
@@ -1191,7 +1204,8 @@ public static class StepCatalog
             return Ps.Quote(value);
         }
 
-        return Ps.DoubleQuote($"$($adtSession.DirFiles)\\{value.TrimStart('\\', '/')}");
+        var relative = value.TrimStart('\\', '/');
+        return "\"$($adtSession.DirFiles)\\" + Ps.DoubleQuote(relative, literal: true)[1..];
     }
 
     private static IEnumerable<(string, string)> RegistryParameters(Step s, bool includeValue)
@@ -1230,9 +1244,11 @@ public static class StepCatalog
         {
             case "DWord" or "QWord":
                 var trimmed = value.Trim();
-                if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) || long.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _))
+                if ((trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && trimmed.Length > 2
+                        && ulong.TryParse(trimmed[2..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out _))
+                    || long.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _))
                 {
-                    return trimmed.Length == 0 ? "0" : trimmed;
+                    return trimmed;
                 }
 
                 return Ps.Quote(value);
@@ -1306,9 +1322,9 @@ public static class StepCatalog
             case FieldKind.Number:
                 return double.TryParse(raw.Trim(), System.Globalization.NumberStyles.Float, inv, out var d) ? Ps.Number(d) : null;
             case FieldKind.Seconds:
-                return int.TryParse(raw.Trim(), out var sec) ? Ps.TimeSpanFromSeconds(sec) : null;
+                return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, inv, out var sec) ? Ps.TimeSpanFromSeconds(sec) : null;
             case FieldKind.Minutes:
-                return int.TryParse(raw.Trim(), out var min) ? Ps.TimeSpanFromMinutes(min) : null;
+                return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, inv, out var min) ? Ps.TimeSpanFromMinutes(min) : null;
             case FieldKind.List:
                 var items = Ps.SplitList(raw).ToList();
                 return items.Count == 0 ? null : Ps.QuoteList(items);

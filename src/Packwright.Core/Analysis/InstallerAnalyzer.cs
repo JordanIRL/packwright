@@ -180,7 +180,12 @@ public static class InstallerAnalyzer
                 result.PackageIdentityName = (string?)bid?.Attribute("Name") ?? string.Empty;
                 result.PackagePublisher = (string?)bid?.Attribute("Publisher") ?? string.Empty;
                 result.ProductVersion = (string?)bid?.Attribute("Version") ?? string.Empty;
-                var archs = bdoc.Descendants().Where(e => e.Name.LocalName == "Package").Select(e => (string?)e.Attribute("Architecture")).Where(a => !string.IsNullOrEmpty(a)).Distinct().ToList();
+                var archs = bdoc.Descendants().Where(e => e.Name.LocalName == "Package")
+                    .Select(e => ((string?)e.Attribute("Architecture") ?? string.Empty).ToLowerInvariant())
+                    .Where(a => a.Length > 0)
+                    .Select(a => a == "neutral" ? "x64" : a)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
                 result.Architecture = archs.Contains("x64") ? "x64" : archs.FirstOrDefault() ?? string.Empty;
                 result.ProductName = result.PackageIdentityName;
                 result.Manufacturer = PublisherDisplay(result.PackagePublisher);
@@ -312,7 +317,10 @@ public static class InstallerAnalyzer
 
         var bytes = tail.Length == 0 ? head : [.. head, .. tail];
         var ascii = Encoding.Latin1.GetString(bytes);
-        var unicode = Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1) + Encoding.Unicode.GetString(bytes, 1, (bytes.Length - 1) & ~1);
+        var unicode = bytes.Length == 0
+            ? string.Empty
+            : Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1)
+                + (bytes.Length > 1 ? Encoding.Unicode.GetString(bytes, 1, (bytes.Length - 1) & ~1) : string.Empty);
         var containsMsi = ascii.AsSpan(Math.Min(ascii.Length, 4096)).IndexOf(OleSignature, StringComparison.Ordinal) >= 0
             && (ascii.Contains("Windows Installer", StringComparison.Ordinal) || unicode.Contains("Windows Installer", StringComparison.Ordinal) || ascii.Contains(".msi", StringComparison.OrdinalIgnoreCase));
         return new ScanResult(ascii, unicode, hasNsis, has7z || ascii.Contains("7z¼¯'\u001C", StringComparison.Ordinal), containsMsi);

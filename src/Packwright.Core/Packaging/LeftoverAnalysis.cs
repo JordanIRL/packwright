@@ -104,8 +104,6 @@ public sealed partial class LeftoverAnalysis
     /// <summary>True when something needs fixing: the app left things behind, or apps it added are still installed.</summary>
     public bool NeedsCleanup => LeftBehindCount > 0 || StillInstalledApps.Count > 0;
 
-    public IEnumerable<LeftoverGroup> Fixable => Groups.Where(g => g.HasFix);
-
     /// <summary>One or two sentences that say what's left and whether that's a problem.</summary>
     public string Summary
     {
@@ -974,7 +972,6 @@ public sealed partial class LeftoverAnalysis
         /// <summary>For a file in a user's profile: the path inside the profile, such as AppData\Local\Contoso.</summary>
         public string ProfileRelative { get; private init; } = string.Empty;
 
-        public bool KnownFolder { get; private init; }
         public List<Entry> Children { get; } = [];
         public int Inside { get; set; }
 
@@ -1054,7 +1051,6 @@ public sealed partial class LeftoverAnalysis
             {
                 Path = path,
                 Kind = folder || !FileExtension().IsMatch(path) ? LeftoverItemKind.Folder : LeftoverItemKind.File,
-                KnownFolder = folder,
                 PerUser = profile.Success,
                 ProfileRelative = profile.Success ? path[profile.Length..] : string.Empty,
             };
@@ -1063,9 +1059,22 @@ public sealed partial class LeftoverAnalysis
         /// <summary>Anything another entry sits inside is a folder.</summary>
         public static void MarkFolders(List<Entry> entries)
         {
-            var paths = entries.Where(e => e.Kind is LeftoverItemKind.File).ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in entries.Where(e => e.Kind is LeftoverItemKind.Folder or LeftoverItemKind.File))
+            var paths = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in entries)
             {
+                if (entry.Kind is LeftoverItemKind.File)
+                {
+                    paths.TryAdd(entry.Path, entry);
+                }
+            }
+
+            foreach (var entry in entries)
+            {
+                if (entry.Kind is not (LeftoverItemKind.Folder or LeftoverItemKind.File))
+                {
+                    continue;
+                }
+
                 var cut = entry.Path.LastIndexOf('\\');
                 if (cut > 0 && paths.TryGetValue(entry.Path[..cut], out var parent))
                 {
@@ -1080,15 +1089,28 @@ public sealed partial class LeftoverAnalysis
             var byPath = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in entries.Where(e => e.Kind is LeftoverItemKind.Folder or LeftoverItemKind.File or LeftoverItemKind.RegistryKey))
             {
-                byPath.TryAdd(entry.Path, entry);
+                if (!byPath.TryAdd(entry.Path, entry) && entry.Kind is LeftoverItemKind.Folder)
+                {
+                    byPath[entry.Path].Kind = LeftoverItemKind.Folder;
+                }
             }
 
             var tops = new List<Entry>();
+            var seenNonPath = new HashSet<(LeftoverItemKind, string)>();
             foreach (var entry in entries)
             {
                 if (entry.Kind is LeftoverItemKind.Service or LeftoverItemKind.ScheduledTask)
                 {
-                    tops.Add(entry);
+                    if (seenNonPath.Add((entry.Kind, entry.Path.ToUpperInvariant())))
+                    {
+                        tops.Add(entry);
+                    }
+
+                    continue;
+                }
+
+                if (!ReferenceEquals(byPath[entry.Path], entry))
+                {
                     continue;
                 }
 
@@ -1200,7 +1222,7 @@ public sealed partial class LeftoverAnalysis
     [GeneratedRegex(@"^HKEY_[A-Z_]+\\(SOFTWARE\\)?(WOW6432Node\\)?", RegexOptions.IgnoreCase)]
     private static partial Regex RegistryRoot();
 
-    [GeneratedRegex(@"^([A-Z]:\\(Program Files( \(x86\))?(\\Common Files)?|ProgramData(\\Microsoft\\Windows\\Start Menu\\Programs)?|Users\\[^\\]+(\\AppData\\(Local|LocalLow|Roaming))?)|Users\\Public\\Desktop)\\?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^[A-Z]:\\(Program Files( \(x86\))?(\\Common Files)?|ProgramData(\\Microsoft\\Windows\\Start Menu\\Programs)?|Users\\Public\\Desktop|Users\\[^\\]+(\\AppData\\(Local|LocalLow|Roaming))?)\\?", RegexOptions.IgnoreCase)]
     private static partial Regex WellKnownRoot();
 
     [GeneratedRegex(@"Microsoft Visual C\+\+ .*(Redistributable|Runtime)|Visual C\+\+ Redistributable", RegexOptions.IgnoreCase)]

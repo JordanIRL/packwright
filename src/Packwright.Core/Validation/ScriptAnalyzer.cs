@@ -51,9 +51,24 @@ public static class ScriptAnalyzer
             var parameters = command.CommandElements.OfType<CommandParameterAst>().Select(p => p.ParameterName).ToList();
             var info = catalog.Get(name)!;
             var before = problems.Count;
+            var resolved = new List<string>(parameters.Count);
             foreach (var p in parameters)
             {
-                if (!PsadtCommandCatalog.CommonParameters.Contains(p) && info.Find(p) is null && !info.Parameters.Any(x => x.Name.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                if (PsadtCommandCatalog.CommonParameters.Contains(p))
+                {
+                    resolved.Add(p);
+                    continue;
+                }
+
+                if (ResolveParameter(info, p, out var ambiguous) is { } matched)
+                {
+                    resolved.Add(matched.Name);
+                }
+                else if (ambiguous)
+                {
+                    problems.Add(new ScriptProblem(command.Extent.StartLineNumber, command.Extent.StartColumnNumber, $"{name} parameter -{p} is ambiguous."));
+                }
+                else
                 {
                     problems.Add(new ScriptProblem(command.Extent.StartLineNumber, command.Extent.StartColumnNumber, $"{name} has no parameter -{p}."));
                 }
@@ -62,10 +77,10 @@ public static class ScriptAnalyzer
             if (!hasSplat && parameters.Count > 0 && problems.Count == before)
             {
                 // Positional arguments make the combination ambiguous, so only check fully named calls.
-                var positional = command.CommandElements.Skip(1).Count(e => e is not CommandParameterAst) > parameters.Count(p => !IsSwitch(info, p));
+                var positional = command.CommandElements.Skip(1).Count(e => e is not CommandParameterAst) > resolved.Count(p => !IsSwitch(info, p));
                 if (!positional)
                 {
-                    var check = catalog.Check(name, parameters.Select(p => info.Find(p)?.Name ?? p));
+                    var check = catalog.Check(name, resolved);
                     if (!check.IsValid)
                     {
                         problems.Add(new ScriptProblem(command.Extent.StartLineNumber, command.Extent.StartColumnNumber, check.Message!));
@@ -75,6 +90,27 @@ public static class ScriptAnalyzer
         }
 
         return problems;
+    }
+
+    private static ParameterInfo? ResolveParameter(CommandInfo info, string name, out bool ambiguous)
+    {
+        ambiguous = false;
+        if (info.Find(name) is { } exact)
+        {
+            return exact;
+        }
+
+        var prefixMatches = info.Parameters
+            .Where(x => x.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase)
+                || x.Aliases.Any(a => a.StartsWith(name, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (prefixMatches.Count == 1)
+        {
+            return prefixMatches[0];
+        }
+
+        ambiguous = prefixMatches.Count > 1;
+        return null;
     }
 
     private static bool IsSwitch(CommandInfo info, string parameter) => info.Find(parameter)?.IsSwitch ?? false;

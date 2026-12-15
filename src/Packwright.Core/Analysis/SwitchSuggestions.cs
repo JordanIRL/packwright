@@ -31,6 +31,7 @@ public static class SwitchSuggestions
         }
         else if (Rank(candidate) < Rank(existing))
         {
+            var wasKnownApp = existing.Source == SwitchSource.KnownApp;
             // The better source leads. A common guess adds nothing once a real source names the same switches.
             existing.Reason = existing.Source == SwitchSource.Common || string.IsNullOrWhiteSpace(existing.Reason)
                 ? candidate.Reason
@@ -38,7 +39,7 @@ public static class SwitchSuggestions
             existing.Source = candidate.Source;
             existing.Label = candidate.Label;
             existing.Confidence = (Confidence)Math.Max((int)existing.Confidence, (int)candidate.Confidence);
-            if (!string.IsNullOrWhiteSpace(candidate.Uninstall) && existing.Source != SwitchSource.KnownApp)
+            if (!string.IsNullOrWhiteSpace(candidate.Uninstall) && !wasKnownApp)
             {
                 existing.Uninstall = candidate.Uninstall;
             }

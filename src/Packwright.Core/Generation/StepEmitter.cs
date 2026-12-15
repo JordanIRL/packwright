@@ -122,14 +122,95 @@ public static class StepEmitter
 
     private static bool LooksLikeList(string v)
     {
-        // A list is a comma separated sequence of quoted strings or numbers produced by Ps.QuoteList / Ps.IntList.
+        // A list is a comma separated sequence of 2+ quoted strings or numbers produced by Ps.QuoteList / Ps.IntList.
         var trimmed = v.Trim();
         if (trimmed.StartsWith('\'') || trimmed.StartsWith('"'))
         {
-            return trimmed.EndsWith('\'') || trimmed.EndsWith('"');
+            return IsQuotedList(trimmed);
         }
 
-        return trimmed.Split(", ").All(part => int.TryParse(part, out _));
+        var parts = trimmed.Split(", ");
+        return parts.Length >= 2
+            && parts.All(part => int.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _));
+    }
+
+    private static bool IsQuotedList(string text)
+    {
+        var count = 0;
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (count > 0)
+            {
+                if (i + 1 >= text.Length || text[i] != ',' || text[i + 1] != ' ')
+                {
+                    return false;
+                }
+
+                i += 2;
+                if (i >= text.Length)
+                {
+                    return false;
+                }
+            }
+
+            var quote = text[i];
+            if (quote is not ('\'' or '"'))
+            {
+                return false;
+            }
+
+            i++;
+            var closed = false;
+            while (i < text.Length)
+            {
+                var c = text[i];
+                if (quote == '\'')
+                {
+                    if (c is '\'' or '‘' or '’' or '‚' or '‛')
+                    {
+                        if (i + 1 < text.Length && text[i + 1] == c)
+                        {
+                            i += 2;
+                            continue;
+                        }
+
+                        if (c == '\'')
+                        {
+                            i++;
+                            closed = true;
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    if (c == '`' && i + 1 < text.Length)
+                    {
+                        i += 2;
+                        continue;
+                    }
+
+                    if (c == '"')
+                    {
+                        i++;
+                        closed = true;
+                        break;
+                    }
+                }
+
+                i++;
+            }
+
+            if (!closed)
+            {
+                return false;
+            }
+
+            count++;
+        }
+
+        return count >= 2;
     }
 
     public static string ConditionExpression(StepCondition c)

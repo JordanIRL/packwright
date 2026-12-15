@@ -13,9 +13,9 @@ public sealed class InstallerUpdate
     public PackageProject Updated { get; }
     public List<InstallerChange> Changes { get; } = [];
     public List<string> Warnings { get; } = [];
-    public bool HasWarnings => Warnings.Count > 0;
     public int StepsChanged { get; private set; }
     public int RulesChanged { get; private set; }
+    public bool HasWarnings => Warnings.Count > 0;
 
     public static bool Supports(InstallerAnalysis? analysis) =>
         analysis?.Kind is InstallerKind.Msi or InstallerKind.Exe or InstallerKind.Msix or InstallerKind.Msp;
@@ -169,7 +169,7 @@ public sealed class InstallerUpdate
             && !SameCode(old.ProductCode, fresh.ProductCode);
         var newPath = !Same(previousTarget, file.RelativeTarget);
         bool MentionsOldTarget(string value) =>
-            (newPath && value.Replace('/', '\\').Contains(previousTarget, StringComparison.OrdinalIgnoreCase))
+            (newPath && previousTarget.Length > 0 && value.Replace('/', '\\').Contains(previousTarget, StringComparison.OrdinalIgnoreCase))
             || (newCode && value.Contains(old.ProductCode.Trim('{', '}'), StringComparison.OrdinalIgnoreCase));
 
         foreach (var (type, _, step) in Updated.AllSteps())

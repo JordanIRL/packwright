@@ -45,7 +45,11 @@ public sealed partial class ToolkitLibrary
             }
         }
 
-        return result.OrderByDescending(t => ParseVersion(t.Version)).ToList();
+        return result
+            .OrderByDescending(t => ParseVersion(t.Version))
+            .ThenBy(t => t.IsPrerelease ? 1 : 0)
+            .ThenByDescending(t => t.Version, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public ToolkitInfo? Find(string version) =>
@@ -101,7 +105,25 @@ public sealed partial class ToolkitLibrary
             }
 
             var info = Inspect(root)!;
+            if (string.IsNullOrWhiteSpace(info.Version) || info.Version is "." or ".." || info.Version.IndexOfAny(['\\', '/', ':']) >= 0)
+            {
+                throw new InvalidDataException("The toolkit version in PSAppDeployToolkit.psd1 isn't a valid folder name.");
+            }
+
             var target = System.IO.Path.Combine(Root, info.Version);
+            if (!IsChildOfRoot(target))
+            {
+                throw new InvalidDataException("The toolkit version in PSAppDeployToolkit.psd1 isn't a valid folder name.");
+            }
+
+            if (string.Equals(
+                System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(root)),
+                System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(target)),
+                StringComparison.OrdinalIgnoreCase))
+            {
+                return info;
+            }
+
             if (Directory.Exists(target))
             {
                 Directory.Delete(target, recursive: true);
@@ -112,19 +134,35 @@ public sealed partial class ToolkitLibrary
         }
         finally
         {
-            if (Directory.Exists(temp))
+            try
             {
-                Directory.Delete(temp, recursive: true);
+                if (Directory.Exists(temp))
+                {
+                    Directory.Delete(temp, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
             }
         }
     }
 
     public void Remove(ToolkitInfo toolkit)
     {
-        if (System.IO.Path.GetFullPath(toolkit.Path).StartsWith(System.IO.Path.GetFullPath(Root), StringComparison.OrdinalIgnoreCase) && Directory.Exists(toolkit.Path))
+        if (IsChildOfRoot(toolkit.Path) && Directory.Exists(toolkit.Path))
         {
             Directory.Delete(toolkit.Path, recursive: true);
         }
+    }
+
+    private bool IsChildOfRoot(string path)
+    {
+        var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Root)) + System.IO.Path.DirectorySeparatorChar;
+        var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+        return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && full.Length > root.Length;
     }
 
     public static string? FindTemplateRoot(string dir)
@@ -215,9 +253,18 @@ public sealed partial class ToolkitLibrary
         }
         finally
         {
-            if (File.Exists(zip))
+            try
             {
-                File.Delete(zip);
+                if (File.Exists(zip))
+                {
+                    File.Delete(zip);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
             }
         }
     }

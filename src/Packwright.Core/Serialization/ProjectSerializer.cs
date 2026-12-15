@@ -119,7 +119,15 @@ public static class ProjectSerializer
         }
         catch
         {
-            File.Delete(tmp);
+            try
+            {
+                File.Delete(tmp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Keep the original save error if the temporary file is locked.
+            }
+
             throw;
         }
 

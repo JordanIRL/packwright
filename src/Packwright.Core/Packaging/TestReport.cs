@@ -152,7 +152,10 @@ public sealed class TestReport
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var report = JsonSerializer.Deserialize<TestReport>(stream, JsonOptions);
             if (report?.Checks is null || report.Checks.Any(c => c is null)
-                || report.Runs is null || report.Runs.Any(r => r is null) || report.Leftovers is null)
+                || report.Runs is null || report.Runs.Any(r => r is null)
+                || report.Leftovers is null || report.Leftovers.Any(l => l is null)
+                || report.Apps is null || report.Apps.Any(a => a is null)
+                || report.Logs is null || report.Logs.Any(l => l is null))
             {
                 return null;
             }

@@ -55,7 +55,7 @@ public static partial class Psd1Patcher
             if (m.Success)
             {
                 var key = m.Groups["key"].Value;
-                var value = m.Groups["value"].Value.Trim();
+                var value = StripComment(m.Groups["value"].Value.Trim());
                 if (value.StartsWith("@{", StringComparison.Ordinal) && !value.EndsWith('}'))
                 {
                     stack.Add(key);
@@ -72,7 +72,7 @@ public static partial class Psd1Patcher
                 continue;
             }
 
-            if (trimmed == "@{")
+            if (StripComment(trimmed) == "@{")
             {
                 stack.Add("<root>");
                 continue;
@@ -200,5 +200,54 @@ public static partial class Psd1Patcher
         var patched = Apply(text, patches, out var notFound);
         File.WriteAllText(path, patched, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         return notFound;
+    }
+
+    private static string StripComment(string value)
+    {
+        var inSingle = false;
+        var inDouble = false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (inSingle)
+            {
+                if (c == '\'')
+                {
+                    if (i + 1 < value.Length && value[i + 1] == '\'')
+                    {
+                        i++;
+                    }
+                    else
+                    {
+                        inSingle = false;
+                    }
+                }
+            }
+            else if (inDouble)
+            {
+                if (c == '`' && i + 1 < value.Length)
+                {
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inDouble = false;
+                }
+            }
+            else if (c == '\'')
+            {
+                inSingle = true;
+            }
+            else if (c == '"')
+            {
+                inDouble = true;
+            }
+            else if (c == '#')
+            {
+                return value[..i].TrimEnd();
+            }
+        }
+
+        return value;
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.App.Services;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -262,7 +263,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     [RelayCommand]
     private async Task BrowseIcon()
     {
-        var path = await _main.Dialogs.OpenFileAsync("Choose the Company Portal icon", Services.Dialogs.Images);
+        var path = await _main.Dialogs.OpenFileAsync("Choose the Company Portal icon", FileTypes.Images);
         if (path is not null)
         {
             Intune.IconPath = path;

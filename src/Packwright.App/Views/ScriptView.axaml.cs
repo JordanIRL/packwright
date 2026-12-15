@@ -17,7 +17,6 @@ public sealed partial class ScriptView : UserControl
     {
         InitializeComponent();
         _registry = new RegistryOptions(ThemeName.LightPlus);
-        // Start highlighting after the document binding replaces the editor's empty document.
         Loaded += (_, _) =>
         {
             _textMate = Editor.InstallTextMate(_registry);
@@ -42,12 +41,31 @@ public sealed partial class ScriptView : UserControl
         if (_vm is not null)
         {
             _vm.LineRequested -= OnLineRequested;
+            _vm.PropertyChanged -= OnViewModelChanged;
         }
 
         _vm = _textMate is null ? null : DataContext as ScriptPageViewModel;
         if (_vm is not null)
         {
             _vm.LineRequested += OnLineRequested;
+            _vm.PropertyChanged += OnViewModelChanged;
+            ShowText();
+        }
+    }
+
+    private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ScriptPageViewModel.Text))
+        {
+            ShowText();
+        }
+    }
+
+    private void ShowText()
+    {
+        if (_vm is not null && Editor.Document.Text != _vm.Text)
+        {
+            Editor.Document.Replace(0, Editor.Document.TextLength, _vm.Text);
         }
     }
 

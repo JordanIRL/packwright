@@ -5,45 +5,24 @@ using Packwright.Core;
 
 namespace Packwright.App.Services;
 
-/// <summary>File pickers and simple questions, shown over the main window.</summary>
-public interface IDialogs
-{
-    Task<string?> OpenFileAsync(string title, params FilePickerFileType[] types);
-
-    Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FilePickerFileType[] types);
-
-    Task<string?> PickFolderAsync(string title);
-
-    /// <summary>Returns the index of the chosen button, or -1 when the dialog was closed.</summary>
-    Task<int> AskAsync(string title, string message, params string[] buttons);
-
-    Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update);
-
-    Task CopyTextAsync(string text);
-}
-
+/// <summary>File pickers and simple questions from Avalonia, shown over the main window.</summary>
 public sealed class Dialogs(Func<TopLevel?> topLevel) : IDialogs
 {
-    public static readonly FilePickerFileType Installers = new("Installers") { Patterns = ["*.msi", "*.exe", "*.msix", "*.msixbundle", "*.appx", "*.appxbundle", "*.msp"] };
-    public static readonly FilePickerFileType Projects = new("Packwright projects") { Patterns = ["*.pwproj"] };
-    public static readonly FilePickerFileType Scripts = new("Deployment scripts") { Patterns = ["Invoke-AppDeployToolkit.ps1", "Deploy-Application.ps1", "*.ps1"] };
-    public static readonly FilePickerFileType PowerShell = new("PowerShell script") { Patterns = ["*.ps1"] };
-    public static readonly FilePickerFileType Zip = new("ZIP archives") { Patterns = ["*.zip"] };
-    public static readonly FilePickerFileType Images = new("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg"] };
-    public static readonly FilePickerFileType AllFiles = new("All files") { Patterns = ["*"] };
+    private static List<FilePickerFileType> ToAvalonia(FileType[] types) =>
+        types.Select(t => new FilePickerFileType(t.Name) { Patterns = t.Patterns }).ToList();
 
-    public async Task<string?> OpenFileAsync(string title, params FilePickerFileType[] types)
+    public async Task<string?> OpenFileAsync(string title, params FileType[] types)
     {
         if (topLevel()?.StorageProvider is not { CanOpen: true } storage)
         {
             return null;
         }
 
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = title, AllowMultiple = false, FileTypeFilter = types.Length == 0 ? null : types });
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = title, AllowMultiple = false, FileTypeFilter = types.Length == 0 ? null : ToAvalonia(types) });
         return files.Count == 0 ? null : files[0].TryGetLocalPath();
     }
 
-    public async Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FilePickerFileType[] types)
+    public async Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types)
     {
         if (topLevel()?.StorageProvider is not { CanSave: true } storage)
         {
@@ -55,7 +34,7 @@ public sealed class Dialogs(Func<TopLevel?> topLevel) : IDialogs
             Title = title,
             SuggestedFileName = suggestedName,
             DefaultExtension = extension,
-            FileTypeChoices = types.Length == 0 ? null : types,
+            FileTypeChoices = types.Length == 0 ? null : ToAvalonia(types),
             ShowOverwritePrompt = true,
         });
         return file?.TryGetLocalPath();

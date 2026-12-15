@@ -1,7 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
-using Avalonia;
-using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
@@ -97,18 +95,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     partial void OnLibraryMessageChanged(string value) => OnPropertyChanged(nameof(HasLibraryMessage));
 
-    public static void ApplyTheme(string theme)
-    {
-        if (Application.Current is { } app)
-        {
-            app.RequestedThemeVariant = theme switch
-            {
-                "Light" => ThemeVariant.Light,
-                "Dark" => ThemeVariant.Dark,
-                _ => ThemeVariant.Default,
-            };
-        }
-    }
+    public static void ApplyTheme(string theme) => UiPlatform.Current.ApplyTheme(theme);
 
     public override void OnShown() => RefreshToolkits();
 
@@ -164,7 +151,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     [RelayCommand]
     private async Task ImportZip()
     {
-        var path = await _main.Dialogs.OpenFileAsync("Choose PSAppDeployToolkit_Template_v4.zip", Dialogs.Zip);
+        var path = await _main.Dialogs.OpenFileAsync("Choose PSAppDeployToolkit_Template_v4.zip", FileTypes.Zip);
         if (path is not null)
         {
             await ImportAsync(path);

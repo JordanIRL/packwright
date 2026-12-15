@@ -631,7 +631,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return;
         }
 
-        var path = await _main.Dialogs.OpenFileAsync("Choose another release of this app", Dialogs.Installers);
+        var path = await _main.Dialogs.OpenFileAsync("Choose another release of this app", FileTypes.Installers);
         if (path is null || !IsCurrent())
         {
             return;
@@ -672,7 +672,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     [RelayCommand]
     private async Task AddInstaller()
     {
-        var path = await _main.Dialogs.OpenFileAsync("Choose an installer", Dialogs.Installers, Dialogs.AllFiles);
+        var path = await _main.Dialogs.OpenFileAsync("Choose an installer", FileTypes.Installers, FileTypes.AllFiles);
         if (path is null)
         {
             return;

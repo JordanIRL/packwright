@@ -1,0 +1,34 @@
+using Packwright.Core;
+
+namespace Packwright.App.Services;
+
+/// <summary>File pickers and simple questions, shown over the main window.</summary>
+public interface IDialogs
+{
+    Task<string?> OpenFileAsync(string title, params FileType[] types);
+
+    Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types);
+
+    Task<string?> PickFolderAsync(string title);
+
+    /// <summary>Returns the index of the chosen button, or -1 when the dialog was closed.</summary>
+    Task<int> AskAsync(string title, string message, params string[] buttons);
+
+    Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update);
+
+    Task CopyTextAsync(string text);
+}
+
+/// <summary>A choice in a file picker's type list, such as "Installers" with *.msi and *.exe.</summary>
+public sealed record FileType(string Name, params string[] Patterns);
+
+public static class FileTypes
+{
+    public static readonly FileType Installers = new("Installers", "*.msi", "*.exe", "*.msix", "*.msixbundle", "*.appx", "*.appxbundle", "*.msp");
+    public static readonly FileType Projects = new("Packwright projects", "*.pwproj");
+    public static readonly FileType Scripts = new("Deployment scripts", "Invoke-AppDeployToolkit.ps1", "Deploy-Application.ps1", "*.ps1");
+    public static readonly FileType PowerShell = new("PowerShell script", "*.ps1");
+    public static readonly FileType Zip = new("ZIP archives", "*.zip");
+    public static readonly FileType Images = new("Images", "*.png", "*.jpg", "*.jpeg");
+    public static readonly FileType AllFiles = new("All files", "*");
+}

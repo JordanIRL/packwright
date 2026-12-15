@@ -1,0 +1,44 @@
+# Packwright
+
+A desktop app (Avalonia, .NET 10) that turns a Windows installer into a PSAppDeployToolkit 4.1 package and an `.intunewin` file. `README.md` describes the features as people see them.
+
+## Build and test
+
+```shell
+dotnet build
+dotnet test
+```
+
+Both work on Linux and macOS. The one test that runs generated PowerShell in Windows PowerShell returns early elsewhere. There is no CI, so run both before pushing.
+
+To check a UI change, render every screen headlessly into `screenshots/` (ignored by git):
+
+```shell
+dotnet build tools/Packwright.Screenshots
+dotnet tools/Packwright.Screenshots/bin/Debug/net10.0/Packwright.Screenshots.dll tests/Packwright.Core.Tests/Fixtures screenshots Light
+```
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `src/Packwright.Core` | Everything without UI: `Models`, `Analysis` (reading installers, silent switches, detection suggestions), `Generation` (deployment, detection, Intune and remediation scripts), `Import`, `Validation`, `Packaging` (builds, `.intunewin`, Windows Sandbox tests and their reports), `Serialization` |
+| `src/Packwright.App` | The Avalonia UI: a `ViewModels/*PageViewModel.cs` and a `Views/*View.axaml` for each page |
+| `tests/Packwright.Core.Tests` | xUnit tests of Core. The App has no tests |
+| `tools/Packwright.Screenshots` | Headless renderer for the README screenshots |
+| `tools/SandboxCheck` | Source of `src/Packwright.Core/Resources/sandbox-check.msi` |
+
+## Files not to read whole
+
+- `src/Packwright.Core/Resources/psadt-commands-4.1.8.json` (140 KB) lists every toolkit command and parameter for `PsadtCommandCatalog`. Search it for the command name.
+- `tests/Packwright.Core.Tests/Fixtures` holds test installers, unmodified toolkit 4.1.8 and 3.10.2 files, winget manifests and a recorded Sandbox result. `Fixtures/README.md` says what each is and how it was made.
+- `docs/images` and `src/Packwright.App/Assets` hold screenshots, fonts and icons.
+- `Import/Importer.cs`, `Catalog/StepCatalog.cs`, `Packaging/LeftoverAnalysis.cs`, `Generation/RemovalRemediation.cs` and `Analysis/InstallerOptions.cs` in Core are 40 to 77 KB each. Search for the member you need and read around it.
+
+## Conventions
+
+- The PowerShell Packwright writes lives in C# raw string literals, such as `SandboxPrep.Script`, `SandboxConfig.RunnerScript` and the methods of `RemovalRemediation`. Tests parse generated scripts with `ScriptAnalyzer.SyntaxErrors`.
+- Project files (`.pwproj`) are JSON with enums saved by name. Keep enum values and saved properties that existing projects may hold. `ProjectsSavedWithRemovedSettingsStillOpen` checks that older projects still open.
+- Text people read in the app, in generated files and in the README is plain and short, with British spelling (recognise, catalogue, licence).
+- Test names are sentences that state the behaviour, such as `MissingSourceStopsTheBuildBeforeReplacingAnExistingPackage`.
+- A change people can see updates the README, and its screenshot in `docs/images` when a screen changed.

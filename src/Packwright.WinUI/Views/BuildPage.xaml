@@ -1,0 +1,615 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Views.BuildPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:vm="using:Packwright.App.ViewModels"
+             xmlns:pk="using:Packwright.Core.Packaging">
+    <UserControl.Resources>
+        <DataTemplate x:Key="IssueRow" x:DataType="vm:ValidationIssueView">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <c:GlyphIcon IconKey="{x:Bind Icon}" Tone="{x:Bind local:Bind.ToneOf(IsError, IsWarning)}"
+                             Margin="0,3,0,0" VerticalAlignment="Top" />
+                <TextBlock Grid.Column="1" FontSize="13.5" Text="{x:Bind Message}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <c:StatusBadge Grid.Column="2" Text="{x:Bind AreaName}" />
+                <HyperlinkButton Grid.Column="3" Content="Fix" Padding="4,2" VerticalAlignment="Center"
+                                 AutomationProperties.Name="{x:Bind Message}"
+                                 Tag="{x:Bind}" Click="OnGoToIssue" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <ScrollViewer>
+        <StackPanel Margin="40,4,40,48" MaxWidth="940" HorizontalAlignment="Stretch" Spacing="16">
+
+            <!-- Checks -->
+            <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,10"
+                          Visibility="{x:Bind local:Bind.Visible(Vm.Installer.IsCheckingInstaller), Mode=OneWay}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                               Text="Checking the installer for silent switches and detection details…" />
+                    <Button Grid.Column="2" Command="{x:Bind Vm.SkipChecksCommand}" Content="Skip checks" />
+                </Grid>
+            </c:ToneBorder>
+
+            <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,10"
+                          Visibility="{x:Bind local:Bind.Visible(Vm.Session.IsCheckingSources), Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
+                    <TextBlock Text="Comparing source files with the last build…" VerticalAlignment="Center" />
+                </StackPanel>
+            </c:ToneBorder>
+
+            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                     Visibility="{x:Bind local:Bind.Visible(Vm.IsLegacyBuild), Mode=OneWay}"
+                     Message="This build only recorded project settings. Build again to track changes to the installer, support files and images." />
+
+            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                     Visibility="{x:Bind local:Bind.Visible(Vm.Session.ShowRebuildNotice), Mode=OneWay}"
+                     Message="{x:Bind Vm.Session.Workflow.RebuildReason, Mode=OneWay, FallbackValue=''}" />
+
+            <Border Style="{StaticResource CardStyle}" Padding="24,20"
+                    Visibility="{x:Bind local:Bind.Collapsed(Vm.IsClean), Mode=OneWay}">
+                <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid VerticalAlignment="Center">
+                            <c:GlyphIcon IconKey="circle-x" GlyphSize="22" Tone="Error"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.HasErrors), Mode=OneWay}" />
+                            <c:GlyphIcon IconKey="triangle-alert" GlyphSize="22" Tone="Warning"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.HasWarningsOnlyState), Mode=OneWay}" />
+                        </Grid>
+                        <TextBlock Grid.Column="1" Style="{StaticResource SectionHeadingStyle}"
+                                   Text="{x:Bind Vm.CheckHeadline, Mode=OneWay}" VerticalAlignment="Center" />
+                    </Grid>
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Errors, Mode=OneWay}"
+                                   ItemTemplate="{StaticResource IssueRow}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasErrors), Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="8" />
+                        </ItemsRepeater.Layout>
+                    </ItemsRepeater>
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Warnings, Mode=OneWay}"
+                                   ItemTemplate="{StaticResource IssueRow}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasWarnings), Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="8" />
+                        </ItemsRepeater.Layout>
+                    </ItemsRepeater>
+                </StackPanel>
+            </Border>
+
+            <!-- Build -->
+            <Border x:Name="BuildCard" Style="{StaticResource CardStyle}" Padding="24,20">
+                <StackPanel Spacing="14">
+                    <c:ToneBorder Tone="WarningSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12"
+                                  Visibility="{x:Bind local:Bind.Collapsed(Vm.HasToolkits), Mode=OneWay}">
+                        <StackPanel Spacing="10">
+                            <TextBlock FontSize="13.5" TextWrapping="Wrap"
+                                       Text="To build your first package, download PSAppDeployToolkit from GitHub or add a local copy." />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.ToolkitMessage, Mode=OneWay}"
+                                       TextWrapping="Wrap"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkitMessage), Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.GetToolkitCommand}"
+                                        IsEnabled="{x:Bind local:Bind.Not(Vm.IsGettingToolkit), Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:GlyphIcon IconKey="download" Tone="OnAccent" />
+                                        <TextBlock Text="Download the toolkit" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenToolkitSettingsCommand}"
+                                        Content="Use a local copy" />
+                            </StackPanel>
+                        </StackPanel>
+                    </c:ToneBorder>
+
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Output folder" />
+                            <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkits), Mode=OneWay}"
+                                       Text="{x:Bind local:Bind.FormatToolkit(Vm.DefaultToolkit.Display), Mode=OneWay, FallbackValue=''}" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="10,7">
+                                <TextBlock Text="{x:Bind Vm.OutputDisplay, Mode=OneWay}"
+                                           ToolTipService.ToolTip="{x:Bind Vm.OutputDisplay, Mode=OneWay}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </Border>
+                            <Button Grid.Column="1" Command="{x:Bind Vm.ChooseOutputFolderCommand}"
+                                    IsEnabled="{x:Bind local:Bind.Not(Vm.IsBuilding), Mode=OneWay}" Content="Change" />
+                            <Button Grid.Column="2" Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkits), Mode=OneWay}"
+                                    Style="{x:Bind local:Bind.ButtonStyleWhenFalse(Vm.CanUseBuild), Mode=OneWay}"
+                                    Command="{x:Bind Vm.BuildCommand}" Padding="18,9">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="hammer" Tone="{x:Bind local:Bind.OnAccentWhenFalse(Vm.CanUseBuild), Mode=OneWay}" />
+                                    <TextBlock Text="{x:Bind Vm.BuildLabel, Mode=OneWay}" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="3" Command="{x:Bind Vm.CancelBuildCommand}"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.IsBuilding), Mode=OneWay}" Content="Stop" />
+                        </Grid>
+                        <ProgressBar IsIndeterminate="True" Visibility="{x:Bind local:Bind.Visible(Vm.IsBuilding), Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                   Text="{x:Bind Vm.LatestProgress, Mode=OneWay}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.IsBuilding), Mode=OneWay}" />
+                    </StackPanel>
+
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                             Message="{x:Bind Vm.BuildError, Mode=OneWay, FallbackValue=''}"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.HasBuildError), Mode=OneWay}" />
+
+                    <Expander Header="Build log" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              Visibility="{x:Bind local:Bind.Visible(Vm.HasLog), Mode=OneWay}">
+                        <Border Style="{StaticResource CodeBlockStyle}" MaxHeight="220">
+                            <ScrollViewer>
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.Log}">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind}"
+                                                       TextWrapping="Wrap" Margin="0,1" />
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
+                        </Border>
+                    </Expander>
+                </StackPanel>
+            </Border>
+
+            <!-- Result -->
+            <Border Style="{StaticResource CardStyle}" Padding="24,20"
+                    Visibility="{x:Bind local:Bind.Visible(Vm.HasResult), Mode=OneWay}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid VerticalAlignment="Center">
+                            <c:GlyphIcon IconKey="circle-check" GlyphSize="22" Tone="Success"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.IsBuiltForCurrentVersion), Mode=OneWay}" />
+                            <c:GlyphIcon IconKey="clock" GlyphSize="22" Tone="Muted"
+                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.IsBuiltForCurrentVersion), Mode=OneWay}" />
+                        </Grid>
+                        <TextBlock Grid.Column="1" Style="{StaticResource SectionHeadingStyle}"
+                                   Text="{x:Bind Vm.ResultHeadline, Mode=OneWay}" VerticalAlignment="Center" />
+                        <Button Grid.Column="2" Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Output">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="folder-open" />
+                                <TextBlock Text="Open output folder" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource SunkenCardStyle}" Padding="2">
+                            <Button Style="{StaticResource RowButtonStyle}" VerticalAlignment="Stretch" VerticalContentAlignment="Top"
+                                    Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Package">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="package" GlyphSize="20" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="Package" FontWeight="SemiBold" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="The toolkit, your files and the deployment script."
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                        </Border>
+                        <Border Grid.Column="1" Style="{StaticResource SunkenCardStyle}" Padding="2">
+                            <Button Style="{StaticResource RowButtonStyle}" VerticalAlignment="Stretch" VerticalContentAlignment="Top"
+                                    Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Intune">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="cloud-upload" GlyphSize="20" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock FontWeight="SemiBold">
+                                            <Run Text="Intune" /><Run Text="&#x00A0;&#x00A0;" /><Run Text="{x:Bind Vm.IntuneWinSize, Mode=OneWay}" FontWeight="Normal" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </TextBlock>
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.IntuneWinName, Mode=OneWay}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                   Text="Detection script, app definition and Publish-IntuneApp.ps1 to upload it." />
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                        </Border>
+                    </Grid>
+                    <Border Style="{StaticResource SunkenCardStyle}" Padding="2"
+                            Visibility="{x:Bind local:Bind.Visible(Vm.HasRemediationFiles), Mode=OneWay}">
+                        <Button Style="{StaticResource RowButtonStyle}"
+                                Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Remediation">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <c:GlyphIcon IconKey="folder-open" GlyphSize="20" Tone="Accent" />
+                                <TextBlock Grid.Column="1" Text="Remediation" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                           Text="Detect.ps1, Remediate.ps1 and publishing instructions" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                    </Border>
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Result.Warnings, Mode=OneWay, FallbackValue={x:Null}}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasResultWarnings), Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="4" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="triangle-alert" Tone="Warning" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                    <TextBlock Grid.Column="1" FontSize="13" Text="{x:Bind}" TextWrapping="Wrap" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </Border>
+
+            <!-- Test -->
+            <Border x:Name="TestCard" Style="{StaticResource CardStyle}" Padding="24,20"
+                    Visibility="{x:Bind local:Bind.Visible(Vm.ShowTestCard), Mode=OneWay}">
+                <StackPanel Spacing="16">
+                    <StackPanel Spacing="3">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Test in Windows Sandbox" />
+                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0" Text="{x:Bind Vm.SandboxHint}" />
+                    </StackPanel>
+
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.MissingSandboxFiles), Mode=OneWay}"
+                             Message="Rebuild the package to restore the missing Windows Sandbox tests." />
+
+                    <Border Style="{StaticResource CardStyle}" Padding="4">
+                        <ListView ItemsSource="{x:Bind Vm.Scenarios}"
+                                  SelectedItem="{x:Bind Vm.SelectedScenario, Mode=TwoWay}"
+                                  ScrollViewer.VerticalScrollMode="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource ChoiceListItemStyle}" />
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:TestScenarioOption">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+
+                    <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8"
+                                 IsHitTestVisible="{x:Bind local:Bind.Not(Vm.Session.IsCheckingSources), Mode=OneWay}">
+                        <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.RunTestCommand}"
+                                IsEnabled="{x:Bind local:Bind.Not(Vm.Session.IsCheckingSources), Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="shield-check" Tone="OnAccent" />
+                                <TextBlock Text="Run the test" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenTestFolderCommand}"
+                                IsEnabled="{x:Bind Vm.HasSandboxFiles, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="folder-open" />
+                                <TextBlock Text="Open the test folder" />
+                            </StackPanel>
+                        </Button>
+                    </c:WrapPanel>
+
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                             Message="{x:Bind Vm.TestResult, Mode=OneWay}"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.HasTestResult), Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Test results -->
+            <Border x:Name="ResultsCard" Style="{StaticResource CardStyle}" Padding="24,20"
+                    Visibility="{x:Bind local:Bind.Visible(Vm.HasReports), Mode=OneWay}">
+                <StackPanel Spacing="16">
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.ShowsEarlierBuildWarning), Mode=OneWay}"
+                             Message="This report is from an earlier build. It doesn't count toward the current package." />
+
+                    <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12"
+                                  Visibility="{x:Bind local:Bind.Visible(Vm.IsCleanupRebuild), Mode=OneWay}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Text="Packwright added what this test found to the uninstall's cleanup and built the package again. Test the new build to check it." />
+                            <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
+                                    Command="{x:Bind Vm.RunTestCommand}"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.CanUseSandbox), Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="refresh-cw" Tone="OnAccent" />
+                                    <TextBlock Text="Run the test again" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </c:ToneBorder>
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid VerticalAlignment="Top" Margin="0,2,0,0">
+                            <c:GlyphIcon IconKey="circle-check" GlyphSize="22" Tone="Success"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.SelectedReportPassed), Mode=OneWay}" />
+                            <c:GlyphIcon IconKey="triangle-alert" GlyphSize="22" Tone="Warning"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.SelectedReportWarned), Mode=OneWay}" />
+                            <c:GlyphIcon IconKey="circle-x" GlyphSize="22" Tone="Error"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.SelectedReportFailed), Mode=OneWay}" />
+                            <c:GlyphIcon IconKey="loader-circle" GlyphSize="22" Tone="Accent"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.SelectedReportRunning), Mode=OneWay}" />
+                        </Grid>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}"
+                                       Text="{x:Bind Vm.SelectedReportHeadline, Mode=OneWay}" TextWrapping="Wrap" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="{x:Bind Vm.SelectedReportWhen, Mode=OneWay}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+                            <ComboBox ItemsSource="{x:Bind Vm.Reports}"
+                                      SelectedItem="{x:Bind Vm.SelectedReport, Mode=TwoWay}"
+                                      DisplayMemberPath="ListLabel"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.HasManyReports), Mode=OneWay}"
+                                      MinWidth="200" AutomationProperties.Name="Test report" />
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenReportLogCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="scroll-text" />
+                                    <TextBlock Text="Open the log" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{x:Bind Vm.SelectedRuns, Mode=OneWay}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TestRunView">
+                                <Border Style="{StaticResource SunkenCardStyle}" Padding="12,8" MinWidth="150">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13.5" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.SelectedChecks, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="10" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TestCheckView">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="{x:Bind Icon}"
+                                                 Tone="{x:Bind local:Bind.CheckTone(IsPassed, IsWarning, IsFailed)}"
+                                                 Margin="0,2,0,0" VerticalAlignment="Top" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" TextWrapping="Wrap"
+                                                   Visibility="{x:Bind local:Bind.Visible(HasDetail)}" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+
+                    <!-- Leftovers -->
+                    <StackPanel Spacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.HasLeftoverReview), Mode=OneWay}">
+                        <Border Style="{StaticResource HorizontalDividerStyle}" />
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="After the uninstall" />
+                            <TextBlock FontSize="13.5" Text="{x:Bind Vm.LeftoverSummary, Mode=OneWay}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.LeftoverGroups, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="10" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:LeftoverGroupView">
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="14,12">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:GlyphIcon IconKey="{x:Bind Icon}" Tone="{x:Bind local:Bind.WarningOrMuted(IsWarning)}"
+                                                         Margin="0,2,0,0" VerticalAlignment="Top" />
+                                            <StackPanel Grid.Column="1" Spacing="10">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Explanation}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <ItemsRepeater ItemsSource="{x:Bind Items}">
+                                                    <ItemsRepeater.Layout>
+                                                        <StackLayout Spacing="6" />
+                                                    </ItemsRepeater.Layout>
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:LeftoverItemView">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="14" Tone="Muted"
+                                                                             Margin="0,3,0,0" VerticalAlignment="Top" />
+                                                                <StackPanel Grid.Column="1">
+                                                                    <TextBlock FontFamily="{x:Bind local:Bind.CodeFont(IsCode)}" FontSize="13"
+                                                                               Text="{x:Bind Text}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}"
+                                                                               TextWrapping="Wrap" Visibility="{x:Bind local:Bind.Visible(HasDetail)}" />
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
+                                                <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(HasFix)}">
+                                                    <Button HorizontalAlignment="Left"
+                                                            Visibility="{x:Bind local:Bind.Visible(CanApply), Mode=OneWay}"
+                                                            Tag="{x:Bind}" Click="OnApplyLeftoverFix">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <c:GlyphIcon IconKey="plus" GlyphSize="14" />
+                                                            <TextBlock Text="{x:Bind FixLabel}" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind FixDescription}"
+                                                               TextWrapping="Wrap"
+                                                               Visibility="{x:Bind local:Bind.Visible(CanApply), Mode=OneWay}" />
+                                                    <Grid ColumnSpacing="6"
+                                                          Visibility="{x:Bind local:Bind.Visible(ShowApplied), Mode=OneWay}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <c:GlyphIcon IconKey="circle-check" Tone="Success" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"
+                                                                   TextWrapping="Wrap"
+                                                                   Text="In Post-Uninstall. Test the new build to check it works." />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <Expander Header="{x:Bind Vm.IgnoredLeftoversHeader, Mode=OneWay}"
+                                  Visibility="{x:Bind local:Bind.Visible(Vm.HasIgnoredLeftovers), Mode=OneWay}"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.IgnoredLeftovers, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="pk:LeftoverItem">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12.5"
+                                                       Text="{x:Bind Text}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </Expander>
+                    </StackPanel>
+
+                    <Expander Header="{x:Bind Vm.AllLeftoversHeader, Mode=OneWay}"
+                              Visibility="{x:Bind local:Bind.Visible(Vm.SelectedHasLeftovers), Mode=OneWay}"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <Border Style="{StaticResource CodeBlockStyle}" MaxHeight="220">
+                            <ScrollViewer>
+                                <TextBlock Style="{StaticResource CodeTextBlockStyle}"
+                                           Text="{x:Bind Vm.SelectedLeftoversText, Mode=OneWay}"
+                                           TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                            </ScrollViewer>
+                        </Border>
+                    </Expander>
+                </StackPanel>
+            </Border>
+
+            <!-- Publish -->
+            <Border Style="{StaticResource CardStyle}" Padding="24,20"
+                    Visibility="{x:Bind local:Bind.Visible(Vm.ShowPublishCard), Mode=OneWay}">
+                <StackPanel Spacing="16">
+                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Publish to Intune" />
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.Session.ShowRebuildNotice), Mode=OneWay}"
+                             Message="Build the current package before publishing to Intune." />
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.MissingPublishFiles), Mode=OneWay}"
+                             Message="The Intune folder is missing files for this build or contains a different package. Build again to recreate the Intune files." />
+                    <TextBlock FontSize="13.5" TextWrapping="Wrap"
+                               Visibility="{x:Bind local:Bind.Visible(Vm.CanPublish), Mode=OneWay}"
+                               Text="Open PowerShell in the Intune folder, run Publish-IntuneApp.ps1 and sign in as an Intune administrator. It uploads the .intunewin file with its name, commands, return codes and detection rule." />
+                    <Border Style="{StaticResource CodeBlockStyle}"
+                            Visibility="{x:Bind local:Bind.Visible(Vm.CanPublish), Mode=OneWay}">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.PublishCommandText}"
+                                       TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
+                                    Command="{x:Bind Vm.CopyPublishCommandCommand}"
+                                    IsEnabled="{x:Bind local:Bind.Not(Vm.Session.IsCheckingSources), Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                    <TextBlock Text="Copy" FontSize="13" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+                    <Button HorizontalAlignment="Left" Command="{x:Bind Vm.OpenIntuneFolderCommand}"
+                            IsEnabled="{x:Bind Vm.HasPublishFiles, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <c:GlyphIcon IconKey="folder-open" />
+                            <TextBlock Text="Open the Intune folder" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

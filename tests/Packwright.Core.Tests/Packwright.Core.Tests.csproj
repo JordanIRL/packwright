@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Packwright.Core\Packwright.Core.csproj" />
+    <ProjectReference Include="..\..\src\Packwright.Presentation\Packwright.Presentation.csproj" />
   </ItemGroup>
 
 </Project>

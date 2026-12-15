@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window x:Class="Packwright.WinUI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Packwright.WinUI"
+        Title="Packwright">
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSave" />
+            <KeyboardAccelerator Key="S" Modifiers="Control,Shift" Invoked="OnSaveAs" />
+            <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnOpen" />
+            <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnNew" />
+        </Grid.KeyboardAccelerators>
+
+        <TitleBar x:Name="AppTitleBar" Title="Packwright" Subtitle="{x:Bind TitleBarSubtitle(Vm.Session.DisplayName, Vm.Session.IsDirty), Mode=OneWay, FallbackValue=''}">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/packwright-256.png" />
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <NavigationView x:Name="Nav" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="248"
+                        IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"
+                        IsTitleBarAutoPaddingEnabled="False" IsPaneVisible="{x:Bind Vm.ShowRail, Mode=OneWay}"
+                        SelectionChanged="OnNavSelectionChanged">
+            <NavigationView.PaneCustomContent>
+                <Grid Margin="8,4,8,8" Padding="12,8,4,8" ColumnSpacing="2" CornerRadius="{StaticResource OverlayCornerRadius}"
+                      Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                      Visibility="{x:Bind local:Bind.Visible(Vm.HasProject), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis"
+                                   Text="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue=''}" />
+                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.ProjectState, Mode=OneWay}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8" Command="{x:Bind Vm.SaveCommand}"
+                            ToolTipService.ToolTip="Save (Ctrl+S)" AutomationProperties.Name="Save project">
+                        <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                    </Button>
+                    <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Padding="8" Command="{x:Bind Vm.CloseProjectCommand}"
+                            ToolTipService.ToolTip="Close the package" AutomationProperties.Name="Close project">
+                        <FontIcon Glyph="&#xE711;" FontSize="14" />
+                    </Button>
+                </Grid>
+            </NavigationView.PaneCustomContent>
+            <NavigationView.PaneFooter>
+                <TextBlock Margin="16,8,16,12" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                           Text="{x:Bind Vm.StatusText, Mode=OneWay}" Visibility="{x:Bind local:Bind.Visible(Vm.HasProject), Mode=OneWay}" />
+            </NavigationView.PaneFooter>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Margin="40,28,40,20" ColumnSpacing="24" Visibility="{x:Bind local:Bind.Collapsed(Vm.IsStart), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <TextBlock x:Name="PageTitle" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PageSubtitle" Style="{StaticResource PageSubtitleStyle}" MaxWidth="760" HorizontalAlignment="Left" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Spacing="12"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowsAdvancedToggle), Mode=OneWay}"
+                                ToolTipService.ToolTip="Show every page, including files, deployment steps and the generated script.">
+                        <TextBlock Text="Advanced settings" VerticalAlignment="Center" />
+                        <ToggleSwitch IsOn="{x:Bind Vm.Ui.ShowAdvanced, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"
+                                      AutomationProperties.Name="Advanced settings" />
+                    </StackPanel>
+                </Grid>
+
+                <ContentControl x:Name="PageHost" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                IsTabStop="False" />
+
+                <InfoBar x:Name="Toast" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,24"
+                         Severity="Success" IsClosable="False" IsOpen="False" />
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>

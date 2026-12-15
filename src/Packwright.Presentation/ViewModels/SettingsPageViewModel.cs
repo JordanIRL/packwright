@@ -1,0 +1,274 @@
+using System.Collections.ObjectModel;
+using System.Reflection;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Packwright.App.Services;
+using Packwright.Core.Packaging;
+
+namespace Packwright.App.ViewModels;
+
+/// <summary>Preferences and the library of toolkit versions used to build packages.</summary>
+public sealed partial class SettingsPageViewModel : PageViewModel
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
+    private readonly MainWindowViewModel _main;
+
+    public SettingsPageViewModel(MainWindowViewModel main)
+    {
+        _main = main;
+        RefreshToolkits();
+    }
+
+    public override string Title => "Settings";
+
+    public override string Subtitle => "Defaults for new packages, appearance and toolkit versions.";
+
+    public override string Icon => "settings";
+
+    public IReadOnlyList<ChoiceItem> Themes { get; } =
+    [
+        new("System", "Match the system"),
+        new("Light", "Light"),
+        new("Dark", "Dark"),
+    ];
+
+    public ChoiceItem SelectedTheme
+    {
+        get => Themes.FirstOrDefault(t => t.Value == _main.Settings.Theme) ?? Themes[0];
+        set
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            _main.Settings.Theme = value.Value;
+            _main.Settings.Save();
+            ApplyTheme(value.Value);
+            OnPropertyChanged();
+        }
+    }
+
+    public string Author
+    {
+        get => _main.Settings.Author;
+        set
+        {
+            _main.Settings.Author = value ?? string.Empty;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public string Company
+    {
+        get => _main.Settings.Company;
+        set
+        {
+            _main.Settings.Company = value ?? string.Empty;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public ObservableCollection<ToolkitRowViewModel> Toolkits { get; } = [];
+
+    public bool HasToolkits => Toolkits.Count > 0;
+
+    public ToolkitInfo? DefaultToolkit => Toolkits.FirstOrDefault(t => t.IsDefault)?.Toolkit;
+
+    public string LibraryFolder => _main.Toolkits.Root;
+
+    public ObservableCollection<ToolkitRelease> Releases { get; } = [];
+
+    public bool HasReleases => Releases.Count > 0;
+
+    [ObservableProperty] public partial bool IsBusy { get; set; }
+
+    [ObservableProperty] public partial double DownloadProgress { get; set; }
+
+    [ObservableProperty] public partial string LibraryMessage { get; set; } = string.Empty;
+
+    public bool HasLibraryMessage => LibraryMessage.Length > 0;
+
+    public string AppVersion => typeof(SettingsPageViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.0";
+
+    partial void OnLibraryMessageChanged(string value) => OnPropertyChanged(nameof(HasLibraryMessage));
+
+    public static void ApplyTheme(string theme) => UiPlatform.Current.ApplyTheme(theme);
+
+    public override void OnShown() => RefreshToolkits();
+
+    /// <summary>Downloads the newest stable toolkit release and adds it to the library.</summary>
+    public async Task<ToolkitInfo> DownloadLatestAsync(IProgress<double>? progress = null)
+    {
+        var releases = await ToolkitLibrary.GetReleasesAsync(Http);
+        var release = releases.FirstOrDefault(r => !r.IsPrerelease)
+            ?? throw new InvalidOperationException("GitHub lists no stable toolkit release with a v4 template.");
+        var info = await _main.Toolkits.DownloadAsync(Http, release, progress);
+        RefreshToolkits();
+        return info;
+    }
+
+    internal void RefreshToolkits()
+    {
+        Toolkits.Clear();
+        foreach (var toolkit in _main.Toolkits.List())
+        {
+            Toolkits.Add(new ToolkitRowViewModel(toolkit, this, toolkit.Version == _main.Settings.DefaultToolkitVersion));
+        }
+
+        if (HasToolkits && DefaultToolkit is null)
+        {
+            (Toolkits.FirstOrDefault(t => !t.Toolkit.IsPrerelease) ?? Toolkits[0]).IsDefault = true;
+        }
+
+        OnPropertyChanged(nameof(HasToolkits));
+    }
+
+    internal void MakeDefault(ToolkitRowViewModel row)
+    {
+        _main.Settings.DefaultToolkitVersion = row.Toolkit.Version;
+        _main.Settings.Save();
+        foreach (var t in Toolkits)
+        {
+            t.IsDefault = t == row;
+        }
+    }
+
+    internal async Task RemoveAsync(ToolkitRowViewModel row)
+    {
+        var answer = await _main.Dialogs.AskAsync($"Remove PSAppDeployToolkit {row.Toolkit.Display}?", "Future builds will use the default version from the remaining toolkits.", "Remove", "Cancel");
+        if (answer != 0)
+        {
+            return;
+        }
+
+        _main.Toolkits.Remove(row.Toolkit);
+        RefreshToolkits();
+    }
+
+    [RelayCommand]
+    private async Task ImportZip()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose PSAppDeployToolkit_Template_v4.zip", FileTypes.Zip);
+        if (path is not null)
+        {
+            await ImportAsync(path);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ImportFolder()
+    {
+        var path = await _main.Dialogs.PickFolderAsync("Choose a folder made with New-ADTTemplate");
+        if (path is not null)
+        {
+            await ImportAsync(path);
+        }
+    }
+
+    private async Task ImportAsync(string path)
+    {
+        IsBusy = true;
+        LibraryMessage = string.Empty;
+        try
+        {
+            var info = await Task.Run(() => _main.Toolkits.Import(path));
+            RefreshToolkits();
+            _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
+        }
+        catch (Exception ex)
+        {
+            LibraryMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task CheckReleases()
+    {
+        IsBusy = true;
+        LibraryMessage = string.Empty;
+        try
+        {
+            var releases = await ToolkitLibrary.GetReleasesAsync(Http);
+            Releases.Clear();
+            foreach (var release in releases.Take(8))
+            {
+                Releases.Add(release);
+            }
+
+            if (Releases.Count == 0)
+            {
+                LibraryMessage = "No releases with a v4 template were found.";
+            }
+        }
+        catch (Exception ex)
+        {
+            LibraryMessage = $"GitHub couldn't be reached ({ex.Message}). Download PSAppDeployToolkit_Template_v4.zip from the toolkit's releases page and add it from a file.";
+        }
+        finally
+        {
+            IsBusy = false;
+            OnPropertyChanged(nameof(HasReleases));
+        }
+    }
+
+    [RelayCommand]
+    private async Task Download(ToolkitRelease release)
+    {
+        IsBusy = true;
+        LibraryMessage = string.Empty;
+        DownloadProgress = 0;
+        try
+        {
+            var progress = new Progress<double>(p => DownloadProgress = p * 100);
+            var info = await _main.Toolkits.DownloadAsync(Http, release, progress);
+            RefreshToolkits();
+            _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
+        }
+        catch (Exception ex)
+        {
+            LibraryMessage = $"The download failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+            DownloadProgress = 0;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenLibrary()
+    {
+        Directory.CreateDirectory(LibraryFolder);
+        Shell.OpenFolder(LibraryFolder);
+    }
+
+    [RelayCommand]
+    private void OpenLink(string url) => Shell.OpenUrl(url);
+}
+
+public sealed partial class ToolkitRowViewModel(ToolkitInfo toolkit, SettingsPageViewModel owner, bool isDefault) : ObservableObject
+{
+    public ToolkitInfo Toolkit { get; } = toolkit;
+
+    [ObservableProperty] public partial bool IsDefault { get; set; } = isDefault;
+
+    public string Version => Toolkit.Display;
+
+    public string Folder => Toolkit.Path;
+
+    [RelayCommand]
+    private void MakeDefault() => owner.MakeDefault(this);
+
+    [RelayCommand]
+    private async Task Remove() => await owner.RemoveAsync(this);
+
+    [RelayCommand]
+    private void Open() => Shell.OpenFolder(Toolkit.Path);
+}

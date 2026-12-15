@@ -1001,6 +1001,184 @@ public sealed class PresentationWorkflowTests
         }
     }
 
+    [Fact]
+    public void InstallerPageOrganisesOptionsByScopeSupportsCrossScopeSearchAndKeepsChecksCollapsedInAdvancedMode()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "CitrixWorkspaceFullInstaller_x64.exe");
+            File.WriteAllBytes(exe, new byte[4096]);
+            var analysis = new InstallerAnalysis
+            {
+                Kind = InstallerKind.Exe,
+                Framework = InstallerFramework.CitrixSetup,
+                Confidence = Confidence.High,
+                FileName = Path.GetFileName(exe),
+                ProductName = "Citrix Workspace",
+                ProductVersion = "26.10.0",
+                Manufacturer = "Citrix Systems, Inc.",
+                KnownApp = "Citrix Workspace",
+                SilentInstallArgs = "/silent",
+                SilentUninstallArgs = "/silent /uninstall",
+                Evidence = ["It contains TrolleyExpress.", "Matches Citrix Workspace."],
+                SwitchCandidates =
+                [
+                    new SwitchCandidate { Install = "/silent", Uninstall = "/silent /uninstall", Source = SwitchSource.KnownApp, Confidence = Confidence.High, Reason = "Recorded for Citrix Workspace." },
+                    new SwitchCandidate { Install = "/silent /noreboot", Uninstall = "/silent /noreboot /uninstall", Source = SwitchSource.PackedHelp, Confidence = Confidence.Medium, Reason = "Usage text lists these." },
+                ],
+                Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow, Found = false, Problem = "No entry." },
+                Options = new OptionFinding
+                {
+                    CheckedUtc = DateTime.UtcNow,
+                    FilesInside = 116,
+                    FilesRead = ["Localized_en.xml", "CWAInstaller.dll", "AuthManager.msi", "SelfServicePlugin.msi"],
+                    PassesMsiProperties = true,
+                    Msis =
+                    [
+                        new PackedMsi { File = "AuthManager.msi", ProductName = "Citrix Authentication Manager" },
+                        new PackedMsi { File = "SelfServicePlugin.msi", ProductName = "SelfServicePlugin" },
+                    ],
+                    Options =
+                    [
+                        new InstallerOption { Name = "includeSSON", Prefix = "/", Kind = OptionKind.Flag, Origin = OptionOrigin.Help, Label = "Include single sign-on", Description = "Installs the single sign-on component.", FoundIn = ["Localized_en.xml"] },
+                        new InstallerOption
+                        {
+                            Name = "EnableCEIP", Prefix = "/", Kind = OptionKind.Value, Origin = OptionOrigin.Help, Label = "CEIP",
+                            Description = "Enables or disables CEIP.", Default = "true", FoundIn = ["Localized_en.xml"],
+                            Choices = [new OptionChoice { Value = "true", Label = "Turn on (true)" }, new OptionChoice { Value = "false", Label = "Turn off (false)" }],
+                        },
+                        new InstallerOption { Name = "INSTALLDIR", Prefix = string.Empty, Kind = OptionKind.Value, Origin = OptionOrigin.Help, Label = "Install folder", Example = @"C:\myfolder", FoundIn = ["Localized_en.xml"] },
+                        new InstallerOption
+                        {
+                            Name = "InstallMSTeamsPlugin", Prefix = "/", Kind = OptionKind.Value, Origin = OptionOrigin.Code, Label = "Microsoft Teams plug-in",
+                            Description = "CWAInstaller.dll checks this option for Y or N.", FoundIn = ["CWAInstaller.dll"],
+                            Choices = [new OptionChoice { Value = "Y", Label = "Install (Y)" }, new OptionChoice { Value = "N", Label = "Don't install (N)" }],
+                        },
+                        new InstallerOption
+                        {
+                            Name = "InstallZoomPlugin", Prefix = "/", Kind = OptionKind.Value, Origin = OptionOrigin.Code, Label = "Zoom plug-in",
+                            Description = "CWAInstaller.dll checks this option for Y or N.", FoundIn = ["CWAInstaller.dll"],
+                            Choices = [new OptionChoice { Value = "Y", Label = "Install (Y)" }, new OptionChoice { Value = "N", Label = "Don't install (N)" }],
+                        },
+                        new InstallerOption
+                        {
+                            Name = "ENABLE_AUTH_CACHE", Prefix = string.Empty, Kind = OptionKind.Value, Origin = OptionOrigin.Msi, Label = "Auth cache",
+                            Description = "A setting of AuthManager.msi, which is TRUE unless you change it.", Default = "TRUE", FoundIn = ["AuthManager.msi"],
+                            Choices = [new OptionChoice { Value = "TRUE", Label = "Turn on (TRUE)" }, new OptionChoice { Value = "FALSE", Label = "Turn off (FALSE)" }],
+                        },
+                        new InstallerOption
+                        {
+                            Name = "STORE_URL", Prefix = string.Empty, Kind = OptionKind.Value, Origin = OptionOrigin.Msi, Label = "Store URL",
+                            Description = "A setting of SelfServicePlugin.msi, empty unless you set it.", FoundIn = ["SelfServicePlugin.msi"],
+                        },
+                    ],
+                },
+            };
+
+            var project = ProjectFactory.CreateEmpty();
+            ProjectFactory.AddInstaller(project, exe, analysis, populateMetadata: true);
+            UiPreferences.Current.ShowAdvanced = true;
+            vm.OpenSession(project, null);
+            vm.Navigate<InstallerPageViewModel>();
+            var page = Assert.IsType<InstallerPageViewModel>(vm.CurrentPage);
+
+            // Advanced mode no longer forces switch checks or evidence open.
+            Assert.False(page.ShowsHowFound);
+            Assert.True(page.CanFoldHowFound);
+            Assert.False(page.ShowsEvidence);
+            page.ToggleEvidenceCommand.Execute(null);
+            Assert.True(page.ShowsEvidence);
+
+            // Tabs separate Installer, MSI packages and Changed.
+            Assert.True(page.ShowsOptionSearch);
+            Assert.True(page.ShowsOptionTabs);
+            Assert.Equal(OptionScope.Installer, page.SelectedOptionScope);
+            Assert.Equal(["Installer (5)", "MSI packages (2)", "Changed"], page.OptionTabs.Select(t => t.Text));
+
+            // Installer tab separates documented help options from setup code options, suppressing mechanical boilerplate inline.
+            Assert.Equal(["From the installer's help", "Found in setup code"], page.VisibleOptionGroups.Select(g => g.Title));
+            var ceip = page.MainOptions.Single(r => r.Option.Name == "EnableCEIP");
+            var teams = page.MainOptions.Single(r => r.Option.Name == "InstallMSTeamsPlugin");
+            var auth = page.MsiOptions.Single(r => r.Option.Name == "ENABLE_AUTH_CACHE");
+            Assert.True(ceip.HasDisplayDescription);
+            Assert.False(teams.HasDisplayDescription);
+            Assert.Contains("CWAInstaller.dll", teams.SourceTooltip, StringComparison.Ordinal);
+            Assert.False(auth.HasDisplayDescription);
+            Assert.Contains("Citrix Authentication Manager", auth.SourceTooltip, StringComparison.Ordinal);
+
+            // Editing an option updates ActiveOptions and tab counts without replacing VisibleOptionGroups in place.
+            var groupsBeforeEdit = page.VisibleOptionGroups;
+            ceip.Selected = ceip.Items.Single(i => i.Value == "false");
+            var sso = page.MainOptions.Single(r => r.Option.Name == "includeSSON");
+            sso.IsOn = true;
+            Assert.Same(groupsBeforeEdit, page.VisibleOptionGroups);
+            Assert.Equal(["/includeSSON", "/EnableCEIP=false"], page.ActiveOptions.Select(r => r.ActiveToken));
+            Assert.Null(sso.Selected);
+            Assert.Equal(string.Empty, sso.Text);
+            Assert.False(ceip.IsOn);
+            Assert.Equal(string.Empty, ceip.Text);
+            Assert.True(ceip.CanReset);
+            Assert.False(sso.CanReset);
+            Assert.Equal("Changed (2)", page.OptionTabs.Single(t => t.Scope == OptionScope.Changed).Text);
+
+            // MSI tab groups by MSI package and prefers the MSI ProductName when it differs from the filename.
+            page.SelectedOptionScope = OptionScope.Msi;
+            Assert.True(page.ShowsMsiNotice);
+            Assert.False(page.IsMsiPassThroughUncertain);
+            Assert.Equal(["Citrix Authentication Manager", "SelfServicePlugin.msi"], page.VisibleOptionGroups.Select(g => g.Title));
+            Assert.Equal("AuthManager.msi", page.VisibleOptionGroups[0].Subtitle);
+            Assert.Equal(string.Empty, page.VisibleOptionGroups[1].Subtitle);
+
+            // Search scans across Help, Code and MSI simultaneously (including MSI product names and switch names).
+            page.OptionSearch = "authentication";
+            Assert.True(page.IsSearchingOptions);
+            Assert.False(page.ShowsOptionTabs);
+            Assert.Same(auth, Assert.Single(Assert.Single(page.VisibleOptionGroups).Items));
+
+            page.OptionSearch = "teams plug";
+            Assert.Same(teams, Assert.Single(Assert.Single(page.VisibleOptionGroups).Items));
+
+            page.OptionSearch = "nonexistent-option";
+            Assert.True(page.ShowsOptionEmptyState);
+            Assert.Empty(page.VisibleOptionGroups);
+
+            page.ClearOptionSearchCommand.Execute(null);
+            Assert.False(page.IsSearchingOptions);
+            Assert.Equal(OptionScope.Msi, page.SelectedOptionScope);
+
+            // Changed tab focuses purely on modified options; Reset and ClearAll keep the base silent switch.
+            page.SelectedOptionScope = OptionScope.Changed;
+            Assert.Equal(2, Assert.Single(page.VisibleOptionGroups).Items.Count);
+            page.ResetOptionCommand.Execute(ceip);
+            Assert.Equal("/silent /includeSSON", page.InstallArguments);
+            Assert.Single(Assert.Single(page.VisibleOptionGroups).Items);
+
+            page.ClearAllOptionsCommand.Execute(null);
+            Assert.Equal("/silent", page.InstallArguments);
+            Assert.Empty(page.ActiveOptions);
+            Assert.True(page.ShowsOptionEmptyState);
+
+            // Small option sets hide search and tabs, and MSI-only sets select the MSI scope automatically.
+            analysis.Options = new OptionFinding
+            {
+                CheckedUtc = DateTime.UtcNow,
+                Options = [auth.Option],
+            };
+            page.OnProjectChanged();
+            Assert.False(page.ShowsOptionSearch);
+            Assert.False(page.ShowsOptionTabs);
+            Assert.Equal(OptionScope.Msi, page.SelectedOptionScope);
+            Assert.Same(auth.Option, Assert.Single(Assert.Single(page.VisibleOptionGroups).Items).Option);
+        }
+        finally
+        {
+            UiPreferences.Current.ShowAdvanced = false;
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
     private static void WriteSampleLifecycleReport(string sandboxDir, Guid buildId)
     {
         var folder = Path.Combine(sandboxDir, "Results", "20261213-091402-Lifecycle");

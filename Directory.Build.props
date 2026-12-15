@@ -4,6 +4,7 @@
     <Company>Packwright</Company>
     <Product>Packwright</Product>
     <Copyright>Copyright (c) 2026 Packwright contributors</Copyright>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
 </Project>

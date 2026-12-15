@@ -27,6 +27,22 @@
                         <TextBlock Classes="h3" Text="Company Portal" />
                         <TextBlock Classes="help" Margin="0" Text="Edit the name, publisher and description in Overview under More details." />
                     </StackPanel>
+                    <Border Classes="sunken" Padding="14,12" CornerRadius="8">
+                        <Grid ColumnDefinitions="2*,16,*,16,*">
+                            <StackPanel Spacing="2">
+                                <TextBlock Classes="caption" Text="Name in Intune" />
+                                <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding IntuneName}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Spacing="2">
+                                <TextBlock Classes="caption" Text="Publisher" />
+                                <TextBlock Classes="body" Text="{Binding IntunePublisher}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="4" Spacing="2">
+                                <TextBlock Classes="caption" Text="Version" />
+                                <TextBlock Classes="body" Text="{Binding IntuneVersion}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                     <Grid ColumnDefinitions="*,16,*">
                         <StackPanel Grid.Column="2" Classes="advanced">
                             <TextBlock Classes="label" Text="Categories" />

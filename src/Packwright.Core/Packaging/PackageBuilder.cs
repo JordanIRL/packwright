@@ -228,6 +228,20 @@ public static partial class PackageBuilder
         ct.ThrowIfCancellationRequested();
         staging.Commit();
 
+        // The new build replaces the app's earlier archives and test results. A failure here can't undo the build.
+        try
+        {
+            var cleaned = OutputCleanup.Clean(project, result.IntunePath, result.SandboxPath, intunewinName, result.BuildId);
+            if (cleaned > 0)
+            {
+                Report(cleaned == 1 ? "Removed 1 earlier archive or test result" : $"Removed {cleaned} earlier archives and test results");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            result.Warnings.Add($"Couldn't remove earlier archives and test results: {ex.Message}");
+        }
+
         sw.Stop();
         result.Duration = sw.Elapsed;
         Report($"Build finished in {sw.Elapsed.TotalSeconds:0.0} s");

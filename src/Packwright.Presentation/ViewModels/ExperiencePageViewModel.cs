@@ -112,6 +112,35 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public ProgressOptions Progress => Experience.GetProgress(SelectedType);
 
+    public string LiveProgressHint
+    {
+        get
+        {
+            var flow = Project.GetFlow(SelectedType);
+            var steps = flow.Pre.Concat(flow.Main).Concat(flow.Post).Where(s => s.Enabled && !LiveProgress.IsManualProgressStep(s)).ToList();
+            var hasMsi = steps.Any(LiveProgress.IsLiveMsiStep);
+            var hasExe = steps.Any(LiveProgress.IsLiveProcessStep);
+            if (hasMsi && hasExe)
+            {
+                return "Shows the Windows Installer percentage for MSI steps, and elapsed time while other installers run.";
+            }
+
+            if (hasMsi)
+            {
+                return "Shows the real Windows Installer percentage and current task as it runs.";
+            }
+
+            if (hasExe)
+            {
+                return "Shows the stage and elapsed time while the installer runs. Silent EXEs don't report a percentage.";
+            }
+
+            return steps.Count > 0
+                ? "Updates the progress window as each stage runs."
+                : "Shows the Windows Installer percentage for MSI steps, and elapsed time for EXE installers.";
+        }
+    }
+
     public string DefaultProgressMessage => Psd1Patcher.DefaultProgressMessage(SelectedType);
 
     public string DefaultProgressDetail => Psd1Patcher.DefaultProgressDetail;
@@ -232,6 +261,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     {
         Welcome = new WelcomeEditorViewModel(Experience.GetWelcome(value));
         OnPropertyChanged(nameof(Progress));
+        OnPropertyChanged(nameof(LiveProgressHint));
         OnPropertyChanged(nameof(DefaultProgressMessage));
         OnPropertyChanged(nameof(SelectedProgressLocation));
         OnPropertyChanged(nameof(IsInstall));
@@ -260,6 +290,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsCustomPreset));
         OnPropertyChanged(nameof(AppsToCloseHint));
         OnPropertyChanged(nameof(SelectedProgressLocation));
+        OnPropertyChanged(nameof(LiveProgressHint));
         Preview.Update(Project, SelectedType);
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
@@ -540,6 +571,10 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial string ProgressDetail { get; set; } = string.Empty;
 
+    [ObservableProperty] public partial bool ProgressIsIndeterminate { get; set; } = true;
+
+    [ObservableProperty] public partial double ProgressPercent { get; set; }
+
     public bool HasApps => Apps.Count > 0;
 
     public bool HasCustomMessage => CustomMessage.Length > 0;
@@ -613,13 +648,42 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
         Accent = ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), ExperiencePageViewModel.DefaultAccent);
 
         var progress = ux.GetProgress(type);
+        var plan = LiveProgress.PlanFor(project, type);
         ShowProgress = progress.Enabled;
-        ProgressMessage = string.IsNullOrWhiteSpace(progress.StatusMessage)
+        var baseMessage = string.IsNullOrWhiteSpace(progress.StatusMessage)
             ? Psd1Patcher.DefaultProgressMessage(type)
             : progress.StatusMessage.Trim();
-        ProgressDetail = string.IsNullOrWhiteSpace(progress.StatusMessageDetail)
+        var baseDetail = string.IsNullOrWhiteSpace(progress.StatusMessageDetail)
             ? Psd1Patcher.DefaultProgressDetail
             : progress.StatusMessageDetail.Trim();
+        if (plan.UsesPercentage)
+        {
+            ProgressIsIndeterminate = false;
+            ProgressPercent = 64;
+            ProgressMessage = LiveProgress.FormatPercentMessage(baseMessage, 64);
+            ProgressDetail = type switch
+            {
+                DeploymentType.Uninstall => "Removing files",
+                DeploymentType.Repair => "Updating files",
+                _ => "Copying new files",
+            };
+        }
+        else if (plan.UsesProcessTimer)
+        {
+            ProgressIsIndeterminate = true;
+            ProgressPercent = 0;
+            ProgressMessage = baseMessage;
+            ProgressDetail = string.IsNullOrWhiteSpace(progress.StatusMessageDetail)
+                ? "Elapsed time: 0:25"
+                : $"{baseDetail} · 0:25";
+        }
+        else
+        {
+            ProgressIsIndeterminate = true;
+            ProgressPercent = 0;
+            ProgressMessage = baseMessage;
+            ProgressDetail = baseDetail;
+        }
         var location = progress.WindowLocation.Trim() switch
         {
             "" or "Default" or "Center" => "Centre",

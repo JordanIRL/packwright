@@ -174,7 +174,13 @@ public sealed partial class FlowPageViewModel : PageViewModel
         var progress = ux.GetProgress(Type);
         if (progress.Enabled)
         {
-            before.Add(new ToolkitAction("Progress window", string.IsNullOrWhiteSpace(progress.StatusMessage) ? "Shows the toolkit's standard message while the steps run." : progress.StatusMessage, "loader-circle"));
+            var plan = LiveProgress.PlanFor(project, Type);
+            var summary = !string.IsNullOrWhiteSpace(progress.StatusMessage)
+                ? progress.StatusMessage
+                : plan.UsesPercentage ? "Shows the Windows Installer percentage while the steps run."
+                : plan.UsesProcessTimer ? "Shows elapsed time while the installer runs."
+                : "Shows the toolkit's standard message while the steps run.";
+            before.Add(new ToolkitAction("Progress window", summary, "loader-circle"));
         }
 
         var after = new List<ToolkitAction>();

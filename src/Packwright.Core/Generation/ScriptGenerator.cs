@@ -40,6 +40,16 @@ public static class ScriptGenerator
             w.Line();
         }
 
+        foreach (var helper in LiveProgress.HelperFunctionsFor(project))
+        {
+            foreach (var line in helper.Split('\n'))
+            {
+                w.Line(line.TrimEnd('\r'));
+            }
+
+            w.Line();
+        }
+
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             WriteDeploymentFunction(w, project, type);
@@ -238,6 +248,10 @@ public static class ScriptGenerator
     private static void WriteDeploymentFunction(ScriptWriter w, PackageProject project, DeploymentType type)
     {
         var flow = project.GetFlow(type);
+        var progress = project.Experience.GetProgress(type);
+        var plan = LiveProgress.PlanFor(project, type);
+        var postMarkers = RegistryTarget.Markers(project, type).ToList();
+        var lastWorkWasMsi = false;
         w.Line($"function {type}-ADTDeployment");
         w.Line("{");
         w.Line("    [CmdletBinding()]");
@@ -261,14 +275,62 @@ public static class ScriptGenerator
             if (phase == Phase.Pre)
             {
                 wroteSomething |= WriteWelcome(w, project, type);
-                wroteSomething |= WriteProgress(w, project.Experience.GetProgress(type));
+                wroteSomething |= WriteProgress(w, progress, plan);
             }
 
-            foreach (var step in flow.Get(phase).Where(s => s.Enabled))
+            var enabledSteps = flow.Get(phase).Where(s => s.Enabled).ToList();
+            var phaseHasWork = enabledSteps.Any(s => !LiveProgress.IsManualProgressStep(s))
+                || (phase == Phase.Post && postMarkers.Count > 0);
+            if (plan.UsesStages && phaseHasWork)
             {
-                foreach (var line in StepEmitter.Emit(step))
+                WriteProgressUpdate(w, progress, percent: null, stageMessage: LiveProgress.PhaseStageMessage(type, phase));
+                wroteSomething = true;
+            }
+
+            foreach (var step in enabledSteps)
+            {
+                if (plan.UsesPercentage && LiveProgress.IsLiveMsiStep(step))
                 {
-                    w.Line(line.Length == 0 ? string.Empty : "    " + line);
+                    var (start, end) = plan.StepRanges[step];
+                    var extra = LiveWrapperParams(progress, step, start, end);
+                    foreach (var line in StepEmitter.Emit(step, commandOverride: "Invoke-PackwrightMsi", extraParameters: extra))
+                    {
+                        w.Line(line.Length == 0 ? string.Empty : "    " + line);
+                    }
+
+                    lastWorkWasMsi = true;
+                }
+                else if (plan.UsesProcessTimer && LiveProgress.IsLiveProcessStep(step))
+                {
+                    if (plan.UsesStepPercentages && plan.StepRanges.TryGetValue(step, out var range))
+                    {
+                        WriteProgressUpdate(w, progress, percent: range.Start, stageMessage: null);
+                    }
+
+                    var extra = LiveWrapperParams(progress, step);
+                    foreach (var line in StepEmitter.Emit(step, commandOverride: "Invoke-PackwrightProcess", extraParameters: extra))
+                    {
+                        w.Line(line.Length == 0 ? string.Empty : "    " + line);
+                    }
+
+                    lastWorkWasMsi = false;
+                }
+                else
+                {
+                    if (plan.UsesStepPercentages && plan.StepRanges.TryGetValue(step, out var range))
+                    {
+                        WriteProgressUpdate(w, progress, percent: range.Start, stageMessage: null);
+                    }
+
+                    foreach (var line in StepEmitter.Emit(step))
+                    {
+                        w.Line(line.Length == 0 ? string.Empty : "    " + line);
+                    }
+
+                    if (!LiveProgress.IsManualProgressStep(step))
+                    {
+                        lastWorkWasMsi = false;
+                    }
                 }
 
                 w.Line();
@@ -277,13 +339,25 @@ public static class ScriptGenerator
 
             if (phase == Phase.Post)
             {
-                foreach (var rule in RegistryTarget.Markers(project, type))
+                if (postMarkers.Count > 0 && plan.UsesStepPercentages && plan.PostMarkerStart is { } markerStart)
+                {
+                    WriteProgressUpdate(w, progress, percent: markerStart, stageMessage: null);
+                }
+
+                foreach (var rule in postMarkers)
                 {
                     w.Line("    ## Registry entry managed on the Detection page.");
                     w.Line(RegistryTarget.CheckMarker(project, rule) is { } problem
                         ? "    throw " + Ps.SingleQuote(problem)
                         : "    " + RegistryMarker.Command(rule, type));
                     w.Line();
+                    wroteSomething = true;
+                    lastWorkWasMsi = false;
+                }
+
+                if (plan.UsesStepPercentages && !lastWorkWasMsi)
+                {
+                    WriteProgressUpdate(w, progress, percent: 100, stageMessage: null);
                     wroteSomething = true;
                 }
             }
@@ -307,6 +381,70 @@ public static class ScriptGenerator
 
         w.TrimTrailingBlankLines();
         w.Line("}");
+    }
+
+    private static List<(string Name, string Value)> LiveWrapperParams(
+        ProgressOptions progress,
+        Step step,
+        int? progressStart = null,
+        int? progressEnd = null)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var extra = new List<(string, string)>();
+        if (progressStart is { } start && start != 0)
+        {
+            extra.Add(("ProgressStart", start.ToString(inv)));
+        }
+
+        if (progressEnd is { } end && end != 100)
+        {
+            extra.Add(("ProgressEnd", end.ToString(inv)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(progress.StatusMessage))
+        {
+            extra.Add(("ProgressMessage", Ps.Quote(progress.StatusMessage)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(progress.StatusMessageDetail))
+        {
+            extra.Add(("ProgressDetail", Ps.Quote(progress.StatusMessageDetail)));
+        }
+
+        if (step.ContinueOnError)
+        {
+            extra.Add(("ThrowOnFailure", string.Empty));
+        }
+
+        return extra;
+    }
+
+    private static void WriteProgressUpdate(ScriptWriter w, ProgressOptions progress, int? percent, string? stageMessage)
+    {
+        var p = new List<(string, string)>();
+        if (percent is { } pct)
+        {
+            p.Add(("Percent", pct.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        var message = !string.IsNullOrWhiteSpace(stageMessage) ? stageMessage : progress.StatusMessage;
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            p.Add(("StatusMessage", Ps.Quote(message)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(progress.StatusMessageDetail))
+        {
+            p.Add(("StatusMessageDetail", Ps.Quote(progress.StatusMessageDetail)));
+        }
+
+        w.Line("    ## Update progress.");
+        foreach (var line in StepEmitter.FormatCall("Update-PackwrightProgress", p, "progressUpdate"))
+        {
+            w.Line("    " + line);
+        }
+
+        w.Line();
     }
 
     private static bool WriteWelcome(ScriptWriter w, PackageProject project, DeploymentType type)
@@ -518,7 +656,7 @@ public static class ScriptGenerator
         return parts.Count == 1 ? parts[0] + "." : $"{parts[0]}, {string.Join(", ", parts.Skip(1).Take(parts.Count - 2))}{(parts.Count > 2 ? ", and " : string.Empty)}{parts[^1]}.";
     }
 
-    private static bool WriteProgress(ScriptWriter w, ProgressOptions progress)
+    private static bool WriteProgress(ScriptWriter w, ProgressOptions progress, LiveProgressPlan plan)
     {
         if (!progress.Enabled)
         {
@@ -534,6 +672,11 @@ public static class ScriptGenerator
         if (!string.IsNullOrWhiteSpace(progress.StatusMessageDetail))
         {
             p.Add(("StatusMessageDetail", Ps.Quote(progress.StatusMessageDetail)));
+        }
+
+        if (plan.UsesPercentage)
+        {
+            p.Add(("StatusBarPercentage", "0"));
         }
 
         if (!string.IsNullOrWhiteSpace(progress.WindowLocation))

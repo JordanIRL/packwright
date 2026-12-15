@@ -302,6 +302,20 @@
                         <Grid ColumnSpacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Show live progress" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
+                                           Text="{x:Bind Vm.LiveProgressHint, Mode=OneWay}" />
+                            </StackPanel>
+                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Progress.LiveProgress, Mode=TwoWay}"
+                                          OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Show live progress" />
+                        </Grid>
+                        <Grid ColumnSpacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <StackPanel>
@@ -677,7 +691,9 @@
                                         <Border Height="1" Background="#E6E9ED" />
                                         <TextBlock Text="{x:Bind Vm.Preview.ProgressDetail, Mode=OneWay}" FontSize="12.5"
                                                    TextWrapping="Wrap" Foreground="#616161" />
-                                        <ProgressBar IsIndeterminate="True"
+                                        <ProgressBar IsIndeterminate="{x:Bind Vm.Preview.ProgressIsIndeterminate, Mode=OneWay}"
+                                                     Value="{x:Bind Vm.Preview.ProgressPercent, Mode=OneWay}"
+                                                     Maximum="100"
                                                      Foreground="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
                                     </StackPanel>
                                 </Border>

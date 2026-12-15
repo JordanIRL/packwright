@@ -24,13 +24,15 @@ public static partial class ProjectFactory
         var analysis = InstallerAnalyzer.Analyze(installerPath);
         // Only apply deployment preferences to a new package. Adding a file to an
         // existing or imported project must not change its prompts or run context.
-        // New packages show the progress window in the bottom-right corner and let people move it.
+        // New packages show the progress window in the bottom-right corner, let people move it,
+        // and show live progress (Windows Installer percentage for MSIs, elapsed time for EXEs).
         project.Toolkit.BalloonNotifications = false;
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             var progress = project.Experience.GetProgress(type);
             progress.WindowLocation = "BottomRight";
             progress.AllowMove = true;
+            progress.LiveProgress = true;
         }
         if (analysis.Framework == InstallerFramework.Squirrel)
         {

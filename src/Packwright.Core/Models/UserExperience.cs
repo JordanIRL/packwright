@@ -114,6 +114,7 @@ public partial class WelcomeOptions : ObservableObject
 public partial class ProgressOptions : ObservableObject
 {
     [ObservableProperty] public partial bool Enabled { get; set; } = true;
+    [ObservableProperty] public partial bool LiveProgress { get; set; }
     [ObservableProperty] public partial string StatusMessage { get; set; } = string.Empty;
     [ObservableProperty] public partial string StatusMessageDetail { get; set; } = string.Empty;
     [ObservableProperty] public partial string WindowLocation { get; set; } = string.Empty;

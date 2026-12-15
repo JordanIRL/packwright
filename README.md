@@ -77,7 +77,7 @@ Building leaves the scripts on disk. Run `Publish-Remediation.ps1` to add them t
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.
 
-**Tests in Windows Sandbox.** Choose **Full lifecycle** to install, reinstall, repair when configured, and uninstall the package. Packwright checks exit codes, run time, logs, detection, Installed apps, shortcuts, pending restarts and anything left behind. Choose **Install as people see it** to review the dialogs. Results appear on **Build & test** during the run. Select **Open the log** to read the toolkit log in your default viewer.
+**Tests in Windows Sandbox.** Choose **Full lifecycle** to install, reinstall, repair when configured, and uninstall the package. When the install fails, the test skips the reinstall and repair and goes straight to the uninstall. Packwright checks exit codes, run time, logs, detection, Installed apps, shortcuts, pending restarts and anything left behind. Choose **Install as people see it** to review the dialogs. Results appear on **Build & test** during the run. Select **Open the log** to read the toolkit log in your default viewer.
 
 New EXE packages leave **Repair** empty. Add a vendor's repair command under **Advanced settings** if available. For Citrix Workspace, Sandbox skips an older duplicate repair command and reports reinstall code `40032` as “already up to date” only when detection passes. This leaves Intune return codes unchanged.
 
@@ -91,7 +91,7 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 
 ![A full lifecycle test in Windows Sandbox with individual uninstall fixes](docs/images/test-results.png)
 
-**Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns on Windows Installer logging, and installs and removes a small test package first. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. Afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
+**Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns off Microsoft Defender's scanning of each file installers write, turns on Windows Installer logging, and installs and removes a small test package first. It then copies the package into the sandbox, as Intune copies it to a device, so the runs don't read every file from your PC again. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. Afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
 
 ## Requirements
 

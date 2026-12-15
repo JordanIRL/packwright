@@ -28,6 +28,12 @@ public sealed class SandboxInfo
     /// <summary>TurnedOff, TurnedOffNotRefreshed, AlreadyOff, NotPresent, NotSandbox or "Failed: reason".</summary>
     public string SmartAppControl { get; set; } = string.Empty;
 
+    /// <summary>TurnedOff, Excluded, AlreadyOff, NotPresent or "Failed: reason": Microsoft Defender's scanning of new files.</summary>
+    public string RealtimeScanning { get; set; } = string.Empty;
+
+    /// <summary>Seconds it took to copy the package from the PC into the sandbox, or null when it ran from the PC's folder.</summary>
+    public double? PackageCopySeconds { get; set; }
+
     public bool MsiLogging { get; set; }
 
     /// <summary>Reachable or "NotReachable: reason".</summary>

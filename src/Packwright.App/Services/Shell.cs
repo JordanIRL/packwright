@@ -14,18 +14,11 @@ public static class Shell
 
         try
         {
-            if (OperatingSystem.IsWindows())
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", File.Exists(path) ? $"/select,\"{path}\"" : $"\"{path}\"") { UseShellExecute = true });
-            }
-            else
-            {
-                Process.Start("xdg-open", Directory.Exists(path) ? path : Path.GetDirectoryName(path)!);
-            }
+            Process.Start(new ProcessStartInfo("explorer.exe", File.Exists(path) ? $"/select,\"{path}\"" : $"\"{path}\"") { UseShellExecute = true });
         }
         catch (Exception)
         {
-            // Nothing to do when no file manager is available.
+            // Nothing to do when File Explorer can't start.
         }
     }
 
@@ -45,5 +38,5 @@ public static class Shell
     public static void OpenUrl(string url) => OpenFile(url);
 
     public static bool IsSandboxAvailable =>
-        OperatingSystem.IsWindows() && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsSandbox.exe"));
+        File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsSandbox.exe"));
 }

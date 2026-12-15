@@ -9,6 +9,8 @@ internal static class Program
 
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
-            .UsePlatformDetect()
+            .UseHarfBuzz()
+            .UseWin32()
+            .UseSkia()
             .LogToTrace();
 }

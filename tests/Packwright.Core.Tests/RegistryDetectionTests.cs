@@ -165,11 +165,6 @@ public class RegistryDetectionTests
     [Fact]
     public async Task WindowsPowerShellCreatesDetectsUpdatesAndRemovesOnlyOwnedEntries()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         // Run only the generated registry helper and detector, never the installer.
         var project = App();
         project.Intune.InstallExperience = "user";

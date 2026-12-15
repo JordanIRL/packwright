@@ -371,7 +371,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     [RelayCommand]
     private async Task ReadHelp()
     {
-        if (!OperatingSystem.IsWindows() || Installer is not { } f || f.Analysis is not { } a || IsReadingHelp)
+        if (Installer is not { } f || f.Analysis is not { } a || IsReadingHelp)
         {
             return;
         }
@@ -383,9 +383,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return;
         }
 
-        Task<HelpFinding> Read(CancellationToken token) => Task.Run(() => OperatingSystem.IsWindows()
-            ? InstallerHelp.ReadAsync(path, argument, token)
-            : Task.FromResult(new HelpFinding { Argument = argument, Problem = "Reading an installer's help needs Windows." }), token);
+        Task<HelpFinding> Read(CancellationToken token) => Task.Run(() => InstallerHelp.ReadAsync(path, argument, token), token);
 
         void Apply(HelpFinding finding)
         {

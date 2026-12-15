@@ -33,16 +33,11 @@ public sealed partial record WindowsBuild(string Release, int Build, int Revisio
             int.Parse(match.Groups["revision"].Value, CultureInfo.InvariantCulture));
     }
 
-    /// <summary>The Windows this PC runs, or null when Packwright isn't running on Windows.</summary>
+    /// <summary>The Windows this PC runs, or null when the registry doesn't say.</summary>
     public static WindowsBuild? ThisPc() => ThisPcBuild.Value;
 
     private static WindowsBuild? ReadThisPc()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
         try
         {
             using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");

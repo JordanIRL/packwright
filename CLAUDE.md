@@ -9,7 +9,7 @@ dotnet build
 dotnet test
 ```
 
-Both work on Linux and macOS. The one test that runs generated PowerShell in Windows PowerShell returns early elsewhere.
+Packwright is for Windows only. Every project targets `net10.0-windows`, so build and test on Windows. One test runs generated PowerShell in Windows PowerShell.
 
 `.github/workflows/build.yml` runs the tests on Windows and builds `Packwright-win-x64.zip` and `Packwright-win-arm64.zip` for every pull request and every push to `main`. A push to `main` also replaces the `latest` release with the new build.
 
@@ -17,7 +17,7 @@ To check a UI change, render every screen headlessly into `screenshots/` (ignore
 
 ```shell
 dotnet build tools/Packwright.Screenshots
-dotnet tools/Packwright.Screenshots/bin/Debug/net10.0/Packwright.Screenshots.dll tests/Packwright.Core.Tests/Fixtures screenshots Light
+dotnet tools/Packwright.Screenshots/bin/Debug/net10.0-windows/Packwright.Screenshots.dll tests/Packwright.Core.Tests/Fixtures screenshots Light
 ```
 
 ## Layout

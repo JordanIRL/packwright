@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text;
 using Packwright.Core.Models;
 
@@ -92,7 +91,6 @@ public static class InstallerHelp
     }
 
     /// <summary>Starts the installer without elevation, collects its console output and window text, then closes it.</summary>
-    [SupportedOSPlatform("windows")]
     public static async Task<HelpFinding> ReadAsync(string installerPath, string argument, CancellationToken ct = default)
     {
         var work = Path.Combine(Path.GetTempPath(), "Packwright", "Help", Guid.NewGuid().ToString("N")[..8]);
@@ -196,7 +194,6 @@ public static class InstallerHelp
         }
     }
 
-    [SupportedOSPlatform("windows")]
     private static class Native
     {
         private const uint WmGetText = 0x000D;

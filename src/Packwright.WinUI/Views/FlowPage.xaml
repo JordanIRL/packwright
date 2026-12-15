@@ -565,7 +565,8 @@
                                             Visibility="{x:Bind local:Bind.VisibleAny(Vm.Ui.ShowAdvanced, Vm.SelectedStep.HasCondition), Mode=OneWay, FallbackValue=Collapsed}">
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="When to run" />
                                     <ComboBox ItemsSource="{x:Bind Vm.SelectedStep.ConditionOptions, Mode=OneWay, FallbackValue={x:Null}}"
-                                              SelectedItem="{x:Bind Vm.SelectedStep.SelectedCondition, Mode=TwoWay, FallbackValue={x:Null}}"
+                                              SelectedItem="{x:Bind Vm.SelectedStep.SelectedCondition, Mode=OneWay, FallbackValue={x:Null}}"
+                                              SelectionChanged="OnConditionChanged"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="When to run" />
                                     <StackPanel Spacing="6"
                                                 Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.SelectedCondition.HasValue), Mode=OneWay, FallbackValue=Collapsed}">

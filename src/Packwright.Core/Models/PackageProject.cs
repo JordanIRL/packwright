@@ -114,9 +114,15 @@ public partial class AppInfo : ObservableObject
 
     partial void OnArchitectureChanged(string value)
     {
-        if (value is null || value.Equals("x86", StringComparison.OrdinalIgnoreCase))
+        var normalized = value?.Trim() switch
         {
-            Architecture = "x64";
+            var v when string.Equals(v, "arm64", StringComparison.OrdinalIgnoreCase) => "arm64",
+            var v when string.Equals(v, "Neutral", StringComparison.OrdinalIgnoreCase) => "Neutral",
+            _ => "x64",
+        };
+        if (!string.Equals(value, normalized, StringComparison.Ordinal))
+        {
+            Architecture = normalized;
         }
     }
 

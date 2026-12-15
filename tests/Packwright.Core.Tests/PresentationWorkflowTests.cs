@@ -709,6 +709,112 @@ public sealed class PresentationWorkflowTests
     }
 
     [Fact]
+    public void ExeInstallWithAdvancedSettingsAndCustomChoicesKeepsAllComboBoxSelectionsInsideItemsSource()
+    {
+        var (work, _, settings, _, vm) = CreateHarness();
+        try
+        {
+            // Mirrors the GlobalSecureAccessInstaller.exe scenario: EXE installer with ShowAdvanced enabled,
+            // exposing Choice fields (WindowStyle, PriorityClass) and the When to run Condition ComboBox.
+            settings.ShowAdvanced = true;
+            UiPreferences.Current.ShowAdvanced = true;
+
+            var exe = Path.Combine(work, "GlobalSecureAccessInstaller.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            var analysis = project.Files[0].Analysis!;
+            analysis.Options = new OptionFinding
+            {
+                Options =
+                [
+                    new InstallerOption
+                    {
+                        Name = "InstallSource",
+                        Prefix = string.Empty,
+                        Kind = OptionKind.Value,
+                        Origin = OptionOrigin.Msi,
+                        Label = "Install source",
+                        Choices = [new OptionChoice { Value = "WinGet", Label = "WinGet" }, new OptionChoice { Value = "Portal", Label = "Portal" }],
+                    },
+                ],
+            };
+            project.Install.Main[0].Set("ArgumentList", "/quiet /norestart InstallSource=CustomChannel");
+            vm.OpenSession(project, null);
+
+            vm.GoToSection("install");
+            var install = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            var step = Assert.IsType<StepViewModel>(install.SelectedStep);
+            Assert.True(step.ShowAdvanced);
+
+            // All Choice fields on Install (WindowStyle, PriorityClass) are visible and stay inside Choices.
+            var choiceFields = step.Fields.Where(f => f.Definition.Kind == FieldKind.Choice).ToList();
+            Assert.NotEmpty(choiceFields);
+            foreach (var field in choiceFields)
+            {
+                Assert.True(field.IsVisible);
+                Assert.Contains(field.Choices, item => ReferenceEquals(item, field.SelectedChoice));
+            }
+
+            // Custom Choice value applied after construction is added to Choices on refresh so ComboBox can select it.
+            var windowStyle = choiceFields.Single(f => f.Definition.Name == "WindowStyle");
+            step.Step.Set("WindowStyle", "CustomWindow");
+            install.OnShown();
+            Assert.Equal("CustomWindow", windowStyle.SelectedChoice?.Value);
+            Assert.Contains(windowStyle.Choices, item => ReferenceEquals(item, windowStyle.SelectedChoice));
+
+            // Condition ComboBox keeps SelectedCondition inside ConditionOptions and ignores no-op writes.
+            Assert.Contains(step.ConditionOptions, item => ReferenceEquals(item, step.SelectedCondition));
+            var conditionEvents = 0;
+            step.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(StepViewModel.SelectedCondition))
+                {
+                    conditionEvents++;
+                }
+            };
+            step.SelectedCondition = step.SelectedCondition;
+            Assert.Equal(0, conditionEvents);
+
+            // Sibling InstallerOptionRowViewModel keeps initial and post-edit custom values inside Items.
+            vm.GoToSection("installer");
+            var installer = Assert.IsType<InstallerPageViewModel>(vm.CurrentPage);
+            var optionRow = Assert.Single(installer.MsiOptions);
+            Assert.Equal("CustomChannel", optionRow.Selected?.Value);
+            Assert.Contains(optionRow.Items, item => ReferenceEquals(item, optionRow.Selected));
+
+            var optionEvents = 0;
+            optionRow.PropertyChanged += (_, _) => optionEvents++;
+            optionRow.Selected = optionRow.Selected;
+            Assert.Equal(0, optionEvents);
+
+            installer.InstallArguments = "/quiet /norestart InstallSource=AnotherCustom";
+            Assert.Equal("AnotherCustom", optionRow.Selected?.Value);
+            Assert.Contains(optionRow.Items, item => ReferenceEquals(item, optionRow.Selected));
+
+            // Canonical casing normalization prevents Application and Intune ComboBoxes from rejecting mixed-case values.
+            project.App.Architecture = "ARM64";
+            Assert.Equal("arm64", project.App.Architecture);
+            project.App.Architecture = "neutral";
+            Assert.Equal("Neutral", project.App.Architecture);
+            project.App.Architecture = "X64";
+            Assert.Equal("x64", project.App.Architecture);
+
+            var entry = new ReturnCodeEntry { Code = 3010, Type = "SoftReboot" };
+            Assert.Equal("softReboot", entry.Type);
+            entry.Type = "FAILED";
+            Assert.Equal("failed", entry.Type);
+            entry.Type = "unknown";
+            Assert.Equal("success", entry.Type);
+        }
+        finally
+        {
+            UiPreferences.Current.ShowAdvanced = false;
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
     public void FlowPageStepOperationsGuardStaleStepsPreserveDisabledOnConvertAndSyncAdvanced()
     {
         var (work, _, _, _, vm) = CreateHarness();

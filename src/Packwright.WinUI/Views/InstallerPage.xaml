@@ -31,7 +31,8 @@
                                    Visibility="{x:Bind local:Bind.Visible(IsSet), Mode=OneWay}" />
                     </StackPanel>
                     <Grid Grid.Column="1" VerticalAlignment="Top">
-                        <ComboBox ItemsSource="{x:Bind Items}" SelectedItem="{x:Bind Selected, Mode=TwoWay}"
+                        <ComboBox ItemsSource="{x:Bind Items}" SelectedItem="{x:Bind Selected, Mode=OneWay}"
+                                  Tag="{x:Bind}" SelectionChanged="OnOptionChoiceChanged"
                                   HorizontalAlignment="Stretch"
                                   AutomationProperties.Name="{x:Bind Label}"
                                   Visibility="{x:Bind local:Bind.Visible(IsChoice)}" />

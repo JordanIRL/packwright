@@ -29,11 +29,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          foreach ($rid in 'win-x64', 'win-arm64') {
-            dotnet publish src/Packwright.WinUI --configuration Release --runtime $rid --output "publish/$rid"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            Compress-Archive -Path "publish/$rid/*" -DestinationPath "artifacts/Packwright-$rid.zip"
-          }
+          dotnet publish src/Packwright.WinUI --configuration Release --runtime win-x64 --output publish/win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "publish/win-x64/*" -DestinationPath "artifacts/Packwright-win-x64.zip" -Force
 
       - uses: actions/upload-artifact@v7
         with:
@@ -51,7 +49,7 @@ jobs:
           cat > release-notes.md <<EOF
           Built from ${GITHUB_SHA::7} on \`main\`: ${subject}
 
-          Download **Packwright-win-x64.zip**, or **Packwright-win-arm64.zip** for a PC with an Arm processor. Extract it and run \`Packwright.exe\`. It runs without installing .NET.
+          Download **Packwright-win-x64.zip**. Extract it and run \`Packwright.exe\`. It runs without installing .NET.
 
           Packwright isn't signed, so Windows SmartScreen may say it protected your PC. Select **More info**, then **Run anyway**.
 

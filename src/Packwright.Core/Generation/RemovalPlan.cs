@@ -222,16 +222,20 @@ public sealed partial class RemovalPlan
         }
 
         // A shared output folder can hold reports for other apps. Never inherit their removal rules.
-        var title = string.Join(' ', new[] { project.App.Vendor, project.App.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        bool IsSameApp(string? name) => !string.IsNullOrWhiteSpace(name)
-            && (name.Equals(project.App.DisplayTitle, StringComparison.OrdinalIgnoreCase)
-                || name.Equals(title, StringComparison.OrdinalIgnoreCase)
-                || (name.StartsWith(title + " ", StringComparison.OrdinalIgnoreCase) && Version.TryParse(name[(title.Length + 1)..], out _)));
-
         return TestReport.ReadAll(sandboxDir)
             .Where(r => r.IsFinished && r.ScenarioValue == TestScenario.Lifecycle && r.Checks.Any(c => c.Id == "uninstall-apps"))
-            .Where(r => IsSameApp(r.AppName))
+            .Where(r => IsSameApp(r.AppName, project))
             .MaxBy(r => r.Finished);
+    }
+
+    /// <summary>True when a test report's app name is this app's, in any version.</summary>
+    public static bool IsSameApp(string? reportName, PackageProject project)
+    {
+        var title = string.Join(' ', new[] { project.App.Vendor, project.App.Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        return !string.IsNullOrWhiteSpace(reportName) && title.Length > 0
+            && (reportName.Equals(project.App.DisplayTitle, StringComparison.OrdinalIgnoreCase)
+                || reportName.Equals(title, StringComparison.OrdinalIgnoreCase)
+                || (reportName.StartsWith(title + " ", StringComparison.OrdinalIgnoreCase) && Version.TryParse(reportName[(title.Length + 1)..], out _)));
     }
 
     /// <summary>What the remediation looks for and removes, one line each, for the Intune page and the README.</summary>

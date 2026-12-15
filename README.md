@@ -2,6 +2,10 @@
 
 Packwright turns a Windows installer into a PSAppDeployToolkit package and an `.intunewin` file. Drop in an installer, check the app details and select **Save and build**. You can then test the package in Windows Sandbox.
 
+## Download
+
+Download **Packwright-win-x64.zip** from the [latest release](https://github.com/JordanIRL/packwright/releases/latest), or **Packwright-win-arm64.zip** for a PC with an Arm processor. Extract it and run `Packwright.exe`. It runs without installing .NET. A new build replaces the release each time `main` changes.
+
 ## What it does
 
 **Build from Overview.** Edit the publisher, name, version and install account in one place. Select a row to change the installer, deployment steps, prompts, detection or Intune settings. **More details** opens the Application page. **Advanced settings** puts every editor in the sidebar, including **Repair** and **Script**.

@@ -164,7 +164,7 @@ To build an MSIX package and `.msixupload` for the Microsoft Store:
 dotnet publish src/Packwright.WinUI -c Release -p:PublishProfile=win-x64-msix
 ```
 
-Packages are written to `publish/msix`. Before uploading to the Microsoft Store, replace the placeholder `Name`, `Publisher` and `PublisherDisplayName` in `src/Packwright.WinUI/Package.appxmanifest` with the values from Partner Center.
+Packages are written to `publish/msix`.
 
 ## Project layout
 

@@ -73,6 +73,8 @@ Detection returns 1 for a match, 0 for a complete scan with no matches and 2 for
 
 Building leaves the scripts on disk. Run `Publish-Remediation.ps1` to add them to Intune unassigned. Avoid assigning the remediation to devices that still need the app. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5.
 
+If you only need the remediation, choose or drop an installer on **Removal remediation** on **Start** (or select **Or create a remediation without an installer**). Packwright inspects the installer for product codes, upgrade codes, Installed apps names and silent uninstall switches without building a Win32 package or needing PSAppDeployToolkit, and lets you export `Detect.ps1`, `Remediate.ps1`, `Publish-Remediation.ps1` and `README.txt` straight to a folder. You can also select **Export scripts…** from any open package on **Intune & detection → Removal remediation** or **Build & test → Publish**, save a remediation project as a `.pwproj` file, or convert it to a full package later from the project menu.
+
 ![The removal remediation on Intune: which copies to remove, and what it looks for and cleans up](docs/images/intune-removal.png)
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.

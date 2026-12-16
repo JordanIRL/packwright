@@ -17,6 +17,71 @@ public static partial class ProjectFactory
         return project;
     }
 
+    /// <summary>Creates a project for generating removal remediation scripts without an installer package.</summary>
+    public static PackageProject CreateForRemoval(string author = "", string company = "")
+    {
+        var project = CreateEmpty(author, company);
+        project.RemediationOnly = true;
+        return project;
+    }
+
+    /// <summary>Creates a removal remediation project from an installer file without preparing a full Intune package.</summary>
+    public static PackageProject CreateForRemovalFromInstaller(string installerPath, string author = "", string company = "")
+    {
+        var project = CreateFromInstaller(installerPath, author, company);
+        project.RemediationOnly = true;
+        return project;
+    }
+
+    /// <summary>
+    /// Reads an installer into a removal remediation project to populate the app name, publisher,
+    /// MSI codes and silent uninstall switches, keeping scope, processes and leftover cleanup.
+    /// </summary>
+    public static InstallerAnalysis PopulateRemovalFromInstaller(PackageProject project, string installerPath, InstallerAnalysis? analysis = null)
+    {
+        analysis ??= InstallerAnalyzer.Analyze(installerPath);
+
+        // Replace any previously read installer metadata and generated install/uninstall/detection rules,
+        // while keeping custom leftover cleanup steps and processes to close.
+        project.Files.Clear();
+        project.Install.Main.Clear();
+        project.Detection.Rules.Clear();
+        for (var i = project.Uninstall.Main.Count - 1; i >= 0; i--)
+        {
+            if (project.Uninstall.Main[i].Type is "uninstall-app" or "msi")
+            {
+                project.Uninstall.Main.RemoveAt(i);
+            }
+        }
+
+        project.App.Vendor = CleanVendor(analysis.BestPublisher);
+        project.App.Name = CleanProductName(analysis.BestName, project.App.Vendor, analysis.BestVersion);
+        project.App.Version = analysis.BestVersion;
+
+        var file = new PackageFile
+        {
+            SourcePath = installerPath,
+            Folder = PackageFolder.Files,
+            Analysis = analysis,
+        };
+        project.Files.Add(file);
+
+        var scratch = new PackageProject();
+        AddStepsTo(scratch, file, analysis, project.App.Name);
+        foreach (var step in scratch.Install.Main)
+        {
+            project.Install.Main.Add(step);
+        }
+
+        foreach (var step in scratch.Uninstall.Main)
+        {
+            project.Uninstall.Main.Add(step);
+        }
+
+        AddDefaultDetection(project, analysis);
+        return analysis;
+    }
+
     /// <summary>Creates a ready-to-build project from an installer file.</summary>
     public static PackageProject CreateFromInstaller(string installerPath, string author = "", string company = "")
     {

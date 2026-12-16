@@ -1,8 +1,12 @@
 using System.Globalization;
 using System.Text;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Generation;
+
+/// <summary>The folder and plan produced by exporting only the removal remediation.</summary>
+public sealed record RemediationExportResult(string Folder, RemovalPlan Plan);
 
 /// <summary>
 /// An Intune remediation that finds copies of the app on a PC and removes them: Detect.ps1 exits with 1 when it finds
@@ -24,6 +28,58 @@ public static class RemovalRemediation
 
     /// <summary>Even after these success and restart codes the registration must disappear.</summary>
     private const string DoneCodes = "0, 1641, 3010";
+
+    /// <summary>The four files written by <see cref="WriteTo"/> and <see cref="Export"/>.</summary>
+    public static readonly string[] OutputFiles = [DetectionFile, RemediationFile, PublishFile, ReadmeFile];
+
+    /// <summary>True when <paramref name="folder"/> already holds any generated remediation file.</summary>
+    public static bool HasExistingFiles(string folder) =>
+        Directory.Exists(folder) && OutputFiles.Any(name => File.Exists(Path.Combine(folder, name)));
+
+    /// <summary>
+    /// Generates and writes Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt to
+    /// <paramref name="folder"/> without requiring PSAppDeployToolkit or a full package build.
+    /// </summary>
+    public static RemediationExportResult Export(string folder, PackageProject project, TestReport? test = null)
+    {
+        var plan = RemovalPlan.For(project, test);
+        if (!plan.CanFind)
+        {
+            throw new InvalidOperationException(RemovalPlan.CantFindMessage);
+        }
+
+        var target = Path.GetFullPath(folder);
+        if (Directory.Exists(target) && new DirectoryInfo(target).LinkTarget is not null)
+        {
+            throw new IOException($"The output folder '{target}' is a link. Choose a separate folder for the remediation.");
+        }
+
+        Directory.CreateDirectory(target);
+        var stage = Directory.CreateDirectory(Path.Combine(target, $".packwright-{Guid.NewGuid():N}")).FullName;
+        try
+        {
+            WriteTo(stage, project, plan);
+            foreach (var name in OutputFiles)
+            {
+                File.Move(Path.Combine(stage, name), Path.Combine(target, name), overwrite: true);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(stage))
+                {
+                    Directory.Delete(stage, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return new RemediationExportResult(target, plan);
+    }
 
     /// <summary>Writes the four files to <paramref name="folder"/>.</summary>
     public static void WriteTo(string folder, PackageProject project, RemovalPlan plan)
@@ -59,7 +115,7 @@ public static class RemovalRemediation
         s.Line("Run it as System in 64-bit PowerShell: in Intune, turn off \"Run this script using the logged-on credentials\"");
         s.Line("and turn on \"Run script in 64-bit PowerShell\".");
         s.Line();
-        s.Line($"Built from {Ascii(Built(project))}. The package version does not limit detection.");
+        s.Line($"Built from {Ascii(Built(project, plan))}. The package version does not limit detection.");
         s.Line("#>");
         s.Line();
         Settings(s, plan, remediation: false);
@@ -118,7 +174,7 @@ public static class RemovalRemediation
         s.Line();
         s.Line("Run it as System in 64-bit PowerShell.");
         s.Line();
-        s.Line($"Built from {Ascii(Built(project))}. The package version does not limit removal.");
+        s.Line($"Built from {Ascii(Built(project, plan))}. The package version does not limit removal.");
         s.Line("#>");
         s.Line();
         s.Line("param([string]$ProfileOwner, [switch]$CleanupOnly)");
@@ -359,10 +415,16 @@ public static class RemovalRemediation
         }
 
         sb.AppendLine();
-        sb.AppendLine(plan.Test is { } test
-            ? $"The cleanup includes what the {test.Title.ToLowerInvariant()} test on {(test.Finished ?? test.Started)?.ToString("d MMM yyyy HH:mm", CultureInfo.InvariantCulture)} found."
-            : "No full lifecycle test has run yet. Run one in Windows Sandbox and build again to add what the uninstall leaves behind.");
-        sb.AppendLine();
+        if (plan.Test is { } test)
+        {
+            sb.AppendLine($"The cleanup includes what the {test.Title.ToLowerInvariant()} test on {(test.Finished ?? test.Started)?.ToString("d MMM yyyy HH:mm", CultureInfo.InvariantCulture)} found.");
+            sb.AppendLine();
+        }
+        else if (!project.RemediationOnly)
+        {
+            sb.AppendLine("No full lifecycle test has run yet. Run one in Windows Sandbox and build again to add what the uninstall leaves behind.");
+            sb.AppendLine();
+        }
         sb.AppendLine("Files");
         sb.AppendLine($"  {DetectionFile,-26}Detection script. Exits with 1 when it finds a copy.");
         sb.AppendLine($"  {RemediationFile,-26}Remediation script. Removes the copies it finds.");
@@ -390,7 +452,7 @@ public static class RemovalRemediation
         {
             sb.AppendLine("It removes copies Intune installed too, so don't assign it to devices that get the app from Intune.");
         }
-        else if (string.Equals(project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase))
+        else if (!project.RemediationOnly && string.Equals(project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase))
         {
             sb.AppendLine("The package installs for the signed-in user, so it counts as installed by the user too. Don't assign the");
             sb.AppendLine("remediation to devices that get the package from Intune.");
@@ -596,7 +658,8 @@ public static class RemovalRemediation
         s.Line();
     }
 
-    private static string Built(PackageProject project) => $"{IntuneArtifacts.DisplayName(project)} {project.App.Version}".Trim();
+    private static string Built(PackageProject project, RemovalPlan plan) =>
+        $"{IntuneArtifacts.DisplayName(project)} {project.App.Version}".Trim() is { Length: > 0 } text ? text : plan.AppName;
 
     private static string LogName(RemovalPlan plan)
     {

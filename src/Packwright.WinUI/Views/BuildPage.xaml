@@ -829,7 +829,7 @@
                                 <TextBlock Grid.Column="1" Style="{StaticResource SectionHeadingStyle}" Text="Publish removal remediation" VerticalAlignment="Center" />
                                 <c:StatusBadge Grid.Column="2" Text="Ready" Tone="Success"
                                                Visibility="{x:Bind local:Bind.Visible(Vm.CanPublishRemediation), Mode=OneWay}" />
-                                <c:StatusBadge Grid.Column="2" Text="Not built" Tone="Default"
+                                <c:StatusBadge Grid.Column="2" Text="Build or export" Tone="Default"
                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.CanPublishRemediation), Mode=OneWay}" />
                             </Grid>
 
@@ -861,13 +861,23 @@
                                 </Grid>
                             </Border>
 
-                            <Button HorizontalAlignment="Left" Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Remediation"
-                                    IsEnabled="{x:Bind Vm.HasRemediationFiles, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <c:GlyphIcon IconKey="folder-open" />
-                                    <TextBlock Text="Open the Remediation folder" />
-                                </StackPanel>
-                            </Button>
+                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Remediation"
+                                        IsEnabled="{x:Bind Vm.HasRemediationFiles, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:GlyphIcon IconKey="folder-open" />
+                                        <TextBlock Text="Open the Remediation folder" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{x:Bind Vm.ExportRemediationCommand}"
+                                        ToolTipService.ToolTip="Export only the remediation scripts without building a full package">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:GlyphIcon IconKey="download" Tone="Accent" />
+                                        <TextBlock Text="Export scripts…" />
+                                    </StackPanel>
+                                </Button>
+                            </c:WrapPanel>
 
                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
                                        Text="Remediations need Windows Enterprise E3 or E5, or Education A3 or A5." />

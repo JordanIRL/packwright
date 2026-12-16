@@ -64,7 +64,7 @@
                                                     Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay, FallbackValue=0}"
                                                     Margin="3"
                                                     Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Collapsed}" />
-                                    <c:GlyphIcon IconKey="package" GlyphSize="16" Tone="Accent"
+                                    <c:GlyphIcon IconKey="{x:Bind Vm.ProjectIconKey, Mode=OneWay}" GlyphSize="16" Tone="Accent"
                                                  Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Visible}" />
                                 </Grid>
                             </Border>
@@ -94,13 +94,20 @@
                                                 <FontIcon Glyph="&#xE792;" />
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
-                                        <MenuFlyoutItem Text="Update installer…" Command="{x:Bind Vm.UpdateInstallerCommand}">
+                                        <MenuFlyoutItem Text="Update installer…" Command="{x:Bind Vm.UpdateInstallerCommand}"
+                                                        Visibility="{x:Bind local:Bind.Collapsed(Vm.IsRemediationOnly), Mode=OneWay}">
                                             <MenuFlyoutItem.Icon>
                                                 <FontIcon Glyph="&#xE72C;" />
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="Convert to full package" Command="{x:Bind Vm.ConvertToPackageCommand}"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.IsRemediationOnly), Mode=OneWay}">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE7B8;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
                                         <MenuFlyoutSeparator />
-                                        <MenuFlyoutItem Text="Close package" Command="{x:Bind Vm.CloseProjectCommand}">
+                                        <MenuFlyoutItem Text="{x:Bind Vm.CloseProjectLabel, Mode=OneWay}" Command="{x:Bind Vm.CloseProjectCommand}">
                                             <MenuFlyoutItem.Icon>
                                                 <FontIcon Glyph="&#xE711;" />
                                             </MenuFlyoutItem.Icon>
@@ -122,7 +129,7 @@
                                             Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay, FallbackValue=0}"
                                             Margin="3"
                                             Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Collapsed}" />
-                            <c:GlyphIcon IconKey="package" GlyphSize="16" Tone="Accent"
+                            <c:GlyphIcon IconKey="{x:Bind Vm.ProjectIconKey, Mode=OneWay}" GlyphSize="16" Tone="Accent"
                                          Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Visible}" />
                         </Grid>
                     </Border>
@@ -186,8 +193,8 @@
                             <Button Style="{StaticResource IconButtonStyle}"
                                     Command="{x:Bind Vm.OpenQuickArchiveCommand}"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.ShowQuickArchive), Mode=OneWay}"
-                                    ToolTipService.ToolTip="Open the Intune output folder"
-                                    AutomationProperties.Name="Open the Intune output folder">
+                                    ToolTipService.ToolTip="{x:Bind Vm.QuickArchiveTooltip, Mode=OneWay}"
+                                    AutomationProperties.Name="{x:Bind Vm.QuickArchiveTooltip, Mode=OneWay}">
                                 <c:GlyphIcon IconKey="folder-open" GlyphSize="15" Tone="Accent" />
                             </Button>
 

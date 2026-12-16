@@ -30,11 +30,57 @@ public sealed partial class HomePage : UserControl, IStoppableView
         Vm.IsDropTarget = true;
     }
 
-    private void OnDragLeave(object sender, DragEventArgs e) => Vm.IsDropTarget = false;
+    private void OnDragLeave(object sender, DragEventArgs e)
+    {
+        Vm.IsDropTarget = false;
+        Vm.IsRemediationDropTarget = false;
+    }
+
+    private void OnRemediationDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Create removal remediation";
+        e.Handled = true;
+        Vm.IsDropTarget = false;
+        Vm.IsRemediationDropTarget = true;
+    }
+
+    private void OnRemediationDragLeave(object sender, DragEventArgs e) => Vm.IsRemediationDropTarget = false;
+
+    private async void OnRemediationDrop(object sender, DragEventArgs e)
+    {
+        Vm.IsDropTarget = false;
+        Vm.IsRemediationDropTarget = false;
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var path = items.Select(i => i.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p));
+            if (path is not null)
+            {
+                await Vm.OpenDroppedForRemediationAsync(path);
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore unreadable or virtual shell items dragged from other apps.
+        }
+    }
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
         Vm.IsDropTarget = false;
+        Vm.IsRemediationDropTarget = false;
         if (!e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             return;

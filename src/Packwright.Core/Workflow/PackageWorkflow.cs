@@ -53,6 +53,18 @@ public static class PackageWorkflow
     public static WorkflowState Evaluate(PackageProject project, IReadOnlyList<ValidationIssue> issues, string? sourceHash = null,
         CancellationToken ct = default)
     {
+        var errors = issues.Where(i => i.Severity == IssueSeverity.Error).ToList();
+        if (project.RemediationOnly)
+        {
+            return new WorkflowState
+            {
+                Stage = errors.Count > 0 ? WorkflowStage.SettingUp : WorkflowStage.ReadyToBuild,
+                ErrorCount = errors.Count,
+                WarningCount = issues.Count(i => i.Severity == IssueSeverity.Warning),
+                Steps = [],
+            };
+        }
+
         var status = project.Status;
         var tracked = ProjectFingerprint.TracksSources(status.LastBuildFingerprint);
         if (tracked)
@@ -60,7 +72,6 @@ public static class PackageWorkflow
             sourceHash ??= PackageSources.TryCompute(PackageSources.Capture(project), ct: ct);
         }
 
-        var errors = issues.Where(i => i.Severity == IssueSeverity.Error).ToList();
         var built = status.LastBuilt is not null && ProjectFingerprint.Matches(project, status.LastBuildFingerprint, sourceHash);
         var changedSinceBuild = status.LastBuilt is not null && !built;
         var reason = !changedSinceBuild ? string.Empty

@@ -1456,4 +1456,35 @@ public sealed class PresentationWorkflowTests
             TryDelete(work);
         }
     }
+
+    [Fact]
+    public void AppSettingsLoadsAndSavesInTheChosenStorageFolder()
+    {
+        var work = TestPaths.NewTempDirectory();
+        try
+        {
+            var folder = Path.Combine(work, "LocalState");
+            var settings = AppSettings.Load(folder);
+            Assert.Equal(folder, settings.StorageFolder);
+
+            settings.Author = "Jordan";
+            settings.Company = "Contoso";
+            settings.Theme = "Dark";
+            settings.AddRecentProject(Path.Combine(work, "Agent.pwproj"));
+
+            var savedFile = Path.Combine(folder, "settings.json");
+            Assert.True(File.Exists(savedFile));
+
+            var reloaded = AppSettings.Load(folder);
+            Assert.Equal(folder, reloaded.StorageFolder);
+            Assert.Equal("Jordan", reloaded.Author);
+            Assert.Equal("Contoso", reloaded.Company);
+            Assert.Equal("Dark", reloaded.Theme);
+            Assert.Single(reloaded.RecentProjects);
+        }
+        finally
+        {
+            TryDelete(work);
+        }
+    }
 }

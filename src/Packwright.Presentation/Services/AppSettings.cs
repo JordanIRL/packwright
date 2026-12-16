@@ -26,17 +26,23 @@ public sealed class AppSettings
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packwright");
 
     [JsonIgnore]
+    public string StorageFolder { get; set; } = Folder;
+
+    [JsonIgnore]
     public bool PersistChanges { get; init; } = true;
 
-    private static string FilePath => Path.Combine(Folder, "settings.json");
+    private string FilePath => Path.Combine(StorageFolder, "settings.json");
 
-    public static AppSettings Load()
+    public static AppSettings Load(string? folder = null)
     {
+        var targetFolder = string.IsNullOrWhiteSpace(folder) ? Folder : folder;
+        var path = Path.Combine(targetFolder, "settings.json");
         try
         {
-            if (File.Exists(FilePath))
+            if (File.Exists(path))
             {
-                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options) ?? new AppSettings();
+                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Options) ?? new AppSettings();
+                settings.StorageFolder = targetFolder;
                 settings.Author ??= string.Empty;
                 settings.Company ??= string.Empty;
                 settings.Theme ??= "System";
@@ -50,7 +56,7 @@ public sealed class AppSettings
             // A damaged settings file falls back to defaults.
         }
 
-        return new AppSettings();
+        return new AppSettings { StorageFolder = targetFolder };
     }
 
     public void Save()
@@ -62,7 +68,7 @@ public sealed class AppSettings
 
         try
         {
-            Directory.CreateDirectory(Folder);
+            Directory.CreateDirectory(StorageFolder);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
         }
         catch (Exception)

@@ -21,15 +21,29 @@
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
   </PropertyGroup>
 
-  <!-- No MSIX package and no runtime to install: the app carries .NET and the Windows App SDK, and publishes as one exe. -->
+  <!-- Unpackaged portable exe by default; pass -p:WindowsPackageType=MSIX (or use the win-x64-msix publish profile) for an MSIX package. -->
   <PropertyGroup>
-    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsPackageType Condition="'$(WindowsPackageType)' == '' and '$(PublishProfile)' == 'win-x64-msix'">MSIX</WindowsPackageType>
+    <WindowsPackageType Condition="'$(WindowsPackageType)' == ''">None</WindowsPackageType>
     <EnableMsixTooling>true</EnableMsixTooling>
     <SelfContained>true</SelfContained>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <PublishSingleFile Condition="'$(WindowsPackageType)' == 'None'">true</PublishSingleFile>
+    <IncludeAllContentForSelfExtract Condition="'$(WindowsPackageType)' == 'None'">true</IncludeAllContentForSelfExtract>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <PublishSingleFile>false</PublishSingleFile>
+    <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
+    <AppxPackageSigningEnabled Condition="'$(AppxPackageSigningEnabled)' == ''">false</AppxPackageSigningEnabled>
+    <GenerateAppInstallerFile Condition="'$(GenerateAppInstallerFile)' == ''">false</GenerateAppInstallerFile>
+    <AppxBundle Condition="'$(AppxBundle)' == ''">Never</AppxBundle>
+    <AppxBundlePlatforms Condition="'$(AppxBundlePlatforms)' == ''">x64</AppxBundlePlatforms>
+    <AppxSymbolPackageEnabled Condition="'$(AppxSymbolPackageEnabled)' == ''">false</AppxSymbolPackageEnabled>
+    <GenerateTestArtifacts Condition="'$(GenerateTestArtifacts)' == ''">false</GenerateTestArtifacts>
+    <HoursBetweenUpdateChecks Condition="'$(HoursBetweenUpdateChecks)' == ''">0</HoursBetweenUpdateChecks>
   </PropertyGroup>
 
   <!-- Keep only English WinUI native MUI packs and drop compile-time metadata / unused SDK helpers from build and publish output. -->
@@ -68,11 +82,44 @@
     </ItemGroup>
   </Target>
 
+  <!-- Keep compile-time metadata, diagnostic helpers and unused SDK files out of MSIX packages too. -->
+  <Target Name="LeaveOutMsixFilesNotNeededToRun"
+          AfterTargets="_ComputeAppxPackagePayload"
+          Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <ItemGroup>
+      <AppxPackagePayload Remove="@(AppxPackagePayload)"
+                          Condition="'%(AppxPackagePayload.Extension)' == '.winmd'
+                                     or '%(AppxPackagePayload.Filename)%(AppxPackagePayload.Extension)' == 'createdump.exe'
+                                     or '%(AppxPackagePayload.Filename)%(AppxPackagePayload.Extension)' == 'RestartAgent.exe'
+                                     or '%(AppxPackagePayload.Filename)%(AppxPackagePayload.Extension)' == 'map.html'" />
+      <AppxUploadPackagePayload Remove="@(AppxUploadPackagePayload)"
+                                Condition="'%(AppxUploadPackagePayload.Extension)' == '.winmd'
+                                           or '%(AppxUploadPackagePayload.Filename)%(AppxUploadPackagePayload.Extension)' == 'createdump.exe'
+                                           or '%(AppxUploadPackagePayload.Filename)%(AppxUploadPackagePayload.Extension)' == 'RestartAgent.exe'
+                                           or '%(AppxUploadPackagePayload.Filename)%(AppxUploadPackagePayload.Extension)' == 'map.html'" />
+      <PDBPayload Remove="@(PDBPayload)" Condition="'$(AppxSymbolPackageEnabled)' == 'false'" />
+      <PDBUploadPayload Remove="@(PDBUploadPayload)" Condition="'$(AppxSymbolPackageEnabled)' == 'false'" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <Content Include="Assets\packwright-256.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\packwright.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'None'">
     <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\..\licenses\**" LinkBase="licenses" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <Content Include="Assets\PackageLogo.*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Square44x44Logo.*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Square150x150Logo.*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Wide310x150Logo.*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\SplashScreen.*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\licenses\**" LinkBase="licenses" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -158,6 +158,14 @@ dotnet publish src/Packwright.WinUI -c Release -r win-x64 -o publish/win-x64
 
 The build is the single Packwright program with its licences beside it.
 
+To build an MSIX package and `.msixupload` for the Microsoft Store:
+
+```shell
+dotnet publish src/Packwright.WinUI -c Release -p:PublishProfile=win-x64-msix
+```
+
+Packages are written to `publish/msix`. Before uploading to the Microsoft Store, replace the placeholder `Name`, `Publisher` and `PublisherDisplayName` in `src/Packwright.WinUI/Package.appxmanifest` with the values from Partner Center.
+
 ## Project layout
 
 | Folder | Contents |

@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Packwright (Unpackaged)": {
+      "commandName": "Project"
+    },
+    "Packwright (Package)": {
+      "commandName": "MsixPackage"
+    }
+  }
+}

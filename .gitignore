@@ -7,6 +7,14 @@ obj/
 TestResults/
 artifacts/
 publish/
+AppPackages/
+BundleArtifacts/
+BundleArtifactsUpload/
+*.msix
+*.msixbundle
+*.msixupload
+*.appxsym
+*.pfx
 *.swp
 .DS_Store
 screenshots/

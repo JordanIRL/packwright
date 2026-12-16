@@ -23,13 +23,14 @@ public partial class App : Application
         var platform = new WinUIPlatform(DispatcherQueue.GetForCurrentThread());
         UiPlatform.Current = platform;
 
-        var settings = AppSettings.Load();
+        var dataFolder = PackageIdentity.GetAppDataFolder();
+        var settings = AppSettings.Load(dataFolder);
         SettingsPageViewModel.ApplyTheme(settings.Theme);
-        var vm = new MainWindowViewModel(new WinUIDialogs(() => _window), settings, new ToolkitLibrary());
+        var vm = new MainWindowViewModel(new WinUIDialogs(() => _window), settings, new ToolkitLibrary(Path.Combine(dataFolder, "Toolkits")));
         _window = new MainWindow(vm);
         platform.Attach(_window.RootElement);
 
-        var path = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => File.Exists(a) || Directory.Exists(a));
+        var path = PackageIdentity.GetActivatedPath();
         if (path is not null)
         {
             RoutedEventHandler? onLoaded = null;
@@ -57,7 +58,7 @@ public partial class App : Application
         Trace.WriteLine(details);
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packwright");
+            var dir = PackageIdentity.GetAppDataFolder();
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "crash.log"), details + Environment.NewLine);
         }

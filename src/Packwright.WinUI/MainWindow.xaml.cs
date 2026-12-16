@@ -150,10 +150,13 @@ public sealed partial class MainWindow : Window
             AddItems(Nav.MenuItems, Vm.StartItems);
             if (Vm.HasPackageItems)
             {
-                Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Package" });
+                Nav.MenuItems.Add(new NavigationViewItemHeader { Content = Vm.PackageSectionHeader });
                 AddItems(Nav.MenuItems, Vm.PackageItems);
-                Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Deliver" });
-                AddItems(Nav.MenuItems, Vm.OutputItems);
+                if (Vm.HasOutputItems)
+                {
+                    Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Deliver" });
+                    AddItems(Nav.MenuItems, Vm.OutputItems);
+                }
             }
 
             AddItems(Nav.FooterMenuItems, Vm.ToolItems);
@@ -279,6 +282,8 @@ public sealed partial class MainWindow : Window
         DeploymentHubViewModel deploymentHub => new DeploymentHubPage(deploymentHub),
         ExperiencePageViewModel experience => new ExperiencePage(experience),
         IntuneHubViewModel intuneHub => new IntuneHubPage(intuneHub),
+        IntunePageViewModel intune => new IntunePage(intune, IntuneSection.Remediation),
+        FlowPageViewModel flow => new FlowPage(flow),
         BuildPageViewModel build => new BuildPage(build),
         SettingsPageViewModel settings => new SettingsPage(settings),
         _ => null,

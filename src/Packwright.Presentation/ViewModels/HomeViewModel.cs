@@ -28,10 +28,13 @@ public sealed partial class HomeViewModel : PageViewModel
 
     private void OnMainPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainWindowViewModel.HasProject) or nameof(MainWindowViewModel.Session) or nameof(MainWindowViewModel.WindowTitle))
+        if (e.PropertyName is nameof(MainWindowViewModel.HasProject) or nameof(MainWindowViewModel.Session)
+            or nameof(MainWindowViewModel.WindowTitle) or nameof(MainWindowViewModel.IsRemediationOnly))
         {
             OnPropertyChanged(nameof(HasOpenProject));
             OnPropertyChanged(nameof(OpenProjectName));
+            OnPropertyChanged(nameof(OpenProjectLabel));
+            OnPropertyChanged(nameof(ReturnToProjectLabel));
         }
     }
 
@@ -73,9 +76,15 @@ public sealed partial class HomeViewModel : PageViewModel
 
     public string OpenProjectName => _main.Session?.DisplayName ?? string.Empty;
 
+    public string OpenProjectLabel => _main.IsRemediationOnly ? "Open remediation: " : "Open package: ";
+
+    public string ReturnToProjectLabel => _main.IsRemediationOnly ? "Return to remediation" : "Return to package";
+
     public string AppVersion => _main.SettingsPage.AppVersion;
 
     [ObservableProperty] public partial bool IsDropTarget { get; set; }
+
+    [ObservableProperty] public partial bool IsRemediationDropTarget { get; set; }
 
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
@@ -118,7 +127,7 @@ public sealed partial class HomeViewModel : PageViewModel
     private void Settings() => _main.Navigate<SettingsPageViewModel>();
 
     [RelayCommand]
-    private void ReturnToPackage() => _main.Navigate<OverviewPageViewModel>();
+    private void ReturnToPackage() => _main.ReturnToProject();
 
     private bool CanDownloadToolkit() => !HasToolkits && !_main.SettingsPage.IsBusy;
 
@@ -191,6 +200,37 @@ public sealed partial class HomeViewModel : PageViewModel
         {
             await _main.CreateFromInstallerAsync(path);
         }
+    }
+
+    /// <summary>Handles an installer dropped directly onto the Removal remediation tile.</summary>
+    public async Task OpenDroppedForRemediationAsync(string path)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (Directory.Exists(path))
+        {
+            _main.ShowToast("Drop an installer file (.msi, .exe, .msix or .msp) to create a removal remediation.");
+            return;
+        }
+
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext == ".pwproj")
+        {
+            using var _ = EnterBusy();
+            await _main.OpenProjectAsync(path);
+            return;
+        }
+
+        if (ext == ".log")
+        {
+            _main.ShowToast("Open log files in your preferred log viewer.");
+            return;
+        }
+
+        await _main.CreateRemediationFromInstallerAsync(path);
     }
 
     [RelayCommand]

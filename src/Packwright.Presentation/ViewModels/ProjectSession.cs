@@ -214,7 +214,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     public string? FilePath => Project.FilePath;
 
     public string DisplayName => string.IsNullOrWhiteSpace(Project.App.DisplayTitle)
-        ? (FilePath is null ? "New package" : Path.GetFileNameWithoutExtension(FilePath))
+        ? (FilePath is null ? (Project.RemediationOnly ? "New remediation" : "New package") : Path.GetFileNameWithoutExtension(FilePath))
         : Project.App.DisplayTitle;
 
     [ObservableProperty] public partial bool IsDirty { get; set; }

@@ -22,6 +22,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private DeploymentHubViewModel? _deploymentHub;
     private ExperiencePageViewModel? _experiencePage;
     private IntuneHubViewModel? _intuneHub;
+    private IntunePageViewModel? _remediationPage;
+    private FlowPageViewModel? _remediationStepsPage;
+    private InstallerPageViewModel? _remediationInstaller;
     private BuildPageViewModel? _buildPage;
     private AppIconViewModel? _appIcon;
     private bool _disposed;
@@ -125,6 +128,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void OnRemediationPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender == _remediationPage && e.PropertyName is nameof(IntunePageViewModel.ExportedRemediationPath)
+            or nameof(IntunePageViewModel.HasExportedRemediation) or nameof(IntunePageViewModel.ExportedMatchesCurrent)
+            or nameof(IntunePageViewModel.ExportedOutOfDate) or nameof(IntunePageViewModel.IsExportingRemediation)
+            or nameof(IntunePageViewModel.IsReadingInstaller) or nameof(IntunePageViewModel.IsCheckingInstaller)
+            or nameof(IntunePageViewModel.CanExportRemediation))
+        {
+            if (Session is { } session)
+            {
+                RefreshStatus(session, _buildPage);
+            }
+
+            RefreshWorkspaceHeader();
+        }
+    }
+
     private void DisposeSessionPages()
     {
         // Always call OnHidden() before disposing session pages (#9 P1.8).
@@ -152,6 +172,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _installerHub = null;
         }
 
+        if (_remediationPage is not null)
+        {
+            _remediationPage.PropertyChanged -= OnRemediationPagePropertyChanged;
+            _remediationPage = null;
+        }
+
+        _remediationInstaller?.Dispose();
+        _remediationInstaller = null;
+        _remediationStepsPage = null;
         _deploymentHub = null;
         _experiencePage = null;
         _intuneHub = null;
@@ -231,6 +260,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool HasProject => Session is not null;
 
+    public bool IsRemediationOnly => Session?.Project.RemediationOnly == true;
+
+    public string PackageSectionHeader => IsRemediationOnly ? "Remediation" : "Package";
+
+    public string ProjectIconKey => IsRemediationOnly ? "shield-check" : "package";
+
+    public string CloseProjectLabel => IsRemediationOnly ? "Close remediation" : "Close package";
+
+    public string QuickArchiveTooltip => IsRemediationOnly ? "Open the exported remediation folder" : "Open the Intune output folder";
+
     public bool IsDirty => Session?.IsDirty == true;
 
     public bool IsStart => CurrentPage == Home;
@@ -284,12 +323,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             var state = s.IsDirty ? (s.FilePath is null ? "Not saved yet" : "Unsaved") : "Saved";
+            if (s.Project.RemediationOnly)
+            {
+                return $"Remediation · {state}";
+            }
+
             var version = s.Project.App.Version.Trim();
             return version.Length > 0 ? $"v{version} · {state}" : state;
         }
     }
 
     public bool HasPackageItems => NavItems.Any(n => n.Group == NavGroup.Package);
+
+    public bool HasOutputItems => NavItems.Any(n => n.Group == NavGroup.Output);
 
     public IEnumerable<NavItem> StartItems => VisibleItems.Where(n => n.Group == NavGroup.Start);
 
@@ -339,6 +385,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(HasProject));
+        OnPropertyChanged(nameof(IsRemediationOnly));
+        OnPropertyChanged(nameof(PackageSectionHeader));
+        OnPropertyChanged(nameof(ProjectIconKey));
+        OnPropertyChanged(nameof(CloseProjectLabel));
+        OnPropertyChanged(nameof(QuickArchiveTooltip));
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(ShowRail));
         OnPropertyChanged(nameof(ShowWorkspaceBar));
@@ -359,36 +410,57 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (Session is { } s)
         {
-            var appIcon = new AppIconViewModel(this, s);
-            var application = new ApplicationPageViewModel(s, appIcon);
-            var installerHub = new InstallerHubViewModel(this, s);
-            var deploymentHub = new DeploymentHubViewModel(this, s);
-            var experience = new ExperiencePageViewModel(this, s, appIcon);
-            var intuneHub = new IntuneHubViewModel(this, s, appIcon);
-            var build = new BuildPageViewModel(this, s, installerHub.Installer);
-            var overview = new OverviewPageViewModel(this, s, build, intuneHub.Intune, application, appIcon);
+            if (s.Project.RemediationOnly)
+            {
+                var appIcon = new AppIconViewModel(this, s);
+                var installer = new InstallerPageViewModel(this, s);
+                var remediation = new IntunePageViewModel(this, s, appIcon, installer);
+                var uninstall = new FlowPageViewModel(this, s, DeploymentType.Uninstall);
 
-            _appIcon = appIcon;
-            _overviewPage = overview;
-            _installerHub = installerHub;
-            _deploymentHub = deploymentHub;
-            _experiencePage = experience;
-            _intuneHub = intuneHub;
-            _buildPage = build;
+                _appIcon = appIcon;
+                _remediationInstaller = installer;
+                _remediationPage = remediation;
+                _remediationStepsPage = uninstall;
+                remediation.PropertyChanged += OnRemediationPagePropertyChanged;
 
-            build.PropertyChanged += OnBuildPagePropertyChanged;
-            overview.PropertyChanged += OnOverviewPagePropertyChanged;
-            installerHub.Installer.PropertyChanged += OnInstallerPropertyChanged;
+                NavItems.Add(new NavItem(remediation, NavGroup.Package, IssueArea.Intune, IssueArea.Detection, IssueArea.Application, IssueArea.Experience));
+                NavItems.Add(new NavItem(uninstall, NavGroup.Package, IssueArea.Uninstall));
+                NavItems.Add(new NavItem(Home, NavGroup.Tools));
+                NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
+            }
+            else
+            {
+                var appIcon = new AppIconViewModel(this, s);
+                var application = new ApplicationPageViewModel(s, appIcon);
+                var installerHub = new InstallerHubViewModel(this, s);
+                var deploymentHub = new DeploymentHubViewModel(this, s);
+                var experience = new ExperiencePageViewModel(this, s, appIcon);
+                var intuneHub = new IntuneHubViewModel(this, s, appIcon);
+                var build = new BuildPageViewModel(this, s, installerHub.Installer, intuneHub.Intune);
+                var overview = new OverviewPageViewModel(this, s, build, intuneHub.Intune, application, appIcon);
 
-            // Fixed 6-Hub Workspace (Package: 5, Deliver: 1, Footer: Start + Settings)
-            NavItems.Add(new NavItem(overview, NavGroup.Package, IssueArea.Application, IssueArea.Toolkit));
-            NavItems.Add(new NavItem(installerHub, NavGroup.Package, IssueArea.Files));
-            NavItems.Add(new NavItem(deploymentHub, NavGroup.Package, IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script));
-            NavItems.Add(new NavItem(experience, NavGroup.Package, IssueArea.Experience));
-            NavItems.Add(new NavItem(intuneHub, NavGroup.Package, IssueArea.Detection, IssueArea.Intune));
-            NavItems.Add(new NavItem(build, NavGroup.Output));
-            NavItems.Add(new NavItem(Home, NavGroup.Tools));
-            NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
+                _appIcon = appIcon;
+                _overviewPage = overview;
+                _installerHub = installerHub;
+                _deploymentHub = deploymentHub;
+                _experiencePage = experience;
+                _intuneHub = intuneHub;
+                _buildPage = build;
+
+                build.PropertyChanged += OnBuildPagePropertyChanged;
+                overview.PropertyChanged += OnOverviewPagePropertyChanged;
+                installerHub.Installer.PropertyChanged += OnInstallerPropertyChanged;
+
+                // Fixed 6-Hub Workspace (Package: 5, Deliver: 1, Footer: Start + Settings)
+                NavItems.Add(new NavItem(overview, NavGroup.Package, IssueArea.Application, IssueArea.Toolkit));
+                NavItems.Add(new NavItem(installerHub, NavGroup.Package, IssueArea.Files));
+                NavItems.Add(new NavItem(deploymentHub, NavGroup.Package, IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script));
+                NavItems.Add(new NavItem(experience, NavGroup.Package, IssueArea.Experience));
+                NavItems.Add(new NavItem(intuneHub, NavGroup.Package, IssueArea.Detection, IssueArea.Intune));
+                NavItems.Add(new NavItem(build, NavGroup.Output));
+                NavItems.Add(new NavItem(Home, NavGroup.Tools));
+                NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
+            }
         }
         else
         {
@@ -405,6 +477,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(StartItems));
         OnPropertyChanged(nameof(HasPackageItems));
+        OnPropertyChanged(nameof(HasOutputItems));
+        OnPropertyChanged(nameof(IsRemediationOnly));
+        OnPropertyChanged(nameof(PackageSectionHeader));
+        OnPropertyChanged(nameof(ProjectIconKey));
+        OnPropertyChanged(nameof(CloseProjectLabel));
+        OnPropertyChanged(nameof(QuickArchiveTooltip));
         OnPropertyChanged(nameof(PackageItems));
         OnPropertyChanged(nameof(OutputItems));
         OnPropertyChanged(nameof(ToolItems));
@@ -456,7 +534,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 break;
             case "uninstall":
-                if (_deploymentHub is not null)
+                if (_remediationStepsPage is not null)
+                {
+                    Navigate(_remediationStepsPage);
+                }
+                else if (_deploymentHub is not null)
                 {
                     _deploymentHub.SelectFlow(DeploymentType.Uninstall);
                     Navigate(_deploymentHub);
@@ -497,7 +579,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 break;
             case "remediation":
-                if (_intuneHub is not null)
+                if (_remediationPage is not null)
+                {
+                    Navigate(_remediationPage);
+                }
+                else if (_intuneHub is not null)
                 {
                     _intuneHub.SelectRemediation();
                     Navigate(_intuneHub);
@@ -604,7 +690,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 Navigate(SettingsPage);
                 return;
             case IssueArea.Application:
-                if (_overviewPage is not null)
+                if (_remediationPage is not null)
+                {
+                    Navigate(_remediationPage);
+                }
+                else if (_overviewPage is not null)
                 {
                     if (string.IsNullOrWhiteSpace(Session?.Project.App.Name))
                     {
@@ -633,7 +723,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 return;
             case IssueArea.Uninstall:
-                if (_deploymentHub is not null)
+                if (_remediationStepsPage is not null)
+                {
+                    if (issue.Step is not null)
+                    {
+                        _remediationStepsPage.Select(issue.Step);
+                    }
+
+                    Navigate(_remediationStepsPage);
+                }
+                else if (_deploymentHub is not null)
                 {
                     _deploymentHub.SelectFlow(DeploymentType.Uninstall, issue.Step);
                     Navigate(_deploymentHub);
@@ -654,20 +753,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 return;
             case IssueArea.Experience:
-                if (_experiencePage is not null)
+                if (_remediationPage is not null)
+                {
+                    Navigate(_remediationPage);
+                }
+                else if (_experiencePage is not null)
                 {
                     Navigate(_experiencePage);
                 }
                 return;
             case IssueArea.Detection:
-                if (_intuneHub is not null)
+                if (_remediationPage is not null)
+                {
+                    Navigate(_remediationPage);
+                }
+                else if (_intuneHub is not null)
                 {
                     _intuneHub.SelectDetection(issue.Target as DetectionRule);
                     Navigate(_intuneHub);
                 }
                 return;
             case IssueArea.Intune:
-                if (_intuneHub is not null)
+                if (_remediationPage is not null)
+                {
+                    Navigate(_remediationPage);
+                }
+                else if (_intuneHub is not null)
                 {
                     if (issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase))
                     {
@@ -699,6 +810,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         _deploymentHub?.ReloadFlow(type);
+        if (type == DeploymentType.Uninstall)
+        {
+            _remediationStepsPage?.SyncFromModel();
+        }
+
         s.Refresh(force: true);
         UpdateBadges();
     }
@@ -850,6 +966,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void RefreshStatus(ProjectSession s, BuildPageViewModel? build)
     {
+        if (s.Project.RemediationOnly)
+        {
+            var remStatus = _remediationPage?.IsExportingRemediation == true ? "Exporting remediation…"
+                : _remediationPage?.IsCheckingInstaller == true ? "Checking installer…"
+                : s.ErrorCount > 0 ? $"{Plural(s.ErrorCount, "problem")} to fix"
+                : _remediationPage?.ExportedMatchesCurrent == true ? "Exported"
+                : "Ready to export";
+            StatusText = s.WarningCount == 0 ? remStatus : $"{remStatus}, {Plural(s.WarningCount, "warning")}";
+            return;
+        }
+
         var status = build?.IsBuilding == true ? "Building package…"
             : s.ErrorCount > 0 ? $"{Plural(s.ErrorCount, "problem")} to fix"
             : build?.Installer.IsCheckingInstaller == true ? "Checking installer…"
@@ -862,6 +989,83 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void RefreshWorkspaceHeader()
     {
         var s = Session;
+        if (s is not null && s.Project.RemediationOnly && _remediationPage is { } rem)
+        {
+            IsBuilding = rem.IsExportingRemediation;
+            IsBusyWorking = rem.IsExportingRemediation || rem.IsReadingInstaller || rem.IsCheckingInstaller;
+            BuildProgressLine = rem.IsExportingRemediation ? "Exporting remediation scripts…" : string.Empty;
+            ShowQuickArchive = rem.HasExportedRemediation;
+
+            if (rem.IsExportingRemediation)
+            {
+                StagePillText = "Exporting…";
+                StagePillTone = "Accent";
+            }
+            else if (rem.IsCheckingInstaller)
+            {
+                StagePillText = "Checking installer…";
+                StagePillTone = "Accent";
+            }
+            else if (s.ErrorCount > 0)
+            {
+                StagePillText = Plural(s.ErrorCount, "problem");
+                StagePillTone = "Error";
+            }
+            else if (rem.ExportedMatchesCurrent)
+            {
+                StagePillText = "Exported";
+                StagePillTone = "Success";
+            }
+            else if (rem.ExportedOutOfDate)
+            {
+                StagePillText = "Export again";
+                StagePillTone = "Warning";
+            }
+            else if (s.WarningCount > 0)
+            {
+                StagePillText = $"Ready · {Plural(s.WarningCount, "warning")}";
+                StagePillTone = "Warning";
+            }
+            else
+            {
+                StagePillText = "Ready to export";
+                StagePillTone = "Accent";
+            }
+
+            if (rem.IsExportingRemediation)
+            {
+                ShowPrimaryCta = false;
+            }
+            else if (rem.IsCheckingInstaller)
+            {
+                ShowPrimaryCta = true;
+                PrimaryCtaLabel = "Skip checks";
+                PrimaryCtaIcon = "close";
+                PrimaryCtaAccent = false;
+            }
+            else if (s.ErrorCount > 0)
+            {
+                ShowPrimaryCta = true;
+                PrimaryCtaLabel = $"Fix {Plural(s.ErrorCount, "problem")}";
+                PrimaryCtaIcon = "triangle-alert";
+                PrimaryCtaAccent = true;
+            }
+            else
+            {
+                ShowPrimaryCta = true;
+                PrimaryCtaLabel = rem.ExportButtonLabel;
+                PrimaryCtaIcon = "download";
+                PrimaryCtaAccent = true;
+            }
+
+            OnPropertyChanged(nameof(CanUpdateInstaller));
+            PrimaryCtaCommand.NotifyCanExecuteChanged();
+            SaveAndBuildCommand.NotifyCanExecuteChanged();
+            UpdateInstallerCommand.NotifyCanExecuteChanged();
+            ConvertToPackageCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
         var build = _buildPage;
         var overview = _overviewPage;
         if (s is null || build is null || overview is null)
@@ -877,6 +1081,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             PrimaryCtaCommand.NotifyCanExecuteChanged();
             SaveAndBuildCommand.NotifyCanExecuteChanged();
             UpdateInstallerCommand.NotifyCanExecuteChanged();
+            ConvertToPackageCommand.NotifyCanExecuteChanged();
             return;
         }
 
@@ -1001,9 +1206,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         PrimaryCtaCommand.NotifyCanExecuteChanged();
         SaveAndBuildCommand.NotifyCanExecuteChanged();
         UpdateInstallerCommand.NotifyCanExecuteChanged();
+        ConvertToPackageCommand.NotifyCanExecuteChanged();
     }
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
+    public void ReturnToProject()
+    {
+        if (_remediationPage is not null)
+        {
+            Navigate(_remediationPage);
+        }
+        else if (_overviewPage is not null)
+        {
+            Navigate(_overviewPage);
+        }
+    }
 
     public async Task<bool> OpenSessionAsync(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
@@ -1013,7 +1231,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         OpenSession(project, path, stepsToReview);
-        Navigate<OverviewPageViewModel>();
+        ReturnToProject();
         return true;
     }
 
@@ -1078,15 +1296,36 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanRunPrimaryCta))]
     private async Task PrimaryCta()
     {
-        if (Session is null || _overviewPage is null || _buildPage is null)
+        if (Session is null)
         {
             return;
         }
 
         RefreshSession(force: true);
+        if (Session.Project.RemediationOnly && _remediationPage?.IsCheckingInstaller == true)
+        {
+            _remediationPage.SkipInstallerChecksCommand.Execute(null);
+            return;
+        }
+
         if (Session.ErrorCount > 0 && Session.Issues.FirstOrDefault(i => i.Severity == IssueSeverity.Error) is { } firstError)
         {
             GoTo(firstError);
+            return;
+        }
+
+        if (Session.Project.RemediationOnly)
+        {
+            if (_remediationPage?.ExportRemediationCommand.CanExecute(null) == true)
+            {
+                await _remediationPage.ExportRemediationCommand.ExecuteAsync(null);
+            }
+
+            return;
+        }
+
+        if (_overviewPage is null || _buildPage is null)
+        {
             return;
         }
 
@@ -1138,12 +1377,31 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanSaveAndBuild))]
     private async Task SaveAndBuild()
     {
-        if (Session is null || _buildPage is null)
+        if (Session is null)
         {
             return;
         }
 
         RefreshSession(force: true);
+        if (Session.Project.RemediationOnly)
+        {
+            if (_remediationPage?.ExportRemediationCommand.CanExecute(null) == true)
+            {
+                await _remediationPage.ExportRemediationCommand.ExecuteAsync(null);
+            }
+            else if (Session.Issues.FirstOrDefault(i => i.Severity == IssueSeverity.Error) is { } remError)
+            {
+                GoTo(remError);
+            }
+
+            return;
+        }
+
+        if (_buildPage is null)
+        {
+            return;
+        }
+
         if (_buildPage.BuildCommand.CanExecute(null))
         {
             await _buildPage.BuildCommand.ExecuteAsync(null);
@@ -1170,6 +1428,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             GoTo(error);
         }
+        else if (Session.Project.RemediationOnly)
+        {
+            GoToSection("remediation");
+        }
         else if (Session.Workflow?.Stage == WorkflowStage.Tested && _buildPage?.CanPublish == true)
         {
             GoToSection("publish");
@@ -1190,9 +1452,111 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenQuickArchive()
     {
+        if (IsRemediationOnly)
+        {
+            if (_remediationPage?.OpenExportedRemediationCommand.CanExecute(null) == true)
+            {
+                _remediationPage.OpenExportedRemediationCommand.Execute(null);
+            }
+
+            return;
+        }
+
         if (_buildPage?.OpenOutputCommand.CanExecute("Intune") == true)
         {
             _buildPage.OpenOutputCommand.Execute("Intune");
+        }
+    }
+
+    private bool CanConvertToPackage() => IsRemediationOnly && !IsBuilding;
+
+    [RelayCommand(CanExecute = nameof(CanConvertToPackage))]
+    private void ConvertToPackage()
+    {
+        if (Session is not { } s || !s.Project.RemediationOnly)
+        {
+            return;
+        }
+
+        s.Project.RemediationOnly = false;
+        if (Core.Analysis.InstallerSwitches.MainInstaller(s.Project) is { Analysis: not null } installer)
+        {
+            if (string.IsNullOrWhiteSpace(s.Project.App.Version))
+            {
+                s.Project.App.Version = installer.Analysis.BestVersion;
+            }
+
+            ProjectFactory.AddDefaultSteps(s.Project, installer, installer.Analysis, onlyIntoEmpty: true);
+            ProjectFactory.AddDefaultDetection(s.Project, installer.Analysis);
+        }
+
+        RebuildNavigation();
+        Navigate<OverviewPageViewModel>();
+        s.Refresh(force: true);
+        UpdateBadges();
+        ShowToast("Switched to a full Intune package.");
+    }
+
+    [RelayCommand]
+    private async Task NewRemediationFromInstaller()
+    {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
+        var path = await Dialogs.OpenFileAsync("Choose an installer for the removal remediation", FileTypes.Installers, FileTypes.AllFiles);
+        if (path is not null)
+        {
+            await CreateRemediationFromInstallerAsync(path);
+        }
+    }
+
+    public async Task CreateRemediationFromInstallerAsync(string path)
+    {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
+        _isOpeningProject = true;
+        using var _ = Home.EnterBusy();
+        try
+        {
+            var project = await Task.Run(() => ProjectFactory.CreateForRemovalFromInstaller(path, Settings.Author, Settings.Company));
+            if (await OpenSessionAsync(project, null))
+            {
+                _remediationInstaller?.StartChecks();
+            }
+        }
+        catch (Exception ex)
+        {
+            await Dialogs.AskAsync("Couldn't read the installer", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+        }
+        finally
+        {
+            _isOpeningProject = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task NewRemediation()
+    {
+        if (_isOpeningProject)
+        {
+            return;
+        }
+
+        _isOpeningProject = true;
+        using var _ = Home.EnterBusy();
+        try
+        {
+            var project = ProjectFactory.CreateForRemoval(Settings.Author, Settings.Company);
+            await OpenSessionAsync(project, null);
+        }
+        finally
+        {
+            _isOpeningProject = false;
         }
     }
 
@@ -1279,7 +1643,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 var project = await Task.Run(() => ProjectSerializer.Load(path));
                 OpenSession(project, path);
-                Navigate<OverviewPageViewModel>();
+                ReturnToProject();
             }
         }
         catch (Exception ex)
@@ -1373,7 +1737,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        var suggested = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(s.Project.App.DisplayTitle) ? "Package" : s.Project.App.DisplayTitle) + ProjectSerializer.Extension;
+        var fallbackName = s.Project.RemediationOnly ? "RemovalRemediation" : "Package";
+        var suggested = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(s.Project.App.DisplayTitle) ? fallbackName : s.Project.App.DisplayTitle) + ProjectSerializer.Extension;
         var path = await Dialogs.SaveFileAsync("Save project", suggested, ProjectSerializer.Extension.TrimStart('.'), FileTypes.Projects);
         if (path is null || Session != s)
         {

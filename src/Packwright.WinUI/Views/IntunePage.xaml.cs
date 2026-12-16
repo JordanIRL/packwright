@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Packwright.App.ViewModels;
 using Packwright.Core.Models;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Packwright.WinUI.Views;
 
@@ -43,6 +44,39 @@ public sealed partial class IntunePage : UserControl, IStoppableView
         if (sender is FrameworkElement { Tag: ReturnCodeEntry entry } && Vm.RemoveReturnCodeCommand.CanExecute(entry))
         {
             Vm.RemoveReturnCodeCommand.Execute(entry);
+        }
+    }
+
+    private void OnRemediationDragOver(object sender, DragEventArgs e)
+    {
+        if (!Vm.IsRemediationOnly || !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Read installer for remediation";
+    }
+
+    private async void OnRemediationDrop(object sender, DragEventArgs e)
+    {
+        if (!Vm.IsRemediationOnly || !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var path = items.Select(i => i.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
+            if (path is not null)
+            {
+                await Vm.ReadInstallerFromPathAsync(path);
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore unreadable or virtual shell items dragged from other apps.
         }
     }
 }

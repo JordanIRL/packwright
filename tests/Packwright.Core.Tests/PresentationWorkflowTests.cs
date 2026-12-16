@@ -83,6 +83,7 @@ public sealed class PresentationWorkflowTests
     {
         public string? SavePath { get; set; }
         public string? InstallerPath { get; set; }
+        public string? FolderPath { get; set; }
         public Func<InstallerUpdate, bool>? Review { get; set; }
         public int AskResult { get; set; }
         public List<(string Title, string Message)> Asked { get; } = [];
@@ -91,7 +92,7 @@ public sealed class PresentationWorkflowTests
 
         public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types) => Task.FromResult(SavePath);
 
-        public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
+        public Task<string?> PickFolderAsync(string title) => Task.FromResult(FolderPath);
 
         public Task<int> AskAsync(string title, string message, params string[] buttons)
         {
@@ -1484,6 +1485,206 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task RemediationOnlyWorkflowCreatesEditsSavesExportsAndConvertsWithoutAToolkit()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness(withToolkit: false);
+        try
+        {
+            await vm.NewRemediationCommand.ExecuteAsync(null);
+            Assert.True(vm.IsRemediationOnly);
+            Assert.Equal("Remediation", vm.PackageSectionHeader);
+            Assert.Equal(2, vm.PackageItems.Count());
+            Assert.False(vm.HasOutputItems);
+
+            var remediation = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            Assert.True(remediation.IsRemediationOnly);
+            Assert.False(remediation.CanExportRemediation);
+            Assert.False(remediation.ShowSandboxTestCta);
+            Assert.True(remediation.ShowCleanupLink);
+
+            // Fill in the target app directly on the Removal remediation page.
+            remediation.Project.App.Vendor = "Fabrikam";
+            remediation.Project.App.Name = "Notes";
+            remediation.RemovalDisplayName = "Fabrikam Notes";
+            remediation.RemovalUninstallArgs = "/S";
+            remediation.RemovalProcesses = "FabrikamNotes, NotesHelper";
+            vm.RefreshSession(force: true);
+
+            Assert.True(remediation.RemovalCanFind);
+            Assert.True(remediation.CanExportRemediation);
+            Assert.Equal("Ready to export", vm.StagePillText);
+            Assert.Equal("Ready to export", vm.StatusText);
+            Assert.Contains(remediation.RemovalSummary, line => line.Contains("Fabrikam Notes", StringComparison.Ordinal));
+            Assert.Contains(remediation.RemovalSummary, line => line.Contains("FabrikamNotes.exe", StringComparison.Ordinal));
+
+            // Uninstall & cleanup page only offers remediation-supported step types and syncs with the model.
+            remediation.OpenUninstallStepsCommand.Execute(null);
+            var flow = Assert.IsType<FlowPageViewModel>(vm.CurrentPage);
+            Assert.Equal("Uninstall & cleanup", flow.Title);
+            Assert.Single(flow.Phases[1].Steps);
+            var paletteIds = flow.Palette.Groups.SelectMany(g => g.Items).Select(i => i.Definition.Id).Order().ToArray();
+            Assert.Equal(["msi", "remove-leftovers", "uninstall-app"], paletteIds);
+
+            flow.AddStep(StepCatalog.Find("remove-leftovers")!, flow.Phases[2]);
+            flow.SelectedStep!.Step.Set("Folders", @"C:\ProgramData\Fabrikam\Notes");
+            vm.GoToSection("remediation");
+            Assert.Contains(remediation.RemovalSummary, line => line.Contains("1 folder", StringComparison.Ordinal));
+
+            // Export remediation scripts directly from PrimaryCta without a toolkit.
+            var firstExport = Path.Combine(work, "Export1");
+            dialogs.FolderPath = firstExport;
+            await vm.PrimaryCtaCommand.ExecuteAsync(null);
+            Assert.True(remediation.HasExportedRemediation);
+            Assert.True(remediation.ExportedMatchesCurrent);
+            Assert.Equal("Exported", vm.StagePillText);
+            Assert.True(vm.ShowQuickArchive);
+            Assert.True(File.Exists(Path.Combine(firstExport, Core.Generation.RemovalRemediation.DetectionFile)));
+            Assert.True(File.Exists(Path.Combine(firstExport, Core.Generation.RemovalRemediation.RemediationFile)));
+            Assert.True(File.Exists(Path.Combine(firstExport, Core.Generation.RemovalRemediation.PublishFile)));
+            Assert.True(File.Exists(Path.Combine(firstExport, Core.Generation.RemovalRemediation.ReadmeFile)));
+
+            // Editing marks the earlier export out of date; exporting over an unrelated folder asks first.
+            remediation.RemovalProcesses = "FabrikamNotes";
+            vm.RefreshSession(force: true);
+            Assert.True(remediation.ExportedOutOfDate);
+            Assert.Equal("Export again", vm.StagePillText);
+
+            var secondExport = Path.Combine(work, "Export2");
+            Directory.CreateDirectory(secondExport);
+            File.WriteAllText(Path.Combine(secondExport, Core.Generation.RemovalRemediation.DetectionFile), "# previous");
+            dialogs.FolderPath = secondExport;
+            dialogs.AskResult = 0; // Replace
+            await remediation.ExportRemediationCommand.ExecuteAsync(null);
+            Assert.Contains(dialogs.Asked, q => q.Title.Contains("Replace existing remediation files", StringComparison.Ordinal));
+            Assert.Equal(secondExport, remediation.ExportedRemediationPath);
+            Assert.True(remediation.ExportedMatchesCurrent);
+
+            // Save and reopen keeps remediation-only mode and lands directly on Removal remediation.
+            dialogs.SavePath = Path.Combine(work, "Remove-Notes.pwproj");
+            Assert.True(await vm.SaveAsync());
+            await vm.CloseProjectCommand.ExecuteAsync(null);
+            await vm.OpenProjectAsync(dialogs.SavePath);
+
+            Assert.True(vm.IsRemediationOnly);
+            var reopened = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            Assert.Equal("Fabrikam Notes", reopened.RemovalDisplayName);
+            Assert.Equal("/S", reopened.RemovalUninstallArgs);
+            Assert.Equal("FabrikamNotes", reopened.RemovalProcesses);
+
+            // Reading an installer extracts MSI codes and allows converting to a full Intune package later.
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            await reopened.ReadInstallerFromPathAsync(msi);
+            Assert.True(reopened.HasReadInstaller);
+            Assert.Equal("ContosoAgent-2.4.1-x64.msi", reopened.ReadInstallerName);
+            Assert.Contains(reopened.RemovalSummary, line => line.Contains("MSI upgrade code", StringComparison.Ordinal));
+
+            vm.ConvertToPackageCommand.Execute(null);
+            Assert.False(vm.IsRemediationOnly);
+            Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            Assert.Equal(5, vm.PackageItems.Count());
+            Assert.Single(vm.OutputItems);
+            Assert.NotEmpty(vm.Session!.Project.Install.Main);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task InstallerPackageCanExportRemediationStandaloneWithoutAToolkitOrFullBuild()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness(withToolkit: false);
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+
+            vm.GoToSection("remediation");
+            var hub = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage);
+            Assert.Equal(IntuneHubTab.Remediation, hub.SelectedTab);
+            Assert.True(hub.Intune.CanExportRemediation);
+
+            var exportDir = Path.Combine(work, "StandaloneRemediation");
+            dialogs.FolderPath = exportDir;
+            await hub.Intune.ExportRemediationCommand.ExecuteAsync(null);
+
+            Assert.True(hub.Intune.HasExportedRemediation);
+            Assert.True(hub.Intune.ExportedMatchesCurrent);
+            var detect = File.ReadAllText(Path.Combine(exportDir, Core.Generation.RemovalRemediation.DetectionFile));
+            Assert.Contains("D4C3B2A1F6E5B8A4C9D0E1F2A3B4C5D6", detect, StringComparison.Ordinal);
+
+            // Publish tab also recognises the standalone export without needing a full .intunewin build.
+            vm.GoToSection("publish");
+            var build = Assert.IsType<BuildPageViewModel>(vm.CurrentPage);
+            Assert.False(build.CanPublish);
+            Assert.True(build.HasRemediationFiles);
+            Assert.True(build.CanPublishRemediation);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task InstallerDroppedForRemediationOnlyInspectsAndExportsWithoutAToolkit()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness(withToolkit: false);
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+
+            await vm.Home.OpenDroppedForRemediationAsync(msi);
+            Assert.True(vm.IsRemediationOnly);
+            Assert.Equal("Remediation", vm.PackageSectionHeader);
+            Assert.Equal(2, vm.PackageItems.Count());
+            Assert.False(vm.HasOutputItems);
+
+            var remediation = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            Assert.True(remediation.HasReadInstaller);
+            Assert.Equal("ContosoAgent-2.4.1-x64.msi", remediation.ReadInstallerName);
+            Assert.Equal("Installer & matching", remediation.AppCardHeading);
+            Assert.Equal("Change installer…", remediation.ReadInstallerButtonLabel);
+            Assert.True(remediation.CanExportRemediation);
+            Assert.Equal("Ready to export", vm.StagePillText);
+            Assert.Contains(remediation.RemovalSummary, line => line.Contains("MSI upgrade code", StringComparison.Ordinal));
+
+            var exportDir = Path.Combine(work, "MsiRemediation");
+            dialogs.FolderPath = exportDir;
+            await vm.PrimaryCtaCommand.ExecuteAsync(null);
+            Assert.True(remediation.HasExportedRemediation);
+            Assert.Equal("Exported", vm.StagePillText);
+            Assert.Contains("D4C3B2A1F6E5B8A4C9D0E1F2A3B4C5D6",
+                File.ReadAllText(Path.Combine(exportDir, Core.Generation.RemovalRemediation.DetectionFile)), StringComparison.Ordinal);
+
+            // Picking an installer via NewRemediationFromInstallerCommand also opens in remediation-only mode.
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            dialogs.InstallerPath = exe;
+            dialogs.AskResult = 1; // Don't save previous unsaved remediation
+            await vm.NewRemediationFromInstallerCommand.ExecuteAsync(null);
+            var exeRem = Assert.IsType<IntunePageViewModel>(vm.CurrentPage);
+            Assert.True(vm.IsRemediationOnly);
+            Assert.Equal("FabrikamNotes-5.2.0-setup.exe", exeRem.ReadInstallerName);
+            exeRem.SkipInstallerChecksCommand.Execute(null);
+            Assert.False(exeRem.IsCheckingInstaller);
+            Assert.Equal("Fabrikam Notes", exeRem.RemovalDisplayName);
+            Assert.True(exeRem.CanExportRemediation);
+        }
+        finally
+        {
+            vm.Dispose();
             TryDelete(work);
         }
     }

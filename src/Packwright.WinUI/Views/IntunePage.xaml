@@ -367,134 +367,351 @@
             </Grid>
 
             <!-- Removal remediation -->
-            <Grid ColumnSpacing="20"
-                  Visibility="{x:Bind local:Bind.Visible(ShowRemediation)}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+            <StackPanel Spacing="16"
+                        Visibility="{x:Bind local:Bind.Visible(ShowRemediation)}"
+                        AllowDrop="True" DragOver="OnRemediationDragOver" Drop="OnRemediationDrop">
 
-                <!-- Left column: Scope & warnings -->
-                <Border Style="{StaticResource CardStyle}" Padding="22,18" VerticalAlignment="Top">
-                    <StackPanel Spacing="16">
-                        <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Removal remediation" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Every build creates Detect.ps1 and Remediate.ps1 for all matching versions, including older and newer releases." />
-                        </StackPanel>
+                <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,10"
+                              Visibility="{x:Bind local:Bind.Visible(Vm.IsCheckingInstaller), Mode=OneWay}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   Text="Checking the installer for silent switches and detection details…" />
+                        <Button Grid.Column="2" Command="{x:Bind Vm.SkipInstallerChecksCommand}" Content="Skip checks" />
+                    </Grid>
+                </c:ToneBorder>
 
-                        <StackPanel Spacing="10">
-                            <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesEveryCopy), Mode=OneWay}"
-                                          BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12">
-                                <RadioButton GroupName="RemovalScope" HorizontalAlignment="Stretch"
-                                             IsChecked="{x:Bind Vm.RemovesEveryCopy, Mode=TwoWay, Converter={StaticResource NullableBool}}">
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Text="Every copy" FontWeight="SemiBold" />
-                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                   Text="Removes user and PC-wide installs, including copies installed by Intune." />
-                                    </StackPanel>
-                                </RadioButton>
-                            </c:ToneBorder>
+                <Grid ColumnSpacing="20">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-                            <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesUserCopies), Mode=OneWay}"
-                                          BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12">
-                                <RadioButton GroupName="RemovalScope" HorizontalAlignment="Stretch"
-                                             IsChecked="{x:Bind Vm.RemovesUserCopies, Mode=TwoWay, Converter={StaticResource NullableBool}}">
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Text="User profiles only" FontWeight="SemiBold" />
-                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                   Text="Keeps copies installed for the whole PC." />
-                                    </StackPanel>
-                                </RadioButton>
-                            </c:ToneBorder>
-                        </StackPanel>
+                <!-- Left column: App & matching (remediation-only) + Scope -->
+                <StackPanel Spacing="16" VerticalAlignment="Top">
 
-                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasRemovalConflict), Mode=OneWay}"
-                                 Message="This scope includes copies installed by this package. Avoid assigning the remediation to devices that still need the app." />
-
-                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.RemovalCanFind), Mode=OneWay}"
-                                 Message="{x:Bind Vm.RemovalCantFindText, Mode=OneWay}" />
-
-                        <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                    <!-- Installer & matching (shown in remediation-only projects) -->
+                    <Border Style="{StaticResource CardStyle}" Padding="22,18"
+                            Visibility="{x:Bind local:Bind.Visible(Vm.IsRemediationOnly), Mode=OneWay}">
+                        <StackPanel Spacing="14">
                             <Grid ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <c:GlyphIcon IconKey="info" GlyphSize="15" Tone="Muted" Margin="0,2,0,0" VerticalAlignment="Top" />
-                                <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                           Text="Publish-Remediation.ps1 adds the scripts to Intune without assigning them. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5." />
-                            </Grid>
-                        </Border>
-                    </StackPanel>
-                </Border>
-
-                <!-- Right column: What it looks for and removes -->
-                <Border Grid.Column="1" Style="{StaticResource CardStyle}" Padding="22,18" VerticalAlignment="Top">
-                    <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="What it looks for and removes" VerticalAlignment="Center" />
-                            <c:StatusBadge Grid.Column="1" Text="Ready" Tone="Success"
-                                           Visibility="{x:Bind local:Bind.Visible(Vm.RemovalCanFind), Mode=OneWay}" />
-                            <c:StatusBadge Grid.Column="1" Text="Needs detection" Tone="Warning"
-                                           Visibility="{x:Bind local:Bind.Collapsed(Vm.RemovalCanFind), Mode=OneWay}" />
-                        </Grid>
-
-                        <StackPanel Spacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.RemovalCanFind), Mode=OneWay}">
-                            <ItemsControl ItemsSource="{x:Bind Vm.RemovalSummary, Mode=OneWay}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Spacing="8" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="x:String">
-                                        <Grid ColumnSpacing="10">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <c:GlyphIcon IconKey="check" GlyphSize="14" Tone="Success" Margin="0,3,0,0" VerticalAlignment="Top" />
-                                            <TextBlock Grid.Column="1" FontSize="13.5" TextWrapping="Wrap" Text="{x:Bind}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-
-                            <Border Style="{StaticResource HorizontalDividerStyle}" />
-
-                            <StackPanel Spacing="10">
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="{x:Bind Vm.RemovalTestText, Mode=OneWay}" />
-                                <Button HorizontalAlignment="Left"
-                                        Command="{x:Bind Vm.OpenSandboxTestCommand}"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasUntestedRemediation), Mode=OneWay}">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <c:GlyphIcon IconKey="shield-check" GlyphSize="15" Tone="Accent" />
-                                        <TextBlock Text="Run full lifecycle test" />
-                                        <c:GlyphIcon IconKey="arrow-right" GlyphSize="13" Tone="Muted" />
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="{x:Bind Vm.AppCardHeading, Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                               Text="{x:Bind Vm.AppCardHelp, Mode=OneWay}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                                        Command="{x:Bind Vm.ReadInstallerCommand}"
+                                        ToolTipService.ToolTip="Read app name, publisher, MSI codes and silent switches from an installer without running it">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <c:GlyphIcon IconKey="file-plus" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="{x:Bind Vm.ReadInstallerButtonLabel, Mode=OneWay}" />
                                     </StackPanel>
                                 </Button>
+                            </Grid>
+
+                            <ProgressBar IsIndeterminate="True"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.IsReadingInstaller), Mode=OneWay}" />
+
+                            <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,8"
+                                          Visibility="{x:Bind local:Bind.Visible(Vm.HasReadInstaller), Mode=OneWay}">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="scan-search" GlyphSize="14" Tone="Accent" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               ToolTipService.ToolTip="{x:Bind Vm.ReadInstallerName, Mode=OneWay}">
+                                        <Run Text="Read from " Foreground="{ThemeResource TextFillColorSecondaryBrush}" /><Run Text="{x:Bind Vm.ReadInstallerName, Mode=OneWay}" FontWeight="SemiBold" />
+                                    </TextBlock>
+                                    <c:StatusBadge Grid.Column="2" Text="{x:Bind Vm.ReadInstallerDetail, Mode=OneWay}" Tone="Accent"
+                                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasReadInstallerDetail), Mode=OneWay}" />
+                                    <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Padding="4"
+                                            Command="{x:Bind Vm.ClearReadInstallerCommand}"
+                                            ToolTipService.ToolTip="Clear installer metadata"
+                                            AutomationProperties.Name="Clear installer metadata">
+                                        <c:GlyphIcon IconKey="x" GlyphSize="12" Tone="Muted" />
+                                    </Button>
+                                </Grid>
+                            </c:ToneBorder>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="1.2*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Publisher" />
+                                    <TextBox Text="{x:Bind Vm.Project.App.Vendor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="e.g. Contoso" AutomationProperties.Name="Publisher" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Guards name matching against other vendors." />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="App name" />
+                                    <TextBox Text="{x:Bind Vm.Project.App.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="Required, e.g. Contoso Agent" AutomationProperties.Name="App name" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Used as the remediation name in Intune." />
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Installed apps name" />
+                                <TextBox Text="{x:Bind Vm.RemovalDisplayName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="88"
+                                         PlaceholderText="Name shown in Windows Installed apps (one per line)"
+                                         AutomationProperties.Name="Installed apps name" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}"
+                                           Text="Version numbers and architecture suffixes are handled automatically." />
+                            </StackPanel>
+
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.35*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="MSI product code" />
+                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.RemovalProductCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="Optional, e.g. {6F1D2B3A-…}"
+                                             AutomationProperties.Name="MSI product code" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Silent uninstall switches" />
+                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.RemovalUninstallArgs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="Optional, e.g. /S"
+                                             AutomationProperties.Name="Silent uninstall switches" />
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Processes to close first" />
+                                <TextBox Text="{x:Bind Vm.RemovalProcesses, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Optional, separated by commas (e.g. zoom, msedge)"
+                                         AutomationProperties.Name="Processes to close first" />
                             </StackPanel>
                         </StackPanel>
+                    </Border>
 
-                        <Border Style="{StaticResource SunkenCardStyle}" Padding="16,14"
-                                Visibility="{x:Bind local:Bind.Collapsed(Vm.RemovalCanFind), Mode=OneWay}">
-                            <StackPanel Spacing="6">
-                                <TextBlock FontWeight="SemiBold" Text="No detection rule to match yet" />
-                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                           Text="{x:Bind Vm.RemovalCantFindText, Mode=OneWay}" />
+                    <!-- Scope & warnings -->
+                    <Border Style="{StaticResource CardStyle}" Padding="22,18">
+                        <StackPanel Spacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="{x:Bind Vm.RemediationScopeHeading, Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                           Text="{x:Bind Vm.RemediationScopeHelp, Mode=OneWay}" />
                             </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </Border>
-            </Grid>
+
+                            <StackPanel Spacing="10">
+                                <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesEveryCopy), Mode=OneWay}"
+                                              BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12">
+                                    <RadioButton GroupName="RemovalScope" HorizontalAlignment="Stretch"
+                                                 IsChecked="{x:Bind Vm.RemovesEveryCopy, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Every copy" FontWeight="SemiBold" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                       Text="Removes user and PC-wide installs, including copies installed by Intune." />
+                                        </StackPanel>
+                                    </RadioButton>
+                                </c:ToneBorder>
+
+                                <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesUserCopies), Mode=OneWay}"
+                                              BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12">
+                                    <RadioButton GroupName="RemovalScope" HorizontalAlignment="Stretch"
+                                                 IsChecked="{x:Bind Vm.RemovesUserCopies, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="User profiles only" FontWeight="SemiBold" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                       Text="Keeps copies installed for the whole PC." />
+                                        </StackPanel>
+                                    </RadioButton>
+                                </c:ToneBorder>
+                            </StackPanel>
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.ShowConflictWarning), Mode=OneWay}"
+                                     Message="{x:Bind Vm.ConflictWarningText, Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                     Visibility="{x:Bind local:Bind.Collapsed(Vm.RemovalCanFind), Mode=OneWay}"
+                                     Message="{x:Bind Vm.RemovalCantFindText, Mode=OneWay}" />
+
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="info" GlyphSize="15" Tone="Muted" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                    <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                               Text="Publish-Remediation.ps1 adds the scripts to Intune without assigning them. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5." />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Right column: What it looks for and removes + Export scripts -->
+                <StackPanel Grid.Column="1" Spacing="16" VerticalAlignment="Top">
+                    <Border Style="{StaticResource CardStyle}" Padding="22,18">
+                        <StackPanel Spacing="16">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="What it looks for and removes" VerticalAlignment="Center" />
+                                <c:StatusBadge Grid.Column="1" Text="Ready" Tone="Success"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.RemovalCanFind), Mode=OneWay}" />
+                                <c:StatusBadge Grid.Column="1" Text="{x:Bind Vm.RemovalStatusMissingLabel, Mode=OneWay}" Tone="Warning"
+                                               Visibility="{x:Bind local:Bind.Collapsed(Vm.RemovalCanFind), Mode=OneWay}" />
+                            </Grid>
+
+                            <StackPanel Spacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.RemovalCanFind), Mode=OneWay}">
+                                <ItemsControl ItemsSource="{x:Bind Vm.RemovalSummary, Mode=OneWay}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="8" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <c:GlyphIcon IconKey="check" GlyphSize="14" Tone="Success" Margin="0,3,0,0" VerticalAlignment="Top" />
+                                                <TextBlock Grid.Column="1" FontSize="13.5" TextWrapping="Wrap" Text="{x:Bind}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                                <StackPanel Spacing="10">
+                                    <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                               Text="{x:Bind Vm.RemovalTestText, Mode=OneWay}" />
+                                    <Button HorizontalAlignment="Left"
+                                            Command="{x:Bind Vm.OpenSandboxTestCommand}"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.ShowSandboxTestCta), Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <c:GlyphIcon IconKey="shield-check" GlyphSize="15" Tone="Accent" />
+                                            <TextBlock Text="Run full lifecycle test" />
+                                            <c:GlyphIcon IconKey="arrow-right" GlyphSize="13" Tone="Muted" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button HorizontalAlignment="Left"
+                                            Command="{x:Bind Vm.OpenUninstallStepsCommand}"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.ShowCleanupLink), Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <c:GlyphIcon IconKey="trash" GlyphSize="15" Tone="Accent" />
+                                            <TextBlock Text="Uninstall &amp; cleanup" />
+                                            <c:GlyphIcon IconKey="arrow-right" GlyphSize="13" Tone="Muted" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="16,14"
+                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.RemovalCanFind), Mode=OneWay}">
+                                <StackPanel Spacing="6">
+                                    <TextBlock FontWeight="SemiBold" Text="No matching rule yet" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                               Text="{x:Bind Vm.RemovalCantFindText, Mode=OneWay}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Export scripts card (works without PSADT or .intunewin) -->
+                    <Border Style="{StaticResource CardStyle}" Padding="22,18">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Export remediation scripts" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                               Text="Writes Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt without needing PSAppDeployToolkit or a package build." />
+                                </StackPanel>
+                                <c:StatusBadge Grid.Column="1" Text="Exported" Tone="Success" VerticalAlignment="Top"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.ExportedMatchesCurrent), Mode=OneWay}" />
+                                <c:StatusBadge Grid.Column="1" Text="Changed" Tone="Warning" VerticalAlignment="Top"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.ExportedOutOfDate), Mode=OneWay}" />
+                            </Grid>
+
+                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button Command="{x:Bind Vm.ExportRemediationCommand}" Padding="16,8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:GlyphIcon IconKey="download" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="{x:Bind Vm.ExportButtonLabel, Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{x:Bind Vm.OpenExportedRemediationCommand}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasExportedRemediation), Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <c:GlyphIcon IconKey="folder-open" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="Open folder" />
+                                    </StackPanel>
+                                </Button>
+                            </c:WrapPanel>
+
+                            <ProgressBar IsIndeterminate="True"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.IsExportingRemediation), Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                     Message="{x:Bind Vm.ExportError, Mode=OneWay}"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasExportError), Mode=OneWay}" />
+
+                            <StackPanel Spacing="10" Visibility="{x:Bind local:Bind.Visible(Vm.HasExportedRemediation), Mode=OneWay}">
+                                <Border Style="{StaticResource SunkenCardStyle}" Padding="12,8">
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextTrimming="CharacterEllipsis"
+                                               Text="{x:Bind Vm.ExportedRemediationPath, Mode=OneWay}"
+                                               ToolTipService.ToolTip="{x:Bind Vm.ExportedRemediationPath, Mode=OneWay}" />
+                                </Border>
+
+                                <Border Style="{StaticResource CodeBlockStyle}">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.RemediationPublishCommandText}"
+                                                   TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
+                                                Command="{x:Bind Vm.CopyRemediationPublishCommand}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                                <TextBlock Text="Copy" FontSize="13" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                </Grid>
+            </StackPanel>
 
         </StackPanel>
     </ScrollViewer>

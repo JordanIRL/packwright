@@ -14,6 +14,11 @@ public partial class PackageProject : ObservableObject
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
+    /// <summary>True when the project only creates removal remediation scripts rather than a full Intune package.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [ObservableProperty]
+    public partial bool RemediationOnly { get; set; }
+
     [ObservableProperty]
     public partial AppInfo App { get; set; } = new();
 

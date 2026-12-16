@@ -32,14 +32,16 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     public DeploymentType Type { get; }
 
-    public override string Title => Type.ToString();
+    public override string Title => _session.Project.RemediationOnly ? "Uninstall & cleanup" : Type.ToString();
 
-    public override string Subtitle => Type switch
-    {
-        DeploymentType.Install => "What happens when the package installs, in order.",
-        DeploymentType.Uninstall => "What happens when the package is removed, in order.",
-        _ => "What happens when the package is repaired, in order.",
-    };
+    public override string Subtitle => _session.Project.RemediationOnly
+        ? "Apps to match, silent uninstall switches and leftovers to delete after removal."
+        : Type switch
+        {
+            DeploymentType.Install => "What happens when the package installs, in order.",
+            DeploymentType.Uninstall => "What happens when the package is removed, in order.",
+            _ => "What happens when the package is repaired, in order.",
+        };
 
     public override string Icon => Type switch
     {
@@ -98,13 +100,40 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     public override void OnShown()
     {
+        SyncFromModel();
         RefreshToolkitActions();
         RefreshProblems();
 
-        // Other pages (such as the installer's switches) can change step values while this page is hidden.
+        // Other pages (such as the installer's switches or the remediation page) can change step values while this page is hidden.
         foreach (var step in Phases.SelectMany(p => p.Steps))
         {
             step.OnValuesChanged();
+        }
+    }
+
+    public void SyncFromModel()
+    {
+        var changed = false;
+        foreach (var phase in Phases)
+        {
+            if (phase.SyncFromModel())
+            {
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            if (SelectedStep is not null && !Phases.SelectMany(p => p.Steps).Contains(SelectedStep))
+            {
+                SelectedStep = Phases.SelectMany(p => p.Steps).FirstOrDefault();
+            }
+            else if (SelectedStep is null)
+            {
+                SelectedStep = Phases.SelectMany(p => p.Steps).FirstOrDefault();
+            }
+
+            OnPropertyChanged(nameof(StepCount));
         }
     }
 
@@ -148,6 +177,13 @@ public sealed partial class FlowPageViewModel : PageViewModel
     private void RefreshToolkitActions()
     {
         var project = _session.Project;
+        if (project.RemediationOnly)
+        {
+            Phases[0].ToolkitBefore = [];
+            Phases[2].ToolkitAfter = [];
+            return;
+        }
+
         var ux = project.Experience;
         var welcome = ux.GetWelcome(Type);
         var hasProcesses = ux.ProcessesToClose.Any(p => !string.IsNullOrWhiteSpace(p.Name));
@@ -253,6 +289,11 @@ public sealed partial class FlowPageViewModel : PageViewModel
     public void AddStep(StepDefinition definition, PhaseViewModel phase)
     {
         var step = StepCatalog.Create(definition.Id);
+        if (definition.Id == "msi" && _session.Project.RemediationOnly)
+        {
+            step.Set("Action", "Uninstall");
+        }
+
         var vm = phase.Insert(step, phase.SelectedStep is { } after ? phase.Steps.IndexOf(after) + 1 : phase.Steps.Count);
         SelectedStep = vm;
         Palette.IsOpen = false;
@@ -488,6 +529,44 @@ public sealed partial class PhaseViewModel : ObservableObject
         Steps.Move(from, to);
     }
 
+    /// <summary>Reconciles view-model rows when another page added or removed steps directly in the model.</summary>
+    public bool SyncFromModel()
+    {
+        if (Steps.Count == _model.Count && Steps.Select(s => s.Step).SequenceEqual(_model))
+        {
+            return false;
+        }
+
+        var existing = Steps.ToDictionary(s => s.Step);
+        var kept = new HashSet<Step>(_model);
+        foreach (var stale in Steps.Where(s => !kept.Contains(s.Step)).ToList())
+        {
+            stale.Detach();
+        }
+
+        Steps.Clear();
+        foreach (var step in _model)
+        {
+            if (existing.TryGetValue(step, out var vm))
+            {
+                vm.Phase = Phase;
+                Steps.Add(vm);
+            }
+            else
+            {
+                Steps.Add(new StepViewModel(_page.Session, step, Phase));
+            }
+        }
+
+        if (SelectedStep is not null && !Steps.Contains(SelectedStep))
+        {
+            SelectedStep = null;
+        }
+
+        OnPropertyChanged(nameof(IsEmpty));
+        return true;
+    }
+
     [RelayCommand]
     private void Add() => _page.OpenPalette(this);
 }
@@ -522,12 +601,23 @@ public sealed partial class StepPaletteViewModel : ObservableObject
 
     partial void OnTargetPhaseChanged(PhaseViewModel? value) => OnPropertyChanged(nameof(TargetText));
 
+    private static readonly HashSet<string> RemediationSteps = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "uninstall-app",
+        "msi",
+        "remove-leftovers",
+    };
+
     private void Filter()
     {
         Groups.Clear();
+        var remediationOnly = _page.Session.Project.RemediationOnly;
         foreach (var category in StepCategories.Ordered)
         {
-            var items = StepCatalog.All.Where(d => d.Category == category && d.Matches(SearchText)).Select(d => new PaletteItem(d)).ToList();
+            var items = StepCatalog.All
+                .Where(d => d.Category == category && (!remediationOnly || RemediationSteps.Contains(d.Id)) && d.Matches(SearchText))
+                .Select(d => new PaletteItem(d))
+                .ToList();
             if (items.Count > 0)
             {
                 Groups.Add(new PaletteGroup(category, items));

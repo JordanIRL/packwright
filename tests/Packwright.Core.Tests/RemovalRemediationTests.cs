@@ -812,6 +812,84 @@ public class RemovalRemediationTests
         }
     }
 
+    [Fact]
+    public void StandaloneExportWritesValidScriptsWithoutAToolkitAndRejectsUnidentifiableProjects()
+    {
+        var work = TestPaths.NewTempDirectory();
+        try
+        {
+            var blank = ProjectFactory.CreateForRemoval("Packaging team", "Contoso");
+            Assert.True(blank.RemediationOnly);
+            Assert.Contains(ProjectValidator.Validate(blank), i => i.Severity == IssueSeverity.Error && i.Message.Contains("app name", StringComparison.OrdinalIgnoreCase));
+            Assert.Throws<InvalidOperationException>(() => RemovalRemediation.Export(Path.Combine(work, "empty"), blank));
+
+            blank.App.Vendor = "Fabrikam";
+            blank.App.Name = "Notes";
+            blank.Intune.RemovalScope = RemovalScope.InstalledByUsers;
+            blank.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "FabrikamNotes" });
+            blank.Uninstall.Main.Add(Catalog.StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+            {
+                ["Name"] = "Fabrikam Notes",
+                ["ArgumentList"] = "/S",
+            }));
+            blank.Uninstall.Post.Add(Catalog.StepCatalog.Create("remove-leftovers", new Dictionary<string, string>
+            {
+                ["ProfilePaths"] = @"AppData\Roaming\Fabrikam Notes",
+            }));
+
+            Assert.Empty(ProjectValidator.Validate(blank));
+
+            var target = Path.Combine(work, "Remediation");
+            Assert.False(RemovalRemediation.HasExistingFiles(target));
+            var exported = RemovalRemediation.Export(target, blank);
+            Assert.Equal(target, exported.Folder);
+            Assert.True(RemovalRemediation.HasExistingFiles(target));
+
+            foreach (var file in RemovalRemediation.OutputFiles)
+            {
+                var full = Path.Combine(target, file);
+                Assert.True(File.Exists(full), $"Expected {file} to be written.");
+                if (file.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
+                {
+                    Assert.Empty(ScriptAnalyzer.SyntaxErrors(File.ReadAllText(full)));
+                }
+            }
+
+            var detect = File.ReadAllText(Path.Combine(target, RemovalRemediation.DetectionFile));
+            var readme = File.ReadAllText(Path.Combine(target, RemovalRemediation.ReadmeFile));
+            Assert.DoesNotContain("Built from .", detect, StringComparison.Ordinal);
+            Assert.DoesNotContain("No full lifecycle test has run yet", readme, StringComparison.Ordinal);
+            Assert.DoesNotContain("The package installs for the signed-in user", readme, StringComparison.Ordinal);
+            Assert.Contains("Fabrikam Notes", readme, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(work))
+            {
+                Directory.Delete(work, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void StandardPackageSerializationOmitsRemediationOnlyFlagAndRemediationProjectsRoundTrip()
+    {
+        var standard = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var standardJson = ProjectSerializer.Serialize(standard);
+        Assert.DoesNotContain("remediationOnly", standardJson, StringComparison.OrdinalIgnoreCase);
+
+        var removal = ProjectFactory.CreateForRemoval("Packaging team", "Contoso");
+        removal.App.Vendor = "Contoso";
+        removal.App.Name = "Agent";
+        var removalJson = ProjectSerializer.Serialize(removal);
+        Assert.Contains("\"remediationOnly\": true", removalJson, StringComparison.Ordinal);
+
+        var reloaded = ProjectSerializer.Deserialize(removalJson);
+        Assert.True(reloaded.RemediationOnly);
+        Assert.Equal("Contoso", reloaded.App.Vendor);
+        Assert.Equal("Agent", reloaded.App.Name);
+    }
+
     private static FakeKey Key(string parent, string id, string name, string publisher, bool msi = false, string uninstall = "", string version = "1.0") => new(parent, id, new Dictionary<string, object?>
     {
         ["DisplayName"] = name,

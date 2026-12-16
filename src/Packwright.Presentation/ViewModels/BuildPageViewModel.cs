@@ -33,12 +33,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private IReadOnlyList<ValidationIssueView> _errors = [];
     private IReadOnlyList<ValidationIssueView> _warnings = [];
 
-    public BuildPageViewModel(MainWindowViewModel main, ProjectSession session, InstallerPageViewModel installer)
+    public BuildPageViewModel(MainWindowViewModel main, ProjectSession session, InstallerPageViewModel installer, IntunePageViewModel intune)
     {
         _main = main;
         _session = session;
         Installer = installer;
+        Intune = intune;
         installer.PropertyChanged += OnInstallerPropertyChanged;
+        intune.PropertyChanged += OnIntunePropertyChanged;
         _session.PropertyChanged += OnSessionPropertyChanged;
         Log.CollectionChanged += OnLogCollectionChanged;
         Scenarios = SandboxConfig.Scenarios.Select(s => new TestScenarioOption(s)).ToList();
@@ -54,9 +56,24 @@ public sealed partial class BuildPageViewModel : PageViewModel
         _disposed = true;
         _resultsTimer.Stop();
         Installer.PropertyChanged -= OnInstallerPropertyChanged;
+        Intune.PropertyChanged -= OnIntunePropertyChanged;
         _session.PropertyChanged -= OnSessionPropertyChanged;
         Log.CollectionChanged -= OnLogCollectionChanged;
         _cts?.Cancel();
+    }
+
+    private void OnIntunePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(IntunePageViewModel.ExportedRemediationPath)
+            or nameof(IntunePageViewModel.HasExportedRemediation)
+            or nameof(IntunePageViewModel.ExportedMatchesCurrent)
+            or nameof(IntunePageViewModel.CanExportRemediation))
+        {
+            OnPropertyChanged(nameof(HasRemediationFiles));
+            OnPropertyChanged(nameof(CanPublishRemediation));
+            OnPropertyChanged(nameof(CanExportRemediation));
+            CopyRemediationPublishCommand.NotifyCanExecuteChanged();
+        }
     }
 
     private void OnInstallerPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -282,7 +299,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool HasSandboxFiles { get; private set; }
 
-    public bool HasRemediationFiles { get; private set; }
+    private bool _hasBuiltRemediationFiles;
+
+    public bool HasRemediationFiles => _hasBuiltRemediationFiles || Intune.HasExportedRemediation;
 
     private string? _archivePath;
 
@@ -292,7 +311,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool CanPublish => CanUseBuild && HasPublishFiles && !_session.IsCheckingSources;
 
-    public bool CanPublishRemediation => CanUseBuild && HasRemediationFiles && !_session.IsCheckingSources;
+    public bool CanPublishRemediation => (CanUseBuild && _hasBuiltRemediationFiles && !_session.IsCheckingSources) || Intune.ExportedMatchesCurrent;
+
+    public bool CanExportRemediation => Intune.CanExportRemediation;
+
+    public IAsyncRelayCommand ExportRemediationCommand => Intune.ExportRemediationCommand;
 
     public bool MissingPublishFiles => CanUseBuild && !HasPublishFiles;
 
@@ -326,7 +349,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         HasSandboxFiles = SandboxConfig.HasTestFiles(Project);
         var output = Project.Status.LastBuildOutput;
-        HasRemediationFiles = !string.IsNullOrWhiteSpace(output)
+        _hasBuiltRemediationFiles = !string.IsNullOrWhiteSpace(output)
             && File.Exists(Path.Combine(output, RemovalRemediation.FolderName, RemovalRemediation.DetectionFile))
             && File.Exists(Path.Combine(output, RemovalRemediation.FolderName, RemovalRemediation.RemediationFile));
         OnPropertyChanged(nameof(HasRemediationFiles));
@@ -655,7 +678,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanPublishRemediation))]
     private async Task CopyRemediationPublish()
     {
-        if (!await VerifyBuildAsync() || !CanPublishRemediation)
+        var usingExport = Intune.ExportedMatchesCurrent && !(CanUseBuild && _hasBuiltRemediationFiles);
+        if (!usingExport && (!await VerifyBuildAsync() || !CanPublishRemediation))
         {
             return;
         }
@@ -700,6 +724,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     public ProjectSession Session => _session;
 
     public InstallerPageViewModel Installer { get; }
+
+    public IntunePageViewModel Intune { get; }
 
     [RelayCommand]
     private void SkipChecks() => Installer.StopChecks();
@@ -1052,7 +1078,34 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private void OpenOutput(string which)
     {
         RefreshOutputs();
-        if (!HasResult || (which == RemovalRemediation.FolderName && !HasRemediationFiles))
+        if (which == RemovalRemediation.FolderName)
+        {
+            var builtFolder = !string.IsNullOrWhiteSpace(Project.Status.LastBuildOutput)
+                ? Path.Combine(Project.Status.LastBuildOutput, RemovalRemediation.FolderName)
+                : null;
+            if (CanUseBuild && _hasBuiltRemediationFiles && builtFolder is not null)
+            {
+                Shell.OpenFolder(builtFolder);
+                return;
+            }
+
+            if (Intune.HasExportedRemediation)
+            {
+                Shell.OpenFolder(Intune.ExportedRemediationPath);
+                return;
+            }
+
+            if (HasResult && _hasBuiltRemediationFiles && builtFolder is not null)
+            {
+                Shell.OpenFolder(builtFolder);
+                return;
+            }
+
+            _main.ShowToast("The remediation files have changed. Export or rebuild to recreate them.");
+            return;
+        }
+
+        if (!HasResult)
         {
             _main.ShowToast("The build files have changed. Rebuild to restore them.");
             return;
@@ -1069,7 +1122,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             "Package" => Path.Combine(output, "Package"),
             "Intune" => _archivePath!,
-            RemovalRemediation.FolderName => Path.Combine(output, RemovalRemediation.FolderName),
             "Sandbox" => Path.Combine(output, "Sandbox"),
             _ => output,
         };

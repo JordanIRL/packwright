@@ -26,12 +26,12 @@
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <c:GlyphIcon IconKey="package" GlyphSize="15" Tone="Accent" VerticalAlignment="Center" />
                     <TextBlock VerticalAlignment="Center" FontSize="13">
-                        <Run Text="Open package: " Foreground="{ThemeResource TextFillColorSecondaryBrush}" /><Run Text="{x:Bind Vm.OpenProjectName, Mode=OneWay}" FontWeight="SemiBold" />
+                        <Run Text="{x:Bind Vm.OpenProjectLabel, Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /><Run Text="{x:Bind Vm.OpenProjectName, Mode=OneWay}" FontWeight="SemiBold" />
                     </TextBlock>
                     <Button Style="{StaticResource SubtleButtonStyle}" Padding="10,4"
                             Command="{x:Bind Vm.ReturnToPackageCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Text="Return to package" FontSize="12.5" FontWeight="SemiBold" />
+                            <TextBlock Text="{x:Bind Vm.ReturnToProjectLabel, Mode=OneWay}" FontSize="12.5" FontWeight="SemiBold" />
                             <c:GlyphIcon IconKey="arrow-right" GlyphSize="12" Tone="Accent" />
                         </StackPanel>
                     </Button>
@@ -153,6 +153,39 @@
                                     </Grid>
                                 </Button>
                             </Grid>
+
+                            <Grid Margin="0,12,0,0" AllowDrop="True"
+                                  DragOver="OnRemediationDragOver" DragLeave="OnRemediationDragLeave" Drop="OnRemediationDrop">
+                                <Button Style="{StaticResource TileButtonStyle}"
+                                        Command="{x:Bind Vm.Main.NewRemediationFromInstallerCommand}"
+                                        AutomationProperties.Name="Create a removal remediation from an installer"
+                                        ToolTipService.ToolTip="Choose or drop an installer to create Detect.ps1 and Remediate.ps1 without building an app package">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <c:ToneBorder Width="34" Height="34" CornerRadius="8" Tone="AccentSoft" VerticalAlignment="Center">
+                                            <c:GlyphIcon IconKey="shield-check" GlyphSize="16" Tone="Accent" />
+                                        </c:ToneBorder>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="Removal remediation" FontWeight="SemiBold" FontSize="13.5" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Choose or drop an installer to create Detect.ps1 and Remediate.ps1 only" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <c:GlyphIcon Grid.Column="2" IconKey="chevron-right" GlyphSize="14" Tone="Muted" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <Border Background="{ThemeResource DropTargetBrush}"
+                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
+                                        CornerRadius="{StaticResource ControlCornerRadius}"
+                                        IsHitTestVisible="False"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.IsRemediationDropTarget), Mode=OneWay}" />
+                            </Grid>
+
+                            <HyperlinkButton Margin="0,6,0,0" Padding="4,2" HorizontalAlignment="Center" FontSize="12.5"
+                                             Content="Or create a remediation without an installer"
+                                             Command="{x:Bind Vm.Main.NewRemediationCommand}" />
                         </StackPanel>
                     </Grid>
 

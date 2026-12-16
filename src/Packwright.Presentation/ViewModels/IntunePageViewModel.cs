@@ -3,9 +3,13 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
+using Packwright.Core;
+using Packwright.Core.Analysis;
+using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
+using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 
 namespace Packwright.App.ViewModels;
@@ -15,20 +19,52 @@ public sealed partial class IntunePageViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
+    private readonly InstallerPageViewModel? _installer;
 
-    public IntunePageViewModel(MainWindowViewModel main, ProjectSession session, AppIconViewModel appIcon)
+    public IntunePageViewModel(MainWindowViewModel main, ProjectSession session, AppIconViewModel appIcon, InstallerPageViewModel? installer = null)
     {
         _main = main;
         _session = session;
         AppIcon = appIcon;
+        _installer = installer;
         Intune.PropertyChanged += OnIntunePropertyChanged;
         Project.App.PropertyChanged += OnAppPropertyChanged;
+        _session.PropertyChanged += OnSessionPropertyChanged;
+        if (_installer is not null)
+        {
+            _installer.PropertyChanged += OnInstallerPropertyChanged;
+        }
+
+        SyncInlineFieldsFromModel();
     }
 
     public override void Dispose()
     {
         Intune.PropertyChanged -= OnIntunePropertyChanged;
         Project.App.PropertyChanged -= OnAppPropertyChanged;
+        _session.PropertyChanged -= OnSessionPropertyChanged;
+        if (_installer is not null)
+        {
+            _installer.PropertyChanged -= OnInstallerPropertyChanged;
+        }
+    }
+
+    private void OnInstallerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(InstallerPageViewModel.IsCheckingInstaller))
+        {
+            OnPropertyChanged(nameof(IsCheckingInstaller));
+            SyncInlineFieldsFromModel();
+            RefreshRemoval(readTest: false);
+        }
+    }
+
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ProjectSession.Workflow) or nameof(ProjectSession.ErrorCount))
+        {
+            RefreshExportState();
+        }
     }
 
     private void OnIntunePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -49,6 +85,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
             case nameof(IntuneSettings.InstallExperience):
                 OnPropertyChanged(nameof(SelectedInstallExperience));
                 OnPropertyChanged(nameof(HasRemovalConflict));
+                OnPropertyChanged(nameof(ShowConflictWarning));
                 break;
             case nameof(IntuneSettings.RestartBehavior):
                 OnPropertyChanged(nameof(SelectedRestartBehavior));
@@ -71,14 +108,22 @@ public sealed partial class IntunePageViewModel : PageViewModel
             OnPropertyChanged(nameof(IntuneVersion));
             OnPropertyChanged(nameof(IntuneDescription));
             OnPropertyChanged(nameof(HasIntuneDescription));
+            if (e.PropertyName is nameof(AppInfo.Name) or nameof(AppInfo.Vendor))
+            {
+                RefreshRemoval(readTest: false);
+            }
         }
     }
 
-    public override string Title => "Intune";
+    public bool IsRemediationOnly => Project.RemediationOnly;
 
-    public override string Subtitle => "How the app appears in Intune and the Company Portal, and how Intune runs it.";
+    public override string Title => IsRemediationOnly ? "Removal remediation" : "Intune";
 
-    public override string Icon => "cloud-upload";
+    public override string Subtitle => IsRemediationOnly
+        ? "Create Detect.ps1 and Remediate.ps1 to find and remove an app across devices."
+        : "How the app appears in Intune and the Company Portal, and how Intune runs it.";
+
+    public override string Icon => IsRemediationOnly ? "shield-check" : "cloud-upload";
 
     public IntuneSettings Intune => _session.Project.Intune;
 
@@ -197,6 +242,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     private TestReport? _latestTest;
     private RemovalPlan? _removal;
+    private bool _syncingInline;
+    private string _removalDisplayName = string.Empty;
+    private string _removalProductCode = string.Empty;
+    private string _removalUninstallArgs = string.Empty;
+    private string _removalProcesses = string.Empty;
+    private string _exportedFingerprint = string.Empty;
 
     private RemovalPlan Removal => _removal ??= RemovalPlan.For(Project, _latestTest);
 
@@ -226,7 +277,17 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool RemovalCanFind => Removal.CanFind;
 
-    public string RemovalCantFindText => RemovalPlan.CantFindMessage;
+    public string RemovalCantFindText => IsRemediationOnly
+        ? "Add an Installed apps name or MSI product code so the remediation can find the app."
+        : RemovalPlan.CantFindMessage;
+
+    public string RemovalStatusMissingLabel => IsRemediationOnly ? "Needs matching rule" : "Needs detection";
+
+    public string RemediationScopeHeading => IsRemediationOnly ? "Which copies to remove" : "Removal remediation";
+
+    public string RemediationScopeHelp => IsRemediationOnly
+        ? "Detect.ps1 and Remediate.ps1 find and uninstall all matching versions, including older and newer releases."
+        : "Every build creates Detect.ps1 and Remediate.ps1 for all matching versions, including older and newer releases. You can also export them on their own.";
 
     public IReadOnlyList<string> RemovalSummary => Removal.Summary();
 
@@ -235,6 +296,19 @@ public sealed partial class IntunePageViewModel : PageViewModel
     {
         get
         {
+            if (IsRemediationOnly)
+            {
+                var leftOutOnly = Removal.LeftOut.Count;
+                var baseText = HasReadInstaller
+                    ? "Need extra matching rules or leftover cleanup? Add them under Uninstall & cleanup, or convert to a full package from the menu (…) to discover leftovers in Windows Sandbox."
+                    : "Need extra matching rules, wildcards or leftover cleanup (folders, registry keys, services or tasks)?";
+                return leftOutOnly == 0
+                    ? baseText
+                    : baseText + (leftOutOnly == 1
+                        ? " 1 cleanup item uses a toolkit variable a remediation can't, so it's left out."
+                        : $" {leftOutOnly} cleanup items use toolkit variables a remediation can't, so they're left out.");
+            }
+
             var text = Removal.Test is { } test && (test.Finished ?? test.Started) is { } when
                 ? $"The cleanup includes what the full lifecycle test on {when.ToLocalTime():d MMM} found."
                 : "Run the full lifecycle test on Build & test, then build again, to add what the uninstall leaves behind.";
@@ -249,8 +323,409 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool HasUntestedRemediation => Removal.Test is null;
 
+    public bool ShowSandboxTestCta => !IsRemediationOnly && HasUntestedRemediation;
+
+    public bool ShowCleanupLink => IsRemediationOnly;
+
     /// <summary>The remediation would also remove what this package installs.</summary>
     public bool HasRemovalConflict => RemovesEveryCopy || string.Equals(Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase);
+
+    public bool ShowConflictWarning => IsRemediationOnly ? RemovesEveryCopy : HasRemovalConflict;
+
+    public string ConflictWarningText => IsRemediationOnly
+        ? "Removes copies installed by Intune too. Avoid assigning this remediation to devices that still need the app."
+        : "This scope includes copies installed by this package. Avoid assigning the remediation to devices that still need the app.";
+
+    // ------------------------------------------------------------------ remediation-only inline editor
+
+    private Step? PrimaryUninstallStep =>
+        Project.Uninstall.Main.FirstOrDefault(s => s.Enabled && s.Type == "uninstall-app")
+        ?? Project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");
+
+    private Step? PrimaryMsiUninstallStep =>
+        Project.Uninstall.Main.FirstOrDefault(s => s.Enabled && s.Type == "msi" && s.Get("Action") == "Uninstall");
+
+    public string RemovalDisplayName
+    {
+        get => _removalDisplayName;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (SetProperty(ref _removalDisplayName, next))
+            {
+                UpdatePrimaryUninstallStep(step => step.Set("Name", next));
+            }
+        }
+    }
+
+    public string RemovalProductCode
+    {
+        get => _removalProductCode;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (SetProperty(ref _removalProductCode, next))
+            {
+                if (PrimaryUninstallStep is null && PrimaryMsiUninstallStep is { } msiStep)
+                {
+                    _syncingInline = true;
+                    try
+                    {
+                        msiStep.Set("ProductCode", next);
+                        if (!msiStep.Has("ProductCode") && !msiStep.Has("FilePath"))
+                        {
+                            Project.Uninstall.Main.Remove(msiStep);
+                            _main.ReloadFlowPage(DeploymentType.Uninstall);
+                        }
+
+                        RefreshRemoval(readTest: false);
+                        _main.RefreshSession(force: true);
+                    }
+                    finally
+                    {
+                        _syncingInline = false;
+                    }
+                }
+                else
+                {
+                    UpdatePrimaryUninstallStep(step => step.Set("ProductCode", next));
+                }
+            }
+        }
+    }
+
+    public string RemovalUninstallArgs
+    {
+        get => _removalUninstallArgs;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (SetProperty(ref _removalUninstallArgs, next))
+            {
+                UpdatePrimaryUninstallStep(step => step.Set("ArgumentList", next));
+            }
+        }
+    }
+
+    public string RemovalProcesses
+    {
+        get => _removalProcesses;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (SetProperty(ref _removalProcesses, next))
+            {
+                _syncingInline = true;
+                try
+                {
+                    var parsed = next
+                        .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .ToList();
+                    var current = Project.Experience.ProcessesToClose.Select(p => p.Name).ToList();
+                    if (!parsed.SequenceEqual(current, StringComparer.Ordinal))
+                    {
+                        Project.Experience.ProcessesToClose.Clear();
+                        foreach (var name in parsed)
+                        {
+                            Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = name });
+                        }
+                    }
+
+                    RefreshRemoval(readTest: false);
+                    _main.RefreshSession(force: true);
+                }
+                finally
+                {
+                    _syncingInline = false;
+                }
+            }
+        }
+    }
+
+    public string ReadInstallerName => InstallerSwitches.MainInstaller(Project)?.FileName ?? string.Empty;
+
+    public string ReadInstallerDetail => InstallerSwitches.MainInstaller(Project)?.Analysis is { } a
+        ? (string.IsNullOrWhiteSpace(a.FrameworkDisplayName) ? a.Kind.ToString() : a.FrameworkDisplayName)
+        : string.Empty;
+
+    public bool HasReadInstaller => ReadInstallerName.Length > 0;
+
+    public bool HasReadInstallerDetail => ReadInstallerDetail.Length > 0;
+
+    public string AppCardHeading => HasReadInstaller ? "Installer & matching" : "App to remove";
+
+    public string AppCardHelp => HasReadInstaller
+        ? "Packwright read these details from the installer without running it. Edit any field below if needed."
+        : "Choose or drop an installer to fill this in automatically, or enter what the app shows in Windows Installed apps.";
+
+    public string ReadInstallerButtonLabel => HasReadInstaller ? "Change installer…" : "Choose installer…";
+
+    public bool IsCheckingInstaller => _installer?.IsCheckingInstaller == true;
+
+    [RelayCommand]
+    private void SkipInstallerChecks() => _installer?.StopChecks();
+
+    [ObservableProperty] public partial bool IsReadingInstaller { get; set; }
+
+    partial void OnIsReadingInstallerChanged(bool value)
+    {
+        ReadInstallerCommand.NotifyCanExecuteChanged();
+        ExportRemediationCommand.NotifyCanExecuteChanged();
+    }
+
+    private void UpdatePrimaryUninstallStep(Action<Step> edit)
+    {
+        _syncingInline = true;
+        try
+        {
+            var step = PrimaryUninstallStep;
+            var anyValue = !string.IsNullOrWhiteSpace(_removalDisplayName)
+                || !string.IsNullOrWhiteSpace(_removalProductCode)
+                || !string.IsNullOrWhiteSpace(_removalUninstallArgs);
+            if (step is null)
+            {
+                if (anyValue)
+                {
+                    step = StepCatalog.Create("uninstall-app");
+                    step.Set("Name", _removalDisplayName);
+                    step.Set("ProductCode", _removalProductCode);
+                    step.Set("ArgumentList", _removalUninstallArgs);
+                    Project.Uninstall.Main.Insert(0, step);
+                    _main.ReloadFlowPage(DeploymentType.Uninstall);
+                }
+            }
+            else
+            {
+                edit(step);
+                if (!step.Has("Name") && !step.Has("ProductCode") && !step.Has("FilterScript") && !step.Has("ArgumentList"))
+                {
+                    Project.Uninstall.Main.Remove(step);
+                    _main.ReloadFlowPage(DeploymentType.Uninstall);
+                }
+            }
+
+            RefreshRemoval(readTest: false);
+            _main.RefreshSession(force: true);
+        }
+        finally
+        {
+            _syncingInline = false;
+        }
+    }
+
+    private void SyncInlineFieldsFromModel()
+    {
+        if (_syncingInline)
+        {
+            return;
+        }
+
+        var step = PrimaryUninstallStep;
+        var displayName = step?.Get("Name") ?? string.Empty;
+        var productCode = step is not null ? step.Get("ProductCode") : PrimaryMsiUninstallStep?.Get("ProductCode") ?? string.Empty;
+        var args = step?.Get("ArgumentList") ?? string.Empty;
+        var processes = string.Join(", ", Project.Experience.ProcessesToClose.Select(p => p.Name).Where(n => !string.IsNullOrWhiteSpace(n)));
+
+        SetProperty(ref _removalDisplayName, displayName, nameof(RemovalDisplayName));
+        SetProperty(ref _removalProductCode, productCode, nameof(RemovalProductCode));
+        SetProperty(ref _removalUninstallArgs, args, nameof(RemovalUninstallArgs));
+        SetProperty(ref _removalProcesses, processes, nameof(RemovalProcesses));
+        OnPropertyChanged(nameof(ReadInstallerName));
+        OnPropertyChanged(nameof(ReadInstallerDetail));
+        OnPropertyChanged(nameof(HasReadInstaller));
+        OnPropertyChanged(nameof(HasReadInstallerDetail));
+        OnPropertyChanged(nameof(AppCardHeading));
+        OnPropertyChanged(nameof(AppCardHelp));
+        OnPropertyChanged(nameof(ReadInstallerButtonLabel));
+    }
+
+    private bool CanReadInstaller() => !IsReadingInstaller && !IsExportingRemediation;
+
+    [RelayCommand(CanExecute = nameof(CanReadInstaller))]
+    private async Task ReadInstaller()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose an installer to inspect", FileTypes.Installers, FileTypes.AllFiles);
+        if (path is null || _main.Session != _session)
+        {
+            return;
+        }
+
+        await ReadInstallerFromPathAsync(path);
+    }
+
+    public async Task ReadInstallerFromPathAsync(string path)
+    {
+        if (IsReadingInstaller)
+        {
+            return;
+        }
+
+        IsReadingInstaller = true;
+        try
+        {
+            var analysis = await Task.Run(() => InstallerAnalyzer.Analyze(path));
+            if (_main.Session != _session)
+            {
+                return;
+            }
+
+            _installer?.StopChecks();
+            ProjectFactory.PopulateRemovalFromInstaller(Project, path, analysis);
+            SyncInlineFieldsFromModel();
+            _main.ReloadFlowPage(DeploymentType.Uninstall);
+            RefreshRemoval(readTest: false);
+            _main.RefreshSession(force: true);
+            _installer?.StartChecks();
+            _main.ShowToast($"Read removal details from {Path.GetFileName(path)}.");
+        }
+        catch (Exception ex)
+        {
+            await _main.Dialogs.AskAsync("Couldn't read the installer", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+        }
+        finally
+        {
+            IsReadingInstaller = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ClearReadInstaller()
+    {
+        if (Project.Files.Count == 0)
+        {
+            return;
+        }
+
+        _installer?.StopChecks();
+        Project.Files.Clear();
+        SyncInlineFieldsFromModel();
+        RefreshRemoval(readTest: false);
+        _main.RefreshSession(force: true);
+    }
+
+    // ------------------------------------------------------------------ standalone remediation export
+
+    [ObservableProperty] public partial string ExportedRemediationPath { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string ExportError { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial bool IsExportingRemediation { get; set; }
+
+    public bool HasExportedRemediation => ExportedRemediationPath.Length > 0 && RemovalRemediation.HasExistingFiles(ExportedRemediationPath);
+
+    public bool ExportedMatchesCurrent => HasExportedRemediation && _exportedFingerprint == ProjectFingerprint.Compute(Project, string.Empty);
+
+    public bool ExportedOutOfDate => HasExportedRemediation && !ExportedMatchesCurrent;
+
+    public bool HasExportError => ExportError.Length > 0;
+
+    public string RemediationPublishCommandText => $".\\{RemovalRemediation.PublishFile}";
+
+    public string ExportButtonLabel => HasExportedRemediation ? "Export scripts again…" : "Export scripts…";
+
+    public bool CanExportRemediation => !IsExportingRemediation && !IsReadingInstaller && !IsCheckingInstaller && RemovalCanFind
+        && (!IsRemediationOnly || (!string.IsNullOrWhiteSpace(Project.App.Name) && _session.ErrorCount == 0));
+
+    partial void OnExportedRemediationPathChanged(string value) => RefreshExportState();
+
+    partial void OnExportErrorChanged(string value) => OnPropertyChanged(nameof(HasExportError));
+
+    partial void OnIsExportingRemediationChanged(bool value)
+    {
+        ReadInstallerCommand.NotifyCanExecuteChanged();
+        RefreshExportState();
+    }
+
+    private void RefreshExportState()
+    {
+        OnPropertyChanged(nameof(HasExportedRemediation));
+        OnPropertyChanged(nameof(ExportedMatchesCurrent));
+        OnPropertyChanged(nameof(ExportedOutOfDate));
+        OnPropertyChanged(nameof(ExportButtonLabel));
+        OnPropertyChanged(nameof(CanExportRemediation));
+        ExportRemediationCommand.NotifyCanExecuteChanged();
+        OpenExportedRemediationCommand.NotifyCanExecuteChanged();
+        CopyRemediationPublishCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExportRemediation))]
+    private async Task ExportRemediation()
+    {
+        _main.RefreshSession(force: true);
+        RefreshRemoval(readTest: true);
+        if (!CanExportRemediation || _main.Session != _session)
+        {
+            return;
+        }
+
+        var folder = await _main.Dialogs.PickFolderAsync("Choose where to export the removal remediation");
+        if (string.IsNullOrWhiteSpace(folder) || _main.Session != _session)
+        {
+            return;
+        }
+
+        if (RemovalRemediation.HasExistingFiles(folder)
+            && !string.Equals(Path.GetFullPath(folder), ExportedRemediationPath, StringComparison.OrdinalIgnoreCase))
+        {
+            var answer = await _main.Dialogs.AskAsync("Replace existing remediation files?",
+                $"This folder already contains remediation scripts. Exporting here replaces Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt.\n\n{folder}",
+                "Replace", "Cancel");
+            if (answer != 0 || _main.Session != _session)
+            {
+                return;
+            }
+        }
+
+        var snapshot = ProjectSerializer.Snapshot(Project);
+        var test = _latestTest;
+        IsExportingRemediation = true;
+        ExportError = string.Empty;
+        try
+        {
+            var exported = await Task.Run(() => RemovalRemediation.Export(folder, snapshot, test));
+            if (_main.Session != _session)
+            {
+                return;
+            }
+
+            _exportedFingerprint = ProjectFingerprint.Compute(snapshot, string.Empty);
+            ExportedRemediationPath = exported.Folder;
+            RefreshExportState();
+            _main.ShowToast($"Exported removal remediation to {Path.GetFileName(exported.Folder)}.");
+        }
+        catch (Exception ex)
+        {
+            ExportError = ex.Message;
+        }
+        finally
+        {
+            IsExportingRemediation = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(HasExportedRemediation))]
+    private void OpenExportedRemediation()
+    {
+        if (HasExportedRemediation)
+        {
+            Shell.OpenFolder(ExportedRemediationPath);
+        }
+        else
+        {
+            RefreshExportState();
+            _main.ShowToast("The exported remediation files were moved or deleted. Export again to recreate them.");
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(HasExportedRemediation))]
+    private async Task CopyRemediationPublish()
+    {
+        await _main.Dialogs.CopyTextAsync(RemediationPublishCommandText);
+        _main.ShowToast("Copied the remediation publish command.");
+    }
+
+    [RelayCommand]
+    private void OpenUninstallSteps() => _main.GoToSection("uninstall");
 
     private void SetRemovalScope(RemovalScope scope)
     {
@@ -265,7 +740,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (readTest)
         {
             var output = Project.Status.LastBuildOutput;
-            _latestTest = !string.IsNullOrWhiteSpace(output)
+            _latestTest = !IsRemediationOnly && !string.IsNullOrWhiteSpace(output)
                 ? RemovalPlan.LatestTest(Path.Combine(output, "Sandbox"), Project)
                 : null;
         }
@@ -274,10 +749,17 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(RemovesUserCopies));
         OnPropertyChanged(nameof(RemovesEveryCopy));
         OnPropertyChanged(nameof(RemovalCanFind));
+        OnPropertyChanged(nameof(RemovalCantFindText));
+        OnPropertyChanged(nameof(RemovalStatusMissingLabel));
         OnPropertyChanged(nameof(RemovalSummary));
         OnPropertyChanged(nameof(RemovalTestText));
         OnPropertyChanged(nameof(HasUntestedRemediation));
+        OnPropertyChanged(nameof(ShowSandboxTestCta));
+        OnPropertyChanged(nameof(ShowCleanupLink));
         OnPropertyChanged(nameof(HasRemovalConflict));
+        OnPropertyChanged(nameof(ShowConflictWarning));
+        OnPropertyChanged(nameof(ConflictWarningText));
+        RefreshExportState();
     }
 
     [ObservableProperty] public partial IReadOnlyList<ValidationIssueView> Issues { get; set; } = [];
@@ -289,6 +771,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public override void OnShown()
     {
         AppIcon.Refresh();
+        SyncInlineFieldsFromModel();
         RefreshCommands();
         RefreshRemoval(readTest: true);
     }
@@ -296,13 +779,16 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public override void OnProjectChanged()
     {
         AppIcon.Refresh();
+        SyncInlineFieldsFromModel();
         RefreshCommands();
         RefreshRemoval(readTest: false);
     }
 
     private void RefreshCommands()
     {
-        Issues = ValidationIssueView.From(_session.Issues.Where(i => i.Area == IssueArea.Intune));
+        Issues = ValidationIssueView.From(_session.Issues.Where(i =>
+            i.Area == IssueArea.Intune
+            && (!IsRemediationOnly || (i.Severity == IssueSeverity.Error && (i.Step is not null || i.Target is not null)))));
         OnPropertyChanged(nameof(IntuneName));
         OnPropertyChanged(nameof(IntunePublisher));
         OnPropertyChanged(nameof(IntuneVersion));

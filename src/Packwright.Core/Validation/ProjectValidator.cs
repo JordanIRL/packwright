@@ -36,6 +36,11 @@ public static class ProjectValidator
 {
     public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true)
     {
+        if (project.RemediationOnly)
+        {
+            return ValidateRemediation(project);
+        }
+
         var issues = new List<ValidationIssue>();
         ValidateApp(project, issues, checkFilesOnDisk);
         ValidateFiles(project, issues, checkFilesOnDisk);
@@ -209,10 +214,78 @@ public static class ProjectValidator
         }
     }
 
+    private static List<ValidationIssue> ValidateRemediation(PackageProject project)
+    {
+        var issues = new List<ValidationIssue>();
+        if (string.IsNullOrWhiteSpace(project.App.Name))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Enter the app name."));
+        }
+
+        if (string.IsNullOrWhiteSpace(project.App.Vendor))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Enter the publisher to help avoid matching unrelated apps."));
+        }
+
+        foreach (var p in project.Experience.ProcessesToClose)
+        {
+            if (string.IsNullOrWhiteSpace(p.Name))
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "A process to close has no name and will be ignored.", Target: p));
+            }
+            else if (p.Name.Contains('\\') || p.Name.Contains('/'))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"'{p.Name}' must be a process name such as winword, not a path.", Target: p));
+            }
+        }
+
+        ValidateStepList(project, project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall), issues);
+        foreach (var (_, _, step) in project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall && s.Step.Enabled && s.Step.Type == "uninstall-app"))
+        {
+            foreach (var code in Ps.SplitList(step.Get("ProductCode")))
+            {
+                if (!Guid.TryParse(code, out _))
+                {
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"'{code}' isn't a valid MSI product code.", step));
+                }
+            }
+        }
+
+        if (project.Detection.Rules.Count > 0)
+        {
+            ValidateDetection(project, issues);
+        }
+
+        if (!RemovalPlan.For(project).CanFind)
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Add an Installed apps name or MSI product code so the remediation can find the app."));
+        }
+
+        return issues
+            .OrderByDescending(i => i.Severity)
+            .ThenBy(i => i.Area)
+            .ToList();
+    }
+
     private static void ValidateSteps(PackageProject project, List<ValidationIssue> issues)
     {
+        ValidateStepList(project, project.AllSteps(), issues);
+
+        if (!project.Install.Main.Any(s => s.Enabled))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Install, "The Install phase has no steps, so nothing will be installed."));
+        }
+
+        if (!project.Uninstall.Main.Any(s => s.Enabled))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Uninstall, "The Uninstall phase has no steps. Intune and Company Portal uninstalls won't remove anything."));
+        }
+    }
+
+    private static void ValidateStepList(PackageProject project, IEnumerable<(DeploymentType Type, Phase Phase, Step Step)> steps, List<ValidationIssue> issues)
+    {
         var files = project.Files.Select(f => f.RelativeTarget).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var (type, phase, step) in project.AllSteps())
+        foreach (var (type, phase, step) in steps)
         {
             var area = type switch
             {
@@ -330,16 +403,6 @@ public static class ProjectValidator
                     issues.Add(new(IssueSeverity.Error, area, $"{where}: condition: {problem.Message}", step));
                 }
             }
-        }
-
-        if (!project.Install.Main.Any(s => s.Enabled))
-        {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Install, "The Install phase has no steps, so nothing will be installed."));
-        }
-
-        if (!project.Uninstall.Main.Any(s => s.Enabled))
-        {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Uninstall, "The Uninstall phase has no steps. Intune and Company Portal uninstalls won't remove anything."));
         }
     }
 

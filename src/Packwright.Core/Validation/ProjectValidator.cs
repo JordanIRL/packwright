@@ -45,8 +45,8 @@ public static class ProjectValidator
         var issues = new List<ValidationIssue>();
         ValidateApp(project, issues, checkFilesOnDisk, extensionLibraryRoot);
         ValidateFiles(project, issues, checkFilesOnDisk);
-        ValidateExperience(project, issues, checkFilesOnDisk, activeCatalog);
-        ValidateSteps(project, issues, activeCatalog);
+        ValidateExperience(project, issues, activeCatalog);
+        ValidateSteps(project, issues, activeCatalog, checkFilesOnDisk, extensionLibraryRoot);
         ValidateDetection(project, issues);
         ValidateIntune(project, issues);
 
@@ -129,7 +129,18 @@ public static class ProjectValidator
         {
             if (Ps.SplitCsv(value).Any(v => !int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
             {
-                issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Enter {label.ToLowerInvariant()} as whole numbers separated by commas under App & toolkit details."));
+                issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Enter {label.ToLowerInvariant()} as whole numbers separated by commas under App details."));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(project.Toolkit.CustomLogName))
+        {
+            var logName = project.Toolkit.CustomLogName.Trim();
+            if (logName is "." or ".." || logName.IndexOfAny(['\\', '/', ':']) >= 0 || logName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Application,
+                    $"Custom log name '{logName}' must be a file name such as Contoso.log, not a path.",
+                    Target: project.Toolkit));
             }
         }
 
@@ -141,28 +152,44 @@ public static class ProjectValidator
                 Target: project.Toolkit));
         }
 
-        if (onDisk)
+        var seenExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
         {
-            var seenExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
+            if (onDisk)
             {
                 var resolved = ExtensionLibrary.ResolvePath(entry, project.ProjectDirectory, extensionLibraryRoot);
                 if (resolved is null)
                 {
-                    issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"PSADT extension '{entry}' can't be found. Re-add it in Settings or under PSADT Extensions."));
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Application,
+                        $"PSADT extension '{entry}' can't be found. Re-add it in Settings or under Overview → Extensions.",
+                        Target: "Extensions"));
                     continue;
                 }
 
                 if (ExtensionLibrary.ValidateFolder(resolved) is { } extError)
                 {
-                    issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"PSADT extension '{entry}': {extError}"));
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Application,
+                        $"PSADT extension '{entry}': {extError}",
+                        Target: "Extensions"));
                     continue;
                 }
 
                 var name = Path.GetFileName(resolved);
                 if (!seenExtensions.Add(name))
                 {
-                    issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"PSADT extension '{name}' is added more than once."));
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Application,
+                        $"PSADT extension '{name}' is added more than once.",
+                        Target: "Extensions"));
+                }
+            }
+            else
+            {
+                var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(entry.Trim()));
+                if (!string.IsNullOrWhiteSpace(name) && !seenExtensions.Add(name))
+                {
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Application,
+                        $"PSADT extension '{name}' is added more than once.",
+                        Target: "Extensions"));
                 }
             }
         }
@@ -228,17 +255,23 @@ public static class ProjectValidator
         return null;
     }
 
-    private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues, bool onDisk, PsadtCommandCatalog catalog)
+    private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues, PsadtCommandCatalog catalog)
     {
         var ux = project.Experience;
-        if (onDisk && !string.IsNullOrWhiteSpace(project.Toolkit.BannerPath))
+        if (!string.IsNullOrWhiteSpace(project.Toolkit.FluentAccentColor)
+            && !Psd1Patcher.IsValidAccentColor(project.Toolkit.FluentAccentColor))
         {
-            var bannerPath = project.ResolvePath(project.Toolkit.BannerPath);
-            if (!File.Exists(bannerPath))
-            {
-                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"Banner image {Path.GetFileName(bannerPath)} can't be found at {bannerPath}."));
-            }
+            issues.Add(new(IssueSeverity.Error, IssueArea.Experience,
+                $"Accent colour '{project.Toolkit.FluentAccentColor.Trim()}' must be a hex colour such as #0078D4 or 0xFF0078D4."));
         }
+
+        if (!string.IsNullOrWhiteSpace(project.Toolkit.FluentAccentColorDark)
+            && !Psd1Patcher.IsValidAccentColor(project.Toolkit.FluentAccentColorDark))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Experience,
+                $"Dark mode accent colour '{project.Toolkit.FluentAccentColorDark.Trim()}' must be a hex colour such as #4CC2FF or 0xFF4CC2FF."));
+        }
+
         foreach (var p in ux.ProcessesToClose)
         {
             if (string.IsNullOrWhiteSpace(p.Name))
@@ -251,10 +284,11 @@ public static class ProjectValidator
             }
         }
 
+        var hasProcesses = ux.ProcessesToClose.Any(p => !string.IsNullOrWhiteSpace(p.Name));
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             var o = ux.GetWelcome(type);
-            if (o.Mode == WelcomeMode.Never)
+            if (o.Mode == WelcomeMode.Never || (o.Mode == WelcomeMode.WhenAppsToClose && !hasProcesses))
             {
                 continue;
             }
@@ -271,9 +305,15 @@ public static class ProjectValidator
                 issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"{type} welcome dialog: {check.Message}{hint}"));
             }
 
-            if (o.AllowDefer && o.DeferTimes is null && o.DeferDays is null && o.DeferDeadline is null)
+            var canDefer = !o.Silent && (o.AllowDefer || (o.AllowDeferOnlyWhenAppsOpen && hasProcesses));
+            if (canDefer && !(o.DeferTimes is > 0) && !(o.DeferDays is > 0) && o.DeferDeadline is null)
             {
                 issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"{type} welcome dialog allows deferral without a limit. Set a number of deferrals, days or a deadline."));
+            }
+
+            if (!o.Silent && !o.AllowDefer && o.AllowDeferOnlyWhenAppsOpen)
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"{type} welcome dialog has deferral restricted to open apps while deferral is turned off."));
             }
 
             if (o.DeferDeadline is { } deadline && deadline < DateTime.Now)
@@ -338,7 +378,7 @@ public static class ProjectValidator
             }
         }
 
-        ValidateStepList(project, project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall), issues, catalog);
+        ValidateStepList(project, project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall), issues, catalog, checkFilesOnDisk: false, extensionLibraryRoot: null, validateUninstallProductCodes: false);
         foreach (var (_, _, step) in project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall && s.Step.Enabled && s.Step.Type == "uninstall-app"))
         {
             foreach (var code in Ps.SplitList(step.Get("ProductCode")))
@@ -366,9 +406,14 @@ public static class ProjectValidator
             .ToList();
     }
 
-    private static void ValidateSteps(PackageProject project, List<ValidationIssue> issues, PsadtCommandCatalog catalog)
+    private static readonly HashSet<string> ValidNameMatchModes = new(StringComparer.OrdinalIgnoreCase)
     {
-        ValidateStepList(project, project.AllSteps(), issues, catalog);
+        "Contains", "Exact", "Wildcard", "Regex",
+    };
+
+    private static void ValidateSteps(PackageProject project, List<ValidationIssue> issues, PsadtCommandCatalog catalog, bool checkFilesOnDisk, string? extensionLibraryRoot)
+    {
+        ValidateStepList(project, project.AllSteps(), issues, catalog, checkFilesOnDisk, extensionLibraryRoot);
 
         if (!project.Install.Main.Any(s => s.Enabled))
         {
@@ -381,9 +426,72 @@ public static class ProjectValidator
         }
     }
 
-    private static void ValidateStepList(PackageProject project, IEnumerable<(DeploymentType Type, Phase Phase, Step Step)> steps, List<ValidationIssue> issues, PsadtCommandCatalog catalog)
+    private static void ValidateStepList(
+        PackageProject project,
+        IEnumerable<(DeploymentType Type, Phase Phase, Step Step)> steps,
+        List<ValidationIssue> issues,
+        PsadtCommandCatalog catalog,
+        bool checkFilesOnDisk = false,
+        string? extensionLibraryRoot = null,
+        bool validateUninstallProductCodes = true)
     {
-        var files = project.Files.Select(f => f.RelativeTarget).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var filesInFilesFolder = project.Files
+            .Where(f => f.Folder == PackageFolder.Files && !f.IsDirectory)
+            .Select(f => f.RelativeTarget)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var dirsInFilesFolder = project.Files
+            .Where(f => f.Folder == PackageFolder.Files && f.IsDirectory)
+            .Select(f => (Target: f.RelativeTarget.TrimEnd('\\'), Source: project.ResolvePath(f.SourcePath)))
+            .ToList();
+
+        var hasExtensions = project.Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e));
+        HashSet<string>? extensionCommands = null;
+        if (hasExtensions && checkFilesOnDisk)
+        {
+            extensionCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
+            {
+                if (ExtensionLibrary.ResolvePath(entry, project.ProjectDirectory, extensionLibraryRoot) is { } extPath
+                    && ExtensionLibrary.ValidateFolder(extPath) is null)
+                {
+                    extensionCommands.UnionWith(ExtensionLibrary.GetExportedFunctions(extPath));
+                }
+            }
+        }
+
+        bool IsInFilesFolder(string normalized)
+        {
+            if (filesInFilesFolder.Contains(normalized))
+            {
+                return true;
+            }
+
+            foreach (var (target, source) in dirsInFilesFolder)
+            {
+                if (normalized.Equals(target, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (normalized.StartsWith(target + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!checkFilesOnDisk || !Directory.Exists(source))
+                    {
+                        return true;
+                    }
+
+                    var subPath = normalized[(target.Length + 1)..];
+                    var candidate = Path.Combine(source, subPath);
+                    if (File.Exists(candidate) || Directory.Exists(candidate))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         foreach (var (type, phase, step) in steps)
         {
             var area = type switch
@@ -417,9 +525,10 @@ public static class ProjectValidator
             foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind == FieldKind.PackageFile && step.Has(f.Name)))
             {
                 var value = step.Get(field.Name).Trim();
-                if (!value.Contains('$') && !Path.IsPathRooted(value) && !(value.Length > 1 && value[1] == ':') && !files.Contains(value.Replace('/', '\\')))
+                var normalized = value.Replace('/', '\\');
+                if (!value.Contains('$') && !Path.IsPathRooted(value) && !(value.Length > 1 && value[1] == ':') && !IsInFilesFolder(normalized))
                 {
-                    issues.Add(new(IssueSeverity.Warning, area, $"{where}: {value} isn't in the package files. Add it on the Files page or use a full path.", step));
+                    issues.Add(new(IssueSeverity.Warning, area, $"{where}: {value} isn't in Package files (Files folder). Add it under Package files or use a full path.", step));
                 }
             }
 
@@ -471,6 +580,17 @@ public static class ProjectValidator
             if (step.Type == "uninstall-app" && !step.Has("Name") && !step.Has("ProductCode") && !step.Has("FilterScript"))
             {
                 issues.Add(new(IssueSeverity.Error, area, $"{where}: enter the application name, a product code or a filter.", step));
+            }
+
+            if (validateUninstallProductCodes && step.Type == "uninstall-app")
+            {
+                foreach (var code in Ps.SplitList(step.Get("ProductCode")))
+                {
+                    if (!Guid.TryParse(code, out _))
+                    {
+                        issues.Add(new(IssueSeverity.Error, area, $"{where}: '{code}' isn't a valid MSI product code.", step));
+                    }
+                }
             }
 
             var stepRequiresNewerToolkit = def.MinToolkitVersion is not null
@@ -531,9 +651,12 @@ public static class ProjectValidator
 
             foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
             {
-                foreach (var problem in ScriptAnalyzer.Analyze(step.Get(field.Name), catalog))
+                foreach (var problem in ScriptAnalyzer.Analyze(step.Get(field.Name), catalog, extensionCommands))
                 {
-                    issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step));
+                    var severity = problem.IsUnknownCommand && hasExtensions
+                        ? IssueSeverity.Warning
+                        : IssueSeverity.Error;
+                    issues.Add(new(severity, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step));
                 }
             }
 
@@ -547,6 +670,19 @@ public static class ProjectValidator
             if (step.Condition.IsActive && StepCondition.RequiresValue(step.Condition.Kind) && string.IsNullOrWhiteSpace(step.Condition.Value))
             {
                 issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" has a condition with no value.", step));
+            }
+
+            if (step.Condition.Kind == ConditionKind.RegistryValueExists && string.IsNullOrWhiteSpace(step.Condition.Value2))
+            {
+                issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" has a registry value condition with no value name.", step));
+            }
+
+            if (step.Condition.Kind == ConditionKind.ApplicationInstalled
+                && !string.IsNullOrWhiteSpace(step.Condition.Value2)
+                && !ValidNameMatchModes.Contains(step.Condition.Value2.Trim()))
+            {
+                issues.Add(new(IssueSeverity.Error, area,
+                    $"{where}: \"{summary}\" has an unsupported match mode '{step.Condition.Value2.Trim()}'. Choose Contains, Exact, Wildcard or Regex.", step));
             }
 
             if (step.Condition.Kind == ConditionKind.Expression && !string.IsNullOrWhiteSpace(step.Condition.Value))
@@ -687,7 +823,7 @@ public static class ProjectValidator
 
         if (i.InstallExperience == "user" && project.App.RequireAdmin)
         {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "The script requires admin rights for a user install. Turn off 'Needs administrator rights' under App & toolkit details."));
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "The script requires admin rights for a user install. Turn off 'Needs administrator rights' under App details."));
         }
     }
 }

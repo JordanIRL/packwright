@@ -170,46 +170,118 @@ public static class IntuneWinPacker
     public static async Task ExtractAsync(string intunewinFile, string destinationFolder, CancellationToken ct = default)
     {
         var (_, _, encryption) = ReadMetadata(intunewinFile);
-        using var archive = ZipFile.OpenRead(intunewinFile);
-        var entry = archive.GetEntry(ContentEntry) ?? throw new InvalidDataException("This file has no package content.");
-
-        using var buffer = new MemoryStream();
-        await using (var entryStream = entry.Open())
+        var work = Path.Combine(Path.GetTempPath(), "packwright-extract-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
         {
-            await entryStream.CopyToAsync(buffer, ct).ConfigureAwait(false);
+            var ciphertextPath = Path.Combine(work, "ciphertext.bin");
+            var plainZipPath = Path.Combine(work, "content.zip");
+            var storedMac = new byte[MacLength];
+            var iv = new byte[IvLength];
+            var buffer = new byte[128 * 1024];
+
+            // Pass 1: verify HMAC-SHA256 over [IV][ciphertext] while streaming ciphertext to disk.
+            using (var archive = ZipFile.OpenRead(intunewinFile))
+            {
+                var entry = archive.GetEntry(ContentEntry) ?? throw new InvalidDataException("This file has no package content.");
+                await using var entryStream = entry.Open();
+                if (!await ReadExactAsync(entryStream, storedMac, ct).ConfigureAwait(false)
+                    || !await ReadExactAsync(entryStream, iv, ct).ConfigureAwait(false))
+                {
+                    throw new InvalidDataException("The package content is incomplete.");
+                }
+
+                using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, encryption.MacKey);
+                hmac.AppendData(iv);
+                await using (var cipherOut = new FileStream(ciphertextPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length, useAsync: true))
+                {
+                    int read;
+                    while ((read = await entryStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                    {
+                        hmac.AppendData(buffer, 0, read);
+                        await cipherOut.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    }
+                }
+
+                var mac = hmac.GetHashAndReset();
+                if (!CryptographicOperations.FixedTimeEquals(mac, storedMac) || !CryptographicOperations.FixedTimeEquals(mac, encryption.Mac))
+                {
+                    throw new CryptographicException("The package signature doesn't match. The file is damaged or was changed.");
+                }
+
+                if (!CryptographicOperations.FixedTimeEquals(iv, encryption.InitializationVector))
+                {
+                    throw new CryptographicException("The package initialisation vector doesn't match its metadata.");
+                }
+            }
+
+            // Pass 2: stream AES-256-CBC decryption to a temporary zip while verifying length and SHA-256 digest.
+            long totalPlain = 0;
+            byte[] digest;
+            using (var aes = Aes.Create())
+            {
+                aes.Key = encryption.EncryptionKey;
+                aes.IV = iv;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+                using var decryptor = aes.CreateDecryptor();
+                using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                await using var cipherIn = new FileStream(ciphertextPath, FileMode.Open, FileAccess.Read, FileShare.Read, buffer.Length, useAsync: true);
+                await using var crypto = new CryptoStream(cipherIn, decryptor, CryptoStreamMode.Read);
+                await using var plainOut = new FileStream(plainZipPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length, useAsync: true);
+                int read;
+                while ((read = await crypto.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    totalPlain += read;
+                    sha.AppendData(buffer, 0, read);
+                    await plainOut.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                }
+
+                digest = sha.GetHashAndReset();
+            }
+
+            if (totalPlain != encryption.UnencryptedContentSize || !CryptographicOperations.FixedTimeEquals(digest, encryption.FileDigest))
+            {
+                throw new CryptographicException("The package content doesn't match its digest.");
+            }
+
+            Directory.CreateDirectory(destinationFolder);
+            using var content = ZipFile.OpenRead(plainZipPath);
+            content.ExtractToDirectory(destinationFolder, overwriteFiles: true);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(work))
+                {
+                    Directory.Delete(work, recursive: true);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static async Task<bool> ReadExactAsync(Stream stream, byte[] destination, CancellationToken ct)
+    {
+        var offset = 0;
+        while (offset < destination.Length)
+        {
+            var read = await stream.ReadAsync(destination.AsMemory(offset, destination.Length - offset), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return false;
+            }
+
+            offset += read;
         }
 
-        if (buffer.Length < MacLength + IvLength)
-        {
-            throw new InvalidDataException("The package content is incomplete.");
-        }
-
-        var data = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
-        var storedMac = data[..MacLength];
-        var signed = data[MacLength..];
-        var mac = HMACSHA256.HashData(encryption.MacKey, signed);
-        if (!CryptographicOperations.FixedTimeEquals(mac, storedMac) || !CryptographicOperations.FixedTimeEquals(mac, encryption.Mac))
-        {
-            throw new CryptographicException("The package signature doesn't match. The file is damaged or was changed.");
-        }
-
-        if (!CryptographicOperations.FixedTimeEquals(signed[..IvLength], encryption.InitializationVector))
-        {
-            throw new CryptographicException("The package initialisation vector doesn't match its metadata.");
-        }
-
-        var iv = signed[..IvLength].ToArray();
-        using var aes = Aes.Create();
-        aes.Key = encryption.EncryptionKey;
-        var plain = aes.DecryptCbc(signed[IvLength..], iv, PaddingMode.PKCS7);
-        if (plain.LongLength != encryption.UnencryptedContentSize || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(plain), encryption.FileDigest))
-        {
-            throw new CryptographicException("The package content doesn't match its digest.");
-        }
-
-        Directory.CreateDirectory(destinationFolder);
-        using var content = new ZipArchive(new MemoryStream(plain), ZipArchiveMode.Read);
-        content.ExtractToDirectory(destinationFolder, overwriteFiles: true);
+        return true;
     }
 
     private static XDocument DetectionXml(string name, string setupFile, IntuneWinEncryption encryption)

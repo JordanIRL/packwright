@@ -116,6 +116,9 @@ public static class SandboxConfig
             hasRepair = project.Repair.EnabledStepCount > 0 && !duplicateRepair,
             returnCodes = project.Intune.ReturnCodes.Select(r => new { code = r.Code, type = r.Type }).ToList(),
             logPath = project.Toolkit.EffectiveLogPath,
+            customLogName = project.Toolkit.CustomLogName.Trim(),
+            logStyle = string.Equals(project.Toolkit.LogStyle, "Legacy", StringComparison.OrdinalIgnoreCase) ? "Legacy" : "CMTrace",
+            compressLogs = project.Toolkit.CompressLogs,
             sandboxCheck = new { msi = SandboxPrep.CheckMsiFileName, productCode = SandboxPrep.CheckProductCode },
             hostWindows = WindowsBuild.ThisPc()?.ToString() ?? string.Empty,
         };
@@ -253,7 +256,18 @@ public static class SandboxConfig
         {
             $report.heartbeat = (Get-Date).ToString('o')
             $script:lastSave = Get-Date
-            try { $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path -Path $resultsDir -ChildPath 'results.json') -Encoding UTF8 } catch { }
+            $target = Join-Path -Path $resultsDir -ChildPath 'results.json'
+            $temp = "$target.tmp"
+            try
+            {
+                $json = $report | ConvertTo-Json -Depth 6
+                [System.IO.File]::WriteAllText($temp, $json, [System.Text.UTF8Encoding]::new($true))
+                Move-Item -LiteralPath $temp -Destination $target -Force
+            }
+            catch
+            {
+                try { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue } } catch { }
+            }
         }
 
         function Update-Heartbeat
@@ -360,10 +374,10 @@ public static class SandboxConfig
             $registry = [System.Collections.Generic.List[System.String]]::new()
             foreach ($root in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\Software')
             {
-                foreach ($key in Get-ChildItem -Path $root -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -notin 'Microsoft', 'Classes', 'WOW6432Node', 'Policies', 'RegisteredApplications', 'AppDataLow' })
+                foreach ($key in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -notin 'Microsoft', 'Classes', 'WOW6432Node', 'Policies', 'RegisteredApplications', 'AppDataLow' })
                 {
                     $registry.Add($key.Name)
-                    Get-ChildItem -Path $key.PSPath -ErrorAction SilentlyContinue | ForEach-Object { $registry.Add($_.Name) }
+                    Get-ChildItem -LiteralPath $key.PSPath -ErrorAction SilentlyContinue | ForEach-Object { $registry.Add($_.Name) }
                 }
             }
 
@@ -386,15 +400,16 @@ public static class SandboxConfig
 
         function Test-RestartPending
         {
-            (Test-Path -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
-            (Test-Path -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
-            [System.Boolean](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue)
+            (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+            (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+            [System.Boolean](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue)
         }
 
         function Invoke-Deployment([System.String]$DeploymentType, [System.String]$DeployMode, [System.String]$Run)
         {
             Write-Host "$Run ($DeploymentType, $DeployMode)" -ForegroundColor Cyan
             $start = Get-Date
+            $logOffsets = Get-ToolkitLogOffsets
 
             # Waits for the package itself, as Intune does, not for programs it leaves running. A package still
             # running well past Intune's limit is stopped, so a stuck install can't hold the test forever.
@@ -438,7 +453,7 @@ public static class SandboxConfig
                 Add-Check -Id "$Run-time" -Title "$Run fits Intune's time limit" -Status $timeStatus -Detail "Took $seconds s of the $($config.maxRuntimeMinutes)-minute limit." -Run $Run
             }
 
-            Test-ToolkitLog -Run $Run -Since $start
+            Test-ToolkitLog -Run $Run -Since $start -BeforeOffsets $logOffsets
             Test-Detected -Run $Run -Expected ($DeploymentType -ne 'Uninstall') -Detection $detection
             return $type
         }
@@ -482,21 +497,130 @@ public static class SandboxConfig
             return $folders.ToArray()
         }
 
-        function Test-ToolkitLog([System.String]$Run, [System.DateTime]$Since)
+        function Get-ToolkitFiles([System.String]$Filter)
         {
-            $log = Get-ChildItem -Path (Get-ToolkitLogFolders) -Filter '*.log' -Recurse -ErrorAction SilentlyContinue |
-                Where-Object { $_.LastWriteTime -ge $Since.AddSeconds(-5) -and $_.Name -match 'PSAppDeployToolkit' } |
-                Sort-Object -Property LastWriteTime -Descending | Select-Object -First 1
-            if (-not $log)
+            foreach ($folder in Get-ToolkitLogFolders)
+            {
+                if (Test-Path -LiteralPath $folder -PathType Container)
+                {
+                    Get-ChildItem -LiteralPath $folder -Filter $Filter -Recurse -File -ErrorAction SilentlyContinue
+                }
+            }
+        }
+
+        function Get-ToolkitLogOffsets
+        {
+            $offsets = @{}
+            foreach ($file in @(Get-ToolkitFiles -Filter '*.log'))
+            {
+                $offsets[$file.FullName] = [System.Int64]$file.Length
+            }
+            return $offsets
+        }
+
+        function Read-LogSlice([System.String]$Path, [System.Int64]$Offset = 0)
+        {
+            $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+            try
+            {
+                if ($Offset -gt 0 -and $stream.Length -ge $Offset)
+                {
+                    $null = $stream.Seek($Offset, [System.IO.SeekOrigin]::Begin)
+                }
+                $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8, $true)
+                try { return $reader.ReadToEnd() }
+                finally { $reader.Dispose() }
+            }
+            finally
+            {
+                $stream.Dispose()
+            }
+        }
+
+        function Read-CompressedToolkitLog([System.DateTime]$Since, [System.String]$CustomLog, [System.String]$CustomBase)
+        {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zips = @(Get-ToolkitFiles -Filter '*.zip' |
+                Where-Object { $_.LastWriteTime -ge $Since.AddSeconds(-5) } |
+                Sort-Object -Property LastWriteTime -Descending)
+            foreach ($zip in $zips)
+            {
+                $archive = $null
+                try
+                {
+                    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+                    $entries = @($archive.Entries | Where-Object { $_.Name -like '*.log' })
+                    $match = $entries | Where-Object {
+                        if ($CustomLog) { $_.Name -eq $CustomLog -or ($CustomBase -and $_.Name -like "$CustomBase*") -or $_.Name -match 'PSAppDeployToolkit' }
+                        else { $_.Name -match 'PSAppDeployToolkit' }
+                    } | Select-Object -First 1
+                    if (-not $match) { $match = $entries | Select-Object -First 1 }
+                    if ($match)
+                    {
+                        $reader = [System.IO.StreamReader]::new($match.Open(), [System.Text.Encoding]::UTF8, $true)
+                        try
+                        {
+                            return [pscustomobject]@{ Name = "$($zip.Name)/$($match.Name)"; Text = $reader.ReadToEnd() }
+                        }
+                        finally { $reader.Dispose() }
+                    }
+                }
+                catch { }
+                finally { if ($null -ne $archive) { $archive.Dispose() } }
+            }
+            return $null
+        }
+
+        function Test-ToolkitLog([System.String]$Run, [System.DateTime]$Since, [System.Collections.Hashtable]$BeforeOffsets = $null)
+        {
+            $customLog = if ($config.customLogName) { [System.String]$config.customLogName } else { '' }
+            $customBase = if ($customLog) { [System.IO.Path]::GetFileNameWithoutExtension($customLog) } else { '' }
+            $isLegacy = ([System.String]$config.logStyle -eq 'Legacy')
+            $log = @(Get-ToolkitFiles -Filter '*.log' |
+                Where-Object {
+                    $_.LastWriteTime -ge $Since.AddSeconds(-5) -and
+                    $(if ($customLog) { $_.Name -eq $customLog -or ($customBase -and $_.Name -like "$customBase*") -or $_.Name -match 'PSAppDeployToolkit' } else { $_.Name -match 'PSAppDeployToolkit' })
+                } |
+                Sort-Object -Property @{ Expression = { if ($customLog -and ($_.Name -eq $customLog -or ($customBase -and $_.Name -like "$customBase*"))) { 0 } else { 1 } }; Ascending = $true }, @{ Expression = { $_.LastWriteTime }; Descending = $true }) |
+                Select-Object -First 1
+
+            $text = $null
+            $logName = $null
+            if ($log)
+            {
+                $offset = if ($null -ne $BeforeOffsets -and $BeforeOffsets.ContainsKey($log.FullName)) { [System.Int64]$BeforeOffsets[$log.FullName] } else { 0L }
+                $text = Read-LogSlice -Path $log.FullName -Offset $offset
+                $logName = $log.Name
+            }
+            else
+            {
+                $archived = Read-CompressedToolkitLog -Since $Since -CustomLog $customLog -CustomBase $customBase
+                if ($archived)
+                {
+                    $text = $archived.Text
+                    $logName = $archived.Name
+                }
+            }
+
+            if ($null -eq $text)
             {
                 Add-Check -Id "$Run-log" -Title "Toolkit log for $($Run.ToLowerInvariant())" -Status 'warning' -Detail 'No toolkit log was written.' -Run $Run
                 return
             }
-            $text = Get-Content -LiteralPath $log.FullName -Raw
-            $errors = ([System.Text.RegularExpressions.Regex]::Matches($text, 'type="3"')).Count
-            $warnings = ([System.Text.RegularExpressions.Regex]::Matches($text, 'type="2"')).Count
+
+            $useLegacy = $isLegacy -or ($text -notmatch '<!\[LOG\[' -and $text -match '(?m)\[(?:Error|Warning)\]\s*::')
+            if ($useLegacy)
+            {
+                $errors = ([System.Text.RegularExpressions.Regex]::Matches($text, '(?m)\[Error\]\s*::')).Count
+                $warnings = ([System.Text.RegularExpressions.Regex]::Matches($text, '(?m)\[Warning\]\s*::')).Count
+            }
+            else
+            {
+                $errors = ([System.Text.RegularExpressions.Regex]::Matches($text, 'type="3"')).Count
+                $warnings = ([System.Text.RegularExpressions.Regex]::Matches($text, 'type="2"')).Count
+            }
             $status = if ($errors -gt 0 -or $warnings -gt 0) { 'warning' } else { 'passed' }
-            Add-Check -Id "$Run-log" -Title "Toolkit log for $($Run.ToLowerInvariant())" -Status $status -Detail "$errors errors and $warnings warnings in $($log.Name)." -Run $Run
+            Add-Check -Id "$Run-log" -Title "Toolkit log for $($Run.ToLowerInvariant())" -Status $status -Detail "$errors errors and $warnings warnings in $logName." -Run $Run
         }
 
         function Get-DetectionResult
@@ -665,9 +789,12 @@ public static class SandboxConfig
         try { Save-InstallerEvents -Since $runStart -Destination $installerLogs } catch { }
         foreach ($folder in Get-ToolkitLogFolders)
         {
-            if (Test-Path -LiteralPath $folder)
+            if (Test-Path -LiteralPath $folder -PathType Container)
             {
-                Copy-Item -Path "$folder\*" -Destination $logTarget -Recurse -Force -ErrorAction SilentlyContinue
+                foreach ($item in @(Get-ChildItem -LiteralPath $folder -ErrorAction SilentlyContinue))
+                {
+                    Copy-Item -LiteralPath $item.FullName -Destination $logTarget -Recurse -Force -ErrorAction SilentlyContinue
+                }
             }
         }
         Get-ChildItem -LiteralPath $logTarget -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $report.logs.Add($_.FullName.Substring($resultsDir.Length + 1)) }

@@ -326,6 +326,13 @@ public sealed partial class ToolkitLibrary
         var destRoot = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(destination))
             + System.IO.Path.DirectorySeparatorChar;
 
+        static bool IsRootDirectoryEntry(string entryKey)
+        {
+            var trimmed = entryKey.Replace('/', System.IO.Path.DirectorySeparatorChar)
+                .Trim(System.IO.Path.DirectorySeparatorChar);
+            return trimmed.Length == 0 || trimmed == ".";
+        }
+
         string SafePath(string entryKey)
         {
             var normalized = entryKey.Replace('/', System.IO.Path.DirectorySeparatorChar).TrimStart(System.IO.Path.DirectorySeparatorChar);
@@ -343,7 +350,7 @@ public sealed partial class ToolkitLibrary
             using var zip = ZipFile.OpenRead(source);
             foreach (var entry in zip.Entries)
             {
-                if (string.IsNullOrEmpty(entry.FullName))
+                if (string.IsNullOrEmpty(entry.FullName) || IsRootDirectoryEntry(entry.FullName))
                 {
                     continue;
                 }
@@ -362,6 +369,29 @@ public sealed partial class ToolkitLibrary
             return;
         }
 
+        static bool IsLinkEntry(SharpCompress.Common.IEntry entry)
+        {
+            if (!string.IsNullOrEmpty(entry.LinkTarget))
+            {
+                return true;
+            }
+
+            var rawAttrib = (entry as SharpCompress.Common.SevenZip.SevenZipEntry)?.ExtendedAttrib ?? entry.Attrib;
+            if (rawAttrib is { } value)
+            {
+                var attrib = unchecked((uint)value);
+                const uint winReparsePoint = 0x0400u;
+                const uint posixTypeMask = 0xF000u;
+                const uint posixSymlink = 0xA000u;
+                if ((attrib & winReparsePoint) != 0 || ((attrib >> 16) & posixTypeMask) == posixSymlink)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         if (source.EndsWith(".7z", StringComparison.OrdinalIgnoreCase))
         {
             try
@@ -371,7 +401,7 @@ public sealed partial class ToolkitLibrary
                 while (reader.MoveToNextEntry())
                 {
                     var entry = reader.Entry;
-                    if (string.IsNullOrEmpty(entry.Key) || !string.IsNullOrEmpty(entry.LinkTarget))
+                    if (string.IsNullOrEmpty(entry.Key) || IsLinkEntry(entry) || IsRootDirectoryEntry(entry.Key))
                     {
                         continue;
                     }
@@ -388,7 +418,7 @@ public sealed partial class ToolkitLibrary
                     reader.WriteEntryTo(output);
                 }
             }
-            catch (SharpCompress.Common.ArchiveException ex)
+            catch (Exception ex) when (ex is SharpCompress.Common.ArchiveException or EndOfStreamException or InvalidOperationException)
             {
                 throw new InvalidDataException($"The 7z archive couldn't be read: {ex.Message}", ex);
             }
@@ -573,28 +603,42 @@ public sealed partial class ToolkitLibrary
     public static void CopyDirectory(string source, string target, Func<string, bool>? include = null, CancellationToken ct = default)
     {
         Directory.CreateDirectory(target);
-        foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        var pending = new Queue<DirectoryInfo>();
+        pending.Enqueue(new DirectoryInfo(source));
+        while (pending.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
-            var rel = System.IO.Path.GetRelativePath(source, dir);
-            if (include is null || include(rel))
+            var current = pending.Dequeue();
+            foreach (var entry in current.EnumerateFileSystemInfos())
             {
-                Directory.CreateDirectory(System.IO.Path.Combine(target, rel));
-            }
-        }
+                ct.ThrowIfCancellationRequested();
+                var rel = System.IO.Path.GetRelativePath(source, entry.FullName);
+                if (entry is DirectoryInfo subDir)
+                {
+                    if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
 
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            ct.ThrowIfCancellationRequested();
-            var rel = System.IO.Path.GetRelativePath(source, file);
-            if (include is not null && !include(rel))
-            {
-                continue;
-            }
+                    if (include is null || include(rel))
+                    {
+                        Directory.CreateDirectory(System.IO.Path.Combine(target, rel));
+                    }
 
-            var dest = System.IO.Path.Combine(target, rel);
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
-            File.Copy(file, dest, overwrite: true);
+                    pending.Enqueue(subDir);
+                }
+                else if (entry is FileInfo file)
+                {
+                    if (include is not null && !include(rel))
+                    {
+                        continue;
+                    }
+
+                    var dest = System.IO.Path.Combine(target, rel);
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
+                    file.CopyTo(dest, overwrite: true);
+                }
+            }
         }
     }
 }

@@ -167,7 +167,8 @@ public sealed partial class LeftoverAnalysis
         var name = DisplayName(appName, vendor, report.AppName);
         var analysis = new LeftoverAnalysis { AppName = name, Total = report.Leftovers.Count };
         var apps = ReadApps(report);
-        var entries = report.Leftovers.Where(l => !string.IsNullOrWhiteSpace(l)).Select(Entry.Parse).ToList();
+        var hasFolderMarkers = report.Leftovers.Any(Entry.HasTrailingFolderMarker);
+        var entries = report.Leftovers.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => Entry.Parse(l, hasFolderMarkers)).ToList();
         Entry.MarkFolders(entries);
 
         // 1. Changes that have nothing to do with the app.
@@ -547,7 +548,15 @@ public sealed partial class LeftoverAnalysis
                     tasks.Add(entry.Path);
                     break;
                 case LeftoverItemKind.RegistryKey when entry.PerUser:
-                    userKeys.Add(entry.ToolkitPath);
+                    if (IsVendorContainer(entry, vendorTokens))
+                    {
+                        userKeys.AddRange(entry.Children.Select(c => c.ToolkitPath));
+                    }
+                    else
+                    {
+                        userKeys.Add(entry.ToolkitPath);
+                    }
+
                     break;
                 case LeftoverItemKind.RegistryKey:
                     if (IsVendorContainer(entry, vendorTokens))
@@ -561,7 +570,18 @@ public sealed partial class LeftoverAnalysis
                     }
 
                     break;
-                case LeftoverItemKind.Folder or LeftoverItemKind.File when entry.PerUser:
+                case LeftoverItemKind.Folder when entry.PerUser:
+                    if (IsVendorContainer(entry, vendorTokens) && entry.Children.Any(c => c.Kind == LeftoverItemKind.Folder))
+                    {
+                        profilePaths.AddRange(entry.Children.Select(c => c.ProfileRelative));
+                    }
+                    else
+                    {
+                        profilePaths.Add(entry.ProfileRelative);
+                    }
+
+                    break;
+                case LeftoverItemKind.File when entry.PerUser:
                     profilePaths.Add(entry.ProfileRelative);
                     break;
                 case LeftoverItemKind.Folder when IsVendorContainer(entry, vendorTokens):
@@ -1024,7 +1044,23 @@ public sealed partial class LeftoverAnalysis
             return new LeftoverItem { Kind = Kind, Text = Kind is LeftoverItemKind.Service or LeftoverItemKind.ScheduledTask ? Path : Display, Detail = detail, PerUser = PerUser };
         }
 
-        public static Entry Parse(string raw)
+        public static bool HasTrailingFolderMarker(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return false;
+            }
+
+            var text = raw.Trim();
+            return text.EndsWith('\\')
+                && !text.StartsWith("Service: ", StringComparison.OrdinalIgnoreCase)
+                && !text.StartsWith("Scheduled task: ", StringComparison.OrdinalIgnoreCase)
+                && !text.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase)
+                && !text.StartsWith("HKLM", StringComparison.OrdinalIgnoreCase)
+                && !text.StartsWith("HKCU", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static Entry Parse(string raw, bool hasFolderMarkers = false)
         {
             var text = raw.Trim();
             if (text.StartsWith("Service: ", StringComparison.OrdinalIgnoreCase))
@@ -1043,14 +1079,19 @@ public sealed partial class LeftoverAnalysis
                 return new Entry { Path = key, Kind = LeftoverItemKind.RegistryKey, PerUser = key.StartsWith("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase) };
             }
 
-            // Newer tests end folders with a backslash; for older ones, a known file extension tells.
+            // Newer tests end folders with a backslash, so anything without one is a file.
+            // Older reports omit trailing backslashes and fall back to the extension heuristic.
             var folder = text.EndsWith('\\');
             var path = text.TrimEnd('\\');
             var profile = UserProfile().Match(path);
             return new Entry
             {
                 Path = path,
-                Kind = folder || !FileExtension().IsMatch(path) ? LeftoverItemKind.Folder : LeftoverItemKind.File,
+                Kind = folder
+                    ? LeftoverItemKind.Folder
+                    : hasFolderMarkers
+                        ? LeftoverItemKind.File
+                        : !FileExtension().IsMatch(path) ? LeftoverItemKind.Folder : LeftoverItemKind.File,
                 PerUser = profile.Success,
                 ProfileRelative = profile.Success ? path[profile.Length..] : string.Empty,
             };

@@ -1,3 +1,4 @@
+using System.Management.Automation.Language;
 using System.Text.RegularExpressions;
 
 namespace Packwright.Core.Packaging;
@@ -26,10 +27,25 @@ public sealed partial class ExtensionLibrary
 
     public string Root { get; }
 
-    public static bool IsValidExtensionFolderName(string name) =>
-        !string.IsNullOrWhiteSpace(name) && ExtensionNamePattern().IsMatch(name.Trim());
+    public static bool IsValidExtensionFolderName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        var trimmed = name.Trim();
+        return ExtensionNamePattern().IsMatch(trimmed)
+            && trimmed.IndexOfAny(['\\', '/', ':']) < 0
+            && trimmed.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0
+            && !trimmed.Contains("..", StringComparison.Ordinal);
+    }
 
     public static bool IsValidName(string name) => IsValidExtensionFolderName(name);
+
+    private static bool HasMatchingModuleFile(string folder, string name) =>
+        File.Exists(System.IO.Path.Combine(folder, name + ".psd1"))
+        || File.Exists(System.IO.Path.Combine(folder, name + ".psm1"));
 
     public static string? ValidateFolder(string folder)
     {
@@ -45,10 +61,9 @@ public sealed partial class ExtensionLibrary
             return "Extension folders must be named PSAppDeployToolkit.<Name>.";
         }
 
-        var hasModule = File.Exists(System.IO.Path.Combine(trimmed, name + ".psd1"))
-            || File.Exists(System.IO.Path.Combine(trimmed, name + ".psm1"))
-            || Directory.EnumerateFiles(trimmed, "*.ps*1").Any();
-        return hasModule ? null : "The folder must contain a .psd1 or .psm1 PowerShell module file.";
+        return HasMatchingModuleFile(trimmed, name)
+            ? null
+            : $"The folder must contain {name}.psd1 or {name}.psm1.";
     }
 
     public static string? ResolvePath(string nameOrPath, string? projectDirectory = null, string? libraryRoot = null)
@@ -89,10 +104,7 @@ public sealed partial class ExtensionLibrary
             return null;
         }
 
-        var hasModule = File.Exists(System.IO.Path.Combine(trimmed, name + ".psd1"))
-            || File.Exists(System.IO.Path.Combine(trimmed, name + ".psm1"))
-            || Directory.EnumerateFiles(trimmed, "*.ps*1").Any();
-        if (!hasModule)
+        if (!HasMatchingModuleFile(trimmed, name))
         {
             return null;
         }
@@ -115,6 +127,95 @@ public sealed partial class ExtensionLibrary
         return new ExtensionInfo(name, trimmed, description);
     }
 
+    /// <summary>
+    /// Reads function names exported by a PSADT extension module folder without executing PowerShell.
+    /// </summary>
+    public static HashSet<string> GetExportedFunctions(string folder)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        {
+            return names;
+        }
+
+        var trimmed = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(folder));
+        var name = System.IO.Path.GetFileName(trimmed);
+        var scanScripts = true;
+        var psd1 = System.IO.Path.Combine(trimmed, name + ".psd1");
+        if (File.Exists(psd1))
+        {
+            try
+            {
+                var data = Import.Psd1Reader.Read(File.ReadAllText(psd1));
+                if (data.TryGetValue("FunctionsToExport", out var rawExport))
+                {
+                    var exported = rawExport switch
+                    {
+                        string s => [s],
+                        object?[] arr => arr.OfType<string>().ToArray(),
+                        _ => [],
+                    };
+                    var hasWildcard = exported.Any(e => e.Contains('*') || e.Contains('?'));
+                    if (!hasWildcard)
+                    {
+                        foreach (var fn in exported.Where(e => !string.IsNullOrWhiteSpace(e)))
+                        {
+                            names.Add(fn.Trim());
+                        }
+
+                        scanScripts = false;
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to scanning module scripts if manifest parsing fails.
+            }
+        }
+
+        if (scanScripts)
+        {
+            CollectScriptFunctions(new DirectoryInfo(trimmed), names);
+        }
+
+        return names;
+    }
+
+    private static void CollectScriptFunctions(DirectoryInfo directory, HashSet<string> names)
+    {
+        foreach (var entry in directory.EnumerateFileSystemInfos())
+        {
+            if (entry is DirectoryInfo subDir)
+            {
+                if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                CollectScriptFunctions(subDir, names);
+            }
+            else if (entry is FileInfo file && (file.Extension.Equals(".psm1", StringComparison.OrdinalIgnoreCase)
+                || file.Extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase)))
+            {
+                try
+                {
+                    var ast = Parser.ParseInput(File.ReadAllText(file.FullName), out _, out _);
+                    foreach (var fn in ast.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: true).Cast<FunctionDefinitionAst>())
+                    {
+                        if (!string.IsNullOrWhiteSpace(fn.Name))
+                        {
+                            names.Add(fn.Name);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable script files.
+                }
+            }
+        }
+    }
+
     public IReadOnlyList<ExtensionInfo> List()
     {
         if (!Directory.Exists(Root))
@@ -133,24 +234,103 @@ public sealed partial class ExtensionLibrary
     public ExtensionInfo ImportFolder(string sourceFolder)
     {
         var info = Inspect(sourceFolder)
-            ?? throw new InvalidOperationException("Choose a folder named PSAppDeployToolkit.<Name> containing a .psd1 or .psm1 module file.");
+            ?? throw new InvalidOperationException("Choose a folder named PSAppDeployToolkit.<Name> containing <Name>.psd1 or <Name>.psm1.");
 
         var destination = System.IO.Path.Combine(Root, info.Name);
-        if (Directory.Exists(destination))
+        if (!IsChildOfRoot(destination))
         {
-            Directory.Delete(destination, recursive: true);
+            throw new InvalidDataException($"'{info.Name}' isn't a valid extension folder name.");
         }
 
-        ToolkitLibrary.CopyDirectory(info.Path, destination);
-        return Inspect(destination)!;
+        var fullSource = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(info.Path));
+        var fullDestination = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(destination));
+        if (string.Equals(fullSource, fullDestination, StringComparison.OrdinalIgnoreCase))
+        {
+            return info;
+        }
+
+        var relative = System.IO.Path.GetRelativePath(fullSource, fullDestination);
+        if (!System.IO.Path.IsPathRooted(relative) && relative != ".."
+            && !relative.StartsWith(".." + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The extension source folder contains the extension library destination.");
+        }
+
+        Directory.CreateDirectory(Root);
+        var staged = System.IO.Path.Combine(Root, ".packwright-import-" + Guid.NewGuid().ToString("N"));
+        string? backup = null;
+        try
+        {
+            ToolkitLibrary.CopyDirectory(fullSource, staged);
+            if (Directory.Exists(fullDestination))
+            {
+                backup = System.IO.Path.Combine(Root, ".packwright-backup-" + Guid.NewGuid().ToString("N"));
+                Directory.Move(fullDestination, backup);
+            }
+
+            Directory.Move(staged, fullDestination);
+            if (backup is not null)
+            {
+                TryDeleteDirectory(backup);
+            }
+
+            return Inspect(fullDestination)!;
+        }
+        catch
+        {
+            if (backup is not null && !Directory.Exists(fullDestination) && Directory.Exists(backup))
+            {
+                try
+                {
+                    Directory.Move(backup, fullDestination);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            TryDeleteDirectory(staged);
+            throw;
+        }
     }
 
     public void Remove(string name)
     {
-        var path = System.IO.Path.Combine(Root, name);
+        if (!IsValidExtensionFolderName(name))
+        {
+            throw new ArgumentException($"'{name}' isn't a valid PSADT extension name.", nameof(name));
+        }
+
+        var path = System.IO.Path.Combine(Root, name.Trim());
+        if (!IsChildOfRoot(path))
+        {
+            throw new ArgumentException($"'{name}' resolves outside the extension library.", nameof(name));
+        }
+
         if (Directory.Exists(path))
         {
             Directory.Delete(path, recursive: true);
+        }
+    }
+
+    private bool IsChildOfRoot(string path)
+    {
+        var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Root)) + System.IO.Path.DirectorySeparatorChar;
+        var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
+        return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && full.Length > root.Length;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

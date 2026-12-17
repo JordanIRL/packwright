@@ -20,35 +20,35 @@ public static partial class Psd1Patcher
     public static string Apply(string content, IReadOnlyDictionary<string, string> patches, out List<string> notFound)
     {
         var remaining = new Dictionary<string, string>(patches, StringComparer.OrdinalIgnoreCase);
-        var lines = content.Replace("\r\n", "\n").Split('\n').ToList();
+        var lines = content.Replace("\r\n", "\n").Split('\n');
         var stack = new List<string>();
-        var signatureStart = lines.FindIndex(l => l.TrimStart().StartsWith("# SIG # Begin signature block", StringComparison.Ordinal));
+        var signatureStart = Array.FindIndex(lines, l => l.TrimStart().StartsWith("# SIG # Begin signature block", StringComparison.Ordinal));
+        var limit = signatureStart >= 0 ? signatureStart : lines.Length;
+        var output = new List<string>(lines.Length);
         var changed = false;
         var inBlockComment = false;
 
-        for (var i = 0; i < lines.Count; i++)
+        for (var i = 0; i < limit; i++)
         {
-            if (signatureStart >= 0 && i >= signatureStart)
-            {
-                break;
-            }
-
             var line = lines[i];
             var trimmed = line.Trim();
             if (inBlockComment)
             {
                 inBlockComment = !trimmed.Contains("#>", StringComparison.Ordinal);
+                output.Add(line);
                 continue;
             }
 
             if (trimmed.StartsWith("<#", StringComparison.Ordinal))
             {
                 inBlockComment = !trimmed.Contains("#>", StringComparison.Ordinal);
+                output.Add(line);
                 continue;
             }
 
             if (trimmed.StartsWith('#') || trimmed.Length == 0)
             {
+                output.Add(line);
                 continue;
             }
 
@@ -56,26 +56,44 @@ public static partial class Psd1Patcher
             if (m.Success)
             {
                 var key = m.Groups["key"].Value;
-                var value = StripComment(m.Groups["value"].Value.Trim());
+                var rawValue = m.Groups["value"].Value;
+                var value = StripComment(rawValue.Trim());
                 if (value.StartsWith("@{", StringComparison.Ordinal) && !value.EndsWith('}'))
                 {
                     stack.Add(key);
+                    output.Add(line);
                     continue;
                 }
 
+                var endLine = FindValueEndLine(lines, i, rawValue, limit);
                 var path = string.Join('.', stack.Skip(1).Append(key));
                 if (remaining.Remove(path, out var replacement))
                 {
-                    lines[i] = $"{m.Groups["indent"].Value}{key} = {replacement}";
+                    var replacementLines = replacement.Replace("\r\n", "\n").Split('\n');
+                    output.Add($"{m.Groups["indent"].Value}{key} = {replacementLines[0]}");
+                    for (var r = 1; r < replacementLines.Length; r++)
+                    {
+                        output.Add(replacementLines[r]);
+                    }
+
                     changed = true;
                 }
+                else
+                {
+                    for (var j = i; j <= endLine; j++)
+                    {
+                        output.Add(lines[j]);
+                    }
+                }
 
+                i = endLine;
                 continue;
             }
 
             if (StripComment(trimmed) == "@{")
             {
                 stack.Add("<root>");
+                output.Add(line);
                 continue;
             }
 
@@ -83,23 +101,125 @@ public static partial class Psd1Patcher
             {
                 stack.RemoveAt(stack.Count - 1);
             }
+
+            output.Add(line);
         }
 
         notFound = [.. remaining.Keys];
-        if (changed && signatureStart >= 0)
+        if (signatureStart >= 0)
         {
-            // The Authenticode signature no longer matches; drop it so the file can be re-signed cleanly.
-            lines = lines.Take(signatureStart).ToList();
-            while (lines.Count > 0 && lines[^1].Trim().Length == 0)
+            if (changed)
             {
-                lines.RemoveAt(lines.Count - 1);
-            }
+                // The Authenticode signature no longer matches; drop it so the file can be re-signed cleanly.
+                while (output.Count > 0 && output[^1].Trim().Length == 0)
+                {
+                    output.RemoveAt(output.Count - 1);
+                }
 
-            lines.Add(string.Empty);
+                output.Add(string.Empty);
+            }
+            else
+            {
+                for (var i = signatureStart; i < lines.Length; i++)
+                {
+                    output.Add(lines[i]);
+                }
+            }
         }
 
-        return string.Join("\r\n", lines);
+        return string.Join("\r\n", output);
     }
+
+    private static int FindValueEndLine(string[] lines, int startLine, string initialValue, int limit)
+    {
+        var trimmed = initialValue.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] == '@' && (IsSingleQuoteChar(trimmed[1]) || IsDoubleQuoteChar(trimmed[1])))
+        {
+            var isSingleHere = IsSingleQuoteChar(trimmed[1]);
+            for (var lineIndex = startLine + 1; lineIndex < limit; lineIndex++)
+            {
+                var candidate = lines[lineIndex];
+                if (candidate.Length >= 2 && candidate[1] == '@'
+                    && (isSingleHere ? IsSingleQuoteChar(candidate[0]) : IsDoubleQuoteChar(candidate[0])))
+                {
+                    return lineIndex;
+                }
+            }
+
+            return limit - 1;
+        }
+
+        var inSingle = false;
+        var inDouble = false;
+        var parenDepth = 0;
+        var currentLine = startLine;
+        var segment = initialValue;
+
+        while (true)
+        {
+            for (var i = 0; i < segment.Length; i++)
+            {
+                var c = segment[i];
+                if (inSingle)
+                {
+                    if (IsSingleQuoteChar(c))
+                    {
+                        if (i + 1 < segment.Length && segment[i + 1] == c)
+                        {
+                            i++;
+                        }
+                        else
+                        {
+                            inSingle = false;
+                        }
+                    }
+                }
+                else if (inDouble)
+                {
+                    if (c == '`' && i + 1 < segment.Length)
+                    {
+                        i++;
+                    }
+                    else if (IsDoubleQuoteChar(c))
+                    {
+                        inDouble = false;
+                    }
+                }
+                else if (IsSingleQuoteChar(c))
+                {
+                    inSingle = true;
+                }
+                else if (IsDoubleQuoteChar(c))
+                {
+                    inDouble = true;
+                }
+                else if (c == '#')
+                {
+                    break;
+                }
+                else if (c == '(')
+                {
+                    parenDepth++;
+                }
+                else if (c == ')' && parenDepth > 0)
+                {
+                    parenDepth--;
+                }
+            }
+
+            if ((!inSingle && !inDouble && parenDepth == 0) || currentLine + 1 >= limit)
+            {
+                return currentLine;
+            }
+
+            currentLine++;
+            segment = lines[currentLine];
+        }
+    }
+
+    private static bool IsSingleQuoteChar(char c) => c is '\'' or '‘' or '’' or '‚' or '‛';
+
+    private static bool IsDoubleQuoteChar(char c) => c is '"' or '“' or '”' or '„';
 
     /// <summary>The config.psd1 values a project overrides.</summary>
     public static Dictionary<string, string> ConfigPatches(ToolkitOptions t, IReadOnlyDictionary<string, string>? assetNames = null)
@@ -317,21 +437,40 @@ public static partial class Psd1Patcher
         return p;
     }
 
+    /// <summary>True when <paramref name="value"/> is a valid #RRGGBB, #AARRGGBB, 0xRRGGBB or 0xAARRGGBB hex colour.</summary>
+    public static bool IsValidAccentColor(string? value) => NormalizeAccent(value ?? string.Empty) is not null;
+
     /// <summary>Returns the accent colour as an unquoted 0xAARRGGBB literal, or null when not set or invalid.</summary>
     public static string? NormalizeAccent(string value)
     {
-        var v = value.Trim().TrimStart('#');
-        if (v.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(value))
         {
-            v = v[2..];
+            return null;
         }
 
-        if (v.Length == 6)
+        var v = value.Trim();
+        string hex;
+        if (v.StartsWith('#'))
         {
-            v = "FF" + v;
+            hex = v[1..];
+        }
+        else if (v.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            hex = v[2..];
+        }
+        else
+        {
+            return null;
         }
 
-        return v.Length == 8 && uint.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _) ? "0x" + v.ToUpperInvariant() : null;
+        if (hex.Length == 6)
+        {
+            hex = "FF" + hex;
+        }
+
+        return hex.Length == 8 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _)
+            ? "0x" + hex.ToUpperInvariant()
+            : null;
     }
 
     private static readonly string[] SubtitleSections =
@@ -448,6 +587,46 @@ public static partial class Psd1Patcher
         return p;
     }
 
+    /// <summary>Updates subtitles and any explicit custom welcome/wording overrides in a localized strings.psd1.</summary>
+    public static Dictionary<string, string> LocalizedStringsPatches(string content, PackageProject project)
+    {
+        var p = LocalizedSubtitlePatches(content, project);
+        foreach (var (key, value) in StringsPatches(project.Experience))
+        {
+            p[key] = value;
+        }
+
+        var wording = project.Experience.Wording;
+        if (wording.HasAnyOverride)
+        {
+            foreach (var type in Enum.GetValues<DeploymentType>())
+            {
+                var key = type.ToString();
+                if (!string.IsNullOrWhiteSpace(wording.WelcomeCloseMessage))
+                {
+                    p[$"CloseAppsPrompt.Fluent.DialogMessage.{key}"] = Ps.DataString(wording.WelcomeCloseMessage.Trim());
+                }
+
+                if (!string.IsNullOrWhiteSpace(wording.WelcomeNoProcessesMessage))
+                {
+                    p[$"CloseAppsPrompt.Fluent.DialogMessageNoProcesses.{key}"] = Ps.DataString(wording.WelcomeNoProcessesMessage.Trim());
+                }
+
+                if (!string.IsNullOrWhiteSpace(wording.RestartMessage))
+                {
+                    p[$"RestartPrompt.Message.{key}"] = Ps.DataString(wording.RestartMessage.Trim());
+                }
+
+                if (!string.IsNullOrWhiteSpace(wording.BlockExecutionMessage))
+                {
+                    p[$"BlockExecutionText.Message.{key}"] = Ps.DataString(wording.BlockExecutionMessage.Trim());
+                }
+            }
+        }
+
+        return p;
+    }
+
     /// <summary>Updates the subtitles in a localized strings.psd1 while keeping its translated deployment text.</summary>
     public static Dictionary<string, string> LocalizedSubtitlePatches(string content, PackageProject project)
     {
@@ -515,9 +694,9 @@ public static partial class Psd1Patcher
             var c = value[i];
             if (inSingle)
             {
-                if (c == '\'')
+                if (IsSingleQuoteChar(c))
                 {
-                    if (i + 1 < value.Length && value[i + 1] == '\'')
+                    if (i + 1 < value.Length && value[i + 1] == c)
                     {
                         i++;
                     }
@@ -533,16 +712,16 @@ public static partial class Psd1Patcher
                 {
                     i++;
                 }
-                else if (c == '"')
+                else if (IsDoubleQuoteChar(c))
                 {
                     inDouble = false;
                 }
             }
-            else if (c == '\'')
+            else if (IsSingleQuoteChar(c))
             {
                 inSingle = true;
             }
-            else if (c == '"')
+            else if (IsDoubleQuoteChar(c))
             {
                 inDouble = true;
             }

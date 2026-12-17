@@ -72,6 +72,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _toastTimer.Stop();
         SettingsPage.PropertyChanged -= OnSettingsPagePropertyChanged;
         DisposeSessionPages();
+        DialogPreviewRenderer.Dispose();
         Session?.Dispose();
         Home.Dispose();
         SettingsPage.Dispose();
@@ -223,6 +224,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public ExtensionLibrary Extensions { get; }
 
+    /// <summary>Persistent worker that renders real PSAppDeployToolkit dialogs for User experience.</summary>
+    internal PsadtDialogPreviewRenderer DialogPreviewRenderer { get; } = new();
+
     public HomeViewModel Home { get; }
 
     public SettingsPageViewModel SettingsPage { get; }
@@ -326,8 +330,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 return string.Empty;
             }
 
-            var app = s.Project.App;
-            var name = string.Join(' ', new[] { app.Vendor, app.Name }.Where(p => !string.IsNullOrWhiteSpace(p)));
+            var name = s.Project.App.DefaultInstallTitle;
             return name.Length > 0 ? name : s.DisplayName;
         }
     }
@@ -1872,7 +1875,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         var fallbackName = s.Project.RemediationOnly ? "RemovalRemediation" : "Package";
-        var suggested = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(s.Project.App.DisplayTitle) ? fallbackName : s.Project.App.DisplayTitle) + ProjectSerializer.Extension;
+        var suggested = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(s.Project.App.NameWithVersion) ? fallbackName : s.Project.App.NameWithVersion) + ProjectSerializer.Extension;
         var path = await Dialogs.SaveFileAsync("Save project", suggested, ProjectSerializer.Extension.TrimStart('.'), FileTypes.Projects);
         if (path is null || Session != s)
         {

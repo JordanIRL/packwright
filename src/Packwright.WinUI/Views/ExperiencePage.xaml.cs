@@ -2,9 +2,13 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Packwright.App.ViewModels;
 using Packwright.Core.Models;
 using Packwright.WinUI.Controls;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 using Windows.System;
 
 namespace Packwright.WinUI.Views;
@@ -15,6 +19,7 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
     private bool _syncingSection;
     private bool _syncingType;
     private bool _syncingPreviewTheme;
+    private bool _zoomDialogOpen;
 
     public ExperiencePage(ExperiencePageViewModel vm)
     {
@@ -151,6 +156,109 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         if (sender is FrameworkElement { Tag: string hex })
         {
             Vm.UseSwatchCommand.Execute(hex);
+        }
+    }
+
+    private async void OnZoomPreview(object sender, RoutedEventArgs e)
+    {
+        if (_zoomDialogOpen || XamlRoot is null || sender is not FrameworkElement { Tag: string kind })
+        {
+            return;
+        }
+
+        var (title, bytes) = kind switch
+        {
+            "Welcome" => (Vm.Preview.WelcomeHeading, Vm.RealWelcomePng),
+            "Progress" => (Vm.Preview.ProgressHeading, Vm.RealProgressPng),
+            "Completion" => ("Completion message", Vm.RealCompletionPng),
+            "Restart" => (Vm.Preview.RestartHeading, Vm.RealRestartPng),
+            _ => (string.Empty, null),
+        };
+        if (bytes is not { Length: > 0 })
+        {
+            return;
+        }
+
+        _zoomDialogOpen = true;
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(bytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+
+            // Rendered at 144 DPI (1.5x); divide by 1.5 so the lightbox displays exact 1:1 DIP size.
+            double naturalWidth = 600;
+            stream.Seek(0);
+            try
+            {
+                var decoder = await BitmapDecoder.CreateAsync(stream);
+                naturalWidth = Math.Round(decoder.PixelWidth / 1.5);
+            }
+            catch (Exception)
+            {
+            }
+
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+
+            var themeLabel = Vm.RealPreviewDarkMode ? "Dark mode" : "Light mode";
+            var toolkitLabel = Vm.RealPreviewToolkitVersion.Length > 0
+                ? $"PSAppDeployToolkit {Vm.RealPreviewToolkitVersion} · {themeLabel} · Actual size"
+                : $"{themeLabel} · Actual size";
+
+            var body = new StackPanel { Spacing = 12 };
+            body.Children.Add(new TextBlock
+            {
+                Text = toolkitLabel,
+                Style = (Style)Application.Current.Resources["CaptionStyle"],
+            });
+
+            var imageFrame = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                BorderBrush = PreviewSurface.BorderBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = new Image
+                {
+                    Source = bitmap,
+                    MaxWidth = naturalWidth,
+                    Stretch = Stretch.Uniform,
+                },
+            };
+            body.Children.Add(new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = 560,
+                Content = imageFrame,
+            });
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
+                Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+                Title = title,
+                Content = body,
+                CloseButtonText = "Close",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            dialog.Resources["ContentDialogMaxWidth"] = Math.Max(680.0, naturalWidth + 80.0);
+            await dialog.ShowAsync();
+        }
+        catch (Exception)
+        {
+            // Ignore transient WinUI dialog/decode failures.
+        }
+        finally
+        {
+            _zoomDialogOpen = false;
         }
     }
 }

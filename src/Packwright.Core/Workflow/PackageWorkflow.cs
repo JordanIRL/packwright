@@ -88,7 +88,7 @@ public static class PackageWorkflow
             AreaStep("files", "Package files", errors, [IssueArea.Files],
                 project.Files.Count == 0 ? "No files added." : $"{Plural(project.Files.Count, "item")} ready to copy into the package.", null),
             AreaStep("application", "Name and version", errors, [IssueArea.Application],
-                string.IsNullOrWhiteSpace(project.App.Name) ? null : project.App.DisplayTitle,
+                string.IsNullOrWhiteSpace(project.App.Name) ? null : project.App.NameWithVersion,
                 "Give the app a name and version."),
             StepsStep(project, errors),
             AreaStep("experience", "What people see", errors, [IssueArea.Experience], ExperienceSummary(project), null),

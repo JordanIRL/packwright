@@ -109,11 +109,11 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
     public async Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update)
     {
         var content = new StackPanel { Spacing = 14 };
-        if (!string.IsNullOrWhiteSpace(update.Updated.App.DisplayTitle))
+        if (!string.IsNullOrWhiteSpace(update.Updated.App.NameWithVersion))
         {
             content.Children.Add(new TextBlock
             {
-                Text = update.Updated.App.DisplayTitle,
+                Text = update.Updated.App.NameWithVersion,
                 Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
                 TextWrapping = TextWrapping.Wrap,
             });

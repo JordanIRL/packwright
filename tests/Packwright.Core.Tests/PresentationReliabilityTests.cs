@@ -695,4 +695,47 @@ public sealed class PresentationReliabilityTests
             TryDelete(work);
         }
     }
+
+    [Fact]
+    public async Task TitleBarAndSidebarShowAppNameWithoutPrependingThePublisher()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            project.App.Vendor = "Citrix Systems";
+            project.App.Name = "Citrix Workspace";
+            project.App.Version = "26.10.0";
+            vm.OpenSession(project, null);
+
+            Assert.Equal("Citrix Workspace", vm.ProjectPrimaryLabel);
+            Assert.Equal("v26.10.0 · Not saved yet", vm.ProjectSecondaryLabel);
+            Assert.Equal("Citrix Workspace 26.10.0", vm.Session!.DisplayName);
+            Assert.Equal("Citrix Workspace 26.10.0 • – Packwright", vm.WindowTitle);
+            Assert.Equal("Citrix Workspace 26.10.0", vm.Home.OpenProjectName);
+
+            dialogs.NextSaveFile = null;
+            await vm.SaveAsAsync();
+            var saveCall = Assert.Single(dialogs.SaveCalls);
+            Assert.Equal("Citrix Workspace 26.10.0.pwproj", saveCall.DefaultName);
+
+            // Falling back to the publisher happens only when the app name itself is blank.
+            project.App.Name = string.Empty;
+            vm.RefreshSession(force: true);
+            Assert.Equal("Citrix Systems", vm.ProjectPrimaryLabel);
+            Assert.Equal("Citrix Systems 26.10.0", vm.Session.DisplayName);
+
+            // With neither name nor publisher set, avoid showing a bare version number as the title.
+            project.App.Vendor = string.Empty;
+            vm.RefreshSession(force: true);
+            Assert.Equal(string.Empty, project.App.NameWithVersion);
+            Assert.Equal("New package", vm.Session.DisplayName);
+            Assert.Equal("New package", vm.ProjectPrimaryLabel);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
 }

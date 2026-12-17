@@ -159,6 +159,12 @@ public partial class AppInfo : ObservableObject
     [JsonIgnore]
     public string DefaultInstallTitle => !string.IsNullOrWhiteSpace(Name) ? Name.Trim() : Vendor.Trim();
 
+    /// <summary>The app's name and version without the publisher, such as "Citrix Workspace 26.10.0".</summary>
+    [JsonIgnore]
+    public string NameWithVersion => DefaultInstallTitle is { Length: > 0 } name
+        ? (string.IsNullOrWhiteSpace(Version) ? name : $"{name} {Version.Trim()}")
+        : string.Empty;
+
     /// <summary>The title shown in deployment dialogs: the custom title when set, otherwise <see cref="DefaultInstallTitle"/>.</summary>
     [JsonIgnore]
     public string EffectiveInstallTitle => !string.IsNullOrWhiteSpace(InstallTitle) ? InstallTitle.Trim() : DefaultInstallTitle;
@@ -167,6 +173,7 @@ public partial class AppInfo : ObservableObject
     {
         OnPropertyChanged(nameof(DisplayTitle));
         OnPropertyChanged(nameof(DefaultInstallTitle));
+        OnPropertyChanged(nameof(NameWithVersion));
         OnPropertyChanged(nameof(EffectiveInstallTitle));
     }
 
@@ -174,10 +181,15 @@ public partial class AppInfo : ObservableObject
     {
         OnPropertyChanged(nameof(DisplayTitle));
         OnPropertyChanged(nameof(DefaultInstallTitle));
+        OnPropertyChanged(nameof(NameWithVersion));
         OnPropertyChanged(nameof(EffectiveInstallTitle));
     }
 
-    partial void OnVersionChanged(string value) => OnPropertyChanged(nameof(DisplayTitle));
+    partial void OnVersionChanged(string value)
+    {
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(NameWithVersion));
+    }
 
     partial void OnInstallTitleChanged(string value) => OnPropertyChanged(nameof(EffectiveInstallTitle));
 }

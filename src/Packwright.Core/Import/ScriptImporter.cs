@@ -200,6 +200,7 @@ public static partial class ScriptImporter
             }
 
             if (Str("Toolkit.LogPath") is { Length: > 0 } logPath
+                && !ToolkitOptions.IsDefaultLogPath(logPath)
                 && !logPath.Equals("$envWinDir\\Logs\\Software", StringComparison.OrdinalIgnoreCase)
                 && !logPath.Equals("$env:SystemRoot\\Logs\\Software", StringComparison.OrdinalIgnoreCase))
             {

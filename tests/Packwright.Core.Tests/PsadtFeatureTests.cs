@@ -1114,6 +1114,110 @@ public class PsadtFeatureTests
         }
     }
 
+    [Fact]
+    public async Task PackagesDefaultToIntuneDiagnosticsLogFolderAcrossBuildSandboxImportAndValidation()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var work = Path.Combine(Path.GetTempPath(), "pw-intunelog-" + Guid.NewGuid().ToString("N"));
+        var tk = TestPaths.CreateToolkit();
+        try
+        {
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT");
+            Assert.Equal(string.Empty, project.Toolkit.LogPath);
+            Assert.Equal(ToolkitOptions.DefaultLogPath, project.Toolkit.EffectiveLogPath);
+            Assert.DoesNotContain("effectiveLogPath", ProjectSerializer.Serialize(project), StringComparison.OrdinalIgnoreCase);
+
+            var build = await PackageBuilder.BuildAsync(project, new BuildOptions
+            {
+                ToolkitPath = tk,
+                OutputPath = Path.Combine(work, "DefaultOut"),
+            });
+            Assert.Empty(build.Warnings);
+
+            var configText = File.ReadAllText(Path.Combine(build.PackagePath, "Config", "config.psd1"));
+            Assert.Empty(ScriptAnalyzer.SyntaxErrors(configText));
+            var config = Psd1Reader.Read(configText);
+            Assert.Equal(ToolkitOptions.DefaultLogPath, Psd1Reader.GetString(config, "Toolkit.LogPath"));
+            Assert.Equal(@"$envProgramData\Logs\Software", Psd1Reader.GetString(config, "Toolkit.LogPathNoAdminRights"));
+            Assert.Null(Psd1Reader.Get(config, "MSI.LogPath"));
+
+            var readme = File.ReadAllText(Path.Combine(build.IntunePath, "README.txt"));
+            Assert.Contains($"Log folder:        {ToolkitOptions.DefaultLogPath}", readme);
+
+            var testConfig = File.ReadAllText(Path.Combine(build.SandboxPath, "test-config.json"));
+            Assert.Contains(@"Microsoft\\IntuneManagementExtension\\Logs", testConfig);
+            var runner = File.ReadAllText(Path.Combine(build.SandboxPath, "Run-Test.ps1"));
+            Assert.Empty(ScriptAnalyzer.SyntaxErrors(runner));
+            Assert.Contains(@"$env:ProgramData\Microsoft\IntuneManagementExtension\Logs", runner);
+
+            // Re-importing a Packwright-built package recognises the Intune diagnostics folder as the default.
+            var reimported = ScriptImporter.ImportFolder(build.PackagePath);
+            Assert.True(reimported.Success);
+            Assert.Equal(string.Empty, reimported.Project.Toolkit.LogPath);
+
+            // A custom log folder overrides the Intune default and survives round-trip import.
+            project.Toolkit.LogPath = @"C:\Logs\Custom";
+            var customBuild = await PackageBuilder.BuildAsync(project, new BuildOptions
+            {
+                ToolkitPath = tk,
+                OutputPath = Path.Combine(work, "CustomOut"),
+            });
+            var customConfig = Psd1Reader.Read(File.ReadAllText(Path.Combine(customBuild.PackagePath, "Config", "config.psd1")));
+            Assert.Equal(@"C:\Logs\Custom", Psd1Reader.GetString(customConfig, "Toolkit.LogPath"));
+            Assert.Equal(@"C:\Logs\Custom", ScriptImporter.ImportFolder(customBuild.PackagePath).Project.Toolkit.LogPath);
+
+            // Validation warns when subfolders are enabled inside Intune's diagnostics folder, and not for custom folders.
+            project.Toolkit.LogToSubfolder = true;
+            Assert.DoesNotContain(
+                ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false),
+                i => i.Message.Contains("Intune diagnostics", StringComparison.OrdinalIgnoreCase));
+
+            project.Toolkit.LogPath = string.Empty;
+            var subfolderWarning = Assert.Single(
+                ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false),
+                i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Intune diagnostics", StringComparison.OrdinalIgnoreCase));
+            Assert.Same(project.Toolkit, subfolderWarning.Target);
+
+            project.Toolkit.LogPath = @"C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\";
+            project.Toolkit.LogToSubfolder = false;
+            project.Toolkit.LogToHierarchy = true;
+            Assert.Contains(
+                ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false),
+                i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Intune diagnostics", StringComparison.OrdinalIgnoreCase));
+
+            // View model summaries and issue navigation point cleanly to Logging & toolkit.
+            var settings = new AppSettings { StorageFolder = work, PersistChanges = false };
+            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            project.Toolkit.LogPath = string.Empty;
+            project.Toolkit.LogToHierarchy = false;
+            main.OpenSession(project, null);
+
+            main.GoTo(subfolderWarning);
+            var overview = Assert.IsType<OverviewPageViewModel>(main.CurrentPage);
+            Assert.Equal(OverviewTab.Toolkit, overview.SelectedTab);
+            Assert.False(overview.Application.HasCustomLogging);
+            Assert.Equal("Intune diagnostics folder", overview.Application.LoggingSummary);
+
+            project.Toolkit.LogPath = ToolkitOptions.DefaultLogPath;
+            Assert.False(overview.Application.HasCustomLogging);
+            project.Toolkit.LogPath = @"C:\Logs\Custom";
+            Assert.True(overview.Application.HasCustomLogging);
+            Assert.Contains("Custom folder", overview.Application.LoggingSummary);
+        }
+        finally
+        {
+            if (Directory.Exists(work))
+            {
+                Directory.Delete(work, recursive: true);
+            }
+
+            if (Directory.Exists(tk))
+            {
+                Directory.Delete(tk, recursive: true);
+            }
+        }
+    }
+
     private sealed class StubUiPlatform : UiPlatform
     {
         public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new StubTimer();

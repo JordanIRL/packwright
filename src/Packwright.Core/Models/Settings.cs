@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Packwright.Core.Models;
@@ -100,9 +101,43 @@ public partial class ToolkitOptions : ObservableObject
     /// <summary>Optional dark-mode accent colour (PSADT 4.2+). Empty matches <see cref="FluentAccentColor"/>.</summary>
     [ObservableProperty] public partial string FluentAccentColorDark { get; set; } = string.Empty;
 
+    /// <summary>Default log folder collected by Intune's Collect diagnostics action.</summary>
+    public const string DefaultLogPath = @"$env:ProgramData\Microsoft\IntuneManagementExtension\Logs";
+
     [ObservableProperty] public partial string CompanyName { get; set; } = string.Empty;
-    [ObservableProperty] public partial string LogPath { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveLogPath))]
+    public partial string LogPath { get; set; } = string.Empty;
+
     [ObservableProperty] public partial string LogPathNoAdminRights { get; set; } = string.Empty;
+
+    /// <summary>Log folder written to config.psd1: the custom path when set, otherwise Intune's diagnostics folder.</summary>
+    [JsonIgnore]
+    public string EffectiveLogPath => string.IsNullOrWhiteSpace(LogPath) ? DefaultLogPath : LogPath.Trim();
+
+    /// <summary>True when <paramref name="path"/> is empty or matches Packwright's default Intune diagnostics log path.</summary>
+    public static bool IsDefaultLogPath(string? path)
+    {
+        var normalized = NormalizeLogPath(path);
+        return normalized.Length == 0
+            || normalized.Equals(DefaultLogPath, StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals(@"$envProgramData\Microsoft\IntuneManagementExtension\Logs", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>True when <paramref name="path"/> targets Intune's diagnostics log folder (via variable or drive path).</summary>
+    public static bool IsIntuneDiagnosticsLogPath(string? path)
+    {
+        var normalized = NormalizeLogPath(path);
+        return IsDefaultLogPath(normalized)
+            || normalized.Equals(@"%ProgramData%\Microsoft\IntuneManagementExtension\Logs", StringComparison.OrdinalIgnoreCase)
+            || (normalized.Length == @"C:\ProgramData\Microsoft\IntuneManagementExtension\Logs".Length
+                && char.IsAsciiLetter(normalized[0])
+                && normalized[1..].Equals(@":\ProgramData\Microsoft\IntuneManagementExtension\Logs", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizeLogPath(string? path) =>
+        (path ?? string.Empty).Trim().Replace('/', '\\').TrimEnd('\\');
     [ObservableProperty] public partial bool LogToSubfolder { get; set; }
     [ObservableProperty] public partial bool LogToHierarchy { get; set; }
     [ObservableProperty] public partial bool CompressLogs { get; set; }

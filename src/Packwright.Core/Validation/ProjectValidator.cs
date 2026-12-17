@@ -133,6 +133,14 @@ public static class ProjectValidator
             }
         }
 
+        if ((project.Toolkit.LogToSubfolder || project.Toolkit.LogToHierarchy)
+            && ToolkitOptions.IsIntuneDiagnosticsLogPath(project.Toolkit.EffectiveLogPath))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Application,
+                "Intune diagnostics only collects files directly in the log folder, not subfolders. Choose Single folder under Logging & toolkit so deployment logs are collected.",
+                Target: project.Toolkit));
+        }
+
         if (onDisk)
         {
             var seenExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

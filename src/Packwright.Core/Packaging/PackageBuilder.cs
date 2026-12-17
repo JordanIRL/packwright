@@ -441,6 +441,7 @@ public static partial class PackageBuilder
         sb.AppendLine($"Install behaviour: {project.Intune.InstallExperience}");
         sb.AppendLine($"Restart behaviour: {project.Intune.RestartBehavior}");
         sb.AppendLine($"Max run time:      {project.Intune.MaxRuntimeMinutes} minutes");
+        sb.AppendLine($"Log folder:        {project.Toolkit.EffectiveLogPath}");
         sb.AppendLine();
         sb.AppendLine("Return codes:");
         foreach (var rc in project.Intune.ReturnCodes)

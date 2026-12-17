@@ -40,7 +40,7 @@ public sealed class AppSettings
     /// <summary>Default welcome prompt preset for new packages (Quiet, AskToClose, AllowDefer, AlwaysAsk).</summary>
     public string DefaultExperiencePreset { get; set; } = string.Empty;
 
-    /// <summary>Default toolkit log folder for new packages. Empty uses toolkit default.</summary>
+    /// <summary>Default toolkit log folder for new packages. Empty uses Intune's diagnostics folder.</summary>
     public string DefaultLogPath { get; set; } = string.Empty;
 
     /// <summary>Default log organisation for new packages: Flat, Subfolder or Hierarchy.</summary>

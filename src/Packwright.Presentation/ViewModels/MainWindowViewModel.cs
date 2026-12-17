@@ -751,7 +751,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 else if (_overviewPage is not null)
                 {
-                    if (string.IsNullOrWhiteSpace(Session?.Project.App.Name))
+                    if (issue.Target is ToolkitOptions)
+                    {
+                        _overviewPage.SelectToolkit();
+                    }
+                    else if (string.IsNullOrWhiteSpace(Session?.Project.App.Name))
                     {
                         _overviewPage.SelectSummary();
                     }

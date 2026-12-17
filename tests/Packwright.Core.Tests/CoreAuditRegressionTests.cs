@@ -1064,13 +1064,12 @@ public class CoreAuditRegressionTests
     }
 
     [Fact]
-    public void ProjectValidatorWarnsWhenBannerImageIsMissingOnDisk()
+    public void ProjectValidatorIgnoresMissingLegacyBannerImage()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
         project.Toolkit.BannerPath = Path.Combine(TestPaths.NewTempDirectory(), "missing-banner.png");
 
-        var warning = Assert.Single(ProjectValidator.Validate(project), i => i.Area == IssueArea.Experience && i.Message.Contains("missing-banner.png"));
-        Assert.Equal(IssueSeverity.Warning, warning.Severity);
+        Assert.DoesNotContain(ProjectValidator.Validate(project), i => i.Message.Contains("missing-banner.png"));
         Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Message.Contains("missing-banner.png"));
     }
 

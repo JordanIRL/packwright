@@ -73,10 +73,9 @@ public static class ProjectFingerprint
                 for (var i = 0; i < exts.Count && i < project.Toolkit.Extensions.Count; i++)
                 {
                     var raw = project.Toolkit.Extensions[i].Trim();
-                    if (raw.Contains('\\') || raw.Contains('/'))
-                    {
-                        exts[i] = Resolve(raw);
-                    }
+                    exts[i] = raw.Contains('\\') || raw.Contains('/')
+                        ? Resolve(raw)
+                        : raw;
                 }
             }
         }

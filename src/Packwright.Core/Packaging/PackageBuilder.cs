@@ -96,12 +96,13 @@ public static partial class PackageBuilder
         CheckSource(project.ResolvePath(project.Toolkit.BannerPath));
         CheckSource(effectiveTaskbarIcon);
         var resolvedExtensions = new List<(string Entry, string SourcePath, string Name)>();
+        var seenExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
         {
             var extPath = ExtensionLibrary.ResolvePath(entry, project.ProjectDirectory, options.ExtensionLibraryRoot);
             if (extPath is null)
             {
-                throw new DirectoryNotFoundException($"Can't find PSADT extension '{entry}'. Check Overview → App & toolkit details or Settings.");
+                throw new DirectoryNotFoundException($"Can't find PSADT extension '{entry}'. Check Overview → Extensions or Settings.");
             }
 
             if (ExtensionLibrary.ValidateFolder(extPath) is { } extError)
@@ -109,8 +110,14 @@ public static partial class PackageBuilder
                 throw new InvalidOperationException($"PSADT extension '{entry}' isn't valid: {extError}");
             }
 
+            var extName = Path.GetFileName(extPath);
+            if (!seenExtensions.Add(extName))
+            {
+                throw new InvalidOperationException($"PSADT extension '{extName}' is added more than once. Remove the duplicate under Overview → Extensions.");
+            }
+
             CheckSource(extPath, directory: true);
-            resolvedExtensions.Add((entry, extPath, Path.GetFileName(extPath)));
+            resolvedExtensions.Add((entry, extPath, extName));
         }
         foreach (var rule in RegistryTarget.Markers(project, DeploymentType.Install))
         {
@@ -120,19 +127,25 @@ public static partial class PackageBuilder
             }
         }
 
+        var seenTargets = new HashSet<(PackageFolder, string)>();
         foreach (var file in project.Files)
         {
             ct.ThrowIfCancellationRequested();
             if (!IsValidTarget(file))
             {
-                throw new InvalidOperationException($"Choose a relative destination inside {file.Folder} for {file.FileName} on the Files page.");
+                throw new InvalidOperationException($"Choose a relative destination inside {file.Folder} for {file.FileName} under Package files.");
+            }
+
+            if (!seenTargets.Add((file.Folder, file.RelativeTarget.ToLowerInvariant())))
+            {
+                throw new InvalidOperationException($"{file.RelativeTarget} is added more than once to {file.Folder}. Remove the duplicate under Package files.");
             }
 
             var source = project.ResolvePath(file.SourcePath);
             CheckSource(source, file.IsDirectory);
             if (!file.ExistsAt(source))
             {
-                throw new FileNotFoundException($"Can't find {file.FileName} at {source}. Locate it on the Files page and build again.", source);
+                throw new FileNotFoundException($"Can't find {file.FileName} at {source}. Locate it under Package files and build again.", source);
             }
         }
 
@@ -273,7 +286,7 @@ public static partial class PackageBuilder
                     continue;
                 }
 
-                var localizedPatches = Psd1Patcher.LocalizedSubtitlePatches(File.ReadAllText(localized), project);
+                var localizedPatches = Psd1Patcher.LocalizedStringsPatches(File.ReadAllText(localized), project);
                 if (localizedPatches.Count > 0)
                 {
                     Psd1Patcher.PatchFile(localized, localizedPatches);
@@ -471,10 +484,11 @@ public static partial class PackageBuilder
 
     private static void CheckToolkitCompatibility(PackageProject project, PsadtCommandCatalog catalog, BuildResult result)
     {
+        var hasProcesses = project.Experience.ProcessesToClose.Any(p => !string.IsNullOrWhiteSpace(p.Name));
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             var welcome = project.Experience.GetWelcome(type);
-            if (welcome.Mode != WelcomeMode.Never)
+            if (welcome.Mode != WelcomeMode.Never && !(welcome.Mode == WelcomeMode.WhenAppsToClose && !hasProcesses))
             {
                 var parameters = ScriptGenerator.WelcomeParameters(project, type).Select(p => p.Name);
                 var check = catalog.Check("Show-ADTInstallationWelcome", parameters);

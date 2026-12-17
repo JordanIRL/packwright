@@ -132,7 +132,13 @@ public static class ProjectSerializer
             var entry = saved.Toolkit.Extensions[i].Trim();
             if (entry.Contains('\\') || entry.Contains('/'))
             {
-                saved.Toolkit.Extensions[i] = Rebase(entry);
+                var rebased = Rebase(entry);
+                if (!string.IsNullOrWhiteSpace(rebased) && !rebased.Contains('\\') && !rebased.Contains('/'))
+                {
+                    rebased = "." + Path.DirectorySeparatorChar + rebased;
+                }
+
+                saved.Toolkit.Extensions[i] = rebased;
             }
         }
 

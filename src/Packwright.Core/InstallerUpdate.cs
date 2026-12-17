@@ -177,7 +177,7 @@ public sealed class InstallerUpdate
         foreach (var (type, _, step) in Updated.AllSteps())
         {
             var field = step.Type == "msix-install" ? "PackagePath" : "FilePath";
-            var linked = file.Folder == PackageFolder.Files && step.Type is "msi" or "exe" or "msix-install" or "msp"
+            var linked = file.Folder == PackageFolder.Files && step.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install" or "msp" or "msp-user"
                 && Same(step.Get(field).Trim().Replace('/', '\\'), previousTarget);
             linkedInstall |= linked && type == DeploymentType.Install && step.Enabled;
             var changed = false;
@@ -189,7 +189,7 @@ public sealed class InstallerUpdate
 
             // Pre-install removal of an earlier release must still target the earlier code.
             if (newCode && type is DeploymentType.Uninstall or DeploymentType.Repair
-                && step.Type is "msi" or "uninstall-app" && SameCode(step.Get("ProductCode"), old.ProductCode))
+                && step.Type is "msi" or "msi-user" or "uninstall-app" && SameCode(step.Get("ProductCode"), old.ProductCode))
             {
                 step.Set("ProductCode", fresh.ProductCode);
                 changed = true;

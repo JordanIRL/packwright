@@ -175,18 +175,18 @@ public static class ScriptGenerator
         w.Line();
         w.Line("$adtSession = @{");
         w.Line("    # App variables.");
-        w.Line($"    AppVendor = {Ps.Quote(app.Vendor)}");
-        w.Line($"    AppName = {Ps.Quote(app.Name)}");
-        w.Line($"    AppVersion = {Ps.Quote(app.Version)}");
-        w.Line($"    AppArch = {Ps.Quote(app.Architecture)}");
-        w.Line($"    AppLang = {Ps.Quote(app.Language)}");
-        w.Line($"    AppRevision = {Ps.Quote(app.Revision)}");
+        w.Line($"    AppVendor = {Ps.Literal(app.Vendor)}");
+        w.Line($"    AppName = {Ps.Literal(app.Name)}");
+        w.Line($"    AppVersion = {Ps.Literal(app.Version)}");
+        w.Line($"    AppArch = {Ps.Literal(app.Architecture)}");
+        w.Line($"    AppLang = {Ps.Literal(app.Language)}");
+        w.Line($"    AppRevision = {Ps.Literal(app.Revision)}");
         w.Line($"    AppSuccessExitCodes = {Ps.ArrayLiteral(Ps.IntList(Ps.SplitCsv(app.SuccessExitCodes)))}");
         w.Line($"    AppRebootExitCodes = {Ps.ArrayLiteral(Ps.IntList(Ps.SplitCsv(app.RebootExitCodes)))}");
         w.Line($"    AppProcessesToClose = {ProcessesLiteral(project.Experience.ProcessesToClose)}");
-        w.Line($"    AppScriptVersion = {Ps.Quote(Version.TryParse(app.ScriptVersion, out _) ? app.ScriptVersion : "1.0.0")}");
-        w.Line($"    AppScriptDate = {Ps.Quote(app.ScriptDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
-        w.Line($"    AppScriptAuthor = {Ps.Quote(app.ScriptAuthor)}");
+        w.Line($"    AppScriptVersion = {Ps.Literal(Version.TryParse(app.ScriptVersion, out _) ? app.ScriptVersion : "1.0.0")}");
+        w.Line($"    AppScriptDate = {Ps.Literal(app.ScriptDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
+        w.Line($"    AppScriptAuthor = {Ps.Literal(app.ScriptAuthor)}");
         w.Line($"    RequireAdmin = {(app.RequireAdmin ? "$true" : "$false")}");
         var tk = project.Toolkit;
         if (tk.NoSessionDetection)
@@ -206,13 +206,13 @@ public static class ScriptGenerator
 
         if (!string.IsNullOrWhiteSpace(tk.CustomLogName))
         {
-            w.Line($"    LogName = {Ps.Quote(tk.CustomLogName.Trim())}");
+            w.Line($"    LogName = {Ps.Literal(tk.CustomLogName.Trim())}");
         }
 
         w.Line();
         w.Line("    # Install Titles (Only set here to override defaults set by the toolkit).");
-        w.Line($"    InstallName = {Ps.Quote(app.InstallName)}");
-        w.Line($"    InstallTitle = {Ps.Quote(app.EffectiveInstallTitle)}");
+        w.Line($"    InstallName = {Ps.Literal(app.InstallName)}");
+        w.Line($"    InstallTitle = {Ps.Literal(app.EffectiveInstallTitle)}");
         w.Line();
         w.Line("    # Script variables.");
         w.Line("    DeployAppScriptFriendlyName = $MyInvocation.MyCommand.Name");
@@ -254,10 +254,10 @@ public static class ScriptGenerator
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
             .Select(p =>
             {
-                var name = Ps.Quote(NormalizeProcessName(p.Name));
+                var name = Ps.Literal(NormalizeProcessName(p.Name));
                 return string.IsNullOrWhiteSpace(p.Description)
                     ? $"@{{ Name = {name} }}"
-                    : $"@{{ Name = {name}; Description = {Ps.Quote(p.Description.Trim())} }}";
+                    : $"@{{ Name = {name}; Description = {Ps.Literal(p.Description.Trim())} }}";
             })
             .ToList();
         return items.Count == 0 ? "@()" : $"@({string.Join(", ", items)})";
@@ -623,7 +623,7 @@ public static class ScriptGenerator
                 p.Add(("PersistPrompt", string.Empty));
             }
 
-            if (o.ContinueOnProcessClosure && !(o.AllowDeferOnlyWhenAppsOpen && hasProcesses))
+            if (hasProcesses && o.ContinueOnProcessClosure && !o.AllowDeferOnlyWhenAppsOpen)
             {
                 p.Add(("ContinueOnProcessClosure", string.Empty));
             }
@@ -783,7 +783,7 @@ public static class ScriptGenerator
             var p = new List<(string, string)>
             {
                 ("Message", Ps.QuoteMessage(ux.CompletionPrompt.Message.Replace("\r\n", "\n"))),
-                ("ButtonRightText", Ps.Quote(string.IsNullOrWhiteSpace(ux.CompletionPrompt.ButtonText) ? "OK" : ux.CompletionPrompt.ButtonText)),
+                ("ButtonRightText", Ps.Literal(string.IsNullOrWhiteSpace(ux.CompletionPrompt.ButtonText) ? "OK" : ux.CompletionPrompt.ButtonText)),
             };
             if (ux.CompletionPrompt.NoWait)
             {

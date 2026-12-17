@@ -671,10 +671,57 @@ public static class LiveProgress
 
             public void Start(string target, bool useProductCode, int installState, string properties, string logPath)
             {
-                _thread = new Thread(delegate() { Run(target, useProductCode, installState, properties, logPath); });
+                Start(target, useProductCode, installState, properties, logPath, LOG_VERBOSE, 0);
+            }
+
+            public void Start(string target, bool useProductCode, int installState, string properties, string logPath, uint logMode, uint logAttributes)
+            {
+                _thread = new Thread(delegate() { Run(target, useProductCode, installState, properties, logPath, logMode, logAttributes); });
                 _thread.IsBackground = true;
                 _thread.SetApartmentState(ApartmentState.STA);
                 _thread.Start();
+            }
+
+            public static bool TryParseLogOptions(string options, out uint logMode, out uint logAttributes)
+            {
+                logMode = LOG_VERBOSE;
+                logAttributes = 0;
+                if (string.IsNullOrEmpty(options)) { return true; }
+                string trimmed = options.Trim();
+                if (trimmed.Length == 0) { return true; }
+                if (trimmed.Length < 3 || (trimmed[0] != '/' && trimmed[0] != '-') || (trimmed[1] != 'L' && trimmed[1] != 'l'))
+                {
+                    return false;
+                }
+                uint mode = 0;
+                uint attrs = 0;
+                for (int i = 2; i < trimmed.Length; i++)
+                {
+                    char ch = char.ToLowerInvariant(trimmed[i]);
+                    switch (ch)
+                    {
+                        case 'm': mode |= 0x00000001; break;
+                        case 'e': mode |= 0x00000002; break;
+                        case 'w': mode |= 0x00000004; break;
+                        case 'u': mode |= 0x00000008; break;
+                        case 'i': mode |= 0x00000010; break;
+                        case 'o': mode |= 0x00000080; break;
+                        case 'a': mode |= 0x00000100; break;
+                        case 'r': mode |= 0x00000200; break;
+                        case 'p': mode |= 0x00000400; break;
+                        case 'c': mode |= 0x00000800; break;
+                        case 'v': mode |= 0x00001000; break;
+                        case 'x': mode |= 0x00002000; break;
+                        case '*': mode |= 0x00000FDF; break;
+                        case '+': attrs |= 0x00000001; break;
+                        case '!': attrs |= 0x00000002; break;
+                        default: return false;
+                    }
+                }
+                if (mode == 0) { return false; }
+                logMode = mode;
+                logAttributes = attrs;
+                return true;
             }
 
             public void Wait()
@@ -682,16 +729,16 @@ public static class LiveProgress
                 if (_thread != null) { _thread.Join(); }
             }
 
-            private void Run(string target, bool useProductCode, int installState, string properties, string logPath)
+            private void Run(string target, bool useProductCode, int installState, string properties, string logPath, uint logMode, uint logAttributes)
             {
                 uint prevUi = MsiSetInternalUI(INSTALLUILEVEL_NONE, IntPtr.Zero);
                 bool logEnabled = false;
                 InstallUIHandler handler = new InstallUIHandler(OnExternalUI);
                 try
                 {
-                    if (!string.IsNullOrEmpty(logPath))
+                    if (!string.IsNullOrEmpty(logPath) && logMode != 0)
                     {
-                        logEnabled = (MsiEnableLogW(LOG_VERBOSE, logPath, 0) == 0);
+                        logEnabled = (MsiEnableLogW(logMode, logPath, logAttributes) == 0);
                     }
                     MsiSetExternalUIW(handler, UI_FILTER, IntPtr.Zero);
                     uint code = useProductCode
@@ -893,34 +940,58 @@ public static class LiveProgress
                 return
             }
 
-            $logDir = if ($adtSession.RequireAdmin -and ![string]::IsNullOrWhiteSpace([string]$adtConfig.MSI.LogPath))
-            {
-                [string]$adtConfig.MSI.LogPath
-            }
-            elseif (-not $adtSession.RequireAdmin -and ![string]::IsNullOrWhiteSpace([string]$adtConfig.MSI.LogPathNoAdminRights))
-            {
-                [string]$adtConfig.MSI.LogPathNoAdminRights
-            }
-            else
-            {
-                [string]$adtSession.LogPath
-            }
+            $disableLoggingProp = $adtSession.PSObject.Properties['DisableLogging']
+            $disableLogging = ($null -ne $disableLoggingProp -and [bool]$disableLoggingProp.Value)
 
+            $logMode = [uint32]0x00001FDF
+            $logAttributes = [uint32]0
             $logFile = ''
-            if (![string]::IsNullOrWhiteSpace($logDir))
+            if (-not $disableLogging)
             {
-                $null = New-Item -Path $logDir -ItemType Directory -Force
-                $fileName = if (![string]::IsNullOrWhiteSpace($LogFileName))
+                $loggingOptions = if ($null -ne $adtConfig.MSI -and $null -ne $adtConfig.MSI.LoggingOptions)
                 {
-                    if ($LogFileName.EndsWith('.log', [StringComparison]::OrdinalIgnoreCase)) { $LogFileName } else { "$LogFileName.log" }
+                    [string]$adtConfig.MSI.LoggingOptions
                 }
                 else
                 {
-                    $stem = if ($useProductCode) { $target.Trim('{}') } else { [System.IO.Path]::GetFileNameWithoutExtension($target) }
-                    $prefix = if (![string]::IsNullOrWhiteSpace([string]$adtSession.InstallName)) { "$($adtSession.InstallName)_" } else { '' }
-                    (Remove-ADTInvalidFileNameChars -Name "${prefix}${stem}_${Action}.log")
+                    ''
                 }
-                $logFile = Join-Path -Path $logDir -ChildPath $fileName
+
+                if (![string]::IsNullOrWhiteSpace($loggingOptions) -and -not [PackwrightMsiRunner]::TryParseLogOptions($loggingOptions, [ref]$logMode, [ref]$logAttributes))
+                {
+                    Write-ADTLogEntry -Message "Custom MSI logging options [$loggingOptions] are not supported by live progress; falling back to Start-ADTMsiProcess."
+                    Start-ADTMsiProcess @msiParams
+                    return
+                }
+
+                $logDir = if ($adtSession.RequireAdmin -and ![string]::IsNullOrWhiteSpace([string]$adtConfig.MSI.LogPath))
+                {
+                    [string]$adtConfig.MSI.LogPath
+                }
+                elseif (-not $adtSession.RequireAdmin -and ![string]::IsNullOrWhiteSpace([string]$adtConfig.MSI.LogPathNoAdminRights))
+                {
+                    [string]$adtConfig.MSI.LogPathNoAdminRights
+                }
+                else
+                {
+                    [string]$adtSession.LogPath
+                }
+
+                if (![string]::IsNullOrWhiteSpace($logDir))
+                {
+                    $null = New-Item -Path $logDir -ItemType Directory -Force
+                    $fileName = if (![string]::IsNullOrWhiteSpace($LogFileName))
+                    {
+                        if ($LogFileName.EndsWith('.log', [StringComparison]::OrdinalIgnoreCase)) { $LogFileName } else { "$LogFileName.log" }
+                    }
+                    else
+                    {
+                        $stem = if ($useProductCode) { $target.Trim('{}') } else { [System.IO.Path]::GetFileNameWithoutExtension($target) }
+                        $prefix = if (![string]::IsNullOrWhiteSpace([string]$adtSession.InstallName)) { "$($adtSession.InstallName)_" } else { '' }
+                        (Remove-ADTInvalidFileNameChars -Name "${prefix}${stem}_${Action}.log")
+                    }
+                    $logFile = Join-Path -Path $logDir -ChildPath $fileName
+                }
             }
 
             $propertyLine = ($propTokens.ToArray() -join ' ')
@@ -935,7 +1006,7 @@ public static class LiveProgress
             Show-ADTInstallationProgress -StatusMessage (Format-PackwrightProgressMessage -Message $base.Message -Percent $ProgressStart) -StatusMessageDetail $base.Detail -StatusBarPercentage ([double]$ProgressStart)
 
             $runner = New-Object PackwrightMsiRunner
-            $runner.Start($target, $useProductCode, $installState, $propertyLine, $logFile)
+            $runner.Start($target, $useProductCode, $installState, $propertyLine, $logFile, $logMode, $logAttributes)
 
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $lastShownPct = $ProgressStart

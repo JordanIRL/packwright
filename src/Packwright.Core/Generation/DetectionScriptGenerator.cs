@@ -48,16 +48,7 @@ public static class DetectionScriptGenerator
         sb.AppendLine($"$requiredVersion = {Ps.SingleQuote(rule.MinimumVersion.Trim())}");
         sb.AppendLine($"$publisher = {Ps.SingleQuote(rule.PublisherFilter.Trim())}");
         sb.AppendLine();
-        sb.AppendLine("function ConvertTo-DetectionVersion([string]$Value)");
-        sb.AppendLine("{");
-        sb.AppendLine("    $clean = ($Value -replace '[^0-9\\.].*$', '').Trim('.')");
-        sb.AppendLine("    $parts = @($clean -split '\\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)");
-        sb.AppendLine("    if ($parts.Count -eq 0) { return $null }");
-        sb.AppendLine("    while ($parts.Count -lt 4) { $parts += '0' }");
-        sb.AppendLine("    $parsed = $null");
-        sb.AppendLine("    if ([System.Version]::TryParse(($parts -join '.'), [ref]$parsed)) { return $parsed }");
-        sb.AppendLine("    return $null");
-        sb.AppendLine("}");
+        AppendConvertToDetectionVersion(sb);
         sb.AppendLine();
         sb.AppendLine("$uninstallKeys = @(");
         sb.AppendLine("    'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'");
@@ -104,16 +95,43 @@ public static class DetectionScriptGenerator
         sb.AppendLine();
         sb.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
         sb.AppendLine($"$packageName = {Ps.SingleQuote(packageName)}");
-        sb.AppendLine($"$requiredVersion = {Ps.SingleQuote(minimumVersion)}");
+        sb.AppendLine($"$requiredVersion = {Ps.SingleQuote(minimumVersion.Trim())}");
         sb.AppendLine();
-        sb.AppendLine("$package = Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $packageName } | Sort-Object -Property { [System.Version]$_.Version } -Descending | Select-Object -First 1");
-        sb.AppendLine("if ($package -and (!$requiredVersion -or [System.Version]$package.Version -ge [System.Version]$requiredVersion))");
+        AppendConvertToDetectionVersion(sb);
+        sb.AppendLine();
+        sb.AppendLine("$package = Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $packageName } | Sort-Object -Property { ConvertTo-DetectionVersion $_.Version } -Descending | Select-Object -First 1");
+        sb.AppendLine("if ($package)");
         sb.AppendLine("{");
-        sb.AppendLine("    Write-Output \"Detected $($package.DisplayName) $($package.Version)\"");
-        sb.AppendLine("    exit 0");
+        sb.AppendLine("    if (!$requiredVersion)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        Write-Output \"Detected $($package.DisplayName) $($package.Version)\"");
+        sb.AppendLine("        exit 0");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine("    $installed = ConvertTo-DetectionVersion $package.Version");
+        sb.AppendLine("    $required = ConvertTo-DetectionVersion $requiredVersion");
+        sb.AppendLine("    if ($installed -and $required -and $installed -ge $required)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        Write-Output \"Detected $($package.DisplayName) $($package.Version)\"");
+        sb.AppendLine("        exit 0");
+        sb.AppendLine("    }");
         sb.AppendLine("}");
         sb.AppendLine();
         sb.AppendLine("exit 1");
         return sb.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n");
+    }
+
+    private static void AppendConvertToDetectionVersion(StringBuilder sb)
+    {
+        sb.AppendLine("function ConvertTo-DetectionVersion([string]$Value)");
+        sb.AppendLine("{");
+        sb.AppendLine("    $clean = ($Value -replace '[^0-9\\.].*$', '').Trim('.')");
+        sb.AppendLine("    $parts = @($clean -split '\\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)");
+        sb.AppendLine("    if ($parts.Count -eq 0) { return $null }");
+        sb.AppendLine("    while ($parts.Count -lt 4) { $parts += '0' }");
+        sb.AppendLine("    $parsed = $null");
+        sb.AppendLine("    if ([System.Version]::TryParse(($parts -join '.'), [ref]$parsed)) { return $parsed }");
+        sb.AppendLine("    return $null");
+        sb.AppendLine("}");
     }
 }

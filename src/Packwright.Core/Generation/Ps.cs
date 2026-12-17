@@ -1,27 +1,63 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Packwright.Core.Generation;
 
 /// <summary>Helpers that turn user input into PowerShell literals.</summary>
-public static partial class Ps
+public static class Ps
 {
-    [GeneratedRegex(@"\$(\{|\(|[A-Za-z_])")]
-    private static partial Regex VariableReference();
-
     /// <summary>
     /// Quotes a value. Values that reference variables (for example <c>$envProgramFiles\App</c> or
-    /// <c>$($adtSession.DirFiles)\x</c>) become expandable double-quoted strings; everything else becomes a
+    /// <c>$($adtSession.DirFiles)\x</c>) become expandable double-quoted strings; multi-line values become
+    /// single-line escaped double-quoted strings so indentation never corrupts them; everything else becomes a
     /// literal single-quoted string.
     /// </summary>
     public static string Quote(string? value)
     {
         value ??= string.Empty;
-        return ContainsVariable(value) ? DoubleQuote(value) : SingleQuote(value);
+        if (ContainsVariable(value))
+        {
+            return DoubleQuote(value, literal: false);
+        }
+
+        if (value.Contains('\n') || value.Contains('\r'))
+        {
+            return DoubleQuote(value, literal: true);
+        }
+
+        return SingleQuote(value);
     }
 
-    public static bool ContainsVariable(string value) => VariableReference().IsMatch(value);
+    /// <summary>
+    /// Quotes a literal value that must never expand variables or execute subexpressions.
+    /// Single-line values stay single-quoted; multi-line values use a literal double-quoted string with `n escapes
+    /// so indentation never alters line content.
+    /// </summary>
+    public static string Literal(string? value)
+    {
+        value ??= string.Empty;
+        return value.Contains('\n') || value.Contains('\r')
+            ? DoubleQuote(value, literal: true)
+            : SingleQuote(value);
+    }
+
+    public static bool ContainsVariable(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] == '$' && TryMatchVariable(value, i, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public static string SingleQuote(string value)
     {
@@ -48,8 +84,9 @@ public static partial class Ps
     /// <summary>
     /// A double-quoted string. Backticks and double quotes are always escaped so user text cannot break out of the
     /// string or trigger unintended escape sequences. With <paramref name="literal"/>, every <c>$</c> is also escaped
-    /// so the text stays exactly as typed; otherwise variable references such as <c>$envProgramFiles</c> or
-    /// <c>$($adtSession.AppName)</c> expand, and only a <c>$</c> that can't start one (such as in "$5") is escaped.
+    /// so the text stays exactly as typed; otherwise balanced variable references such as <c>$envProgramFiles</c>,
+    /// <c>${env:ProgramFiles(x86)}</c> or <c>$($adtSession.AppName)</c> expand, inner quotes inside balanced
+    /// <c>$(...)</c> subexpressions are preserved verbatim, and any unbalanced or non-variable <c>$</c> is escaped.
     /// </summary>
     public static string DoubleQuote(string value, bool literal)
     {
@@ -67,13 +104,34 @@ public static partial class Ps
                 case '`':
                     sb.Append("``");
                     break;
-                case '$' when literal || !StartsVariable(value, i + 1):
-                    sb.Append("`$");
+                case '$':
+                    if (!literal && TryMatchVariable(value, i, out var end))
+                    {
+                        if (end > i)
+                        {
+                            sb.Append(value, i, end - i + 1);
+                            i = end;
+                        }
+                        else
+                        {
+                            sb.Append('$');
+                        }
+                    }
+                    else
+                    {
+                        sb.Append("`$");
+                    }
+
                     break;
                 case '\n':
                     sb.Append("`n");
                     break;
                 case '\r':
+                    if (i + 1 >= value.Length || value[i + 1] != '\n')
+                    {
+                        sb.Append("`n");
+                    }
+
                     break;
                 case '\t':
                     sb.Append("`t");
@@ -88,8 +146,178 @@ public static partial class Ps
         return sb.ToString();
     }
 
-    private static bool StartsVariable(string value, int index) =>
-        index < value.Length && (value[index] is '{' or '(' or '_' || char.IsAsciiLetter(value[index]));
+    private static bool TryMatchVariable(string value, int dollarIndex, out int endIndex)
+    {
+        endIndex = dollarIndex;
+        var nextIndex = dollarIndex + 1;
+        if (nextIndex >= value.Length)
+        {
+            return false;
+        }
+
+        var next = value[nextIndex];
+        if (next == '_' || char.IsAsciiLetter(next))
+        {
+            return true;
+        }
+
+        if (next == '{')
+        {
+            var close = FindClosingBrace(value, nextIndex);
+            if (close < 0)
+            {
+                return false;
+            }
+
+            endIndex = close;
+            return true;
+        }
+
+        if (next == '(')
+        {
+            var close = FindClosingParen(value, nextIndex);
+            if (close < 0)
+            {
+                return false;
+            }
+
+            endIndex = close;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int FindClosingBrace(string value, int openIndex)
+    {
+        var i = openIndex + 1;
+        while (i < value.Length)
+        {
+            var c = value[i];
+            if (c is '\r' or '\n' or '"' or '“' or '”' or '„')
+            {
+                return -1;
+            }
+
+            if (c == '`' && i + 1 < value.Length)
+            {
+                i += 2;
+                continue;
+            }
+
+            if (c == '}')
+            {
+                return i > openIndex + 1 ? i : -1;
+            }
+
+            i++;
+        }
+
+        return -1;
+    }
+
+    private static int FindClosingParen(string value, int openIndex)
+    {
+        var depth = 1;
+        var i = openIndex + 1;
+        while (i < value.Length)
+        {
+            var c = value[i];
+            if (c is '\r' or '\n' or '#')
+            {
+                return -1;
+            }
+
+            if (c is '\'' or '‘' or '’' or '‚' or '‛')
+            {
+                i++;
+                var closed = false;
+                while (i < value.Length)
+                {
+                    var sc = value[i];
+                    if (sc is '\r' or '\n')
+                    {
+                        return -1;
+                    }
+
+                    if (sc is '\'' or '‘' or '’' or '‚' or '‛')
+                    {
+                        if (i + 1 < value.Length && value[i + 1] == sc)
+                        {
+                            i += 2;
+                            continue;
+                        }
+
+                        closed = true;
+                        i++;
+                        break;
+                    }
+
+                    i++;
+                }
+
+                if (!closed)
+                {
+                    return -1;
+                }
+
+                continue;
+            }
+
+            if (c is '"' or '“' or '”' or '„')
+            {
+                i++;
+                var closed = false;
+                while (i < value.Length)
+                {
+                    var dc = value[i];
+                    if (dc is '\r' or '\n')
+                    {
+                        return -1;
+                    }
+
+                    if (dc == '`' && i + 1 < value.Length)
+                    {
+                        i += 2;
+                        continue;
+                    }
+
+                    if (dc is '"' or '“' or '”' or '„')
+                    {
+                        closed = true;
+                        i++;
+                        break;
+                    }
+
+                    i++;
+                }
+
+                if (!closed)
+                {
+                    return -1;
+                }
+
+                continue;
+            }
+
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return value.AsSpan(openIndex + 1, i - openIndex - 1).IsWhiteSpace() ? -1 : i;
+                }
+            }
+
+            i++;
+        }
+
+        return -1;
+    }
 
     /// <summary>
     /// Quotes a message. One line without variable references stays a literal single-quoted string; line breaks become

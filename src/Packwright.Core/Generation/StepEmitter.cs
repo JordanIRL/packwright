@@ -41,8 +41,8 @@ public static class StepEmitter
         if (step.RetryCount > 0)
         {
             var maxRetries = Math.Clamp(step.RetryCount, 1, 20);
-            var delaySeconds = Math.Clamp(step.RetryDelaySeconds, 1, 3600);
-            body =
+            var delaySeconds = Math.Clamp(step.RetryDelaySeconds, 0, 3600);
+            List<string> retryLines =
             [
                 "$retryAttempt = 0",
                 "while ($true)",
@@ -59,11 +59,18 @@ public static class StepEmitter
                 "        {",
                 "            throw",
                 "        }",
-                $"        Write-ADTLogEntry -Message \"Step [{label}] failed (retry $retryAttempt of {maxRetries} in {delaySeconds}s): $($_.Exception.Message)\" -Severity 2",
-                $"        Start-Sleep -Seconds {delaySeconds}",
-                "    }",
-                "}",
+                delaySeconds > 0
+                    ? $"        Write-ADTLogEntry -Message \"Step [{label}] failed (retry $retryAttempt of {maxRetries} in {delaySeconds}s): $($_.Exception.Message)\" -Severity 2"
+                    : $"        Write-ADTLogEntry -Message \"Step [{label}] failed (retry $retryAttempt of {maxRetries}): $($_.Exception.Message)\" -Severity 2",
             ];
+            if (delaySeconds > 0)
+            {
+                retryLines.Add($"        Start-Sleep -Seconds {delaySeconds}");
+            }
+
+            retryLines.Add("    }");
+            retryLines.Add("}");
+            body = retryLines;
         }
 
         if (step.ContinueOnError)
@@ -160,7 +167,12 @@ public static class StepEmitter
                 v = $"@({v})";
             }
 
-            var valueLines = v.Split('\n');
+            if ((v.Contains('\n') || v.Contains('\r')) && TryUnwrapSingleQuotedLiteral(v, out var rawText))
+            {
+                v = Ps.DoubleQuote(rawText, literal: true);
+            }
+
+            var valueLines = v.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
             lines.Add($"    {name} = {valueLines[0]}");
             lines.AddRange(valueLines.Skip(1).Select(l => "    " + l));
         }
@@ -263,6 +275,40 @@ public static class StepEmitter
         return count >= 2;
     }
 
+    private static bool TryUnwrapSingleQuotedLiteral(string token, out string text)
+    {
+        text = string.Empty;
+        if (token.Length < 2 || token[0] != '\'' || token[^1] != '\'')
+        {
+            return false;
+        }
+
+        var sb = new System.Text.StringBuilder(token.Length - 2);
+        for (var i = 1; i < token.Length - 1; i++)
+        {
+            var c = token[i];
+            if (c is '\'' or '‘' or '’' or '‚' or '‛')
+            {
+                if (i + 1 < token.Length - 1 && token[i + 1] == c)
+                {
+                    sb.Append(c);
+                    i++;
+                    continue;
+                }
+
+                if (c == '\'')
+                {
+                    return false;
+                }
+            }
+
+            sb.Append(c);
+        }
+
+        text = sb.ToString();
+        return true;
+    }
+
     public static string ConditionExpression(StepCondition c)
     {
         var expr = c.Kind switch
@@ -272,7 +318,7 @@ public static class StepEmitter
             ConditionKind.FolderExists => $"Test-Path -LiteralPath {Ps.Quote(c.Value)} -PathType Container",
             ConditionKind.RegistryKeyExists => $"Test-Path -LiteralPath {Ps.Quote(NormalizeRegistryProviderPath(c.Value))}",
             ConditionKind.RegistryValueExists => $"Test-ADTRegistryValue -Key {Ps.Quote(c.Value)} -Name {Ps.Quote(c.Value2)}",
-            ConditionKind.ProcessRunning => $"Get-Process -Name {Ps.Quote(c.Value.Replace(".exe", string.Empty, StringComparison.OrdinalIgnoreCase))} -ErrorAction Ignore",
+            ConditionKind.ProcessRunning => $"Get-Process -Name {Ps.Quote(ScriptGenerator.NormalizeProcessName(c.Value))} -ErrorAction Ignore",
             ConditionKind.ServiceExists => $"Test-ADTServiceExists -Name {Ps.Quote(c.Value)}",
             ConditionKind.OperatingSystem64Bit => "$Is64Bit",
             ConditionKind.UserLoggedOn => "$RunAsActiveUser",
@@ -297,22 +343,29 @@ public static class StepEmitter
     public static string NormalizeRegistryProviderPath(string path)
     {
         var p = path.Trim();
-        string[] hives = ["HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKLM", "HKCU", "HKCR", "HKU"];
+        foreach (var prefix in new[] { @"Computer\", @"Microsoft.PowerShell.Core\" })
+        {
+            if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                p = p[prefix.Length..];
+            }
+        }
+
+        string[] hives = ["HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU"];
         foreach (var hive in hives)
         {
             if (p.StartsWith(hive + "\\", StringComparison.OrdinalIgnoreCase))
             {
-                var shortHive = hive switch
-                {
-                    "HKEY_LOCAL_MACHINE" => "HKLM",
-                    "HKEY_CURRENT_USER" => "HKCU",
-                    "HKEY_CLASSES_ROOT" => "Registry::HKEY_CLASSES_ROOT",
-                    "HKEY_USERS" or "HKU" => "Registry::HKEY_USERS",
-                    "HKCR" => "Registry::HKEY_CLASSES_ROOT",
-                    _ => hive.ToUpperInvariant(),
-                };
+                var normalized = hive.TrimEnd(':').ToUpperInvariant();
                 var rest = p[(hive.Length + 1)..];
-                return shortHive.StartsWith("Registry::", StringComparison.Ordinal) ? $"{shortHive}\\{rest}" : $"{shortHive}:\\{rest}";
+                return normalized switch
+                {
+                    "HKEY_LOCAL_MACHINE" or "HKLM" => $"HKLM:\\{rest}",
+                    "HKEY_CURRENT_USER" or "HKCU" => $"HKCU:\\{rest}",
+                    "HKEY_CLASSES_ROOT" or "HKCR" => $"Registry::HKEY_CLASSES_ROOT\\{rest}",
+                    "HKEY_USERS" or "HKU" => $"Registry::HKEY_USERS\\{rest}",
+                    _ => p,
+                };
             }
         }
 

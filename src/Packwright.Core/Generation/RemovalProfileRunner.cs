@@ -67,7 +67,14 @@ internal static class RemovalProfileRunner
                                 if ($result -in 0x80041320L, 0x80070520L, 0x800704DDL) { break }
                                 if ($started -and $result -notin 0x41301, 0x41303)
                                 {
-                                    Write-Log "Profile task for $sid finished with code $result."
+                                    if ($result -eq 3)
+                                    {
+                                        Write-Log "Profile task for $sid did not run because the user's token is still elevated (for example UAC is disabled or this is the built-in Administrator account)."
+                                    }
+                                    else
+                                    {
+                                        Write-Log "Profile task for $sid finished with code $result."
+                                    }
                                     return ($result -eq 0)
                                 }
                                 if (!$started -and $timer.Elapsed.TotalSeconds -ge 15) { break }

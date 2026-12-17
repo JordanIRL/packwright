@@ -464,19 +464,37 @@ public sealed partial class RemovalPlan
         Add("Tasks", Cleanup.Tasks, t => t.Trim().TrimEnd('\\') is { Length: > 0 } clean ? (clean.StartsWith('\\') ? clean : "\\" + clean) : null);
     }
 
-    /// <summary>HKCU\Software\Contoso and HKCU:\Software\Contoso both become Software\Contoso.</summary>
+    /// <summary>HKCU\Software\Contoso, HKCU:\Software\Contoso, Registry::HKEY_CURRENT_USER\Software\Contoso and Software\Contoso all become Software\Contoso.</summary>
     private static string? UserKeyPath(string key)
     {
+        var trimmed = key.Trim();
+        foreach (var prefix in new[] { @"Computer\", @"Microsoft.PowerShell.Core\", "Registry::" })
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed[prefix.Length..];
+            }
+        }
+
         foreach (var prefix in new[] { "HKEY_CURRENT_USER\\", "HKCU:\\", "HKCU\\" })
         {
-            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                var rest = key[prefix.Length..].Trim('\\');
+                var rest = trimmed[prefix.Length..].Trim('\\');
                 return rest.Length > 0 ? rest : null;
             }
         }
 
-        return null;
+        foreach (var otherHive in new[] { "HKEY_LOCAL_MACHINE\\", "HKLM:\\", "HKLM\\", "HKEY_CLASSES_ROOT\\", "HKCR:\\", "HKCR\\", "HKEY_USERS\\", "HKU:\\", "HKU\\" })
+        {
+            if (trimmed.StartsWith(otherHive, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+        }
+
+        var relative = trimmed.Trim('\\');
+        return relative.Length > 0 && !relative.Contains(':') ? relative : null;
     }
 
     private static bool UsesKnownVariables(string item)

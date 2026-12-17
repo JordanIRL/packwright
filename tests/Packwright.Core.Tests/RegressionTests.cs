@@ -319,9 +319,10 @@ public class RegressionTests
         var script = DetectionTestGenerator.Script(project);
 
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
-        var call = script.IndexOf("2>$null", StringComparison.Ordinal);
+        var call = script.IndexOf("RedirectStandardError = $true", StringComparison.Ordinal);
         var guard = script.IndexOf("$ErrorActionPreference = 'Continue'", StringComparison.Ordinal);
         Assert.True(guard >= 0 && guard < call);
+        Assert.Contains("Intune treats stderr output as not detected", script);
     }
 
     [Fact]

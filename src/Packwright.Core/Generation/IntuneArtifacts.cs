@@ -399,8 +399,8 @@ public static class IntuneArtifacts
         L($"    developer = {Ps.SingleQuote(i.Developer.Trim())}");
         L($"    owner = {Ps.SingleQuote(i.Owner.Trim())}");
         L($"    notes = {Ps.SingleQuote(i.Notes.Trim())}");
-        L($"    informationUrl = {Ps.SingleQuote(i.InformationUrl.Trim())}");
-        L($"    privacyInformationUrl = {Ps.SingleQuote(i.PrivacyUrl.Trim())}");
+        L($"    informationUrl = {OptionalString(i.InformationUrl)}");
+        L($"    privacyInformationUrl = {OptionalString(i.PrivacyUrl)}");
         L($"    isFeatured = {Bool(i.FeaturedInCompanyPortal)}");
         if (scopeTags.Count > 0)
         {
@@ -632,6 +632,8 @@ public static class IntuneArtifacts
     public const string ScopeTagPermission = "DeviceManagementRBAC.Read.All";
 
     private static string Bool(bool value) => value ? "$true" : "$false";
+
+    private static string OptionalString(string value) => string.IsNullOrWhiteSpace(value) ? "$null" : Ps.SingleQuote(value.Trim());
 
     private static string IconType(string fileName) => AppIcon.MimeType(fileName);
 

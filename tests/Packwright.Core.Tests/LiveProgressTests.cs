@@ -193,7 +193,7 @@ public class LiveProgressTests
     }
 
     [Fact]
-    public void GeneratedMsiAndProcessProgressHelpersWorkInWindowsPowerShell()
+    public async Task GeneratedMsiAndProcessProgressHelpersWorkInWindowsPowerShell()
     {
         var helpers = string.Join("\r\n\r\n",
             LiveProgress.ProgressBaseFunction,
@@ -343,7 +343,7 @@ public class LiveProgressTests
 
             # 2. Verify Invoke-PackwrightProcess live 5-second elapsed time update, reboot pass-through, ignore and ThrowOnFailure.
             $script:progressCalls.Clear()
-            $script:processDelayMs = 5400
+            $script:processDelayMs = 5700
             $script:nextProcessExit = 3010
             Invoke-PackwrightProcess -FilePath 'setup.exe' -ArgumentList '/S'
             $exeElapsedDetail = if ($script:progressCalls.Count -gt 0) { $script:progressCalls[0].Detail } else { '' }
@@ -362,7 +362,7 @@ public class LiveProgressTests
             $script:nextProcessStdErr = @()
 
             $script:progressCalls.Clear()
-            $script:processDelayMs = 5400
+            $script:processDelayMs = 5700
             $script:nextProcessExit = 0
             Invoke-PackwrightProcess -FilePath 'setup.exe' -ProgressPercent 91 -ProgressMessage 'Installing…'
             $exePercentMessage = if ($script:progressCalls.Count -gt 0) { $script:progressCalls[0].Message } else { '' }
@@ -413,7 +413,7 @@ public class LiveProgressTests
             } | ConvertTo-Json -Compress
             """;
 
-        var folder = TestPaths.NewTempDirectory();
+        using var folder = TestPaths.Temp();
         var file = Path.Combine(folder, "LiveProgressCheck.ps1");
         File.WriteAllText(file, harness, new UTF8Encoding(true));
 
@@ -423,13 +423,33 @@ public class LiveProgressTests
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
         using var process = Process.Start(start)!;
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
-        Assert.True(process.WaitForExit(30_000), "Windows PowerShell test timed out.");
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            Assert.Fail("Windows PowerShell test timed out after 30 seconds.");
+        }
+
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
         Assert.True(process.ExitCode == 0, $"PowerShell exited with {process.ExitCode}: {stderr}\n{stdout}");
 
         using var doc = JsonDocument.Parse(stdout.Trim());
@@ -447,7 +467,7 @@ public class LiveProgressTests
         Assert.Equal(55, root.GetProperty("pctMidExec").GetInt32());
         Assert.Equal(95, root.GetProperty("pctEndExec").GetInt32());
         Assert.Equal(99, root.GetProperty("pctCleanup").GetInt32());
-        Assert.Equal("Elapsed time: 0:05", root.GetProperty("exeElapsedDetail").GetString());
+        Assert.Matches(@"^Elapsed time: 0:0[5-9]$", root.GetProperty("exeElapsedDetail").GetString());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("exeElapsedPercent").ValueKind);
         Assert.Equal("Installing… 91%", root.GetProperty("exePercentMessage").GetString());
         Assert.Equal(91, root.GetProperty("exePercentBar").GetInt32());

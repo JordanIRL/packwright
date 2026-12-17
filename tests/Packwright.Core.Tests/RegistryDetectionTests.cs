@@ -169,7 +169,7 @@ public class RegistryDetectionTests
         // Run only the generated registry helper and detector, never the installer.
         var project = App();
         project.Intune.InstallExperience = "user";
-        var folder = TestPaths.NewTempDirectory();
+        using var folder = TestPaths.Temp();
         var root = @"Software\PackwrightTest_" + Guid.NewGuid().ToString("N");
         var rule = project.Detection.Rules.Single();
         rule.Path = @"HKCU\" + root + @"\App";
@@ -246,12 +246,35 @@ public class RegistryDetectionTests
         File.WriteAllText(file, script, new UTF8Encoding(true));
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
         {
-            ArgumentList = { "-NoProfile", "-NonInteractive", "-File", file },
-            RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
         };
         using var process = Process.Start(start)!;
-        var error = await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        Assert.True(process.ExitCode == 0, error);
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            Assert.Fail("Windows PowerShell registry detection test timed out after 30 seconds.");
+        }
+
+        var stdout = await stdoutTask;
+        var error = await stderrTask;
+        Assert.True(process.ExitCode == 0, $"PowerShell exited with {process.ExitCode}: {error}\n{stdout}");
     }
 }

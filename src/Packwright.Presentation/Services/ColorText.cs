@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace Packwright.App.Services;
 
-/// <summary>Reads colours typed as #RGB, #RRGGBB, #AARRGGBB (with or without the #) or as a colour name.</summary>
+/// <summary>Reads colours typed as #RGB, #RRGGBB, #AARRGGBB, 0xRRGGBB, 0xAARRGGBB (with or without prefix) or as a colour name.</summary>
 public static class ColorText
 {
     public static bool TryParse(string? text, out byte a, out byte r, out byte g, out byte b)
@@ -14,8 +14,10 @@ public static class ColorText
             return false;
         }
 
-        var hex = text.StartsWith('#') ? text[1..] : text;
-        if (hex.All(Uri.IsHexDigit) && (text.StartsWith('#') ? hex.Length is 3 or 4 or 6 or 8 : hex.Length is 6 or 8))
+        var hasHash = text.StartsWith('#');
+        var hasHexPrefix = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        var hex = hasHash ? text[1..] : hasHexPrefix ? text[2..] : text;
+        if (hex.Length > 0 && hex.All(Uri.IsHexDigit) && (hasHash ? hex.Length is 3 or 4 or 6 or 8 : hex.Length is 6 or 8))
         {
             if (hex.Length is 3 or 4)
             {

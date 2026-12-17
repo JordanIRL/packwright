@@ -244,6 +244,7 @@
                                                             <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Source}" TextWrapping="Wrap" />
                                                         </StackPanel>
                                                         <Button Grid.Column="1" VerticalAlignment="Center" Content="Use this"
+                                                                AutomationProperties.Name="{x:Bind UseActionLabel}"
                                                                 Tag="{x:Bind}" Click="OnUseMsiCandidate" />
                                                     </Grid>
                                                 </StackPanel>
@@ -479,7 +480,7 @@
                                 </StackPanel>
                             </Grid>
                             <Expander Header="{x:Bind Vm.HardwareRequirementsSummary, Mode=OneWay}"
-                                      IsExpanded="{x:Bind Vm.HasHardwareRequirements, Mode=OneWay}"
+                                      IsExpanded="{x:Bind Vm.IsHardwareRequirementsExpanded, Mode=TwoWay}"
                                       HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <Grid ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>

@@ -24,7 +24,7 @@
                           HorizontalAlignment="Left"
                           Visibility="{x:Bind local:Bind.Visible(Vm.HasOpenProject), Mode=OneWay}">
                 <StackPanel Orientation="Horizontal" Spacing="12">
-                    <c:GlyphIcon IconKey="package" GlyphSize="15" Tone="Accent" VerticalAlignment="Center" />
+                    <c:GlyphIcon IconKey="{x:Bind Vm.Main.ProjectIconKey, Mode=OneWay}" GlyphSize="15" Tone="Accent" VerticalAlignment="Center" />
                     <TextBlock VerticalAlignment="Center" FontSize="13">
                         <Run Text="{x:Bind Vm.OpenProjectLabel, Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /><Run Text="{x:Bind Vm.OpenProjectName, Mode=OneWay}" FontWeight="SemiBold" />
                     </TextBlock>
@@ -49,7 +49,7 @@
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Button Style="{StaticResource SubtleButtonStyle}" Padding="0" CornerRadius="10"
-                        Command="{x:Bind Vm.SettingsCommand}"
+                        Command="{x:Bind Vm.ToolkitSettingsCommand}"
                         ToolTipService.ToolTip="Manage PSAppDeployToolkit versions in Settings"
                         AutomationProperties.Name="{x:Bind Vm.ToolkitStatusText, Mode=OneWay}">
                     <c:StatusBadge Text="{x:Bind Vm.ToolkitStatusText, Mode=OneWay}"
@@ -200,7 +200,7 @@
                                     <TextBlock Text="PSAppDeployToolkit needed" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </StackPanel>
                                 <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                           Text="Download the stable v4.1 template once so Packwright can build packages and .intunewin files." />
+                                           Text="Download the latest stable release once so Packwright can build packages and .intunewin files." />
                                 <ProgressBar IsIndeterminate="True"
                                              Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadingToolkit), Mode=OneWay}" />
                                 <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.ToolkitMessage, Mode=OneWay}"
@@ -213,7 +213,7 @@
                                             <TextBlock Text="Download toolkit" />
                                         </StackPanel>
                                     </Button>
-                                    <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.SettingsCommand}" Content="Use a local copy" />
+                                    <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.ToolkitSettingsCommand}" Content="Use a local copy" />
                                 </StackPanel>
                             </StackPanel>
                         </c:ToneBorder>
@@ -253,14 +253,14 @@
                                                                        TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                                                        ToolTipService.ToolTip="{x:Bind Folder}" />
                                                         </StackPanel>
-                                                        <TextBlock Grid.Column="2" Text="{x:Bind Modified}" Style="{StaticResource CaptionStyle}"
+                                                        <TextBlock Grid.Column="2" Text="{x:Bind Modified, Mode=OneWay}" Style="{StaticResource CaptionStyle}"
                                                                    VerticalAlignment="Center" />
                                                     </Grid>
                                                 </Button>
                                                 <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
                                                         Command="{x:Bind Home.ForgetRecentCommand}" CommandParameter="{x:Bind}"
                                                         ToolTipService.ToolTip="Remove from this list"
-                                                        AutomationProperties.Name="Remove from recent packages">
+                                                        AutomationProperties.Name="{x:Bind local:Bind.RemoveLabel(Name)}">
                                                     <c:GlyphIcon IconKey="x" GlyphSize="12" Tone="Muted" />
                                                 </Button>
                                             </Grid>

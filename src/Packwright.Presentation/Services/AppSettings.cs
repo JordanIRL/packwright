@@ -25,9 +25,6 @@ public sealed class AppSettings
     /// <summary>Central PSADT extension names from the library automatically included in new packages.</summary>
     public List<string> DefaultExtensions { get; set; } = [];
 
-    /// <summary>Default dialog style for new packages: Fluent or Classic.</summary>
-    public string DefaultDialogStyle { get; set; } = "Fluent";
-
     /// <summary>Default Fluent accent colour (0xAARRGGBB or #RRGGBB) for new packages.</summary>
     public string DefaultAccentColor { get; set; } = string.Empty;
 
@@ -56,7 +53,7 @@ public sealed class AppSettings
 
     public bool DefaultLogDebugMessage { get; set; }
 
-    public bool DefaultBalloonNotifications { get; set; }
+    public bool DefaultBalloonNotifications { get; set; } = true;
 
     /// <summary>Applies user defaults from Settings to a newly created package.</summary>
     public void ApplyToNewPackage(PackageProject project)
@@ -181,7 +178,6 @@ public sealed class AppSettings
                 settings.DefaultDarkLogoPath ??= string.Empty;
                 settings.DefaultTaskbarIconPath ??= string.Empty;
                 settings.DefaultExtensions ??= [];
-                settings.DefaultDialogStyle ??= "Fluent";
                 settings.DefaultAccentColor ??= string.Empty;
                 settings.DefaultAccentColorDark ??= string.Empty;
                 settings.DefaultLanguage ??= string.Empty;

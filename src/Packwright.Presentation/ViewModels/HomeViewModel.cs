@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.App.Services;
 using Packwright.Core.Import;
 using Packwright.Core.Validation;
 
@@ -11,6 +12,9 @@ public sealed partial class HomeViewModel : PageViewModel
 {
     private readonly MainWindowViewModel _main;
     private int _busyDepth;
+    private int _recentVersion;
+    private bool _disposed;
+    private Task _recentTask = Task.CompletedTask;
 
     public HomeViewModel(MainWindowViewModel main)
     {
@@ -22,6 +26,7 @@ public sealed partial class HomeViewModel : PageViewModel
 
     public override void Dispose()
     {
+        _disposed = true;
         _main.PropertyChanged -= OnMainPropertyChanged;
         _main.SettingsPage.PropertyChanged -= OnSettingsPropertyChanged;
     }
@@ -127,6 +132,9 @@ public sealed partial class HomeViewModel : PageViewModel
     private void Settings() => _main.Navigate<SettingsPageViewModel>();
 
     [RelayCommand]
+    private void ToolkitSettings() => _main.GoToSection("toolkit");
+
+    [RelayCommand]
     private void ReturnToPackage() => _main.ReturnToProject();
 
     private bool CanDownloadToolkit() => !HasToolkits && !_main.SettingsPage.IsBusy;
@@ -156,15 +164,97 @@ public sealed partial class HomeViewModel : PageViewModel
         }
     }
 
-    public void RefreshRecent()
+    internal Task WaitForRecentRefreshAsync() => _recentTask;
+
+    public void RefreshRecent() => _recentTask = RefreshRecentAsync();
+
+    internal async Task RefreshRecentAsync()
     {
+        var version = ++_recentVersion;
+        var candidates = _main.Settings.RecentProjects
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Take(24)
+            .ToList();
+
+        var existingByPath = Recent.ToDictionary(r => r.Path, StringComparer.OrdinalIgnoreCase);
         Recent.Clear();
-        foreach (var path in _main.Settings.RecentProjects.Where(File.Exists).Take(8))
+        foreach (var path in candidates.Take(8))
         {
-            Recent.Add(new RecentProjectViewModel(path, this));
+            var cached = existingByPath.TryGetValue(path, out var prev) ? prev.Modified : string.Empty;
+            Recent.Add(new RecentProjectViewModel(path, this, cached));
         }
 
         OnPropertyChanged(nameof(HasRecent));
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        List<(string Path, string Modified)> verified;
+        try
+        {
+            verified = await Task.Run(() => ProbeRecent(candidates));
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        UiPlatform.Current.Post(() =>
+        {
+            if (_disposed || version != _recentVersion)
+            {
+                return;
+            }
+
+            if (Recent.Count == verified.Count
+                && Recent.Zip(verified).All(pair => string.Equals(pair.First.Path, pair.Second.Path, StringComparison.OrdinalIgnoreCase)))
+            {
+                for (var i = 0; i < verified.Count; i++)
+                {
+                    Recent[i].Modified = verified[i].Modified;
+                }
+
+                return;
+            }
+
+            Recent.Clear();
+            foreach (var (path, modified) in verified)
+            {
+                Recent.Add(new RecentProjectViewModel(path, this, modified));
+            }
+
+            OnPropertyChanged(nameof(HasRecent));
+        });
+    }
+
+    private static List<(string Path, string Modified)> ProbeRecent(List<string> candidates)
+    {
+        var results = new List<(string Path, string Modified)>(8);
+        foreach (var path in candidates)
+        {
+            if (results.Count >= 8)
+            {
+                break;
+            }
+
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    continue;
+                }
+
+                var modified = File.GetLastWriteTime(path).ToString("d MMM yyyy, HH:mm");
+                results.Add((path, modified));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // Ignore inaccessible or offline paths so the Start page never fails or stalls.
+            }
+        }
+
+        return results;
     }
 
     /// <summary>Handles a file or folder dropped on the start page.</summary>
@@ -259,7 +349,7 @@ public sealed partial class HomeViewModel : PageViewModel
     }
 }
 
-public sealed class RecentProjectViewModel(string path, HomeViewModel home)
+public sealed partial class RecentProjectViewModel(string path, HomeViewModel home, string modified = "") : ObservableObject
 {
     public string Path { get; } = path;
 
@@ -269,7 +359,7 @@ public sealed class RecentProjectViewModel(string path, HomeViewModel home)
 
     public string Folder => System.IO.Path.GetDirectoryName(Path) ?? string.Empty;
 
-    public string Modified => File.Exists(Path) ? File.GetLastWriteTime(Path).ToString("d MMM yyyy, HH:mm") : string.Empty;
+    [ObservableProperty] public partial string Modified { get; internal set; } = modified;
 }
 
 /// <summary>What happened when a script was imported, shown above the steps until dismissed.</summary>

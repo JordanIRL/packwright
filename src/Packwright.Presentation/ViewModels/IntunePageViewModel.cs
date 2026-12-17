@@ -37,6 +37,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
 
         SyncInlineFieldsFromModel();
+        IsCatalogueDetailsExpanded = HasCatalogueDetails;
+        IsRuntimeOverridesExpanded = HasRuntimeOverrides;
     }
 
     public override void Dispose()
@@ -189,6 +191,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         || !string.IsNullOrWhiteSpace(Intune.ScopeTags)
         || !string.IsNullOrWhiteSpace(Intune.Notes);
 
+    [ObservableProperty] public partial bool IsCatalogueDetailsExpanded { get; set; }
+
     public string CatalogueDetailsSummary
     {
         get
@@ -204,6 +208,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         || !string.Equals(Intune.RestartBehavior, "basedOnReturnCode", StringComparison.OrdinalIgnoreCase)
         || !string.IsNullOrWhiteSpace(Intune.InstallCommandOverride)
         || !string.IsNullOrWhiteSpace(Intune.UninstallCommandOverride);
+
+    [ObservableProperty] public partial bool IsRuntimeOverridesExpanded { get; set; }
 
     public string RuntimeOverridesSummary
     {
@@ -841,6 +847,18 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     partial void OnIssuesChanged(IReadOnlyList<ValidationIssueView> value) => OnPropertyChanged(nameof(HasIssues));
 
+    [ObservableProperty] public partial IReadOnlyList<ValidationIssueView> CompanyPortalIssues { get; set; } = [];
+
+    public bool HasCompanyPortalIssues => CompanyPortalIssues.Count > 0;
+
+    partial void OnCompanyPortalIssuesChanged(IReadOnlyList<ValidationIssueView> value) => OnPropertyChanged(nameof(HasCompanyPortalIssues));
+
+    [ObservableProperty] public partial IReadOnlyList<ValidationIssueView> RemediationIssues { get; set; } = [];
+
+    public bool HasRemediationIssues => RemediationIssues.Count > 0;
+
+    partial void OnRemediationIssuesChanged(IReadOnlyList<ValidationIssueView> value) => OnPropertyChanged(nameof(HasRemediationIssues));
+
     public override void OnShown()
     {
         AppIcon.Refresh();
@@ -859,9 +877,23 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     private void RefreshCommands()
     {
-        Issues = ValidationIssueView.From(_session.Issues.Where(i =>
+        var all = _session.Issues.Where(i =>
             i.Area == IssueArea.Intune
-            && (!IsRemediationOnly || (i.Severity == IssueSeverity.Error && (i.Step is not null || i.Target is not null)))));
+            && (!IsRemediationOnly || (i.Severity == IssueSeverity.Error && (i.Step is not null || i.Target is not null)))).ToList();
+        Issues = ValidationIssueView.From(all);
+        if (IsRemediationOnly)
+        {
+            CompanyPortalIssues = [];
+            RemediationIssues = Issues;
+        }
+        else
+        {
+            static bool IsRemediationIssue(ValidationIssue issue) =>
+                issue.Target is ProcessToClose || issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase);
+
+            CompanyPortalIssues = ValidationIssueView.From(all.Where(i => !IsRemediationIssue(i)));
+            RemediationIssues = ValidationIssueView.From(all.Where(IsRemediationIssue));
+        }
         OnPropertyChanged(nameof(IntuneName));
         OnPropertyChanged(nameof(IntunePublisher));
         OnPropertyChanged(nameof(IntuneVersion));

@@ -171,8 +171,6 @@ public sealed partial class OverviewPageViewModel : PageViewModel
         Refresh();
     }
 
-    public override void OnAdvancedChanged() => Application.OnAdvancedChanged();
-
     internal void Refresh()
     {
         if (Session.Workflow is not { } state)
@@ -271,9 +269,28 @@ public sealed partial class OverviewPageViewModel : PageViewModel
             tested && Build.CanPublish,
             Build.CanPublish ? "Publish-IntuneApp.ps1 ready" : "Build first");
 
-        // Actionable attention list (errors + non-Application warnings so Overview stays clean).
+        // Actionable attention list (errors + warnings other than inline-guided Publisher/Version).
         AttentionIssues = ValidationIssueView.From(
-            Session.Issues.Where(i => i.Severity == IssueSeverity.Error || (i.Severity == IssueSeverity.Warning && i.Area != IssueArea.Application)).Take(5));
+            Session.Issues.Where(i => i.Severity == IssueSeverity.Error || (i.Severity == IssueSeverity.Warning && !IsInlineAppDetailWarning(i))).Take(5));
+    }
+
+    private static bool IsInlineAppDetailWarning(ValidationIssue issue)
+    {
+        if (issue.Severity != IssueSeverity.Warning || issue.Area != IssueArea.Application)
+        {
+            return false;
+        }
+
+        if (issue.Target is string target && (target.Equals("Vendor", StringComparison.OrdinalIgnoreCase)
+            || target.Equals("Publisher", StringComparison.OrdinalIgnoreCase)
+            || target.Equals("Version", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return issue.Target is null
+            && (issue.Message.Contains("publisher", StringComparison.OrdinalIgnoreCase)
+                || issue.Message.Contains("application version", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string StatusWord(string tone, string ok) => tone switch
@@ -367,7 +384,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
         }
 
         // The two optional app details already show guidance beside their inputs.
-        var warnings = Session.Issues.Where(i => i.Severity == IssueSeverity.Warning && i.Area != IssueArea.Application).ToList();
+        var warnings = Session.Issues.Where(i => i.Severity == IssueSeverity.Warning && !IsInlineAppDetailWarning(i)).ToList();
         if (warnings.Count > 0)
         {
             return new("warnings", $"Review {PackageWorkflow.Plural(warnings.Count, "warning")}",

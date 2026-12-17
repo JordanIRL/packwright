@@ -44,31 +44,51 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         {
             OnPropertyChanged(nameof(NamingMetadataSummary));
         }
-        else if (e.PropertyName is nameof(AppInfo.SuccessExitCodes) or nameof(AppInfo.RebootExitCodes))
-        {
-            OnPropertyChanged(nameof(ExitCodesSummary));
-        }
     }
 
     private void OnToolkitPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        OnPropertyChanged(nameof(SelectedLogLayout));
-        OnPropertyChanged(nameof(SelectedLogStyle));
-        OnPropertyChanged(nameof(LogAppendEnabled));
-        OnPropertyChanged(nameof(SelectedFileCopyMode));
-        OnPropertyChanged(nameof(ShowSystemContextOption));
-        OnPropertyChanged(nameof(ShowToolkit42LoggingOptions));
-        OnPropertyChanged(nameof(ShowToolkit42PathOptions));
-        OnPropertyChanged(nameof(LoggingSummary));
-        OnPropertyChanged(nameof(HasCustomLogging));
-        OnPropertyChanged(nameof(MsiSummary));
-        OnPropertyChanged(nameof(HasCustomMsi));
-        OnPropertyChanged(nameof(UiTimingsSummary));
-        OnPropertyChanged(nameof(HasCustomUiTimings));
-        OnPropertyChanged(nameof(PathsSummary));
-        OnPropertyChanged(nameof(HasCustomPaths));
-        OnPropertyChanged(nameof(SessionOverridesSummary));
-        OnPropertyChanged(nameof(HasSessionOverrides));
+        var all = string.IsNullOrEmpty(e.PropertyName);
+        if (all || e.PropertyName is nameof(ToolkitOptions.LogToSubfolder) or nameof(ToolkitOptions.LogToHierarchy))
+        {
+            OnPropertyChanged(nameof(SelectedLogLayout));
+        }
+
+        if (all || e.PropertyName == nameof(ToolkitOptions.LogStyle))
+        {
+            OnPropertyChanged(nameof(SelectedLogStyle));
+        }
+
+        if (all || e.PropertyName == nameof(ToolkitOptions.LogAppend))
+        {
+            OnPropertyChanged(nameof(LogAppendEnabled));
+        }
+
+        if (all || e.PropertyName == nameof(ToolkitOptions.FileCopyMode))
+        {
+            OnPropertyChanged(nameof(SelectedFileCopyMode));
+        }
+
+        if (all || e.PropertyName is nameof(ToolkitOptions.LogPath) or nameof(ToolkitOptions.LogPathNoAdminRights)
+            or nameof(ToolkitOptions.LogToSubfolder) or nameof(ToolkitOptions.LogToHierarchy) or nameof(ToolkitOptions.LogStyle)
+            or nameof(ToolkitOptions.CompressLogs) or nameof(ToolkitOptions.LogDebugMessage) or nameof(ToolkitOptions.LogAppend)
+            or nameof(ToolkitOptions.LogMaxHistory) or nameof(ToolkitOptions.LogMaxSizeMB) or nameof(ToolkitOptions.LogMaxHierarchy)
+            or nameof(ToolkitOptions.FileCopyMode) or nameof(ToolkitOptions.PathsBasedOnSystemContext))
+        {
+            OnPropertyChanged(nameof(ShowToolkit42LoggingOptions));
+            OnPropertyChanged(nameof(LoggingSummary));
+            OnPropertyChanged(nameof(HasCustomLogging));
+        }
+
+        if (all || e.PropertyName == nameof(ToolkitOptions.CachePathNoAdminRights))
+        {
+            OnPropertyChanged(nameof(ShowToolkit42PathOptions));
+        }
+
+        if (all || e.PropertyName == nameof(ToolkitOptions.PathsBasedOnSystemContext))
+        {
+            OnPropertyChanged(nameof(ShowSystemContextOption));
+        }
     }
 
     private void OnExtensionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshExtensions();
@@ -344,7 +364,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
                 parts.Add($"+{extras} timings");
             }
 
-            return parts.Count == 0 ? "Intune diagnostics folder" : string.Join(" · ", parts);
+            return parts.Count == 0 ? "Using toolkit defaults" : string.Join(" · ", parts);
         }
     }
 
@@ -471,7 +491,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasCentralExtensions));
         OnPropertyChanged(nameof(HasCustomExtensions));
         OnPropertyChanged(nameof(HasPackageExtensions));
-        OnPropertyChanged(nameof(ExtensionsSummary));
     }
 
     private void ToggleCentralExtension(string name, bool include)
@@ -553,7 +572,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         OnPropertyChanged(nameof(DefaultTitle));
         OnPropertyChanged(nameof(ArchitectureDisplay));
         OnPropertyChanged(nameof(NamingMetadataSummary));
-        OnPropertyChanged(nameof(ExitCodesSummary));
         OnToolkitPropertyChanged(null, new PropertyChangedEventArgs(string.Empty));
     }
 }

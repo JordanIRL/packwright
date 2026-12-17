@@ -180,7 +180,7 @@ public sealed partial class InstallerPageViewModel
             {
                 return InstallerFileExists
                     ? "Not read yet."
-                    : "The installer file isn't where the project expects it, so Packwright can't look inside it. Check the Files page.";
+                    : "The installer file isn't where the project expects it, so Packwright can't look inside it. Check the Package files tab.";
             }
 
             if (finding.Options.Count == 0)

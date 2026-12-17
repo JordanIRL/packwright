@@ -328,6 +328,7 @@
                                                                 <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                             <HyperlinkButton Grid.Column="2" VerticalAlignment="Center" Content="Change" Padding="4,2"
+                                                                             AutomationProperties.Name="{x:Bind ChangeActionLabel}"
                                                                              Tag="{x:Bind}" Click="OnEditToolkitAction" />
                                                         </Grid>
                                                     </Border>
@@ -354,9 +355,6 @@
                                                                   BorderThickness="1"
                                                                   Opacity="{x:Bind local:Bind.StepOpacity(IsDisabled), Mode=OneWay}">
                                                         <Grid>
-                                                            <Border Width="3" HorizontalAlignment="Left" Margin="0,6,0,6" CornerRadius="1.5"
-                                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                                                    Visibility="{x:Bind local:Bind.Visible(IsSelected), Mode=OneWay}" />
                                                             <Button Style="{StaticResource RowButtonStyle}" Padding="14,10"
                                                                     Tag="{x:Bind}" Click="OnSelectStep"
                                                                     AutomationProperties.Name="{x:Bind Summary, Mode=OneWay}">
@@ -443,6 +441,7 @@
                                                                 <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" TextWrapping="Wrap" />
                                                             </StackPanel>
                                                             <HyperlinkButton Grid.Column="2" VerticalAlignment="Center" Content="Change" Padding="4,2"
+                                                                             AutomationProperties.Name="{x:Bind ChangeActionLabel}"
                                                                              Tag="{x:Bind}" Click="OnEditToolkitAction" />
                                                         </Grid>
                                                     </Border>
@@ -566,7 +565,7 @@
 
                                 <!-- Condition disclosure (always accessible, with live status summary) -->
                                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.SelectedStep.HasCondition, Mode=OneWay, FallbackValue=False}">
+                                          IsExpanded="{x:Bind Vm.SelectedStep.IsConditionExpanded, Mode=TwoWay, FallbackValue=False}">
                                     <Expander.Header>
                                         <StackPanel Spacing="1" Padding="0,4">
                                             <TextBlock FontWeight="SemiBold" Text="When to run" />
@@ -604,7 +603,7 @@
 
                                 <!-- Error handling & retries disclosure (always accessible, with live status summary) -->
                                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.SelectedStep.HasFailureCustomization, Mode=OneWay, FallbackValue=False}">
+                                          IsExpanded="{x:Bind Vm.SelectedStep.IsFailureExpanded, Mode=TwoWay, FallbackValue=False}">
                                     <Expander.Header>
                                         <StackPanel Spacing="1" Padding="0,4">
                                             <TextBlock FontWeight="SemiBold" Text="Failure handling &amp; retries" />
@@ -723,6 +722,7 @@
                     CornerRadius="{StaticResource OverlayCornerRadius}"
                     Width="680" MaxHeight="620" Margin="32"
                     VerticalAlignment="Center" HorizontalAlignment="Center"
+                    TabFocusNavigation="Cycle"
                     PointerPressed="OnModalCardPressed">
                 <Grid>
                     <Grid.RowDefinitions>

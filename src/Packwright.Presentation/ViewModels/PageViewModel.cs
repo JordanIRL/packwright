@@ -5,8 +5,6 @@ namespace Packwright.App.ViewModels;
 /// <summary>A page shown in the main area.</summary>
 public abstract partial class PageViewModel : ObservableObject, IDisposable
 {
-    public UiPreferences Ui => UiPreferences.Current;
-
     public abstract string Title { get; }
 
     public abstract string Subtitle { get; }
@@ -20,11 +18,6 @@ public abstract partial class PageViewModel : ObservableObject, IDisposable
 
     /// <summary>Called when another page replaces this one.</summary>
     public virtual void OnHidden()
-    {
-    }
-
-    /// <summary>Called when advanced settings are shown or hidden.</summary>
-    public virtual void OnAdvancedChanged()
     {
     }
 

@@ -413,6 +413,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             }
             else
             {
+                _main.ShowToast($"'{text}' isn't a valid colour. Use #RRGGBB, 0xAARRGGBB or a colour name.");
                 OnPropertyChanged();
                 return;
             }
@@ -442,6 +443,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             }
             else
             {
+                _main.ShowToast($"'{text}' isn't a valid colour. Use #RRGGBB, 0xAARRGGBB or a colour name.");
                 OnPropertyChanged();
                 return;
             }
@@ -715,6 +717,33 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     {
         RefreshToolkits();
         RefreshExtensions();
+        RefreshDefaultLogos();
+    }
+
+    public void RefreshDefaultLogos()
+    {
+        OnPropertyChanged(nameof(HasDefaultLogo));
+        OnPropertyChanged(nameof(HasDefaultLogoPreview));
+        OnPropertyChanged(nameof(HasDefaultLogoProblem));
+        OnPropertyChanged(nameof(DefaultLogoStamp));
+        OnPropertyChanged(nameof(DefaultLogoTitle));
+        OnPropertyChanged(nameof(DefaultLogoSubtitle));
+        OnPropertyChanged(nameof(DefaultLogoBrowseLabel));
+        OnPropertyChanged(nameof(HasDefaultDarkLogo));
+        OnPropertyChanged(nameof(HasDefaultDarkLogoPreview));
+        OnPropertyChanged(nameof(HasDefaultDarkLogoProblem));
+        OnPropertyChanged(nameof(DefaultDarkLogoStamp));
+        OnPropertyChanged(nameof(DefaultDarkLogoTitle));
+        OnPropertyChanged(nameof(DefaultDarkLogoSubtitle));
+        OnPropertyChanged(nameof(DefaultDarkLogoBrowseLabel));
+        OnPropertyChanged(nameof(HasDefaultTaskbarIcon));
+        OnPropertyChanged(nameof(HasDefaultTaskbarIconPreview));
+        OnPropertyChanged(nameof(HasDefaultTaskbarIconProblem));
+        OnPropertyChanged(nameof(DefaultTaskbarIconStamp));
+        OnPropertyChanged(nameof(DefaultTaskbarIconTitle));
+        OnPropertyChanged(nameof(DefaultTaskbarIconSubtitle));
+        OnPropertyChanged(nameof(DefaultTaskbarIconBrowseLabel));
+        OnPropertyChanged(nameof(ShowDefaultTaskbarIcon));
     }
 
     // ------------------------------------------------------------------ PSADT Extensions library
@@ -758,7 +787,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     internal async Task RemoveExtensionAsync(ExtensionRowViewModel row)
     {
-        var answer = await _main.Dialogs.AskAsync($"Remove {row.Name}?", "Packages that already reference this extension will need it re-added or removed from their Toolkit settings.", "Remove", "Cancel");
+        var answer = await _main.Dialogs.AskAsync($"Remove {row.Name}?", "Packages that already reference this extension will need it re-added or removed under Overview → Extensions.", "Remove", "Cancel");
         if (answer != 0)
         {
             return;
@@ -996,19 +1025,29 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
         LibraryMessage = string.Empty;
         DownloadProgress = 0;
+        var active = true;
         try
         {
-            var progress = new Progress<double>(p => DownloadProgress = Math.Clamp(p * 100, 0, 100));
+            var progress = new Progress<double>(p =>
+            {
+                if (active && IsBusy)
+                {
+                    DownloadProgress = Math.Clamp(p * 100, 0, 100);
+                }
+            });
             var info = await _main.Toolkits.DownloadAsync(Http, release, progress);
+            active = false;
             RefreshToolkits();
             _main.ShowToast($"Added PSAppDeployToolkit {info.Display}.");
         }
         catch (Exception ex)
         {
+            active = false;
             LibraryMessage = $"The download failed: {ex.Message}";
         }
         finally
         {
+            active = false;
             DownloadProgress = 0;
             ExitBusy();
         }

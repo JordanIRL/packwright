@@ -144,7 +144,8 @@
                                                         </StackPanel>
                                                         <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind AssetName}" />
                                                     </StackPanel>
-                                                    <Button Grid.Column="1" Tag="{x:Bind}" Click="OnDownloadRelease" Content="Download" />
+                                                    <Button Grid.Column="1" Tag="{x:Bind}" Click="OnDownloadRelease" Content="Download"
+                                                            AutomationProperties.Name="{x:Bind local:Bind.DownloadLabel(Name)}" />
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>

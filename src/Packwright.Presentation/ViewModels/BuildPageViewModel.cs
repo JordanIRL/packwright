@@ -1055,10 +1055,18 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
         IsGettingToolkit = true;
         ToolkitMessage = "Downloading PSAppDeployToolkit from GitHub…";
+        var active = true;
         try
         {
-            var progress = new Progress<double>(p => ToolkitMessage = $"Downloading PSAppDeployToolkit from GitHub… {p * 100:N0}%");
+            var progress = new Progress<double>(p =>
+            {
+                if (active && IsGettingToolkit)
+                {
+                    ToolkitMessage = $"Downloading PSAppDeployToolkit from GitHub… {p * 100:N0}%";
+                }
+            });
             var info = await _main.SettingsPage.DownloadLatestAsync(progress);
+            active = false;
             ToolkitMessage = string.Empty;
             if (!_disposed && _main.Session == _session)
             {
@@ -1068,17 +1076,19 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
         catch (Exception ex)
         {
+            active = false;
             ToolkitMessage = $"The download didn't work ({ex.Message}). Add the toolkit from a downloaded archive (.zip or .7z) in Settings instead.";
         }
         finally
         {
+            active = false;
             IsGettingToolkit = false;
             _main.SettingsPage.ExitBusy();
         }
     }
 
     [RelayCommand]
-    private void OpenToolkitSettings() => _main.Navigate<SettingsPageViewModel>();
+    private void OpenToolkitSettings() => _main.GoToSection("toolkit");
 
     [RelayCommand]
     private void GoTo(ValidationIssueView issue) => _main.GoTo(issue.Issue);

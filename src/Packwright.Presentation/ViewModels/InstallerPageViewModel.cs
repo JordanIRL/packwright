@@ -332,6 +332,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             if (IsCurrent())
             {
                 apply(result);
+                _session.MarkDirty();
             }
         }
         catch (Exception ex)
@@ -339,6 +340,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             if (IsCurrent())
             {
                 failed(ex.Message);
+                _session.MarkDirty();
             }
         }
         finally
@@ -452,7 +454,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         var path = Project.ResolvePath(f.SourcePath);
         if (!File.Exists(path))
         {
-            _main.ShowToast("The installer file isn't where the project expects it. Check the Files page.");
+            _main.ShowToast("The installer file isn't where the project expects it. Check the Package files tab.");
             return;
         }
 
@@ -527,6 +529,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             if (f.Analysis is { } a)
             {
                 a.SilentInstallArgs = value ?? string.Empty;
+                _session.MarkDirty();
             }
 
             OnPropertyChanged();
@@ -559,6 +562,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             if (Analysis is { } a)
             {
                 a.SilentUninstallArgs = value ?? string.Empty;
+                _session.MarkDirty();
             }
 
             OnPropertyChanged();
@@ -579,38 +583,22 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         RaiseHowFound();
     }
 
-    [ObservableProperty] public partial bool IsHowFoundOpen { get; set; }
-
     private SwitchCandidateViewModel? InUse => Candidates.FirstOrDefault(c => c.IsInUse);
 
     public bool ShowSuggestions => HasCandidates && (Candidates.Count > 1 || !HasInstallStep || SwitchesUnverified);
 
     public bool SwitchesUnverified => InUse?.Candidate.Confidence is null or Confidence.Low or Confidence.None;
 
-    public bool ShowsHowFound => IsHowFoundOpen;
-
-    public bool CanFoldHowFound => true;
-
-    public string HowFoundToggleText => IsHowFoundOpen ? "Hide checks" : "Show checks";
-
     public string HowFoundSummary => !HasInstallStep ? "Review the suggestions before adding an install step."
         : SwitchesUnverified ? "Check these switches against the vendor’s instructions, then test the built package."
         : InUse is { HasReason: true } choice ? choice.Reason : $"Suggested by {InUse?.SourceText}.";
-
-    partial void OnIsHowFoundOpenChanged(bool value) => RaiseHowFound();
 
     private void RaiseHowFound()
     {
         OnPropertyChanged(nameof(ShowSuggestions));
         OnPropertyChanged(nameof(SwitchesUnverified));
-        OnPropertyChanged(nameof(ShowsHowFound));
-        OnPropertyChanged(nameof(CanFoldHowFound));
-        OnPropertyChanged(nameof(HowFoundToggleText));
         OnPropertyChanged(nameof(HowFoundSummary));
     }
-
-    [RelayCommand]
-    private void ToggleHowFound() => IsHowFoundOpen = !IsHowFoundOpen;
 
     private void RefreshCandidates()
     {
@@ -636,7 +624,9 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         var before = InstallArguments;
         InstallerSwitches.EnsureInstallStep(Project, f);
         InstallerSwitches.Use(Project, f, candidate.Candidate);
+        _session.MarkDirty();
         InstallArguments = WithOptionsFrom(InstallArguments, before);
+        _main.RefreshSession();
         _main.ShowToast($"Using {candidate.Install} for the install.");
         Refresh();
     }
@@ -748,11 +738,6 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         Refresh();
         CheckWingetOnce();
         ScanOptionsOnce();
-    }
-
-    public override void OnAdvancedChanged()
-    {
-        OnPropertyChanged(nameof(ShowsOptionsCard));
     }
 
     /// <summary>Starts the look-ups the page makes on its own, without showing it, so they're done by the time anyone looks.</summary>

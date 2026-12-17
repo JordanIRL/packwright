@@ -141,15 +141,11 @@ public sealed partial class FlowPageViewModel : PageViewModel
     {
         RefreshToolkitActions();
         RefreshProblems();
+        Palette.Refresh();
         foreach (var step in Phases.SelectMany(p => p.Steps))
         {
             step.OnValuesChanged();
         }
-    }
-
-    public override void OnAdvancedChanged()
-    {
-        // Per-step "More options" is managed locally on each step.
     }
 
     public override void Dispose()
@@ -206,7 +202,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
                 parts.Add("checks disk space");
             }
 
-            before.Add(new ToolkitAction(welcome.Silent ? "Close apps without asking" : "Welcome dialog", parts.Count == 0 ? "Tells the user what's about to happen." : Capitalise(string.Join(", ", parts)) + ".", "app-window"));
+            before.Add(new ToolkitAction(welcome.Silent ? "Close apps without asking" : "Welcome dialog", parts.Count == 0 ? "Tells the user what's about to happen." : Capitalise(string.Join(", ", parts)) + ".", "app-window", ExperienceTab: ExperienceTab.Welcome));
         }
 
         var progress = ux.GetProgress(Type);
@@ -218,7 +214,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
                 : plan.UsesPercentage ? "Shows the Windows Installer percentage while the steps run."
                 : plan.UsesProcessTimer ? "Shows elapsed time while the installer runs."
                 : "Shows the toolkit's standard message while the steps run.";
-            before.Add(new ToolkitAction("Progress window", summary, "loader-circle"));
+            before.Add(new ToolkitAction("Progress window", summary, "loader-circle", ExperienceTab: ExperienceTab.Progress));
         }
 
         var after = new List<ToolkitAction>();
@@ -231,12 +227,12 @@ public sealed partial class FlowPageViewModel : PageViewModel
         if (Type == DeploymentType.Install && ux.CompletionPrompt.Enabled)
         {
             var firstLine = ux.CompletionPrompt.Message.Split(['\r', '\n'])[0];
-            after.Add(new ToolkitAction("Completion message", firstLine, "message-square"));
+            after.Add(new ToolkitAction("Completion message", firstLine, "message-square", ExperienceTab: ExperienceTab.Progress));
         }
 
         if (Type == DeploymentType.Install && ux.RestartPrompt.Enabled)
         {
-            after.Add(new ToolkitAction("Restart prompt", ux.RestartPrompt.NoCountdown ? "Asks the user to restart when they're ready." : $"Restarts after {ux.RestartPrompt.CountdownSeconds ?? 0} seconds unless the user restarts sooner.", "rotate-ccw"));
+            after.Add(new ToolkitAction("Restart prompt", ux.RestartPrompt.NoCountdown ? "Asks the user to restart when they're ready." : $"Restarts after {ux.RestartPrompt.CountdownSeconds ?? 0} seconds unless the user restarts sooner.", "rotate-ccw", ExperienceTab: ExperienceTab.Progress));
         }
 
         Phases[0].ToolkitBefore = before;
@@ -276,6 +272,14 @@ public sealed partial class FlowPageViewModel : PageViewModel
         else
         {
             _main.Navigate<ExperiencePageViewModel>();
+            if (_main.CurrentPage is ExperiencePageViewModel experience)
+            {
+                experience.SelectedType = Type;
+                if (action.ExperienceTab is { } tab)
+                {
+                    experience.SelectedTab = tab;
+                }
+            }
         }
     }
 
@@ -284,6 +288,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         Palette.TargetPhase = phase;
         Palette.SelectedCategory = string.Empty;
         Palette.SearchText = string.Empty;
+        Palette.Refresh();
         Palette.IsOpen = true;
     }
 
@@ -572,9 +577,11 @@ public sealed partial class PhaseViewModel : ObservableObject
     private void Add() => _page.OpenPalette(this);
 }
 
-public sealed record ToolkitAction(string Title, string Detail, string Icon, DetectionRule? Marker = null)
+public sealed record ToolkitAction(string Title, string Detail, string Icon, DetectionRule? Marker = null, ExperienceTab? ExperienceTab = null)
 {
     public string Origin => Marker is null ? "   toolkit" : "   Detection";
+
+    public string ChangeActionLabel => $"Change {Title}";
 }
 
 /// <summary>The searchable list of step types.</summary>
@@ -617,12 +624,16 @@ public sealed partial class StepPaletteViewModel : ObservableObject
         "remove-leftovers",
     };
 
+    public void Refresh() => Filter();
+
     private void Filter()
     {
         Groups.Clear();
         var remediationOnly = _page.Session.Project.RemediationOnly;
         var allEligible = StepCatalog.All
-            .Where(d => (!remediationOnly || RemediationSteps.Contains(d.Id)) && d.Matches(SearchText))
+            .Where(d => (!remediationOnly || RemediationSteps.Contains(d.Id))
+                && _page.Session.SupportsVersion(d.MinToolkitVersion)
+                && d.Matches(SearchText))
             .ToList();
 
         Categories.Clear();

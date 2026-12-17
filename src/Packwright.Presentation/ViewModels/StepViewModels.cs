@@ -50,8 +50,6 @@ public sealed partial class FieldViewModel : ObservableObject
 
     public FieldDefinition Definition { get; }
 
-    public UiPreferences Ui => UiPreferences.Current;
-
     public string Label => Definition.Label;
 
     public string Help => Definition.Help;
@@ -267,6 +265,8 @@ public sealed partial class StepViewModel : ObservableObject
         Fields = new ObservableCollection<FieldViewModel>((Definition?.Fields ?? []).Select(f => new FieldViewModel(this, f)));
         ShowAdvanced = false;
         RefreshFields();
+        IsConditionExpanded = HasCondition;
+        IsFailureExpanded = HasFailureCustomization;
         step.Condition.PropertyChanged += OnConditionPropertyChanged;
     }
 
@@ -317,7 +317,11 @@ public sealed partial class StepViewModel : ObservableObject
 
     public string ConditionHeaderSummary => HasCondition ? ConditionSummary : "Always runs";
 
+    [ObservableProperty] public partial bool IsConditionExpanded { get; set; }
+
     public bool HasFailureCustomization => ContinueOnError || RetryEnabled;
+
+    [ObservableProperty] public partial bool IsFailureExpanded { get; set; }
 
     public string FailureHeaderSummary
     {

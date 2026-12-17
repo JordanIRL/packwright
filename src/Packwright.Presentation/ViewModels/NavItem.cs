@@ -22,9 +22,6 @@ public sealed partial class NavItem(PageViewModel page, NavGroup group, params I
 
     public IssueArea? Area => Areas.Count > 0 ? Areas[0] : null;
 
-    /// <summary>Shown only when advanced settings are on (unused by the fixed 6-hub layout).</summary>
-    public bool AdvancedOnly { get; init; }
-
     public string Title => Page.Title;
 
     public string Icon => Page.Icon;

@@ -32,6 +32,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         Methods = RuleKindOption.All.Select(o => new DetectionMethodViewModel(o)).ToList();
         SelectedRule = Rules.FirstOrDefault();
         Requirements.PropertyChanged += OnRequirementsPropertyChanged;
+        IsHardwareRequirementsExpanded = HasHardwareRequirements;
         RefreshMethods();
         Refresh();
     }
@@ -63,7 +64,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     /// <summary>The ways Intune can find the app, as choices for the selected rule.</summary>
     public IReadOnlyList<DetectionMethodViewModel> Methods { get; }
 
-    /// <summary>The methods offered now: simple mode leaves out registry and script rules unless one is in use.</summary>
+    /// <summary>The detection methods offered for the selected rule.</summary>
     public IReadOnlyList<DetectionMethodViewModel> VisibleMethods => _visibleMethods;
 
     [ObservableProperty] public partial DetectionMethodViewModel? SelectedMethod { get; set; }
@@ -99,6 +100,8 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         || Requirements.MinimumMemoryMB.HasValue
         || Requirements.MinimumProcessors.HasValue
         || Requirements.MinimumCpuSpeedMHz.HasValue;
+
+    [ObservableProperty] public partial bool IsHardwareRequirementsExpanded { get; set; }
 
     public string HardwareRequirementsSummary
     {
@@ -214,12 +217,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         RefreshMethods();
         RefreshMsiCandidates();
         Refresh();
-    }
-
-    public override void OnAdvancedChanged()
-    {
-        RefreshMethods();
-        OnPropertyChanged(nameof(ShowsScriptPreview));
     }
 
     public override void Dispose()
@@ -613,15 +610,15 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     }
 }
 
-public sealed record RuleKindOption(DetectionKind Kind, string Title, string Description, string Icon, bool IsAdvanced = false)
+public sealed record RuleKindOption(DetectionKind Kind, string Title, string Description, string Icon)
 {
     public static readonly IReadOnlyList<RuleKindOption> All =
     [
         new(DetectionKind.Msi, "MSI product code", "Best for MSI installers. Intune asks Windows Installer whether the product is installed.", "disc"),
         new(DetectionKind.UninstallEntry, "Installed apps entry", "Finds the app by its name in Installed apps. Works for most EXE installers.", "list-checks"),
         new(DetectionKind.File, "File or folder", "Checks that a file or folder exists, or compares a file's version.", "file"),
-        new(DetectionKind.Registry, "Registry", "Check an existing key or value, or have the package create one.", "list-tree", IsAdvanced: true),
-        new(DetectionKind.Script, "Custom script", "Your own PowerShell. It writes output and exits with 0 when the app is installed.", "code", IsAdvanced: true),
+        new(DetectionKind.Registry, "Registry", "Check an existing key or value, or have the package create one.", "list-tree"),
+        new(DetectionKind.Script, "Custom script", "Your own PowerShell. It writes output and exits with 0 when the app is installed.", "code"),
     ];
 
     public static RuleKindOption For(DetectionKind kind) => All.First(k => k.Kind == kind);
@@ -653,6 +650,8 @@ public sealed class MsiCandidateViewModel(MsiProductCandidate candidate)
     public string ProductCode => Candidate.ProductCode;
 
     public string Source => Candidate.Source;
+
+    public string UseActionLabel => $"Use {Title}";
 }
 
 /// <summary>A detection rule with choice lists for its form.</summary>

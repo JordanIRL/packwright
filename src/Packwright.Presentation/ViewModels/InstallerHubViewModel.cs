@@ -104,12 +104,6 @@ public sealed partial class InstallerHubViewModel : PageViewModel
         Files.OnHidden();
     }
 
-    public override void OnAdvancedChanged()
-    {
-        Installer.OnAdvancedChanged();
-        Files.OnAdvancedChanged();
-    }
-
     public override void OnProjectChanged()
     {
         Installer.OnProjectChanged();

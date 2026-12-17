@@ -14,8 +14,8 @@
     <ScrollViewer>
         <StackPanel Margin="28,16,28,36" MaxWidth="1220" HorizontalAlignment="Stretch" Spacing="16">
 
-            <ItemsControl ItemsSource="{x:Bind Vm.Issues, Mode=OneWay}"
-                          Visibility="{x:Bind local:Bind.Visible(Vm.HasIssues), Mode=OneWay}">
+            <ItemsControl ItemsSource="{x:Bind IssuesForSection(Vm.Issues, Vm.CompanyPortalIssues, Vm.RemediationIssues), Mode=OneWay}"
+                          Visibility="{x:Bind IssuesVisibilityForSection(Vm.HasIssues, Vm.HasCompanyPortalIssues, Vm.HasRemediationIssues), Mode=OneWay}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Spacing="6" />
@@ -49,7 +49,7 @@
                             <StackPanel Spacing="3">
                                 <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Company Portal" />
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Icon, name, publisher and description come from App &amp; toolkit details." />
+                                           Text="Icon, name, publisher and description come from App details." />
                             </StackPanel>
                             <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
                                     Command="{x:Bind Vm.EditDetailsCommand}" AutomationProperties.Name="Edit details">
@@ -117,7 +117,7 @@
 
                         <!-- Collapsible catalogue metadata -->
                         <Expander Header="{x:Bind Vm.CatalogueDetailsSummary, Mode=OneWay}"
-                                  IsExpanded="{x:Bind Vm.HasCatalogueDetails, Mode=OneWay}"
+                                  IsExpanded="{x:Bind Vm.IsCatalogueDetailsExpanded, Mode=TwoWay}"
                                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                             <StackPanel Spacing="14">
                                 <StackPanel>
@@ -187,7 +187,7 @@
                             <StackPanel Spacing="3">
                                 <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="How Intune runs it" />
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Changing the install account also updates the administrator requirement in App &amp; toolkit details." />
+                                           Text="Changing the install account also updates the administrator requirement in App details." />
                             </StackPanel>
 
                             <Grid ColumnSpacing="14">
@@ -217,7 +217,7 @@
                             </Grid>
 
                             <Expander Header="{x:Bind Vm.RuntimeOverridesSummary, Mode=OneWay}"
-                                      IsExpanded="{x:Bind Vm.HasRuntimeOverrides, Mode=OneWay}"
+                                      IsExpanded="{x:Bind Vm.IsRuntimeOverridesExpanded, Mode=TwoWay}"
                                       HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                 <StackPanel Spacing="14">
                                     <Grid ColumnSpacing="14">
@@ -550,7 +550,7 @@
 
                             <StackPanel Spacing="4">
                                 <CheckBox Content="Trigger Intune check-in after verified removal"
-                                          IsChecked="{x:Bind Vm.Intune.RestartIntuneAfterRemoval, Mode=TwoWay}" />
+                                          IsChecked="{x:Bind Vm.Intune.RestartIntuneAfterRemoval, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="28,0,0,0"
                                            Text="Schedules a one-time delayed restart of the Intune Management Extension after the script reports success (waiting for any active Intune work to finish first) so a Required assignment reinstalls the app in minutes instead of waiting for the next polling cycle. Cleans up its temporary task automatically." />
                             </StackPanel>

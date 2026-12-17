@@ -163,11 +163,7 @@ public sealed class PresentationWorkflowTests
             Assert.Equal("build", overview.Next.Key);
             Assert.Null(overview.Build.OutputPath);
 
-            // Fixed 6-hub navigation never mutates sidebar item counts when toggling Advanced.
-            vm.Ui.ShowAdvanced = true;
-            Assert.Equal(5, vm.PackageItems.Count());
-            Assert.Single(vm.OutputItems);
-            vm.Ui.ShowAdvanced = false;
+            // Fixed 6-hub navigation exposes 5 Package hubs and 1 Output hub.
             Assert.Equal(5, vm.PackageItems.Count());
             Assert.Single(vm.OutputItems);
 
@@ -384,10 +380,7 @@ public sealed class PresentationWorkflowTests
             var installerHub = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage);
             Assert.Equal(InstallerHubTab.Installer, installerHub.SelectedTab);
             var installerPage = installerHub.Installer;
-            Assert.False(installerPage.ShowsHowFound);
-            Assert.True(installerPage.CanFoldHowFound);
-            installerPage.ToggleHowFoundCommand.Execute(null);
-            Assert.True(installerPage.ShowsHowFound);
+            Assert.True(installerPage.SwitchesUnverified);
         }
         finally
         {
@@ -732,10 +725,9 @@ public sealed class PresentationWorkflowTests
         var (work, _, settings, _, vm) = CreateHarness();
         try
         {
-            // Mirrors the GlobalSecureAccessInstaller.exe scenario: EXE installer with ShowAdvanced enabled,
+            // Mirrors the GlobalSecureAccessInstaller.exe scenario: EXE installer with per-step More options enabled,
             // exposing Choice fields (WindowStyle, PriorityClass) and the When to run Condition ComboBox.
             settings.ShowAdvanced = true;
-            UiPreferences.Current.ShowAdvanced = true;
 
             var exe = Path.Combine(work, "GlobalSecureAccessInstaller.exe");
             File.Copy(TestPaths.NsisExe, exe);
@@ -828,7 +820,6 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
-            UiPreferences.Current.ShowAdvanced = false;
             vm.Dispose();
             TryDelete(work);
         }
@@ -949,13 +940,9 @@ public sealed class PresentationWorkflowTests
             Assert.Null(vm.Session);
             Assert.Equal(string.Empty, vm.StatusText);
 
-            // Disposing MainWindowViewModel stops all timers and detaches from static UiPreferences.
+            // Disposing MainWindowViewModel stops all timers cleanly.
             vm.Dispose();
             Assert.DoesNotContain(platform.Timers, t => t.IsRunning);
-            var navEvents = 0;
-            vm.PropertyChanged += (_, _) => navEvents++;
-            UiPreferences.Current.ShowAdvanced = !UiPreferences.Current.ShowAdvanced;
-            Assert.Equal(0, navEvents);
         }
         finally
         {
@@ -1101,14 +1088,11 @@ public sealed class PresentationWorkflowTests
 
             var project = ProjectFactory.CreateEmpty();
             ProjectFactory.AddInstaller(project, exe, analysis, populateMetadata: true);
-            UiPreferences.Current.ShowAdvanced = true;
             vm.OpenSession(project, null);
             vm.Navigate<InstallerPageViewModel>();
             var page = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage).Installer;
 
-            // Advanced mode no longer forces switch checks or evidence open.
-            Assert.False(page.ShowsHowFound);
-            Assert.True(page.CanFoldHowFound);
+            // Evidence disclosure starts collapsed and toggles on demand.
             Assert.False(page.ShowsEvidence);
             page.ToggleEvidenceCommand.Execute(null);
             Assert.True(page.ShowsEvidence);
@@ -1196,7 +1180,6 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
-            UiPreferences.Current.ShowAdvanced = false;
             vm.Dispose();
             TryDelete(work);
         }

@@ -36,13 +36,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Settings = settings;
         Toolkits = toolkits;
         Extensions = extensions ?? new ExtensionLibrary(Path.Combine(settings.StorageFolder, "Extensions"));
-        UiPreferences.Current.Attach(settings);
         SettingsPage = new SettingsPageViewModel(this);
         Home = new HomeViewModel(this);
         SettingsPage.PropertyChanged += OnSettingsPagePropertyChanged;
         RebuildNavigation();
         SelectedNav = NavItems[0];
-        Ui.PropertyChanged += OnUiPropertyChanged;
 
         _toastTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(4), () =>
         {
@@ -73,7 +71,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _timer.Stop();
         _toastTimer.Stop();
         SettingsPage.PropertyChanged -= OnSettingsPagePropertyChanged;
-        Ui.PropertyChanged -= OnUiPropertyChanged;
         DisposeSessionPages();
         Session?.Dispose();
         Home.Dispose();
@@ -118,20 +115,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 RefreshSession(force: true);
                 CheckSourcesInBackground(Session, full: true);
             }
-        }
-    }
-
-    private void OnUiPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(UiPreferences.ShowAdvanced))
-        {
-            return;
-        }
-
-        // Fixed 6-hub rail: toggling Advanced only updates in-page detail disclosures, never mutating navigation.
-        foreach (var item in NavItems)
-        {
-            item.Page.OnAdvancedChanged();
         }
     }
 
@@ -181,10 +164,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void DisposeSessionPages()
     {
-        // Always call OnHidden() before disposing session pages (#9 P1.8).
+        // Clearing SelectedNav invokes OnHidden() once via OnSelectedNavChanged before pages are disposed.
         if (SelectedNav is { Page: var active } && active != Home && active != SettingsPage)
         {
-            active.OnHidden();
             SelectedNav = null;
         }
 
@@ -243,8 +225,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public HomeViewModel Home { get; }
 
-    public UiPreferences Ui => UiPreferences.Current;
-
     public SettingsPageViewModel SettingsPage { get; }
 
     public AppIconViewModel? AppIcon => _appIcon;
@@ -278,6 +258,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial bool IsBuilding { get; private set; }
 
+    [ObservableProperty] public partial string BuildingLabel { get; private set; } = "Building…";
+
     [ObservableProperty] public partial bool IsBusyWorking { get; private set; }
 
     [ObservableProperty] public partial string BuildProgressLine { get; private set; } = string.Empty;
@@ -305,6 +287,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public string CloseProjectLabel => IsRemediationOnly ? "Close remediation" : "Close package";
 
     public string QuickArchiveTooltip => IsRemediationOnly ? "Open the exported remediation folder" : "Open the Intune output folder";
+
+    public string PrimaryCtaTooltip => IsRemediationOnly ? "Run the next step (Ctrl+B to save and export)" : "Run the next step (Ctrl+B to save and build)";
 
     public bool IsDirty => Session?.IsDirty == true;
 
@@ -381,9 +365,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public IEnumerable<NavItem> ToolItems => VisibleItems.Where(n => n.Group == NavGroup.Tools);
 
-    /// <summary>Package and Deliver hubs show the Advanced options switch in the command header.</summary>
-    public bool ShowsAdvancedToggle => ShowWorkspaceBar;
-
     partial void OnSelectedNavChanged(NavItem? oldValue, NavItem? newValue)
     {
         oldValue?.Page.OnHidden();
@@ -394,7 +375,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowRail));
         OnPropertyChanged(nameof(ShowWorkspaceBar));
         OnPropertyChanged(nameof(ShowSimpleHeader));
-        OnPropertyChanged(nameof(ShowsAdvancedToggle));
         OnPropertyChanged(nameof(HeaderTitle));
         OnPropertyChanged(nameof(HeaderSubtitle));
 
@@ -426,6 +406,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ProjectIconKey));
         OnPropertyChanged(nameof(CloseProjectLabel));
         OnPropertyChanged(nameof(QuickArchiveTooltip));
+        OnPropertyChanged(nameof(PrimaryCtaTooltip));
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(ShowRail));
         OnPropertyChanged(nameof(ShowWorkspaceBar));
@@ -519,6 +500,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ProjectIconKey));
         OnPropertyChanged(nameof(CloseProjectLabel));
         OnPropertyChanged(nameof(QuickArchiveTooltip));
+        OnPropertyChanged(nameof(PrimaryCtaTooltip));
         OnPropertyChanged(nameof(PackageItems));
         OnPropertyChanged(nameof(OutputItems));
         OnPropertyChanged(nameof(ToolItems));
@@ -742,7 +724,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         switch (issue.Area)
         {
             case IssueArea.Toolkit:
-                Navigate(SettingsPage);
+                GoToSection("toolkit");
                 return;
             case IssueArea.Application:
                 if (_remediationPage is not null)
@@ -751,7 +733,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 else if (_overviewPage is not null)
                 {
-                    if (issue.Target is ToolkitOptions)
+                    if ((issue.Target is string target && target.Equals("Extensions", StringComparison.OrdinalIgnoreCase))
+                        || (issue.Target is null && issue.Message.Contains("PSADT extension", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _overviewPage.SelectExtensions();
+                    }
+                    else if (issue.Target is ToolkitOptions)
                     {
                         _overviewPage.SelectToolkit();
                     }
@@ -818,6 +805,46 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 else if (_experiencePage is not null)
                 {
+                    if (issue.Message.Contains("dark mode logo", StringComparison.OrdinalIgnoreCase)
+                        || issue.Message.Contains("taskbar icon", StringComparison.OrdinalIgnoreCase)
+                        || issue.Message.Contains("accent", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _experiencePage.SelectBranding();
+                    }
+                    else if (issue.Message.Contains("restart prompt", StringComparison.OrdinalIgnoreCase)
+                        || issue.Message.Contains("completion", StringComparison.OrdinalIgnoreCase)
+                        || issue.Message.Contains("progress", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (issue.Message.Contains("restart prompt", StringComparison.OrdinalIgnoreCase)
+                            || issue.Message.Contains("completion", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _experiencePage.SelectedType = DeploymentType.Install;
+                        }
+
+                        _experiencePage.SelectProgress();
+                    }
+                    else
+                    {
+                        if (issue.Message.StartsWith("Uninstall ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _experiencePage.SelectedType = DeploymentType.Uninstall;
+                        }
+                        else if (issue.Message.StartsWith("Repair ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _experiencePage.SelectedType = DeploymentType.Repair;
+                        }
+                        else if (issue.Message.StartsWith("Install ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _experiencePage.SelectedType = DeploymentType.Install;
+                        }
+
+                        _experiencePage.SelectWelcome();
+                        if (issue.Target is not ProcessToClose)
+                        {
+                            _experiencePage.ExpandWelcomeDetails = true;
+                        }
+                    }
+
                     Navigate(_experiencePage);
                 }
                 return;
@@ -846,6 +873,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     else
                     {
                         _intuneHub.SelectCompanyPortal();
+                        if (issue.Message.Contains("Information URL", StringComparison.OrdinalIgnoreCase)
+                            || issue.Message.Contains("Privacy URL", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _intuneHub.Intune.IsCatalogueDetailsExpanded = true;
+                        }
                     }
 
                     Navigate(_intuneHub);
@@ -885,6 +917,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var overviewTab = _overviewPage?.SelectedTab ?? OverviewTab.Summary;
         var installerTab = _installerHub?.SelectedTab ?? InstallerHubTab.Installer;
         var deployTab = _deploymentHub?.SelectedTab ?? DeploymentHubTab.Install;
+        var experienceTab = _experiencePage?.SelectedTab ?? ExperienceTab.Welcome;
+        var experienceType = _experiencePage?.SelectedType ?? DeploymentType.Install;
         var intuneTab = _intuneHub?.SelectedTab ?? IntuneHubTab.Detection;
         var buildTab = _buildPage?.SelectedTab ?? BuildTab.Build;
 
@@ -903,6 +937,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (_deploymentHub is not null)
         {
             _deploymentHub.SelectedTab = deployTab;
+        }
+
+        if (_experiencePage is not null)
+        {
+            _experiencePage.SelectedType = experienceType;
+            _experiencePage.SelectedTab = experienceTab;
         }
 
         if (_intuneHub is not null)
@@ -1051,6 +1091,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (s is not null && s.Project.RemediationOnly && _remediationPage is { } rem)
         {
             IsBuilding = rem.IsExportingRemediation;
+            BuildingLabel = "Exporting…";
+            OnPropertyChanged(nameof(HasActiveBuild));
             IsBusyWorking = rem.IsExportingRemediation || rem.IsReadingInstaller || rem.IsCheckingInstaller;
             BuildProgressLine = rem.IsExportingRemediation ? "Exporting remediation scripts…" : string.Empty;
             ShowQuickArchive = rem.HasExportedRemediation;
@@ -1134,6 +1176,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ShowPrimaryCta = false;
             ShowQuickArchive = false;
             IsBuilding = false;
+            BuildingLabel = "Building…";
+            OnPropertyChanged(nameof(HasActiveBuild));
             IsBusyWorking = false;
             BuildProgressLine = string.Empty;
             OnPropertyChanged(nameof(CanUpdateInstaller));
@@ -1145,6 +1189,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         IsBuilding = build.IsBuilding;
+        BuildingLabel = "Building…";
+        OnPropertyChanged(nameof(HasActiveBuild));
         IsBusyWorking = build.IsBuilding || build.Installer.IsCheckingInstaller || s.IsCheckingSources || build.IsGettingToolkit;
         BuildProgressLine = build.LatestProgress;
         ShowQuickArchive = overview.ShowArchive;

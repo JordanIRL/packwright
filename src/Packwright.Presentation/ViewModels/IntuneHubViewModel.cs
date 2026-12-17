@@ -110,12 +110,6 @@ public sealed partial class IntuneHubViewModel : PageViewModel
         Intune.OnHidden();
     }
 
-    public override void OnAdvancedChanged()
-    {
-        Detection.OnAdvancedChanged();
-        Intune.OnAdvancedChanged();
-    }
-
     public override void OnProjectChanged()
     {
         Detection.OnProjectChanged();

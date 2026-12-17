@@ -159,14 +159,6 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         Script.OnHidden();
     }
 
-    public override void OnAdvancedChanged()
-    {
-        Install.OnAdvancedChanged();
-        Uninstall.OnAdvancedChanged();
-        Repair.OnAdvancedChanged();
-        Script.OnAdvancedChanged();
-    }
-
     public override void OnProjectChanged()
     {
         Install.OnProjectChanged();

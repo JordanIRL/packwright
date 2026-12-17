@@ -193,12 +193,6 @@ public sealed partial class ScriptPageViewModel : PageViewModel
             names["LogoDark"] = "LogoDark" + Path.GetExtension(darkPath).ToLowerInvariant();
         }
 
-        var bannerPath = project.Toolkit.BannerPath.Trim();
-        if (!string.IsNullOrWhiteSpace(bannerPath))
-        {
-            names["Banner"] = "Banner" + Path.GetExtension(bannerPath).ToLowerInvariant();
-        }
-
         var taskbarPath = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath)
             ? project.App.TaskbarIconPath.Trim()
             : (defaultTaskbarIconPath ?? string.Empty).Trim();
@@ -224,8 +218,10 @@ public sealed partial class ScriptPageViewModel : PageViewModel
     private async Task Export()
     {
         var content = Text;
-        var name = SelectedFile.Kind == GeneratedFileKind.Settings ? "Toolkit-settings.txt" : SelectedFile.Name;
-        var path = await _main.Dialogs.SaveFileAsync($"Save {SelectedFile.Name}", name, Path.GetExtension(name).TrimStart('.'), FileTypes.PowerShell, FileTypes.AllFiles);
+        var isSettings = SelectedFile.Kind == GeneratedFileKind.Settings;
+        var name = isSettings ? "Toolkit-settings.txt" : SelectedFile.Name;
+        var primaryType = isSettings ? new FileType("Text files", "*.txt") : FileTypes.PowerShell;
+        var path = await _main.Dialogs.SaveFileAsync($"Save {SelectedFile.Name}", name, Path.GetExtension(name).TrimStart('.'), primaryType, FileTypes.AllFiles);
         if (path is null)
         {
             return;

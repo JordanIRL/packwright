@@ -50,6 +50,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Experience.CompletionPrompt.PropertyChanged += OnCompletionPropertyChanged;
         Experience.RestartPrompt.PropertyChanged += OnRestartPropertyChanged;
         Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
+        ExpandWelcomeDetails = SelectedType != DeploymentType.Install || IsCustomPreset;
         RefreshPreview();
     }
 
@@ -224,7 +225,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public bool IsCustomPreset => SelectedPreset is null;
 
-    public bool ExpandWelcomeDetails => IsCustomPreset;
+    [ObservableProperty] public partial bool ExpandWelcomeDetails { get; set; }
 
     [ObservableProperty] public partial ExperienceTab SelectedTab { get; set; } = ExperienceTab.Welcome;
 
@@ -543,6 +544,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             }
             else
             {
+                _main.ShowToast($"'{text}' isn't a valid colour. Use #RRGGBB, 0xAARRGGBB or a colour name.");
                 OnPropertyChanged();
                 return;
             }
@@ -573,6 +575,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             }
             else
             {
+                _main.ShowToast($"'{text}' isn't a valid colour. Use #RRGGBB, 0xAARRGGBB or a colour name.");
                 OnPropertyChanged();
                 return;
             }
@@ -620,6 +623,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowToolkit42WelcomeOptions));
         OnPropertyChanged(nameof(ShowContinueOnProcessClosure));
         OnPropertyChanged(nameof(IsInstall));
+        ExpandWelcomeDetails = value != DeploymentType.Install || IsCustomPreset;
         RefreshPreview();
     }
 
@@ -645,7 +649,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
         OnPropertyChanged(nameof(SelectedPreset));
         OnPropertyChanged(nameof(IsCustomPreset));
-        OnPropertyChanged(nameof(ExpandWelcomeDetails));
         OnPropertyChanged(nameof(WelcomeDetailsSummary));
         OnPropertyChanged(nameof(AppsToCloseHint));
         OnPropertyChanged(nameof(SelectedWelcomeLocation));

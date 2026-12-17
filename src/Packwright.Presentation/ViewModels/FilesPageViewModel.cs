@@ -88,6 +88,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
     private void Recheck()
     {
         RefreshFiles();
+        _main.RefreshSession(force: true);
         _main.CheckSourcesInBackground(Session);
     }
 

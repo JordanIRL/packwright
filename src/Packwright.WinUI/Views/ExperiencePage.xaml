@@ -158,7 +158,7 @@
 
                                 <!-- Detailed welcome dialog controls -->
                                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.ExpandWelcomeDetails, Mode=OneWay}">
+                                          IsExpanded="{x:Bind Vm.ExpandWelcomeDetails, Mode=TwoWay}">
                                     <Expander.Header>
                                         <StackPanel Spacing="1" Padding="0,4">
                                             <TextBlock FontWeight="SemiBold" Text="Customise deferrals, countdown &amp; behaviour" />
@@ -449,6 +449,11 @@
                                 </StackPanel>
                             </StackPanel>
                         </Border>
+
+                        <!-- Install-only note for Uninstall/Repair -->
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.IsInstall), Mode=OneWay}"
+                                 Message="Completion messages and restart prompts only run on Install." />
 
                         <!-- Completion message card (install only) -->
                         <Border Style="{StaticResource CardStyle}" Padding="20,18"

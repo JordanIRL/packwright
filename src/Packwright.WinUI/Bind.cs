@@ -49,6 +49,12 @@ public static class Bind
     public static string FormatToolkit(string? display) =>
         string.IsNullOrEmpty(display) ? string.Empty : $"PSAppDeployToolkit {display}";
 
+    public static string DownloadLabel(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "Download" : $"Download {value}";
+
+    public static string RemoveLabel(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "Remove" : $"Remove {value}";
+
     public static string AccentOrWarning(bool attention) => attention ? "Warning" : "Accent";
 
     public static string WarningOrMuted(bool isWarning) => isWarning ? "Warning" : "Muted";

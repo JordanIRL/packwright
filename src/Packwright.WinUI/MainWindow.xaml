@@ -118,21 +118,54 @@
                         </Grid>
                     </Border>
 
-                    <!-- Compact icon thumbnail when rail is collapsed -->
-                    <Border x:Name="CompactProjectPill" Visibility="Collapsed"
-                            Width="32" Height="32" CornerRadius="7" Margin="0,6,0,8"
-                            HorizontalAlignment="Center"
+                    <!-- Compact icon button with package actions flyout when rail is collapsed -->
+                    <Button x:Name="CompactProjectPill" Visibility="Collapsed"
+                            Width="36" Height="36" Padding="0" CornerRadius="8" Margin="0,6,0,8"
+                            HorizontalAlignment="Center" BorderThickness="0"
                             Background="{ThemeResource AccentSoftBrush}"
-                            ToolTipService.ToolTip="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue=''}">
+                            ToolTipService.ToolTip="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue='Package actions'}"
+                            AutomationProperties.Name="Package menu">
                         <Grid>
                             <c:AppIconImage SourcePath="{x:Bind Vm.AppIcon.PreviewPath, Mode=OneWay, FallbackValue=''}"
                                             Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay, FallbackValue=0}"
-                                            Margin="3"
+                                            Margin="4"
                                             Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Collapsed}" />
                             <c:GlyphIcon IconKey="{x:Bind Vm.ProjectIconKey, Mode=OneWay}" GlyphSize="16" Tone="Accent"
                                          Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Visible}" />
                         </Grid>
-                    </Border>
+                        <Button.Flyout>
+                            <MenuFlyout Placement="RightEdgeAlignedTop">
+                                <MenuFlyoutItem Text="Save" Command="{x:Bind Vm.SaveCommand}" KeyboardAcceleratorTextOverride="Ctrl+S">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE74E;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Save as…" Command="{x:Bind Vm.SaveAsCommand}" KeyboardAcceleratorTextOverride="Ctrl+Shift+S">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE792;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Update installer…" Command="{x:Bind Vm.UpdateInstallerCommand}"
+                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.IsRemediationOnly), Mode=OneWay}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE72C;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Convert to full package" Command="{x:Bind Vm.ConvertToPackageCommand}"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.IsRemediationOnly), Mode=OneWay}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE7B8;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="{x:Bind Vm.CloseProjectLabel, Mode=OneWay}" Command="{x:Bind Vm.CloseProjectCommand}">
+                                    <MenuFlyoutItem.Icon>
+                                        <FontIcon Glyph="&#xE711;" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
                 </Grid>
             </NavigationView.PaneCustomContent>
 
@@ -193,8 +226,10 @@
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.IsBuilding), Mode=OneWay}">
                                 <ProgressRing Width="16" Height="16" IsActive="{x:Bind Vm.IsBuilding, Mode=OneWay}" VerticalAlignment="Center" />
-                                <TextBlock Text="Building…" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <Button Command="{x:Bind Vm.StopBuildCommand}" Padding="12,5" Content="Stop" />
+                                <TextBlock Text="{x:Bind Vm.BuildingLabel, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button Command="{x:Bind Vm.StopBuildCommand}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasActiveBuild), Mode=OneWay}"
+                                        Padding="12,5" Content="Stop" />
                             </StackPanel>
 
                             <!-- Context-aware Primary CTA -->
@@ -202,7 +237,7 @@
                                     Padding="14,6"
                                     Command="{x:Bind Vm.PrimaryCtaCommand}"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.ShowPrimaryCta), Mode=OneWay}"
-                                    ToolTipService.ToolTip="Run the next step (Ctrl+B to save and build)">
+                                    ToolTipService.ToolTip="{x:Bind Vm.PrimaryCtaTooltip, Mode=OneWay}">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <c:GlyphIcon IconKey="{x:Bind Vm.PrimaryCtaIcon, Mode=OneWay}" GlyphSize="14"
                                                  Tone="{x:Bind local:Bind.OnAccentWhenTrue(Vm.PrimaryCtaAccent), Mode=OneWay}" />

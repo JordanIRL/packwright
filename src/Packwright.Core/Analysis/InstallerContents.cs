@@ -349,18 +349,24 @@ public static partial class InstallerContents
         }
 
         var zeros = 0;
-        for (var i = 1; i < Math.Min(bytes.Length, 400); i += 2)
+        var pairs = 0;
+        var limit = Math.Min(bytes.Length, 400);
+        for (var i = 1; i < limit; i += 2)
         {
-            zeros += bytes[i] == 0 ? 1 : 0;
+            pairs++;
+            if (bytes[i] == 0)
+            {
+                zeros++;
+            }
         }
 
-        return zeros > 50 ? Encoding.Unicode.GetString(bytes) : Encoding.UTF8.GetString(bytes);
+        return pairs >= 8 && zeros * 4 >= pairs * 3 ? Encoding.Unicode.GetString(bytes) : Encoding.UTF8.GetString(bytes);
     }
 
     private static FileStream CreateTempFile(string folder, string name)
     {
         Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, Guid.NewGuid().ToString("N")[..8] + "-" + Path.GetFileName(name));
+        var path = Path.Combine(folder, Guid.NewGuid().ToString("N")[..12] + ".msi");
         return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1 << 16, FileOptions.DeleteOnClose);
     }
 

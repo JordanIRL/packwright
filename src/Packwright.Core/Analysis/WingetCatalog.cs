@@ -225,81 +225,94 @@ public static partial class WingetCatalog
         var finding = new WingetFinding { CheckedUtc = DateTime.UtcNow };
         try
         {
-            var packages = new List<string>();
+            var knownPackages = new List<string>();
             foreach (var id in knownIds ?? [])
             {
-                if (PathOf(id) is { } p && !packages.Contains(p))
+                if (PathOf(id) is { } p && !knownPackages.Contains(p, StringComparer.OrdinalIgnoreCase))
                 {
-                    packages.Add(p);
+                    knownPackages.Add(p);
                 }
             }
 
-            if (packages.Count == 0)
+            string? hash = null;
+            var wantedWords = ProductTokens(analysis.BestName);
+            var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            async Task<bool> TryPackagesAsync(IEnumerable<string> candidates)
             {
-                packages.AddRange(await SearchAsync(analysis, repo, ct));
+                foreach (var start in candidates.Where(attempted.Add).Take(3))
+                {
+                    if (await ResolveAsync(start, wantedWords, analysis, TrimVersion(analysis.BestVersion), repo, 0, ct) is not { } resolved)
+                    {
+                        continue;
+                    }
+
+                    var (package, versions) = resolved;
+                    var version = PickVersion(versions, analysis.BestVersion);
+                    if (version is null)
+                    {
+                        continue;
+                    }
+
+                    var id = IdOf(package);
+                    var folder = $"{package}/{version}";
+                    var file = $"{folder}/{id}.installer.yaml";
+                    var yaml = await repo.ReadAsync(file, ct);
+                    if (yaml is null)
+                    {
+                        file = $"{folder}/{id}.yaml";
+                        yaml = await repo.ReadAsync(file, ct);
+                    }
+
+                    if (yaml is null)
+                    {
+                        continue;
+                    }
+
+                    var manifest = WingetManifest.Parse(yaml);
+                    hash ??= installerPath is not null && File.Exists(installerPath) ? await Sha256Async(installerPath, ct) : string.Empty;
+                    var installer = PickInstaller(manifest.Installers, analysis, hash, out var exact);
+                    finding.Found = true;
+                    finding.Id = string.IsNullOrWhiteSpace(manifest.Id) ? id : manifest.Id;
+                    finding.Version = string.IsNullOrWhiteSpace(manifest.Version) ? version : manifest.Version;
+                    finding.ManifestUrl = repo.UrlOf(file);
+                    finding.ExactFile = exact;
+                    finding.VersionMatched = exact || SameVersion(finding.Version, analysis.BestVersion);
+                    if (installer is not null)
+                    {
+                        finding.InstallerType = installer.InstallerType;
+                        finding.Scope = installer.Scope;
+                        finding.SwitchesListed = !string.IsNullOrWhiteSpace(installer.Silent);
+                        var silent = finding.SwitchesListed ? installer.Silent : DefaultSilent(installer.InstallerType);
+
+                        // Custom switches only add to a silent install; on their own they don't make one.
+                        finding.Silent = string.IsNullOrWhiteSpace(silent) ? string.Empty : $"{silent} {installer.Custom}".Trim();
+                        finding.ProductCode = FirstNonEmpty(installer.Entry?.ProductCode, installer.ProductCode);
+                        finding.EntryInstallerType = installer.Entry?.InstallerType ?? string.Empty;
+                        finding.DisplayName = installer.Entry?.DisplayName ?? string.Empty;
+                        finding.Publisher = installer.Entry?.Publisher ?? string.Empty;
+                    }
+
+                    return true;
+                }
+
+                return false;
             }
 
-            if (packages.Count == 0)
+            if (knownPackages.Count > 0 && await TryPackagesAsync(knownPackages))
+            {
+                return finding;
+            }
+
+            var searched = await SearchAsync(analysis, repo, ct);
+            if (searched.Count == 0 && knownPackages.Count == 0)
             {
                 finding.Problem = $"The catalogue has no entry that matches {Describe(analysis)}.";
                 return finding;
             }
 
-            string? hash = null;
-            var wantedWords = ProductTokens(analysis.BestName);
-            foreach (var start in packages.Take(3))
+            if (await TryPackagesAsync(searched))
             {
-                if (await ResolveAsync(start, wantedWords, analysis, TrimVersion(analysis.BestVersion), repo, 0, ct) is not { } resolved)
-                {
-                    continue;
-                }
-
-                var (package, versions) = resolved;
-                var version = PickVersion(versions, analysis.BestVersion);
-                if (version is null)
-                {
-                    continue;
-                }
-
-                var id = IdOf(package);
-                var folder = $"{package}/{version}";
-                var file = $"{folder}/{id}.installer.yaml";
-                var yaml = await repo.ReadAsync(file, ct);
-                if (yaml is null)
-                {
-                    file = $"{folder}/{id}.yaml";
-                    yaml = await repo.ReadAsync(file, ct);
-                }
-
-                if (yaml is null)
-                {
-                    continue;
-                }
-
-                var manifest = WingetManifest.Parse(yaml);
-                hash ??= installerPath is not null && File.Exists(installerPath) ? await Sha256Async(installerPath, ct) : string.Empty;
-                var installer = PickInstaller(manifest.Installers, analysis, hash, out var exact);
-                finding.Found = true;
-                finding.Id = string.IsNullOrWhiteSpace(manifest.Id) ? id : manifest.Id;
-                finding.Version = string.IsNullOrWhiteSpace(manifest.Version) ? version : manifest.Version;
-                finding.ManifestUrl = repo.UrlOf(file);
-                finding.ExactFile = exact;
-                finding.VersionMatched = exact || SameVersion(finding.Version, analysis.BestVersion);
-                if (installer is not null)
-                {
-                    finding.InstallerType = installer.InstallerType;
-                    finding.Scope = installer.Scope;
-                    finding.SwitchesListed = !string.IsNullOrWhiteSpace(installer.Silent);
-                    var silent = finding.SwitchesListed ? installer.Silent : DefaultSilent(installer.InstallerType);
-
-                    // Custom switches only add to a silent install; on their own they don't make one.
-                    finding.Silent = string.IsNullOrWhiteSpace(silent) ? string.Empty : $"{silent} {installer.Custom}".Trim();
-                    finding.ProductCode = FirstNonEmpty(installer.Entry?.ProductCode, installer.ProductCode);
-                    finding.EntryInstallerType = installer.Entry?.InstallerType ?? string.Empty;
-                    finding.DisplayName = installer.Entry?.DisplayName ?? string.Empty;
-                    finding.Publisher = installer.Entry?.Publisher ?? string.Empty;
-                }
-
                 return finding;
             }
 
@@ -523,9 +536,11 @@ public static partial class WingetCatalog
         var entries = await repo.ListAsync(path, ct);
 
         // Python.Python.3.12 keeps its versions under 3/12: a bare number that starts the installer's version is a level, not a version.
-        if (depth < 4 && !entries.Any(e => e.Contains('.')) && entries.FirstOrDefault(e => e.All(char.IsDigit) && versionLeft.StartsWith(e + ".", StringComparison.Ordinal)) is { } level)
+        if (depth < 4 && !entries.Any(e => e.Contains('.'))
+            && entries.FirstOrDefault(e => e.Length > 0 && e.All(char.IsDigit) && (versionLeft == e || versionLeft.StartsWith(e + ".", StringComparison.Ordinal))) is { } level)
         {
-            return await ResolveAsync($"{path}/{level}", wanted, a, versionLeft[(level.Length + 1)..], repo, depth + 1, ct);
+            var nextVersionLeft = versionLeft.Length > level.Length ? versionLeft[(level.Length + 1)..] : string.Empty;
+            return await ResolveAsync($"{path}/{level}", wanted, a, nextVersionLeft, repo, depth + 1, ct);
         }
 
         var versions = entries.Where(IsVersion).ToList();
@@ -643,7 +658,8 @@ public static partial class WingetCatalog
             return false;
         }
 
-        return string.Equals(Path.GetFileName(uri.AbsolutePath), fileName, StringComparison.OrdinalIgnoreCase);
+        var urlName = Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath));
+        return string.Equals(urlName, fileName, StringComparison.OrdinalIgnoreCase);
     }
 
     private static int ArchitectureRank(string arch, InstallerAnalysis a)
@@ -701,16 +717,24 @@ public static partial class WingetCatalog
     public static List<string> ParseSearchOutput(string output)
     {
         var lines = output.Replace("\r\n", "\n").Split('\n').Select(l => l.Contains('\r') ? l[(l.LastIndexOf('\r') + 1)..] : l).ToList();
-        var header = lines.FindIndex(l => Regex.IsMatch(l, @"^\s*Name\s+Id\s+Version"));
+        var separator = lines.FindIndex(l => Regex.IsMatch(l, @"^\s*-{10,}\s*$"));
+        var header = separator > 0 ? separator - 1 : lines.FindIndex(l => Regex.IsMatch(l, @"^\s*\S+\s+Id\s+", RegexOptions.IgnoreCase));
         var ids = new List<string>();
         if (header < 0)
         {
             return ids;
         }
 
-        var idMatch = Regex.Match(lines[header], @"\bId\b");
-        var idStart = idMatch.Success ? idMatch.Index : 0;
-        foreach (var line in lines.Skip(header + 1))
+        // Locale-independent: the Id column is the second column in the header row above the horizontal rule.
+        var idStart = 0;
+        var secondCol = Regex.Match(lines[header], @"^\s*\S+\s+");
+        if (secondCol.Success)
+        {
+            idStart = secondCol.Length;
+        }
+
+        var dataStart = separator > header ? separator + 1 : header + 1;
+        foreach (var line in lines.Skip(dataStart))
         {
             if (line.TrimStart().StartsWith('-') || line.Length <= idStart)
             {

@@ -17,25 +17,43 @@ public static partial class InstalledAppNames
     /// <summary>True for a shared runtime an installer adds, such as Visual C++ or .NET, rather than the app itself.</summary>
     public static bool IsPrerequisite(string displayName) => PrerequisiteRegex().IsMatch(displayName);
 
+    [GeneratedRegex(@"(?:[\s\-]+\(?\s*[vV]|[\s\-(]+)$")]
+    private static partial Regex TrailingVersionPrefix();
+
     /// <summary>Display name with the version replaced by a wildcard, so detection keeps working after updates.</summary>
     public static string DetectionName(string displayName, string displayVersion)
     {
         var name = displayName.Trim();
         if (!string.IsNullOrWhiteSpace(displayVersion))
         {
-            var index = name.IndexOf(displayVersion.Trim(), StringComparison.OrdinalIgnoreCase);
+            var index = FindVersionIndex(name, displayVersion.Trim());
             if (index < 0)
             {
-                var shortVersion = string.Join('.', displayVersion.Split('.').Take(2));
-                index = shortVersion.Contains('.') ? name.IndexOf(shortVersion, StringComparison.OrdinalIgnoreCase) : -1;
+                var shortVersion = string.Join('.', displayVersion.Trim().Split('.').Take(2));
+                index = shortVersion.Contains('.') ? FindVersionIndex(name, shortVersion) : -1;
             }
 
             if (index > 0)
             {
-                return name[..index].TrimEnd(' ', '-', 'v', 'V', '(') + "*";
+                var prefix = TrailingVersionPrefix().Replace(name[..index], string.Empty).TrimEnd();
+                if (prefix.Length > 0)
+                {
+                    return prefix + "*";
+                }
             }
         }
 
         return name;
+    }
+
+    private static int FindVersionIndex(string name, string version)
+    {
+        if (version.Length == 0)
+        {
+            return -1;
+        }
+
+        var match = Regex.Match(name, $@"(?<![\d.]){Regex.Escape(version)}(?!\d)", RegexOptions.IgnoreCase);
+        return match.Success ? match.Index : -1;
     }
 }

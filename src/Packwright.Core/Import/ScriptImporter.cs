@@ -404,6 +404,10 @@ public static partial class ScriptImporter
             {
                 project.App.TaskbarIconPath = taskbarIcon;
             }
+            else if (taskbarIcon.Length > 0)
+            {
+                result.Add(IssueSeverity.Warning, $"Skipped custom taskbar icon {Path.GetFileName(taskbarIcon)}: Packwright taskbar icons must be PNG, JPG or ICO.");
+            }
 
             t.BannerPath = CustomAsset(folder, Str("Assets.Banner"), DefaultBannerSha256s);
         }
@@ -451,22 +455,63 @@ public static partial class ScriptImporter
             }
 
             var isDefaultExtensions = string.Equals(name, "PSAppDeployToolkit.Extensions", StringComparison.OrdinalIgnoreCase);
-            if (isDefaultExtensions)
+            if (isDefaultExtensions && !HasCustomExtensionContent(extDir))
             {
-                var hasCustomFunctions = Directory.EnumerateFiles(extDir, "*.psm1").Any(f =>
-                {
-                    var text = File.ReadAllText(f);
-                    return text.Contains("function ", StringComparison.OrdinalIgnoreCase)
-                        && Regex.Matches(text, @"^function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 2;
-                });
-                if (!hasCustomFunctions)
-                {
-                    continue;
-                }
+                continue;
             }
 
             t.Extensions.Add(extDir);
         }
+    }
+
+    /// <summary>
+    /// True when the default <c>PSAppDeployToolkit.Extensions</c> folder contains user-authored code:
+    /// any .ps1 files (for example under Public\ or Private\), any non-wildcard FunctionsToExport entry
+    /// in its .psd1, or any function definition parsed from its .psm1 (ignoring comments and placeholder stubs).
+    /// </summary>
+    private static bool HasCustomExtensionContent(string extDir)
+    {
+        try
+        {
+            if (Directory.EnumerateFiles(extDir, "*.ps1", SearchOption.AllDirectories)
+                .Any(f => !PlaceholderFiles.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            foreach (var psd1 in Directory.EnumerateFiles(extDir, "*.psd1", SearchOption.TopDirectoryOnly))
+            {
+                var data = Psd1Reader.Read(File.ReadAllText(psd1));
+                var exports = Psd1Reader.Get(data, "FunctionsToExport");
+                if (exports is string single && !string.IsNullOrWhiteSpace(single) && single.Trim() != "*")
+                {
+                    return true;
+                }
+
+                if (exports is object?[] list && list.OfType<string>().Any(s => !string.IsNullOrWhiteSpace(s) && s.Trim() != "*"))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var psm1 in Directory.EnumerateFiles(extDir, "*.psm1", SearchOption.TopDirectoryOnly))
+            {
+                var ast = Parser.ParseFile(psm1, out _, out _);
+                var functions = ast.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: true)
+                    .Cast<FunctionDefinitionAst>()
+                    .ToList();
+                if (functions.Count > 0)
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     private static bool IsDefaultWording(string actual, params string[] defaults) =>
@@ -495,9 +540,16 @@ public static partial class ScriptImporter
             return string.Empty;
         }
 
-        using var stream = File.OpenRead(path);
-        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
-        return defaultHashes.Contains(hash, StringComparer.OrdinalIgnoreCase) ? string.Empty : path;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
+            return defaultHashes.Contains(hash, StringComparer.OrdinalIgnoreCase) ? string.Empty : path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return string.Empty;
+        }
     }
 
     /// <summary>Fills in empty details and detection from the main installer once the steps are known.</summary>

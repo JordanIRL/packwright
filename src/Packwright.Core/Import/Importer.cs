@@ -272,7 +272,13 @@ internal sealed partial class Importer
                 case "nosessiondetection": _project.Toolkit.NoSessionDetection = value is not null && BoolValue(value) == true; break;
                 case "nooobedetection": _project.Toolkit.NoOobeDetection = value is not null && BoolValue(value) == true; break;
                 case "noprocessdetection": _project.Toolkit.NoProcessDetection = value is not null && BoolValue(value) == true; break;
-                case "terminalservermode": _project.Toolkit.TerminalServerMode = value is not null && BoolValue(value) == true; break;
+                case "terminalservermode":
+                    if (value is not null && BoolValue(value) is { } tsBool)
+                    {
+                        _project.Toolkit.TerminalServerMode = tsBool;
+                    }
+
+                    break;
                 case "logname": SetIfValue(text, v => _project.Toolkit.CustomLogName = v); break;
                 case "appsuccessexitcodes": app.SuccessExitCodes = IntListText(value) ?? app.SuccessExitCodes; break;
                 case "apprebootexitcodes": app.RebootExitCodes = IntListText(value) ?? app.RebootExitCodes; break;
@@ -566,6 +572,12 @@ internal sealed partial class Importer
     {
         var statement = statements[index];
 
+        // Packwright's generated retry wrapper ($retryAttempt = 0; while ($true) { try { ...; break } catch { ... } }).
+        if (TryImportRetry(type, phase, statements, index, remaining) is { } retryOutcome)
+        {
+            return retryOutcome;
+        }
+
         // A splat built over several statements and then passed to a command.
         if (TryCollectSplat(statements, index, out var splatCall, out var consumed))
         {
@@ -598,7 +610,8 @@ internal sealed partial class Importer
                     && ((variable.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
                             && call.Command.Equals(IsV3 ? "Show-DialogBox" : "Show-ADTDialogBox", StringComparison.OrdinalIgnoreCase))
                         || (variable.Equals("promptResult", StringComparison.OrdinalIgnoreCase)
-                            && call.Command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase))))
+                            && call.Command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase)
+                            && (call.Has("RequestInput") || call.Has("ListItems")))))
                 {
                     return ImportCall(type, phase, call, remaining, whenAppsToClose: false);
                 }
@@ -683,6 +696,109 @@ internal sealed partial class Importer
         innerOutcome.Steps[0].ContinueOnError = true;
         innerOutcome.Consumed = 1;
         return innerOutcome;
+    }
+
+    private Outcome? TryImportRetry(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
+    {
+        if (index + 1 >= statements.Count)
+        {
+            return null;
+        }
+
+        if (statements[index] is not AssignmentStatementAst { Operator: TokenKind.Equals } init
+            || !string.Equals(AssignedVariable(init.Left), "retryAttempt", StringComparison.OrdinalIgnoreCase)
+            || ScriptImporter.PureExpression(init.Right) is not ConstantExpressionAst { Value: 0 })
+        {
+            return null;
+        }
+
+        if (statements[index + 1] is not WhileStatementAst whileStmt
+            || ScriptImporter.PureExpression(whileStmt.Condition) is not { } whileCond
+            || BoolValue(whileCond) != true
+            || whileStmt.Body.Statements is not [TryStatementAst { CatchClauses.Count: 1, Finally: null } tryStmt]
+            || !tryStmt.CatchClauses[0].IsCatchAll)
+        {
+            return null;
+        }
+
+        var tryStatements = tryStmt.Body.Statements;
+        if (tryStatements.Count < 2 || tryStatements[^1] is not BreakStatementAst { Label: null })
+        {
+            return null;
+        }
+
+        var catchStatements = tryStmt.CatchClauses[0].Body.Statements;
+        int? maxRetries = null;
+        var delaySeconds = 0;
+        var sawIncrement = false;
+        foreach (var stmt in catchStatements)
+        {
+            if (ScriptImporter.PureExpression(stmt) is UnaryExpressionAst { TokenKind: TokenKind.PostfixPlusPlus or TokenKind.PlusPlus, Child: VariableExpressionAst incVar }
+                && incVar.VariablePath.UserPath.Equals("retryAttempt", StringComparison.OrdinalIgnoreCase))
+            {
+                sawIncrement = true;
+                continue;
+            }
+
+            if (stmt is IfStatementAst { Clauses.Count: 1, ElseClause: null } limitIf
+                && limitIf.Clauses[0].Item2.Statements is [ThrowStatementAst { Pipeline: null }]
+                && ScriptImporter.PureExpression(limitIf.Clauses[0].Item1) is BinaryExpressionAst
+                {
+                    Operator: TokenKind.Igt or TokenKind.Cgt,
+                    Left: VariableExpressionAst cmpVar,
+                    Right: ConstantExpressionAst { Value: int limit },
+                }
+                && cmpVar.VariablePath.UserPath.Equals("retryAttempt", StringComparison.OrdinalIgnoreCase)
+                && limit > 0)
+            {
+                maxRetries = limit;
+                continue;
+            }
+
+            if (stmt is PipelineAst { PipelineElements: [CommandAst cmd] } && cmd.GetCommandName() is { } cmdName)
+            {
+                if (cmdName.Equals("Write-ADTLogEntry", StringComparison.OrdinalIgnoreCase)
+                    || cmdName.Equals("Write-Log", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (cmdName.Equals("Start-Sleep", StringComparison.OrdinalIgnoreCase)
+                    && ParseCommand(cmd) is { } sleepCall
+                    && ArgInt(sleepCall, "Seconds") is { } secs and >= 0)
+                {
+                    delaySeconds = secs;
+                    continue;
+                }
+            }
+
+            return null;
+        }
+
+        if (!sawIncrement || maxRetries is null)
+        {
+            return null;
+        }
+
+        var inner = tryStatements.Take(tryStatements.Count - 1).ToList();
+        var innerOutcome = TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
+        Step step;
+        var review = false;
+        if (innerOutcome is { Steps.Count: 1 } && innerOutcome.Consumed == inner.Count && innerOutcome.Steps[0].RetryCount == 0)
+        {
+            step = innerOutcome.Steps[0];
+            review = innerOutcome.Review;
+        }
+        else
+        {
+            step = CustomStep(inner);
+        }
+
+        step.RetryCount = maxRetries.Value;
+        step.RetryDelaySeconds = delaySeconds;
+        var outcome = new Outcome { Consumed = 2, Review = review };
+        outcome.Steps.Add(step);
+        return outcome;
     }
 
     private Outcome ImportZeroConfigMsi(DeploymentType type)
@@ -862,14 +978,19 @@ internal sealed partial class Importer
                 continue;
             }
 
-            CommandAst? splatTarget = st switch
+            string? assignedResultVar = null;
+            CommandAst? splatTarget = null;
+            if (st is PipelineAst { PipelineElements: [CommandAst cmd] })
             {
-                PipelineAst { PipelineElements: [CommandAst cmd] } => cmd,
-                AssignmentStatementAst { Left: VariableExpressionAst v, Right: PipelineAst { PipelineElements: [CommandAst cmd] } }
-                    when v.VariablePath.UserPath.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
-                         || v.VariablePath.UserPath.Equals("promptResult", StringComparison.OrdinalIgnoreCase) => cmd,
-                _ => null,
-            };
+                splatTarget = cmd;
+            }
+            else if (st is AssignmentStatementAst { Left: VariableExpressionAst v, Right: PipelineAst { PipelineElements: [CommandAst assignedCmd] } }
+                && (v.VariablePath.UserPath.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
+                    || v.VariablePath.UserPath.Equals("promptResult", StringComparison.OrdinalIgnoreCase)))
+            {
+                assignedResultVar = v.VariablePath.UserPath;
+                splatTarget = assignedCmd;
+            }
 
             if (splatTarget is not null
                 && splatTarget.CommandElements.OfType<VariableExpressionAst>().Count(v => v.Splatted) == 1
@@ -887,6 +1008,20 @@ internal sealed partial class Importer
                 parsed.Args.Clear();
                 parsed.Args.AddRange(args);
                 parsed.Args.AddRange(explicitArgs);
+
+                if (assignedResultVar is not null)
+                {
+                    var isDialogResult = assignedResultVar.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
+                        && parsed.Command.Equals(IsV3 ? "Show-DialogBox" : "Show-ADTDialogBox", StringComparison.OrdinalIgnoreCase);
+                    var isPromptResult = assignedResultVar.Equals("promptResult", StringComparison.OrdinalIgnoreCase)
+                        && parsed.Command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase)
+                        && (parsed.Has("RequestInput") || parsed.Has("ListItems"));
+                    if (!isDialogResult && !isPromptResult)
+                    {
+                        return true;
+                    }
+                }
+
                 call = parsed;
                 return true;
             }
@@ -1029,15 +1164,20 @@ internal sealed partial class Importer
                     "NoCountdown", "NoInteractiveCountdown", "SilentRestart", "AllowSilentRestart", "SilentCountdownSeconds", "SilentCountdown",
                     "AllowCancel", "NoForceCloseApps", "PersistPrompt", "ShutdownReasonText"))
             {
+                if (!TryCountdownSeconds(call, out var countdown, "CountdownSeconds", "InteractiveCountdown", "Countdown")
+                    || !TryCountdownSeconds(call, out var noHide, "CountdownNoHideSeconds", "InteractiveCountdownNoHide", "CountdownNoHide")
+                    || !TryCountdownSeconds(call, out var silentCountdown, "SilentCountdownSeconds", "SilentCountdown"))
+                {
+                    return null;
+                }
+
                 var restart = _project.Experience.RestartPrompt;
                 restart.Enabled = true;
                 restart.NoCountdown = SwitchOn(call, "NoCountdown") || SwitchOn(call, "NoInteractiveCountdown");
-                var countdown = ArgInt(call, "CountdownSeconds") ?? ArgInt(call, "InteractiveCountdown") ?? ArgInt(call, "Countdown");
-                var noHide = ArgInt(call, "CountdownNoHideSeconds") ?? ArgInt(call, "InteractiveCountdownNoHide") ?? ArgInt(call, "CountdownNoHide");
                 restart.CountdownSeconds = countdown ?? (restart.NoCountdown ? null : 60);
                 restart.CountdownNoHideSeconds = noHide ?? (restart.NoCountdown ? null : 30);
                 restart.SilentRestart = SwitchOn(call, "SilentRestart") || SwitchOn(call, "AllowSilentRestart");
-                restart.SilentCountdownSeconds = ArgInt(call, "SilentCountdownSeconds") ?? ArgInt(call, "SilentCountdown");
+                restart.SilentCountdownSeconds = silentCountdown;
                 restart.AllowCancel = SwitchOn(call, "AllowCancel");
                 restart.NoForceCloseApps = SwitchOn(call, "NoForceCloseApps");
                 restart.PersistPrompt = SwitchOn(call, "PersistPrompt");
@@ -1152,7 +1292,9 @@ internal sealed partial class Importer
             var field = definition.Fields.FirstOrDefault(f => f.Parameter is not null && f.Parameter.Equals(arg.Name, StringComparison.OrdinalIgnoreCase));
             if (field is null && catalogCommand?.Find(arg.Name) is { } parameter)
             {
-                field = definition.Fields.FirstOrDefault(f => f.Parameter is not null && f.Parameter.Equals(parameter.Name, StringComparison.OrdinalIgnoreCase));
+                field = definition.Fields.FirstOrDefault(f => f.Parameter is not null
+                    && (f.Parameter.Equals(parameter.Name, StringComparison.OrdinalIgnoreCase)
+                        || parameter.Aliases.Any(alias => f.Parameter.Equals(alias, StringComparison.OrdinalIgnoreCase))));
             }
 
             if (field is null)
@@ -1164,7 +1306,9 @@ internal sealed partial class Importer
                 ? RegistryValue(arg)
                 : (definition.Id is "new-mst" && field.Name == "TransformProperties") || (definition.Id is "ini-set-section" && field.Name == "Content")
                     ? KeyValueLines(arg)
-                    : FieldValue(arg, field);
+                    : definition.Id == "restart-prompt" && field.Name is "CountdownSeconds" or "CountdownNoHideSeconds" or "SilentCountdownSeconds"
+                        ? SecondsOf(arg, allowBareInteger: true)?.ToString(CultureInfo.InvariantCulture)
+                        : FieldValue(arg, field);
             if (raw is null)
             {
                 return null;
@@ -1186,8 +1330,20 @@ internal sealed partial class Importer
 
     private Outcome? ImportAllUsersRegistry(ParsedCall call)
     {
-        if (call.Args.Count != 1 || !call.Args[0].Name.Equals("ScriptBlock", StringComparison.OrdinalIgnoreCase)
-            || call.Args[0].Value is not ScriptBlockExpressionAst block
+        ScriptBlockExpressionAst? block = null;
+        if (call.Args.Count == 1 && call.Positional.Count == 0
+            && call.Args[0].Name.Equals("ScriptBlock", StringComparison.OrdinalIgnoreCase)
+            && call.Args[0].Value is ScriptBlockExpressionAst namedBlock)
+        {
+            block = namedBlock;
+        }
+        else if (call.Args.Count == 0 && call.Positional.Count == 1
+            && call.Positional[0] is ScriptBlockExpressionAst positionalBlock)
+        {
+            block = positionalBlock;
+        }
+
+        if (block is null
             || block.ScriptBlock.EndBlock?.Statements is not { Count: 1 } inner
             || inner[0] is not PipelineAst { PipelineElements.Count: 1 } pipeline
             || pipeline.PipelineElements[0] is not CommandAst command
@@ -1216,6 +1372,7 @@ internal sealed partial class Importer
             return null;
         }
 
+        var innerCatalog = _catalog.Get(innerCall.Command);
         var definition = StepCatalog.Get(id);
         var step = StepCatalog.Create(id);
         foreach (var field in definition.Fields)
@@ -1226,6 +1383,25 @@ internal sealed partial class Importer
         foreach (var arg in innerCall.Args)
         {
             var field = definition.Fields.FirstOrDefault(f => f.Name.Equals(arg.Name, StringComparison.OrdinalIgnoreCase));
+            if (field is null && innerCatalog?.Find(arg.Name) is { } param)
+            {
+                field = definition.Fields.FirstOrDefault(f =>
+                    f.Name.Equals(param.Name, StringComparison.OrdinalIgnoreCase)
+                    || param.Aliases.Any(alias => f.Name.Equals(alias, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            if (field is null && arg.Name.Equals("Key", StringComparison.OrdinalIgnoreCase))
+            {
+                field = definition.Fields.FirstOrDefault(f => f.Name.Equals("LiteralPath", StringComparison.OrdinalIgnoreCase));
+            }
+            else if (field is null && id == "remove-reg-allusers" && arg.Name.Equals("Path", StringComparison.OrdinalIgnoreCase))
+            {
+                if (TextOf(arg) is { } pathText && !pathText.Contains('*') && !pathText.Contains('?'))
+                {
+                    field = definition.Fields.FirstOrDefault(f => f.Name.Equals("LiteralPath", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
             var raw = field is null ? null : field.Name == "Value" ? RegistryValue(arg) : FieldValue(arg, field);
             if (field is null || raw is null)
             {
@@ -1235,6 +1411,7 @@ internal sealed partial class Importer
             step.Set(field.Name, raw);
         }
 
+        step.ContinueOnError = call.ContinueOnError || innerCall.ContinueOnError;
         var outcome = new Outcome();
         outcome.Steps.Add(step);
         return outcome;
@@ -1302,9 +1479,9 @@ internal sealed partial class Importer
                 case "deferdays": o.DeferDays = double.TryParse(TextOf(arg), NumberStyles.Float, CultureInfo.InvariantCulture, out var days) ? days : null; break;
                 case "deferdeadline": o.DeferDeadline = ParseDate(TextOf(arg)); break;
                 case "deferruninterval": o.DeferRunIntervalMinutes = SecondsOf(arg) is { } s ? Math.Max(1, s / 60) : null; break;
-                case "closeprocessescountdown": o.CloseProcessesCountdown = IntOf(arg); break;
-                case "forcecloseprocessescountdown": o.ForceCloseProcessesCountdown = IntOf(arg); break;
-                case "forcecountdown": o.ForceCountdown = IntOf(arg); break;
+                case "closeprocessescountdown": o.CloseProcessesCountdown = SecondsOf(arg, allowBareInteger: true); break;
+                case "forcecloseprocessescountdown": o.ForceCloseProcessesCountdown = SecondsOf(arg, allowBareInteger: true); break;
+                case "forcecountdown": o.ForceCountdown = SecondsOf(arg, allowBareInteger: true); break;
                 case "prompttosave": o.PromptToSave = SwitchOn(arg); break;
                 case "persistprompt": o.PersistPrompt = SwitchOn(arg); break;
                 case "continueonprocessclosure": o.ContinueOnProcessClosure = SwitchOn(arg); break;
@@ -1410,16 +1587,14 @@ internal sealed partial class Importer
 
                 break;
             case "execute-processasuser":
-                var waitArg = call.Arg("Wait");
-                call.Remove("Wait");
+                var waitArg = args.LastOrDefault(a => a.Name.Equals("Wait", StringComparison.OrdinalIgnoreCase));
                 if (waitArg is null || !SwitchOn(waitArg))
                 {
                     call.Set("NoWait", "true");
                 }
 
-                if (call.Arg("RunLevel") is { } runLevel)
+                if (args.LastOrDefault(a => a.Name.Equals("RunLevel", StringComparison.OrdinalIgnoreCase)) is { } runLevel)
                 {
-                    call.Remove("RunLevel");
                     if (TextOf(runLevel)?.Equals("HighestAvailable", StringComparison.OrdinalIgnoreCase) == true)
                     {
                         call.Set("UseHighestAvailableToken", "true");
@@ -1433,10 +1608,8 @@ internal sealed partial class Importer
                     return false;
                 }
 
-                var exact = call.Arg("Exact");
-                var wildcard = call.Arg("WildCard");
-                call.Remove("Exact");
-                call.Remove("WildCard");
+                var exact = args.LastOrDefault(a => a.Name.Equals("Exact", StringComparison.OrdinalIgnoreCase));
+                var wildcard = args.LastOrDefault(a => a.Name.Equals("WildCard", StringComparison.OrdinalIgnoreCase));
                 if (exact is not null && SwitchOn(exact))
                 {
                     call.Set("NameMatch", "Exact");
@@ -1640,6 +1813,11 @@ internal sealed partial class Importer
             case "get-adtapplication" or "get-installedapplication" when A("Name") is { } app && names.IsSubsetOf(["name", "namematch"]):
                 return new StepCondition { Kind = ConditionKind.ApplicationInstalled, Value = app, Value2 = A("NameMatch") ?? string.Empty };
             case "test-path" when (A("LiteralPath") ?? A("Path")) is { } path && names.IsSubsetOf(["literalpath", "path", "pathtype"]):
+                if (A("LiteralPath") is null && (path.Contains('*') || path.Contains('?')))
+                {
+                    return new StepCondition { Kind = ConditionKind.Expression };
+                }
+
                 var pathType = A("PathType");
                 if (pathType is null && Regex.IsMatch(path, @"^(HK[A-Z_]*:?\\|Registry::)", RegexOptions.IgnoreCase))
                 {
@@ -1715,6 +1893,9 @@ internal sealed partial class Importer
             }
 
             var isEdge = nameAst.Value.Equals("Configure-EdgeExtension", StringComparison.OrdinalIgnoreCase);
+            var isRunAsUser = nameAst.Value.Equals("Execute-ProcessAsUser", StringComparison.OrdinalIgnoreCase);
+            var isRemoveMsi = nameAst.Value.Equals("Remove-MSIApplications", StringComparison.OrdinalIgnoreCase);
+            var sawWaitSwitch = false;
             var v4Name = isEdge
                 ? (command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase) && (p.Argument is null || BoolValue(p.Argument) != false)) ? "Remove-ADTEdgeExtension" : "Add-ADTEdgeExtension")
                 : map.V4Name;
@@ -1740,7 +1921,7 @@ internal sealed partial class Importer
 
                 if (to is null)
                 {
-                    // Parameters that no longer exist are dropped with their value; ContinueOnError becomes -ErrorAction.
+                    // Parameters that no longer exist are dropped with their value; some translate to v4 equivalents.
                     var argument = parameter.Argument;
                     if (argument is null && i + 1 < elements.Count && elements[i + 1] is ExpressionAst next && !isEdgeActionSwitch && !IsSwitch(nameAst.Value, parameter.ParameterName))
                     {
@@ -1749,9 +1930,41 @@ internal sealed partial class Importer
 
                     var removeStart = parameter.Extent.StartOffset;
                     var removeEnd = argument?.Extent.EndOffset ?? parameter.Extent.EndOffset;
-                    var replacement = parameter.ParameterName.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase) && argument is not null && BoolValue(argument) == true
-                        ? "-ErrorAction SilentlyContinue"
-                        : string.Empty;
+                    var replacement = string.Empty;
+                    if (parameter.ParameterName.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase) && argument is not null && BoolValue(argument) == true)
+                    {
+                        replacement = "-ErrorAction SilentlyContinue";
+                    }
+                    else if (isRunAsUser && parameter.ParameterName.Equals("RunLevel", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (argument is not null && Scalar(argument)?.Equals("HighestAvailable", StringComparison.OrdinalIgnoreCase) == true)
+                        {
+                            replacement = "-UseHighestAvailableToken";
+                        }
+                    }
+                    else if (isRunAsUser && parameter.ParameterName.Equals("Wait", StringComparison.OrdinalIgnoreCase))
+                    {
+                        sawWaitSwitch = true;
+                        if (argument is not null && BoolValue(argument) == false)
+                        {
+                            replacement = "-NoWait";
+                        }
+                    }
+                    else if (isRemoveMsi && parameter.ParameterName.Equals("Exact", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (argument is null || BoolValue(argument) == true)
+                        {
+                            replacement = "-NameMatch 'Exact'";
+                        }
+                    }
+                    else if (isRemoveMsi && parameter.ParameterName.Equals("WildCard", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (argument is null || BoolValue(argument) == true)
+                        {
+                            replacement = "-NameMatch 'Wildcard'";
+                        }
+                    }
+
                     if (replacement.Length == 0)
                     {
                         // Also remove the space in front of the parameter.
@@ -1768,6 +1981,11 @@ internal sealed partial class Importer
                 {
                     edits.Add((parameter.Extent.StartOffset + 1, parameter.ParameterName.Length, to));
                 }
+            }
+
+            if (isRunAsUser && !sawWaitSwitch)
+            {
+                edits.Add((command.Extent.EndOffset, 0, " -NoWait"));
             }
         }
 
@@ -2024,14 +2242,57 @@ internal sealed partial class Importer
 
     private int? IntOf(ParsedArg arg) => int.TryParse(TextOf(arg), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : null;
 
-    private int? SecondsOf(ParsedArg arg)
+    private bool TryCountdownSeconds(ParsedCall call, out int? value, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (call.Arg(name) is { } arg)
+            {
+                var parsed = SecondsOf(arg, allowBareInteger: true);
+                if (parsed is null)
+                {
+                    value = null;
+                    return false;
+                }
+
+                value = parsed;
+                return true;
+            }
+        }
+
+        value = null;
+        return true;
+    }
+
+    private int? SecondsOf(ParsedArg arg, bool allowBareInteger = false)
     {
         if (arg.Raw is not null)
         {
-            return int.TryParse(arg.Raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ? r : null;
+            if (int.TryParse(arg.Raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r))
+            {
+                return r;
+            }
+
+            if (arg.Raw.Contains(':') && TimeSpan.TryParse(arg.Raw, CultureInfo.InvariantCulture, out var rawTs))
+            {
+                return (int)rawTs.TotalSeconds;
+            }
+
+            return null;
         }
 
-        if (Unwrap(arg.Value) is InvokeMemberExpressionAst { Static: true, Expression: TypeExpressionAst type, Member: StringConstantExpressionAst member, Arguments.Count: 1 } invoke
+        if (arg.Value is null)
+        {
+            return null;
+        }
+
+        if (allowBareInteger && IntOf(arg) is { } integerSeconds)
+        {
+            return integerSeconds;
+        }
+
+        var unwrapped = Unwrap(arg.Value);
+        if (unwrapped is InvokeMemberExpressionAst { Static: true, Expression: TypeExpressionAst type, Member: StringConstantExpressionAst member, Arguments.Count: 1 } invoke
             && type.TypeName.FullName.TrimStart('[').TrimEnd(']').Replace("System.", string.Empty, StringComparison.OrdinalIgnoreCase).Equals("TimeSpan", StringComparison.OrdinalIgnoreCase)
             && invoke.Arguments[0] is ConstantExpressionAst { Value: int or long or double } constant)
         {
@@ -2041,9 +2302,43 @@ internal sealed partial class Importer
                 "fromseconds" => (int)n,
                 "fromminutes" => (int)(n * 60),
                 "fromhours" => (int)(n * 3600),
+                "fromdays" => (int)(n * 86400),
                 "frommilliseconds" => (int)(n / 1000),
                 _ => null,
             };
+        }
+
+        if (arg.Value is ParenExpressionAst { Pipeline: PipelineAst { PipelineElements: [CommandAst tsCmd] } }
+            && tsCmd.GetCommandName()?.Equals("New-TimeSpan", StringComparison.OrdinalIgnoreCase) == true
+            && ParseCommand(tsCmd) is { Positional.Count: 0 } tsCall
+            && tsCall.Args.Count > 0)
+        {
+            double total = 0;
+            foreach (var a in tsCall.Args)
+            {
+                if (!double.TryParse(TextOf(a), NumberStyles.Float, CultureInfo.InvariantCulture, out var num))
+                {
+                    return null;
+                }
+
+                switch (a.Name.ToLowerInvariant())
+                {
+                    case "days": total += num * 86400; break;
+                    case "hours": total += num * 3600; break;
+                    case "minutes": total += num * 60; break;
+                    case "seconds": total += num; break;
+                    default: return null;
+                }
+            }
+
+            return (int)total;
+        }
+
+        if (unwrapped is StringConstantExpressionAst { Value: var tsText }
+            && tsText.Contains(':')
+            && TimeSpan.TryParse(tsText, CultureInfo.InvariantCulture, out var parsedTs))
+        {
+            return (int)parsedTs.TotalSeconds;
         }
 
         return null;

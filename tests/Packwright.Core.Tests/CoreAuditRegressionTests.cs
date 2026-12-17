@@ -1054,6 +1054,7 @@ public class CoreAuditRegressionTests
             Confidence = Confidence.Medium,
             Source = SwitchSource.PackedHelp,
         });
+        InstallerSwitches.SetInstallArguments(project, project.Files[0], "/silent");
         project.Uninstall.Main.Clear();
         project.Uninstall.Post.Add(StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = "Cleanup" }));
 

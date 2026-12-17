@@ -194,8 +194,16 @@ public static partial class InstallerOptions
             }
             else if (m.Groups["arg"].Success)
             {
-                // Takes something after a space, such as /extract <folder>: not an install choice Packwright can offer.
-                continue;
+                var argText = m.Groups["arg"].Value.TrimStart();
+                if (argText.StartsWith('=') || argText.StartsWith(':'))
+                {
+                    option.Kind = OptionKind.Value;
+                }
+                else
+                {
+                    // Takes something after a space, such as /extract <folder>: not an install choice Packwright can offer.
+                    continue;
+                }
             }
 
             if (defaultValue.Length > 0)
@@ -720,6 +728,11 @@ public static partial class InstallerOptions
 
         if (yesNo)
         {
+            var primaryFamily = Family(option.Choices[0].Value);
+            option.Choices = option.Choices
+                .Where(c => Family(c.Value) == primaryFamily)
+                .ToList();
+
             var sample = option.Choices[0].Value;
             if (!option.Choices.Any(c => TrueWords.Contains(c.Value)))
             {
@@ -732,7 +745,6 @@ public static partial class InstallerOptions
             }
 
             option.Choices = option.Choices
-                .Where(c => Family(c.Value) == Family(option.Choices[0].Value))
                 .OrderBy(c => FalseWords.Contains(c.Value) ? 1 : 0)
                 .ToList();
             foreach (var choice in option.Choices)
@@ -898,10 +910,6 @@ public static partial class InstallerOptions
 
     // ------------------------------------------------------------------ reading and writing argument strings
 
-    private static Regex TokenPattern(InstallerOption option) => new(
-        $@"(?<=^|\s)(?:/|--?)?{Regex.Escape(option.Name)}(?:[ \t]*[=:][ \t]*(?<v>""[^""]*""|[^\s""]*))?(?=\s|$)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
     /// <summary>The option as it goes on the command line with <paramref name="value"/>.</summary>
     public static string Token(InstallerOption option, string value)
     {
@@ -910,27 +918,50 @@ public static partial class InstallerOptions
             return option.Prefix + option.Name;
         }
 
-        var quoted = value.Length == 0 || value.Any(char.IsWhiteSpace) ? $"\"{value.Trim('"')}\"" : value;
-        return $"{option.Prefix}{option.Name}={quoted}";
+        var inner = value.Trim('"');
+        if (inner.Length == 0 || inner.Any(char.IsWhiteSpace))
+        {
+            // A trailing backslash before the closing quote escapes the quote in CommandLineToArgvW.
+            var safe = inner.Length > 3 && inner.EndsWith('\\') ? inner.TrimEnd('\\') : inner;
+            if (safe.EndsWith('\\'))
+            {
+                safe += "\\";
+            }
+
+            return $"{option.Prefix}{option.Name}=\"{safe}\"";
+        }
+
+        return $"{option.Prefix}{option.Name}={inner}";
     }
 
     /// <summary>The value the arguments give the option, "on" for a flag that's present, or null when they don't mention it.</summary>
     public static string? CurrentValue(string arguments, InstallerOption option)
     {
-        var m = TokenPattern(option).Match(arguments ?? string.Empty);
-        if (!m.Success)
+        foreach (var (_, _, text) in SplitArgumentTokens(arguments ?? string.Empty))
         {
-            return null;
+            if (TryMatchOptionToken(text, option, out var value))
+            {
+                return value;
+            }
         }
 
-        return option.Kind == OptionKind.Flag && !m.Groups["v"].Success ? "on" : m.Groups["v"].Value.Trim('"');
+        return null;
     }
 
     /// <summary>Sets the option in the arguments, replacing any value they already give it, or removes it when <paramref name="value"/> is null or empty.</summary>
     public static string Apply(string arguments, InstallerOption option, string? value)
     {
-        var without = TokenPattern(option).Replace(arguments ?? string.Empty, string.Empty);
-        without = MultipleSpaces().Replace(without, " ").Trim();
+        var input = arguments ?? string.Empty;
+        var kept = new List<string>();
+        foreach (var (_, _, text) in SplitArgumentTokens(input))
+        {
+            if (!TryMatchOptionToken(text, option, out _))
+            {
+                kept.Add(text);
+            }
+        }
+
+        var without = string.Join(' ', kept);
         if (string.IsNullOrEmpty(value))
         {
             return without;
@@ -940,8 +971,148 @@ public static partial class InstallerOptions
         return without.Length == 0 ? token : $"{without} {token}";
     }
 
-    [GeneratedRegex(@"[ \t]{2,}")]
-    private static partial Regex MultipleSpaces();
+    private static List<(int Start, int Length, string Text)> SplitArgumentTokens(string arguments)
+    {
+        var tokens = new List<(int Start, int Length, string Text)>();
+        var i = 0;
+        var n = arguments.Length;
+        while (i < n)
+        {
+            while (i < n && char.IsWhiteSpace(arguments[i]))
+            {
+                i++;
+            }
+
+            if (i >= n)
+            {
+                break;
+            }
+
+            var start = i;
+            var inQuotes = false;
+            while (i < n)
+            {
+                var c = arguments[i];
+                if (c == '"')
+                {
+                    inQuotes = !inQuotes;
+                    i++;
+                    continue;
+                }
+
+                if (!inQuotes && char.IsWhiteSpace(c))
+                {
+                    // Keep "NAME = value" or "NAME= value" together as one option token.
+                    var peek = i;
+                    while (peek < n && (arguments[peek] is ' ' or '\t'))
+                    {
+                        peek++;
+                    }
+
+                    var endedWithSep = i > start && arguments[i - 1] is '=' or ':';
+                    var nextIsSep = peek < n && arguments[peek] is '=' or ':';
+                    if (endedWithSep && peek < n)
+                    {
+                        i = peek;
+                        continue;
+                    }
+
+                    if (nextIsSep)
+                    {
+                        i = peek + 1;
+                        while (i < n && (arguments[i] is ' ' or '\t'))
+                        {
+                            i++;
+                        }
+
+                        continue;
+                    }
+
+                    break;
+                }
+
+                i++;
+            }
+
+            tokens.Add((start, i - start, arguments[start..i]));
+        }
+
+        return tokens;
+    }
+
+    private static bool TryMatchOptionToken(string token, InstallerOption option, out string value)
+    {
+        value = string.Empty;
+        if (token.Length == 0 || token[0] == '"')
+        {
+            return false;
+        }
+
+        // Find the first '=' or ':' outside quotes.
+        var sep = -1;
+        var inQuotes = false;
+        for (var i = 0; i < token.Length; i++)
+        {
+            if (token[i] == '"')
+            {
+                inQuotes = !inQuotes;
+            }
+            else if (!inQuotes && token[i] is '=' or ':')
+            {
+                sep = i;
+                break;
+            }
+        }
+
+        var rawKey = (sep >= 0 ? token[..sep] : token).Trim();
+        var hasPrefix = false;
+        string name;
+        if (rawKey.StartsWith("--", StringComparison.Ordinal))
+        {
+            hasPrefix = true;
+            name = rawKey[2..];
+        }
+        else if (rawKey.Length > 0 && rawKey[0] is '/' or '-')
+        {
+            hasPrefix = true;
+            name = rawKey[1..];
+        }
+        else
+        {
+            name = rawKey;
+        }
+
+        if (!string.Equals(name, option.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (option.Kind == OptionKind.Flag)
+        {
+            if (option.Prefix.Length > 0 && !hasPrefix)
+            {
+                return false;
+            }
+
+            if (sep >= 0)
+            {
+                value = token[(sep + 1)..].Trim().Trim('"');
+                return true;
+            }
+
+            value = "on";
+            return true;
+        }
+
+        // OptionKind.Value requires an explicit = or : assignment (with or without prefix, e.g. InstallZoomPlugin=N or /InstallZoomPlugin=N).
+        if (sep < 0)
+        {
+            return false;
+        }
+
+        value = token[(sep + 1)..].Trim().Trim('"');
+        return true;
+    }
 
     /// <summary>Joins a list of names in a sentence: a, b and c.</summary>
     public static string List(IEnumerable<string> items)

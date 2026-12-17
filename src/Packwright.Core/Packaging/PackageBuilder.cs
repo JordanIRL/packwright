@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
@@ -104,10 +105,15 @@ public static partial class PackageBuilder
         Report("Copied toolkit template");
 
         // Generated script.
-        var version = toolkit.Version.Split('-')[0];
-        var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = version });
+        var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = toolkit.Version });
         await File.WriteAllTextAsync(Path.Combine(packageDir, "Invoke-AppDeployToolkit.ps1"), script, new UTF8Encoding(true), ct).ConfigureAwait(false);
         Report("Wrote Invoke-AppDeployToolkit.ps1");
+
+        var catalog = PsadtCommandCatalog.ForToolkit(toolkit.Path);
+        if (catalog.IsFromToolkit)
+        {
+            CheckToolkitCompatibility(project, catalog, result);
+        }
 
         // Keep the staged paths in the same order as PackageSources.Capture. Reading the
         // copies means a source replaced mid-build can't be mistaken for what we packaged.
@@ -145,14 +151,29 @@ public static partial class PackageBuilder
         // Configuration and strings.
         var configFile = FindFile(packageDir, "Config", "config.psd1");
         var configPatches = Psd1Patcher.ConfigPatches(project.Toolkit, assetNames);
-        if (configFile is not null && configPatches.Count > 0)
+        var optionalConfigPatches = Psd1Patcher.OptionalConfigPatches(project.Toolkit);
+        if (configFile is not null && (configPatches.Count > 0 || optionalConfigPatches.Count > 0))
         {
-            foreach (var missing in Psd1Patcher.PatchFile(configFile, configPatches))
+            var combined = new Dictionary<string, string>(configPatches, StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in optionalConfigPatches)
             {
-                result.Warnings.Add($"config.psd1 has no setting {missing}; it wasn't changed.");
+                combined.TryAdd(key, value);
             }
 
-            Report($"Updated config.psd1 ({configPatches.Count} setting(s))");
+            var missing = Psd1Patcher.PatchFile(configFile, combined);
+            foreach (var key in missing)
+            {
+                if (configPatches.ContainsKey(key))
+                {
+                    result.Warnings.Add($"config.psd1 has no setting {key}; it wasn't changed.");
+                }
+            }
+
+            var appliedCount = combined.Count - missing.Count;
+            if (appliedCount > 0)
+            {
+                Report($"Updated config.psd1 ({appliedCount} setting(s))");
+            }
         }
 
         var stringsFile = FindFile(packageDir, "Strings", "strings.psd1");
@@ -367,6 +388,36 @@ public static partial class PackageBuilder
         sb.AppendLine("Publish with: .\\Publish-IntuneApp.ps1");
         sb.AppendLine("Sign in as an Intune administrator in the Windows sign-in window. It needs no app registration or tenant ID.");
         return sb.ToString();
+    }
+
+    private static void CheckToolkitCompatibility(PackageProject project, PsadtCommandCatalog catalog, BuildResult result)
+    {
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            var welcome = project.Experience.GetWelcome(type);
+            if (welcome.Mode != WelcomeMode.Never)
+            {
+                var parameters = ScriptGenerator.WelcomeParameters(project, type).Select(p => p.Name);
+                var check = catalog.Check("Show-ADTInstallationWelcome", parameters);
+                if (!check.IsValid)
+                {
+                    result.Warnings.Add($"PSAppDeployToolkit {catalog.ToolkitVersion}: {type} welcome dialog: {check.Message}");
+                }
+            }
+        }
+
+        foreach (var (type, phase, step) in project.AllSteps().Where(s => s.Step.Enabled))
+        {
+            var def = StepCatalog.Find(step.Type);
+            if (def?.Emit is null && StepEmitter.GetInvocation(step) is { } call)
+            {
+                var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
+                if (!check.IsValid)
+                {
+                    result.Warnings.Add($"PSAppDeployToolkit {catalog.ToolkitVersion} ({type} / {phase}): {check.Message}");
+                }
+            }
+        }
     }
 
     private static string? CopyAppIcon(PackageProject project, string packageDir, Dictionary<string, string> names, BuildResult result)

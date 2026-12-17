@@ -161,6 +161,18 @@ public static partial class Psd1Patcher
         return p;
     }
 
+    /// <summary>Optional config.psd1 overrides present in newer toolkit versions (for example 4.2+ dark-mode accent colour).</summary>
+    public static Dictionary<string, string> OptionalConfigPatches(ToolkitOptions t)
+    {
+        var p = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (NormalizeAccent(t.FluentAccentColor) is { } accent)
+        {
+            p["UI.FluentAccentColorDark"] = accent;
+        }
+
+        return p;
+    }
+
     /// <summary>Returns the accent colour as an unquoted 0xAARRGGBB literal, or null when not set or invalid.</summary>
     public static string? NormalizeAccent(string value)
     {

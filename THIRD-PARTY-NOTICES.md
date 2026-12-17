@@ -11,6 +11,7 @@ Packwright uses the following software and components. Full licence texts are in
 | CommunityToolkit.Mvvm | MIT | © .NET Foundation and Contributors | https://github.com/CommunityToolkit/dotnet |
 | System.Management.Automation (PowerShell SDK) | MIT | © Microsoft Corporation | https://github.com/PowerShell/PowerShell |
 | OpenMcdf | MPL 2.0 | © Federico Blaseotto, Jeremy Powell | https://github.com/openmcdf/openmcdf |
+| SharpCompress | MIT | © Adam Hathcock | https://github.com/adamhathcock/sharpcompress |
 | YamlDotNet | MIT | © Antoine Aubry and contributors | https://github.com/aaubry/YamlDotNet |
 | .NET runtime and libraries | MIT | © .NET Foundation and Contributors | https://github.com/dotnet/runtime |
 

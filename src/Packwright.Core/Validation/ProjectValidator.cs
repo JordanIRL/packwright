@@ -34,24 +34,28 @@ public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, str
 /// <summary>Checks a project for problems before it is built.</summary>
 public static class ProjectValidator
 {
-    public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true)
+    public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true, PsadtCommandCatalog? catalog = null, string? toolkitVersion = null)
     {
+        var activeCatalog = catalog ?? PsadtCommandCatalog.Default;
         if (project.RemediationOnly)
         {
-            return ValidateRemediation(project);
+            return ValidateRemediation(project, activeCatalog);
         }
 
         var issues = new List<ValidationIssue>();
         ValidateApp(project, issues, checkFilesOnDisk);
         ValidateFiles(project, issues, checkFilesOnDisk);
-        ValidateExperience(project, issues, checkFilesOnDisk);
-        ValidateSteps(project, issues);
+        ValidateExperience(project, issues, checkFilesOnDisk, activeCatalog);
+        ValidateSteps(project, issues, activeCatalog);
         ValidateDetection(project, issues);
         ValidateIntune(project, issues);
 
         if (checkGeneratedScript)
         {
-            var script = ScriptGenerator.Generate(project);
+            var version = string.IsNullOrWhiteSpace(toolkitVersion)
+                ? (activeCatalog.IsFromToolkit ? activeCatalog.ToolkitVersion : ScriptGeneratorOptions.DefaultToolkitVersion)
+                : toolkitVersion;
+            var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = version });
             foreach (var problem in ScriptAnalyzer.SyntaxErrors(script))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error, IssueArea.Script, $"Line {problem.Line}: {problem.Message}"));
@@ -164,7 +168,7 @@ public static class ProjectValidator
         return null;
     }
 
-    private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues, bool onDisk)
+    private static void ValidateExperience(PackageProject project, List<ValidationIssue> issues, bool onDisk, PsadtCommandCatalog catalog)
     {
         var ux = project.Experience;
         if (onDisk && !string.IsNullOrWhiteSpace(project.Toolkit.BannerPath))
@@ -196,7 +200,7 @@ public static class ProjectValidator
             }
 
             var parameters = ScriptGenerator.WelcomeParameters(project, type).Select(p => p.Name).ToList();
-            var check = PsadtCommandCatalog.Default.Check("Show-ADTInstallationWelcome", parameters);
+            var check = catalog.Check("Show-ADTInstallationWelcome", parameters);
             if (!check.IsValid)
             {
                 issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"{type} welcome dialog: {check.Message}"));
@@ -214,7 +218,7 @@ public static class ProjectValidator
         }
     }
 
-    private static List<ValidationIssue> ValidateRemediation(PackageProject project)
+    private static List<ValidationIssue> ValidateRemediation(PackageProject project, PsadtCommandCatalog catalog)
     {
         var issues = new List<ValidationIssue>();
         if (string.IsNullOrWhiteSpace(project.App.Name))
@@ -239,7 +243,7 @@ public static class ProjectValidator
             }
         }
 
-        ValidateStepList(project, project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall), issues);
+        ValidateStepList(project, project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall), issues, catalog);
         foreach (var (_, _, step) in project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall && s.Step.Enabled && s.Step.Type == "uninstall-app"))
         {
             foreach (var code in Ps.SplitList(step.Get("ProductCode")))
@@ -267,9 +271,9 @@ public static class ProjectValidator
             .ToList();
     }
 
-    private static void ValidateSteps(PackageProject project, List<ValidationIssue> issues)
+    private static void ValidateSteps(PackageProject project, List<ValidationIssue> issues, PsadtCommandCatalog catalog)
     {
-        ValidateStepList(project, project.AllSteps(), issues);
+        ValidateStepList(project, project.AllSteps(), issues, catalog);
 
         if (!project.Install.Main.Any(s => s.Enabled))
         {
@@ -282,7 +286,7 @@ public static class ProjectValidator
         }
     }
 
-    private static void ValidateStepList(PackageProject project, IEnumerable<(DeploymentType Type, Phase Phase, Step Step)> steps, List<ValidationIssue> issues)
+    private static void ValidateStepList(PackageProject project, IEnumerable<(DeploymentType Type, Phase Phase, Step Step)> steps, List<ValidationIssue> issues, PsadtCommandCatalog catalog)
     {
         var files = project.Files.Select(f => f.RelativeTarget).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var (type, phase, step) in steps)
@@ -376,7 +380,7 @@ public static class ProjectValidator
 
             if (StepEmitter.GetInvocation(step) is { } call && def.Emit is null)
             {
-                var check = PsadtCommandCatalog.Default.Check(call.Command, call.Parameters.Select(p => p.Name));
+                var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
                 if (!check.IsValid)
                 {
                     issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\": {check.Message}", step));

@@ -35,6 +35,7 @@ internal sealed partial class Importer
     private readonly ImportResult _result;
     private readonly PackageProject _project;
     private readonly string? _folder;
+    private readonly PsadtCommandCatalog _catalog;
     private ScriptFormat _format;
     private int _commentCursor;
 
@@ -46,6 +47,7 @@ internal sealed partial class Importer
         _result = result;
         _project = result.Project;
         _folder = folder;
+        _catalog = PsadtCommandCatalog.ForToolkit(folder);
     }
 
     private bool IsV3 => _format == ScriptFormat.V3;
@@ -104,24 +106,131 @@ internal sealed partial class Importer
             ImportSessionTable(session);
         }
 
+        var phaseVariables = FindV4PhaseVariables();
         foreach (var (type, name) in new[] { (DeploymentType.Install, "Install-ADTDeployment"), (DeploymentType.Uninstall, "Uninstall-ADTDeployment"), (DeploymentType.Repair, "Repair-ADTDeployment") })
         {
             var fn = _ast.Find(a => a is FunctionDefinitionAst f && f.Name.Equals(name, StringComparison.OrdinalIgnoreCase), true) as FunctionDefinitionAst;
-            if (fn?.Body.EndBlock is null)
+            if (fn?.Body.EndBlock is not null)
             {
-                if (type != DeploymentType.Repair)
-                {
-                    _result.Add(IssueSeverity.Warning, $"The function {name} wasn't found.");
-                }
-
+                _commentCursor = 0;
+                ImportBlock(type, fn.Body.EndBlock.Statements, fn.Body.EndBlock.Extent.StartOffset);
                 continue;
             }
 
-            _commentCursor = 0;
-            ImportBlock(type, fn.Body.EndBlock.Statements, fn.Body.EndBlock.Extent.StartOffset);
+            var hasPhaseVar = false;
+            foreach (var phase in Enum.GetValues<Phase>())
+            {
+                if (phaseVariables.TryGetValue((type, phase), out var block) && block.EndBlock is not null)
+                {
+                    hasPhaseVar = true;
+                    _commentCursor = 0;
+                    ImportBlock(type, block.EndBlock.Statements, block.EndBlock.Extent.StartOffset, phase);
+                }
+            }
+
+            if (!hasPhaseVar && type != DeploymentType.Repair)
+            {
+                _result.Add(IssueSeverity.Warning, $"The function {name} wasn't found.");
+            }
         }
 
         ReportUnknownTopLevelFunctions();
+    }
+
+    /// <summary>Finds PSAppDeployToolkit 4.2+ phase scriptblocks declared with New-Variable -Name Pre-Install -Value { ... }.</summary>
+    private Dictionary<(DeploymentType Type, Phase Phase), ScriptBlockAst> FindV4PhaseVariables()
+    {
+        var result = new Dictionary<(DeploymentType, Phase), ScriptBlockAst>();
+        if (_ast.EndBlock is null)
+        {
+            return result;
+        }
+
+        foreach (var statement in _ast.EndBlock.Statements)
+        {
+            if (statement is not PipelineAst { PipelineElements: [CommandAst cmd] }
+                || !string.Equals(cmd.GetCommandName(), "New-Variable", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string? varName = null;
+            ScriptBlockAst? block = null;
+            var positional = new List<CommandElementAst>();
+            for (var i = 1; i < cmd.CommandElements.Count; i++)
+            {
+                if (cmd.CommandElements[i] is CommandParameterAst param)
+                {
+                    var pName = param.ParameterName;
+                    ExpressionAst? arg = param.Argument;
+                    if (arg is null && !pName.Equals("Force", StringComparison.OrdinalIgnoreCase) && i + 1 < cmd.CommandElements.Count && cmd.CommandElements[i + 1] is ExpressionAst next)
+                    {
+                        arg = next;
+                        i++;
+                    }
+
+                    if (pName.Equals("Name", StringComparison.OrdinalIgnoreCase) && arg is not null)
+                    {
+                        varName = Scalar(arg);
+                    }
+                    else if (pName.Equals("Value", StringComparison.OrdinalIgnoreCase) && arg is ScriptBlockExpressionAst sb)
+                    {
+                        block = sb.ScriptBlock;
+                    }
+                }
+                else
+                {
+                    positional.Add(cmd.CommandElements[i]);
+                }
+            }
+
+            if (varName is null && positional.Count > 0 && positional[0] is ExpressionAst posName)
+            {
+                varName = Scalar(posName);
+            }
+
+            if (block is null && positional.Count > 1 && positional[1] is ScriptBlockExpressionAst posBlock)
+            {
+                block = posBlock.ScriptBlock;
+            }
+
+            if (block is not null && TryParsePhaseVariable(varName, out var key))
+            {
+                result[key] = block;
+            }
+        }
+
+        return result;
+    }
+
+    private static bool TryParsePhaseVariable(string? name, out (DeploymentType Type, Phase Phase) key)
+    {
+        key = default;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        (DeploymentType, Phase)? mapped = name.Trim().ToLowerInvariant() switch
+        {
+            "pre-install" => (DeploymentType.Install, Phase.Pre),
+            "install" => (DeploymentType.Install, Phase.Main),
+            "post-install" => (DeploymentType.Install, Phase.Post),
+            "pre-uninstall" => (DeploymentType.Uninstall, Phase.Pre),
+            "uninstall" => (DeploymentType.Uninstall, Phase.Main),
+            "post-uninstall" or "post-uninstallation" => (DeploymentType.Uninstall, Phase.Post),
+            "pre-repair" => (DeploymentType.Repair, Phase.Pre),
+            "repair" => (DeploymentType.Repair, Phase.Main),
+            "post-repair" => (DeploymentType.Repair, Phase.Post),
+            _ => null,
+        };
+        if (mapped is null)
+        {
+            return false;
+        }
+
+        key = mapped.Value;
+        return true;
     }
 
     private void ImportSessionTable(HashtableAst table)
@@ -129,7 +238,7 @@ internal sealed partial class Importer
         var app = _project.App;
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "DeployAppScriptFriendlyName", "DeployAppScriptParameters", "DeployAppScriptVersion",
+            "DeployAppScriptFriendlyName", "DeployAppScriptParameters", "DeployAppScriptVersion", "NoProcessDetection",
         };
 
         foreach (var (keyAst, valueAst) in table.KeyValuePairs)
@@ -323,9 +432,9 @@ internal sealed partial class Importer
 
     // ================================================================== deployment blocks
 
-    private void ImportBlock(DeploymentType type, IReadOnlyList<StatementAst> statements, int blockStart)
+    private void ImportBlock(DeploymentType type, IReadOnlyList<StatementAst> statements, int blockStart, Phase initialPhase = Phase.Pre)
     {
-        var phase = Phase.Pre;
+        var phase = initialPhase;
         var flow = _project.GetFlow(type);
         var custom = new List<StatementAst>();
         var previousEnd = blockStart;
@@ -686,10 +795,10 @@ internal sealed partial class Importer
             }
 
             var mapped = v3.Parameters.TryGetValue(parameter, out var to) ? to ?? parameter : parameter;
-            return PsadtCommandCatalog.Default.Get(v3.V4Name)?.Find(mapped)?.IsSwitch ?? false;
+            return _catalog.Get(v3.V4Name)?.Find(mapped)?.IsSwitch ?? false;
         }
 
-        return PsadtCommandCatalog.Default.Get(command)?.Find(parameter)?.IsSwitch ?? false;
+        return _catalog.Get(command)?.Find(parameter)?.IsSwitch ?? false;
     }
 
     /// <summary>
@@ -838,7 +947,7 @@ internal sealed partial class Importer
             call.Command = command;
         }
 
-        var catalogCommand = PsadtCommandCatalog.Default.Get(command);
+        var catalogCommand = _catalog.Get(command);
 
         // Built-in experience settings, recognised in their usual places.
         if (command.Equals("Show-ADTInstallationWelcome", StringComparison.OrdinalIgnoreCase))
@@ -888,15 +997,18 @@ internal sealed partial class Importer
 
             if (command.Equals("Show-ADTInstallationRestartPrompt", StringComparison.OrdinalIgnoreCase) && !_project.Experience.RestartPrompt.Enabled
                 && remaining.Count == 0 && call.Positional.Count == 0
-                && OnlyArgs(call, "CountdownSeconds", "CountdownNoHideSeconds", "NoCountdown", "SilentRestart", "SilentCountdownSeconds"))
+                && OnlyArgs(call, "CountdownSeconds", "Countdown", "InteractiveCountdown", "CountdownNoHideSeconds", "CountdownNoHide", "InteractiveCountdownNoHide",
+                    "NoCountdown", "NoInteractiveCountdown", "SilentRestart", "AllowSilentRestart", "SilentCountdownSeconds", "SilentCountdown"))
             {
                 var restart = _project.Experience.RestartPrompt;
                 restart.Enabled = true;
-                restart.NoCountdown = SwitchOn(call, "NoCountdown");
-                restart.CountdownSeconds = ArgInt(call, "CountdownSeconds") ?? (restart.NoCountdown ? null : 60);
-                restart.CountdownNoHideSeconds = ArgInt(call, "CountdownNoHideSeconds") ?? (restart.NoCountdown ? null : 30);
-                restart.SilentRestart = SwitchOn(call, "SilentRestart");
-                restart.SilentCountdownSeconds = ArgInt(call, "SilentCountdownSeconds");
+                restart.NoCountdown = SwitchOn(call, "NoCountdown") || SwitchOn(call, "NoInteractiveCountdown");
+                var countdown = ArgInt(call, "CountdownSeconds") ?? ArgInt(call, "InteractiveCountdown") ?? ArgInt(call, "Countdown");
+                var noHide = ArgInt(call, "CountdownNoHideSeconds") ?? ArgInt(call, "InteractiveCountdownNoHide") ?? ArgInt(call, "CountdownNoHide");
+                restart.CountdownSeconds = countdown ?? (restart.NoCountdown ? null : 60);
+                restart.CountdownNoHideSeconds = noHide ?? (restart.NoCountdown ? null : 30);
+                restart.SilentRestart = SwitchOn(call, "SilentRestart") || SwitchOn(call, "AllowSilentRestart");
+                restart.SilentCountdownSeconds = ArgInt(call, "SilentCountdownSeconds") ?? ArgInt(call, "SilentCountdown");
                 return new Outcome();
             }
         }
@@ -1096,7 +1208,8 @@ internal sealed partial class Importer
                 case "windowlocation": o.WindowLocation = TextOf(arg) ?? string.Empty; break;
                 case "checkdiskspace": o.CheckDiskSpace = SwitchOn(arg); break;
                 case "requireddiskspace": o.RequiredDiskSpaceMB = IntOf(arg); break;
-                case "customtext": break;
+                case "customtext" or "custommessage": break;
+                case "custommessagetext": SetIfValue(TextOf(arg), v => _project.Experience.WelcomeCustomMessage = v); break;
                 default:
                     _result.Add(IssueSeverity.Warning, $"The welcome option -{arg.Name} ({type}) isn't available in Packwright and was not imported.", arg.Value?.Extent.StartLineNumber ?? 0);
                     break;

@@ -12,6 +12,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private readonly MainWindowViewModel _main;
+    private IReadOnlyList<ToolkitRelease> _allReleases = [];
 
     public SettingsPageViewModel(MainWindowViewModel main)
     {
@@ -94,6 +95,37 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     public ObservableCollection<ToolkitRelease> Releases { get; } = [];
 
     public bool HasReleases => Releases.Count > 0;
+
+    public bool IncludePrereleases
+    {
+        get => _main.Settings.IncludePrereleaseToolkits;
+        set
+        {
+            if (_main.Settings.IncludePrereleaseToolkits == value)
+            {
+                return;
+            }
+
+            _main.Settings.IncludePrereleaseToolkits = value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            ApplyReleaseFilter();
+        }
+    }
+
+    public string IncludePrereleasesLabel
+    {
+        get
+        {
+            var preCount = _allReleases.Count(r => r.IsPrerelease);
+            if (preCount > 0 && !IncludePrereleases)
+            {
+                return $"Include release candidates and pre-releases ({preCount} available)";
+            }
+
+            return "Include release candidates and pre-releases";
+        }
+    }
 
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
@@ -224,7 +256,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanManageToolkits))]
     private async Task ImportZip()
     {
-        var path = await _main.Dialogs.OpenFileAsync("Choose PSAppDeployToolkit_Template_v4.zip", FileTypes.Zip);
+        var path = await _main.Dialogs.OpenFileAsync("Choose a PSAppDeployToolkit v4 template archive", FileTypes.ToolkitArchives);
         if (path is not null)
         {
             await ImportAsync(path);
@@ -277,26 +309,42 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         try
         {
             var releases = await ToolkitLibrary.GetReleasesAsync(Http);
-            Releases.Clear();
-            foreach (var release in releases.Take(8))
-            {
-                Releases.Add(release);
-            }
-
-            if (Releases.Count == 0)
+            SetAvailableReleases(releases);
+            if (_allReleases.Count == 0)
             {
                 LibraryMessage = "No releases with a v4 template were found.";
+            }
+            else if (Releases.Count == 0)
+            {
+                LibraryMessage = "Only pre-release versions were found. Turn on pre-releases to show them.";
             }
         }
         catch (Exception ex)
         {
-            LibraryMessage = $"GitHub couldn't be reached ({ex.Message}). Download PSAppDeployToolkit_Template_v4.zip from the toolkit's releases page and add it from a file.";
+            LibraryMessage = $"GitHub couldn't be reached ({ex.Message}). Download a PSAppDeployToolkit v4 template archive (.zip or .7z) from the toolkit's releases page and add it from a file.";
         }
         finally
         {
             ExitBusy();
-            OnPropertyChanged(nameof(HasReleases));
         }
+    }
+
+    internal void SetAvailableReleases(IReadOnlyList<ToolkitRelease> releases)
+    {
+        _allReleases = releases;
+        ApplyReleaseFilter();
+    }
+
+    private void ApplyReleaseFilter()
+    {
+        Releases.Clear();
+        foreach (var release in _allReleases.Where(r => IncludePrereleases || !r.IsPrerelease).Take(8))
+        {
+            Releases.Add(release);
+        }
+
+        OnPropertyChanged(nameof(HasReleases));
+        OnPropertyChanged(nameof(IncludePrereleasesLabel));
     }
 
     [RelayCommand(CanExecute = nameof(CanManageToolkits))]
@@ -348,7 +396,9 @@ public sealed partial class ToolkitRowViewModel(ToolkitInfo toolkit, SettingsPag
 
     [ObservableProperty] public partial bool IsDefault { get; set; } = isDefault;
 
-    public string Version => Toolkit.Display;
+    public string Version => Toolkit.Version;
+
+    public bool IsPrerelease => Toolkit.IsPrerelease;
 
     public string Folder => Toolkit.Path;
 

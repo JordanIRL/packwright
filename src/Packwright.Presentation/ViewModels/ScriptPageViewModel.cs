@@ -67,7 +67,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
         {
             text = SelectedFile.Kind switch
             {
-                GeneratedFileKind.Script => ScriptGenerator.Generate(_session.Project, new ScriptGeneratorOptions { ToolkitVersion = ToolkitVersion.Split('-')[0] }),
+                GeneratedFileKind.Script => ScriptGenerator.Generate(_session.Project, new ScriptGeneratorOptions { ToolkitVersion = ToolkitVersion }),
                 GeneratedFileKind.Detection => DetectionScriptGenerator.ForProject(_session.Project) ?? "# This package uses detection rules that Intune checks itself, so there's no detection script.\r\n",
                 _ => SettingsText(_session.Project),
             };

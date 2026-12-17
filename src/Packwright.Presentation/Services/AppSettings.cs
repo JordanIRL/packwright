@@ -82,9 +82,7 @@ public sealed class AppSettings
             project.Toolkit.CompanyName = Company.Trim();
         }
 
-        project.Toolkit.DialogStyle = string.Equals(DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase)
-            ? "Classic"
-            : "Fluent";
+        project.Toolkit.DialogStyle = "Fluent";
 
         if (!string.IsNullOrWhiteSpace(DefaultAccentColor))
         {

@@ -532,6 +532,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         switch (key)
         {
             case "toolkit":
+                SettingsPage.SelectToolkits();
+                Navigate(SettingsPage);
+                break;
+            case "settings-extensions":
+                SettingsPage.SelectExtensions();
                 Navigate(SettingsPage);
                 break;
             case "overview":
@@ -545,6 +550,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 if (_overviewPage is not null)
                 {
                     _overviewPage.SelectDetails();
+                    Navigate(_overviewPage);
+                }
+                break;
+            case "toolkit-settings":
+                if (_overviewPage is not null)
+                {
+                    _overviewPage.SelectToolkit();
+                    Navigate(_overviewPage);
+                }
+                break;
+            case "extensions":
+                if (_overviewPage is not null)
+                {
+                    _overviewPage.SelectExtensions();
                     Navigate(_overviewPage);
                 }
                 break;

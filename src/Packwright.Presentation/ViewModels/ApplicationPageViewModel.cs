@@ -91,6 +91,21 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
     public bool CanApplySettingsDefaults => _main is not null;
 
+    [ObservableProperty] public partial OverviewTab ActiveSection { get; set; } = OverviewTab.Details;
+
+    public bool IsDetailsSection => ActiveSection == OverviewTab.Details;
+
+    public bool IsToolkitSection => ActiveSection == OverviewTab.Toolkit;
+
+    public bool IsExtensionsSection => ActiveSection == OverviewTab.Extensions;
+
+    partial void OnActiveSectionChanged(OverviewTab value)
+    {
+        OnPropertyChanged(nameof(IsDetailsSection));
+        OnPropertyChanged(nameof(IsToolkitSection));
+        OnPropertyChanged(nameof(IsExtensionsSection));
+    }
+
     public string ArchitectureDisplay => App.Architecture switch
     {
         "arm64" => "64-bit (ARM64)",
@@ -520,6 +535,9 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
     [RelayCommand]
     private void ApplySettingsDefaults() => _main?.ApplySettingsDefaults();
+
+    [RelayCommand]
+    private void OpenSettingsExtensions() => _main?.GoToSection("settings-extensions");
 
     public override void OnShown()
     {

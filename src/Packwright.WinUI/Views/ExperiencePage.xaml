@@ -12,306 +12,420 @@
             <ColumnDefinition Width="390" />
         </Grid.ColumnDefinitions>
 
-        <ScrollViewer>
-            <StackPanel Margin="28,12,20,32" MaxWidth="780" HorizontalAlignment="Stretch" Spacing="16">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-                <!-- Sub-tab navigation: Prompts & restarts | Branding & wording -->
-                <SelectorBar x:Name="SectionBar" SelectionChanged="OnSectionSelected" Margin="-12,0,0,0">
-                    <SelectorBarItem Text="Prompts &amp; restarts" Tag="Prompts" />
-                    <SelectorBarItem Text="Branding &amp; wording" Tag="Branding" />
+            <!-- Sub-tab bar: Welcome & apps | Progress & finish | Branding | Messages -->
+            <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="20,2,20,0">
+                <SelectorBar x:Name="SectionBar" SelectionChanged="OnSectionSelected">
+                    <SelectorBarItem Text="Welcome &amp; apps" Tag="Welcome" />
+                    <SelectorBarItem Text="Progress &amp; finish" Tag="Progress" />
+                    <SelectorBarItem Text="Branding" Tag="Branding" />
+                    <SelectorBarItem Text="Messages" Tag="Messages" />
                 </SelectorBar>
+            </Border>
 
-                <!-- TAB 1: Prompts & restarts -->
-                <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsPromptsTab), Mode=OneWay}">
+            <ScrollViewer Grid.Row="1">
+                <StackPanel Margin="28,20,20,36" MaxWidth="780" HorizontalAlignment="Stretch" Spacing="16">
 
-                <!-- 1. Apps to close (package-wide) -->
-                <Border Style="{StaticResource CardStyle}" Padding="20,18">
-                    <StackPanel Spacing="14">
-                        <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Apps to close" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Only add apps that must close before installation. Use process names such as winword or excel." />
-                        </StackPanel>
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.Processes}"
-                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasProcesses), Mode=OneWay}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="8" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="m:ProcessToClose">
-                                    <Grid ColumnSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="2*" />
-                                            <ColumnDefinition Width="3*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                 Text="{x:Bind Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                 PlaceholderText="process" AutomationProperties.Name="Process name" />
-                                        <TextBox Grid.Column="1"
-                                                 Text="{x:Bind Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                 PlaceholderText="Name people see, for example Contoso Agent"
-                                                 AutomationProperties.Name="Process display name" />
-                                        <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}"
-                                                Tag="{x:Bind}" Click="OnRemoveProcess"
-                                                ToolTipService.ToolTip="Remove" AutomationProperties.Name="Remove process">
-                                            <c:GlyphIcon IconKey="x" GlyphSize="14" />
-                                        </Button>
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox Text="{x:Bind Vm.NewProcessName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Add process names, separated by commas (e.g. winword, excel)"
-                                     KeyDown="OnNewProcessKeyDown" AutomationProperties.Name="New process names" />
-                            <Button Grid.Column="1" Command="{x:Bind Vm.AddProcessCommand}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="plus" GlyphSize="14" />
-                                    <TextBlock Text="Add" />
+                    <!-- TAB 1: Welcome & apps -->
+                    <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsWelcomeTab), Mode=OneWay}">
+
+                        <!-- Apps to close (package-wide) -->
+                        <Border Style="{StaticResource CardStyle}" Padding="20,18">
+                            <StackPanel Spacing="14">
+                                <StackPanel Spacing="3">
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Apps that must close first" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                               Text="List any running apps that would lock files during install or uninstall. Use process names such as winword or excel." />
                                 </StackPanel>
-                            </Button>
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <!-- 2. Prompts (presets + advanced deployment-type welcome controls, zero nested cards) -->
-                <Border Style="{StaticResource CardStyle}" Padding="20,18">
-                    <StackPanel Spacing="14">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="3" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Prompts" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="{x:Bind Vm.AppsToCloseHint, Mode=OneWay}" />
-                            </StackPanel>
-                            <SelectorBar x:Name="TypeBar" Grid.Column="1" SelectionChanged="OnTypeSelected"
-                                         VerticalAlignment="Center">
-                                <SelectorBarItem Text="Install" Tag="Install" />
-                                <SelectorBarItem Text="Uninstall" Tag="Uninstall" />
-                                <SelectorBarItem Text="Repair" Tag="Repair" />
-                            </SelectorBar>
-                        </Grid>
-
-                        <ItemsControl ItemsSource="{x:Bind Vm.Presets}"
-                                      Visibility="{x:Bind local:Bind.Visible(Vm.IsInstall), Mode=OneWay}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Spacing="8" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:PresetOptionViewModel">
-                                    <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(IsSelected), Mode=OneWay}"
-                                                  BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="2">
-                                        <Button Style="{StaticResource RowButtonStyle}"
-                                                Tag="{x:Bind}" Click="OnSelectPreset"
-                                                AutomationProperties.Name="{x:Bind Title}">
-                                            <Grid ColumnSpacing="12">
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.Processes}"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.HasProcesses), Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="8" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="m:ProcessToClose">
+                                            <Grid ColumnSpacing="10">
                                                 <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="2*" />
+                                                    <ColumnDefinition Width="3*" />
                                                     <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <Grid Width="18" Height="18" Margin="0,2,0,0" VerticalAlignment="Top">
-                                                    <Ellipse Stroke="{ThemeResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="1.5"
-                                                             Visibility="{x:Bind local:Bind.Collapsed(IsSelected), Mode=OneWay}" />
-                                                    <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}"
-                                                             Visibility="{x:Bind local:Bind.Visible(IsSelected), Mode=OneWay}" />
-                                                    <Ellipse Width="7" Height="7" Fill="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                             Visibility="{x:Bind local:Bind.Visible(IsSelected), Mode=OneWay}" />
-                                                </Grid>
-                                                <StackPanel Grid.Column="1" Spacing="2">
-                                                    <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
-                                                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                        <c:StatusBadge Text="Default" Tone="Accent"
-                                                                       Visibility="{x:Bind local:Bind.Visible(IsDefault)}" />
-                                                    </c:WrapPanel>
-                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap" />
-                                                </StackPanel>
+                                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                                         Text="{x:Bind Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         PlaceholderText="process" AutomationProperties.Name="Process name" />
+                                                <TextBox Grid.Column="1"
+                                                         Text="{x:Bind Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         PlaceholderText="Friendly name people see, e.g. Microsoft Word"
+                                                         AutomationProperties.Name="Process display name" />
+                                                <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}"
+                                                        Tag="{x:Bind}" Click="OnRemoveProcess"
+                                                        ToolTipService.ToolTip="Remove" AutomationProperties.Name="Remove process">
+                                                    <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                                </Button>
                                             </Grid>
-                                        </Button>
-                                    </c:ToneBorder>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
-                                 Visibility="{x:Bind local:Bind.VisibleAll(Vm.IsInstall, Vm.IsCustomPreset), Mode=OneWay}"
-                                 Message="This package uses a custom prompt. Fine-tune it below or select a preset to replace it." />
-
-                        <!-- Detailed welcome dialog controls (always reachable in 1 click via Expander) -->
-                        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                  IsExpanded="{x:Bind Vm.ExpandWelcomeDetails, Mode=OneWay}">
-                            <Expander.Header>
-                                <StackPanel Spacing="1" Padding="0,4">
-                                    <TextBlock FontWeight="SemiBold" Text="Customise prompt, deferrals &amp; behaviour" />
-                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.WelcomeDetailsSummary, Mode=OneWay}"
-                                               TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </Expander.Header>
-                        <StackPanel Spacing="16">
-                            <StackPanel Spacing="6">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="When to show the welcome dialog" />
-                                <RadioButton GroupName="WelcomeMode"
-                                             IsChecked="{x:Bind Vm.Welcome.IsAlways, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                             Content="Always show it" />
-                                <RadioButton GroupName="WelcomeMode"
-                                             IsChecked="{x:Bind Vm.Welcome.IsWhenAppsToClose, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                             Content="Only when one of the apps to close is running" />
-                                <RadioButton GroupName="WelcomeMode"
-                                             IsChecked="{x:Bind Vm.Welcome.IsNever, Mode=TwoWay, Converter={StaticResource NullableBool}}">
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Text="Never show it" />
-                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                   Text="Running apps on the list are closed straight away, without asking." />
-                                    </StackPanel>
-                                </RadioButton>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Text="{x:Bind Vm.NewProcessName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="Add process names, separated by commas (e.g. winword, excel)"
+                                             KeyDown="OnNewProcessKeyDown" AutomationProperties.Name="New process names" />
+                                    <Button Grid.Column="1" Command="{x:Bind Vm.AddProcessCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <c:GlyphIcon IconKey="plus" GlyphSize="14" />
+                                            <TextBlock Text="Add" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
                             </StackPanel>
+                        </Border>
 
-                            <StackPanel Spacing="16"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.ChecksDiskSpace), Mode=OneWay}">
-                                <Border Style="{StaticResource HorizontalDividerStyle}" />
+                        <!-- Welcome prompt presets & detailed customisation -->
+                        <Border Style="{StaticResource CardStyle}" Padding="20,18">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Welcome prompt" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                                   Text="{x:Bind Vm.AppsToCloseHint, Mode=OneWay}" />
+                                    </StackPanel>
+                                    <SelectorBar x:Name="TypeBar" Grid.Column="1" SelectionChanged="OnTypeSelected"
+                                                 VerticalAlignment="Center">
+                                        <SelectorBarItem Text="Install" Tag="Install" />
+                                        <SelectorBarItem Text="Uninstall" Tag="Uninstall" />
+                                        <SelectorBarItem Text="Repair" Tag="Repair" />
+                                    </SelectorBar>
+                                </Grid>
 
-                                <StackPanel Spacing="16"
-                                            Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.IsShown), Mode=OneWay}">
+                                <ItemsControl ItemsSource="{x:Bind Vm.Presets}"
+                                              Visibility="{x:Bind local:Bind.Visible(Vm.IsInstall), Mode=OneWay}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="8" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:PresetOptionViewModel">
+                                            <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(IsSelected), Mode=OneWay}"
+                                                          BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="2">
+                                                <Button Style="{StaticResource RowButtonStyle}"
+                                                        Tag="{x:Bind}" Click="OnSelectPreset"
+                                                        AutomationProperties.Name="{x:Bind Title}">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid Width="18" Height="18" Margin="0,2,0,0" VerticalAlignment="Top">
+                                                            <Ellipse Stroke="{ThemeResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="1.5"
+                                                                     Visibility="{x:Bind local:Bind.Collapsed(IsSelected), Mode=OneWay}" />
+                                                            <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                     Visibility="{x:Bind local:Bind.Visible(IsSelected), Mode=OneWay}" />
+                                                            <Ellipse Width="7" Height="7" Fill="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                                     Visibility="{x:Bind local:Bind.Visible(IsSelected), Mode=OneWay}" />
+                                                        </Grid>
+                                                        <StackPanel Grid.Column="1" Spacing="2">
+                                                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="4">
+                                                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                                <c:StatusBadge Text="Default" Tone="Accent"
+                                                                               Visibility="{x:Bind local:Bind.Visible(IsDefault)}" />
+                                                            </c:WrapPanel>
+                                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Button>
+                                            </c:ToneBorder>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                                         Visibility="{x:Bind local:Bind.VisibleAll(Vm.IsInstall, Vm.IsCustomPreset), Mode=OneWay}"
+                                         Message="This package uses a custom welcome prompt. Fine-tune it below or choose a preset above." />
+
+                                <!-- Detailed welcome dialog controls -->
+                                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          IsExpanded="{x:Bind Vm.ExpandWelcomeDetails, Mode=OneWay}">
+                                    <Expander.Header>
+                                        <StackPanel Spacing="1" Padding="0,4">
+                                            <TextBlock FontWeight="SemiBold" Text="Customise deferrals, countdown &amp; behaviour" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.WelcomeDetailsSummary, Mode=OneWay}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Expander.Header>
+                                    <StackPanel Spacing="16">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="When to show the welcome dialog" />
+                                            <RadioButton GroupName="WelcomeMode"
+                                                         IsChecked="{x:Bind Vm.Welcome.IsAlways, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                         Content="Always show it before starting" />
+                                            <RadioButton GroupName="WelcomeMode"
+                                                         IsChecked="{x:Bind Vm.Welcome.IsWhenAppsToClose, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                         Content="Only when one of the listed apps is running" />
+                                            <RadioButton GroupName="WelcomeMode"
+                                                         IsChecked="{x:Bind Vm.Welcome.IsNever, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="Never show it" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                               Text="Running apps on the list are closed straight away without asking." />
+                                                </StackPanel>
+                                            </RadioButton>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="16"
+                                                    Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.ChecksDiskSpace), Mode=OneWay}">
+                                            <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                                            <StackPanel Spacing="16"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.IsShown), Mode=OneWay}">
+                                                <Grid ColumnSpacing="16">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Let people defer" />
+                                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
+                                                                   Text="Adds a Defer button so people can postpone the install; Intune tries again later." />
+                                                    </StackPanel>
+                                                    <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Welcome.DeferralsEnabled, Mode=TwoWay}"
+                                                                  OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                                                  AutomationProperties.Name="Let people defer" />
+                                                </Grid>
+
+                                                <CheckBox Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.CanDefer), Mode=OneWay}"
+                                                          IsChecked="{x:Bind Vm.Welcome.Options.AllowDeferOnlyWhenAppsOpen, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                          Content="Only offer Defer when listed apps are open" />
+
+                                                <Border Style="{StaticResource SunkenCardStyle}" Padding="16,14"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.CanDefer), Mode=OneWay}">
+                                                    <StackPanel Spacing="14">
+                                                        <Grid ColumnSpacing="14" RowSpacing="12">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid.RowDefinitions>
+                                                                <RowDefinition Height="Auto" />
+                                                                <RowDefinition Height="Auto" />
+                                                            </Grid.RowDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Maximum deferrals" />
+                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.DeferTimes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                         PlaceholderText="No limit" AutomationProperties.Name="Deferral times" />
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="1">
+                                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Deferral window (days)" />
+                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.DeferDays, Mode=TwoWay, Converter={StaticResource NullableDouble}, UpdateSourceTrigger=LostFocus}"
+                                                                         PlaceholderText="No limit" AutomationProperties.Name="Deferral days" />
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Row="1">
+                                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Final countdown (seconds)" />
+                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.ForceCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                         PlaceholderText="Seconds" AutomationProperties.Name="Force countdown" />
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Row="1" Grid.Column="1">
+                                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Wait between prompts (min)" />
+                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.DeferRunIntervalMinutes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                         PlaceholderText="Minutes" AutomationProperties.Name="Wait between deferral prompts" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                                                   Text="Final countdown starts automatically once deferrals run out. Wait between prompts sets a minimum gap before asking again." />
+                                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.HasDeadline, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                                  Content="Stop offering deferrals after a specific date" />
+                                                        <Grid ColumnSpacing="14"
+                                                              Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.HasDeadline), Mode=OneWay}">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <CalendarDatePicker Date="{x:Bind Vm.Welcome.DeadlineDateOffset, Mode=TwoWay}"
+                                                                                HorizontalAlignment="Stretch"
+                                                                                AutomationProperties.Name="Deferral deadline date" />
+                                                            <TimePicker Grid.Column="1" SelectedTime="{x:Bind Vm.Welcome.DeadlineTime, Mode=TwoWay}"
+                                                                        ClockIdentifier="24HourClock" MinuteIncrement="15"
+                                                                        HorizontalAlignment="Stretch"
+                                                                        AutomationProperties.Name="Deferral deadline time" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <Grid ColumnSpacing="14">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Close apps after (seconds)" />
+                                                        <TextBox Text="{x:Bind Vm.Welcome.Options.CloseProcessesCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                 PlaceholderText="Seconds" AutomationProperties.Name="Close apps after" />
+                                                        <TextBlock Style="{StaticResource HelpTextStyle}"
+                                                                   Text="Counts down, then closes listed apps and continues." />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Force-close after (seconds)" />
+                                                        <TextBox Text="{x:Bind Vm.Welcome.Options.ForceCloseProcessesCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                 PlaceholderText="Seconds" AutomationProperties.Name="Force-close after" />
+                                                        <TextBlock Style="{StaticResource HelpTextStyle}"
+                                                                   Text="Like Close apps after, but deferrals stop once it starts." />
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0,0,0,2" Text="Window behaviour" />
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PromptToSave, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                                        <StackPanel Spacing="1">
+                                                            <TextBlock Text="Ask people to save documents before closing apps" />
+                                                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                                       Text="Requests a graceful close first so apps like Word or Excel show their Save prompt." />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.ContinueOnProcessClosure, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                              Visibility="{x:Bind local:Bind.Visible(Vm.ShowContinueOnProcessClosure), Mode=OneWay}">
+                                                        <StackPanel Spacing="1">
+                                                            <TextBlock Text="Continue automatically once listed apps are closed" />
+                                                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                                       Text="Starts immediately when the user closes the apps themselves, without clicking Continue." />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.BlockExecution, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                                        <StackPanel Spacing="1">
+                                                            <TextBlock Text="Prevent listed apps from reopening during installation" />
+                                                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                                       Text="Temporarily blocks users from launching listed apps until installation finishes." />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PersistPrompt, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                              Content="Bring the dialog back to centre if moved out of sight" />
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.MinimizeWindows, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                              Content="Minimise other windows when the dialog opens" />
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.AllowMinimize, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                              Visibility="{x:Bind local:Bind.Visible(Vm.ShowToolkit42WelcomeOptions), Mode=OneWay}"
+                                                              Content="Let people minimise the welcome dialog" />
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.HideCloseButton, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                              Content="Hide the Close Apps button so people close apps themselves" />
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                              Content="Let people move the welcome dialog" />
+                                                    <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                              Content="Don't keep the dialog on top of other windows" />
+                                                </StackPanel>
+
+                                                <Grid ColumnSpacing="16">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="260" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Screen position" />
+                                                        <ComboBox ItemsSource="{x:Bind Vm.ProgressLocations}"
+                                                                  SelectedItem="{x:Bind Vm.SelectedWelcomeLocation, Mode=TwoWay}"
+                                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Welcome dialog position" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <Grid ColumnSpacing="16">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Check free disk space before installing" />
+                                                    <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
+                                                               Text="Stops safely if the system drive doesn't have enough space for this package." />
+                                                </StackPanel>
+                                                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Welcome.Options.CheckDiskSpace, Mode=TwoWay}"
+                                                              OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                                              AutomationProperties.Name="Check free disk space" />
+                                            </Grid>
+                                            <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.Options.CheckDiskSpace), Mode=OneWay}">
+                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Space needed" />
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="160" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox Text="{x:Bind Vm.Welcome.Options.RequiredDiskSpaceMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                             PlaceholderText="Package size" AutomationProperties.Name="Space needed MB" />
+                                                    <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="MB" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- TAB 2: Progress & finish -->
+                    <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsProgressTab), Mode=OneWay}">
+
+                        <!-- Progress window card -->
+                        <Border Style="{StaticResource CardStyle}" Padding="20,18">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Progress window" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                                   Text="A small status window shown while installation, uninstallation, or repair is running." />
+                                    </StackPanel>
+                                    <SelectorBar x:Name="ProgressTypeBar" Grid.Column="1" SelectionChanged="OnTypeSelected"
+                                                 VerticalAlignment="Center">
+                                        <SelectorBarItem Text="Install" Tag="Install" />
+                                        <SelectorBarItem Text="Uninstall" Tag="Uninstall" />
+                                        <SelectorBarItem Text="Repair" Tag="Repair" />
+                                    </SelectorBar>
+                                    <ToggleSwitch Grid.Column="2" IsOn="{x:Bind Vm.Progress.Enabled, Mode=TwoWay}"
+                                                  OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                                  AutomationProperties.Name="Progress window" />
+                                </Grid>
+
+                                <StackPanel Spacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
+                                    <Border Style="{StaticResource HorizontalDividerStyle}" />
+
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel>
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Let people defer" />
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Show live progress" />
                                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
-                                                       Text="Adds a Defer button. Intune tries again later." />
+                                                       Text="{x:Bind Vm.LiveProgressHint, Mode=OneWay}" />
                                         </StackPanel>
-                                        <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Welcome.DeferralsEnabled, Mode=TwoWay}"
+                                        <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Progress.LiveProgress, Mode=TwoWay}"
                                                       OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
-                                                      AutomationProperties.Name="Let people defer" />
+                                                      AutomationProperties.Name="Show live progress" />
                                     </Grid>
 
-                                    <CheckBox Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.CanDefer), Mode=OneWay}"
-                                              IsChecked="{x:Bind Vm.Welcome.Options.AllowDeferOnlyWhenAppsOpen, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                              Content="Only offer Defer when apps need closing" />
-
-                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="16,14"
-                                            Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.CanDefer), Mode=OneWay}">
-                                        <StackPanel Spacing="14">
-                                            <Grid ColumnSpacing="14" RowSpacing="12">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                </Grid.RowDefinitions>
-                                                <StackPanel>
-                                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Times" />
-                                                    <TextBox Text="{x:Bind Vm.Welcome.Options.DeferTimes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                                             PlaceholderText="No limit" AutomationProperties.Name="Deferral times" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1">
-                                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Days" />
-                                                    <TextBox Text="{x:Bind Vm.Welcome.Options.DeferDays, Mode=TwoWay, Converter={StaticResource NullableDouble}, UpdateSourceTrigger=LostFocus}"
-                                                             PlaceholderText="No limit" AutomationProperties.Name="Deferral days" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Row="1">
-                                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Countdown" />
-                                                    <TextBox Text="{x:Bind Vm.Welcome.Options.ForceCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                                             PlaceholderText="Seconds" AutomationProperties.Name="Force countdown" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Row="1" Grid.Column="1">
-                                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Wait between prompts" />
-                                                    <TextBox Text="{x:Bind Vm.Welcome.Options.DeferRunIntervalMinutes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                                             PlaceholderText="Minutes" AutomationProperties.Name="Wait between deferral prompts" />
-                                                </StackPanel>
-                                            </Grid>
-                                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                                       Text="Countdown starts automatically when time runs out. Wait between prompts sets a minimum gap before asking again." />
-                                            <CheckBox IsChecked="{x:Bind Vm.Welcome.HasDeadline, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                      Content="Stop deferrals after a date" />
-                                            <Grid ColumnSpacing="14"
-                                                  Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.HasDeadline), Mode=OneWay}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <CalendarDatePicker Date="{x:Bind Vm.Welcome.DeadlineDateOffset, Mode=TwoWay}"
-                                                                    HorizontalAlignment="Stretch"
-                                                                    AutomationProperties.Name="Deferral deadline date" />
-                                                <TimePicker Grid.Column="1" SelectedTime="{x:Bind Vm.Welcome.DeadlineTime, Mode=TwoWay}"
-                                                            ClockIdentifier="24HourClock" MinuteIncrement="15"
-                                                            HorizontalAlignment="Stretch"
-                                                            AutomationProperties.Name="Deferral deadline time" />
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <Grid ColumnSpacing="14">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Close apps after" />
-                                            <TextBox Text="{x:Bind Vm.Welcome.Options.CloseProcessesCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                                     PlaceholderText="Seconds" AutomationProperties.Name="Close apps after" />
-                                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                                       Text="Counts down, then closes the apps and continues." />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Force-close after" />
-                                            <TextBox Text="{x:Bind Vm.Welcome.Options.ForceCloseProcessesCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                                     PlaceholderText="Seconds" AutomationProperties.Name="Force-close after" />
-                                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                                       Text="Like Close apps after, but deferrals stop working once it starts." />
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0,0,0,2" Text="Behaviour" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PromptToSave, Mode=TwoWay, Converter={StaticResource NullableBool}}">
-                                            <StackPanel Spacing="1">
-                                                <TextBlock Text="Ask people to save documents before apps close" />
-                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                           Text="Requests a graceful close first so apps like Word or Excel show their Save prompt." />
-                                            </StackPanel>
-                                        </CheckBox>
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.ContinueOnProcessClosure, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Visibility="{x:Bind local:Bind.Visible(Vm.ShowContinueOnProcessClosure), Mode=OneWay}">
-                                            <StackPanel Spacing="1">
-                                                <TextBlock Text="Continue automatically once listed apps are closed" />
-                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                           Text="Starts immediately when the user closes the apps themselves, without needing to click Continue." />
-                                            </StackPanel>
-                                        </CheckBox>
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.BlockExecution, Mode=TwoWay, Converter={StaticResource NullableBool}}">
-                                            <StackPanel Spacing="1">
-                                                <TextBlock Text="Stop listed apps from opening while the deployment runs" />
-                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                           Text="Temporarily blocks users from relaunching listed apps until installation finishes." />
-                                            </StackPanel>
-                                        </CheckBox>
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PersistPrompt, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Bring the dialog back if it's moved out of sight" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.MinimizeWindows, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Minimise other windows when the dialog opens" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.AllowMinimize, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Visibility="{x:Bind local:Bind.Visible(Vm.ShowToolkit42WelcomeOptions), Mode=OneWay}"
-                                                  Content="Let people minimise the welcome dialog" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.HideCloseButton, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Hide the Close Apps button so people close apps themselves" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Let people move the welcome dialog" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Don't keep the dialog on top of other windows" />
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Heading message" />
+                                        <TextBox Text="{x:Bind Vm.Progress.StatusMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="{x:Bind Vm.DefaultProgressMessage, Mode=OneWay}" AutomationProperties.Name="Progress message" />
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Detail text" />
+                                        <TextBox Text="{x:Bind Vm.Progress.StatusMessageDetail, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="{x:Bind Vm.DefaultProgressDetail}" AutomationProperties.Name="Progress detail" />
                                     </StackPanel>
 
                                     <Grid ColumnSpacing="16">
@@ -320,170 +434,88 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel>
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Position" />
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Screen position" />
                                             <ComboBox ItemsSource="{x:Bind Vm.ProgressLocations}"
-                                                      SelectedItem="{x:Bind Vm.SelectedWelcomeLocation, Mode=TwoWay}"
-                                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Welcome dialog position" />
+                                                      SelectedItem="{x:Bind Vm.SelectedProgressLocation, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Progress window position" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Bottom">
+                                            <CheckBox IsChecked="{x:Bind Vm.Progress.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                      Content="Let people move the progress window" />
+                                            <CheckBox IsChecked="{x:Bind Vm.Progress.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                      Content="Don't keep on top of other windows" />
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
+                            </StackPanel>
+                        </Border>
 
+                        <!-- Completion message card (install only) -->
+                        <Border Style="{StaticResource CardStyle}" Padding="20,18"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.IsInstall), Mode=OneWay}">
+                            <StackPanel Spacing="14">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Check free disk space" />
-                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
-                                                   Text="Stops if the system drive has less space than the package needs, or than the amount you set." />
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Completion message" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                                   Text="Optional popup letting the user know the app finished installing. Skipped in silent deployments." />
                                     </StackPanel>
-                                    <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Welcome.Options.CheckDiskSpace, Mode=TwoWay}"
+                                    <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Completion.Enabled, Mode=TwoWay}"
                                                   OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
-                                                  AutomationProperties.Name="Check free disk space" />
+                                                  AutomationProperties.Name="Show a completion message" />
                                 </Grid>
-                                <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.Options.CheckDiskSpace), Mode=OneWay}">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Space needed" />
-                                    <Grid ColumnSpacing="10">
+
+                                <StackPanel Spacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.Completion.Enabled), Mode=OneWay}">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Message text" />
+                                        <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="64"
+                                                 Text="{x:Bind Vm.Completion.Message, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Completion message" />
+                                    </StackPanel>
+                                    <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="160" />
-                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="220" />
+                                            <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBox Text="{x:Bind Vm.Welcome.Options.RequiredDiskSpaceMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                                 PlaceholderText="Package size" AutomationProperties.Name="Space needed MB" />
-                                        <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="MB" VerticalAlignment="Center" />
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Button label" />
+                                            <TextBox Text="{x:Bind Vm.Completion.ButtonText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     PlaceholderText="OK" AutomationProperties.Name="Completion button text" />
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="1" VerticalAlignment="Bottom"
+                                                  IsChecked="{x:Bind Vm.Completion.NoWait, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  Content="Finish script without waiting for the user to click OK" />
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
-                        </StackPanel>
-                        </Expander>
-                    </StackPanel>
-                </Border>
+                        </Border>
 
-                <!-- 3. Progress window & finish -->
-                <Border Style="{StaticResource CardStyle}" Padding="20,18">
-                    <StackPanel Spacing="14">
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="3">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Progress window &amp; finish" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="A small window that tells people work is happening while the steps run." />
-                            </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Progress.Enabled, Mode=TwoWay}"
-                                          OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
-                                          AutomationProperties.Name="Progress window" />
-                        </Grid>
-
-                        <Grid ColumnSpacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Show live progress" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
-                                           Text="{x:Bind Vm.LiveProgressHint, Mode=OneWay}" />
-                            </StackPanel>
-                            <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Progress.LiveProgress, Mode=TwoWay}"
-                                          OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
-                                          AutomationProperties.Name="Show live progress" />
-                        </Grid>
-
-                        <!-- Stacked full-width Message & Detail inputs so placeholder/detail text never clips -->
-                        <StackPanel Spacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Message" />
-                                <TextBox Text="{x:Bind Vm.Progress.StatusMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="{x:Bind Vm.DefaultProgressMessage, Mode=OneWay}" AutomationProperties.Name="Progress message" />
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Detail" />
-                                <TextBox Text="{x:Bind Vm.Progress.StatusMessageDetail, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="{x:Bind Vm.DefaultProgressDetail}" AutomationProperties.Name="Progress detail" />
-                            </StackPanel>
-                        </StackPanel>
-
-                        <Expander Header="Window position &amp; behaviour" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                  Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
-                            <StackPanel Spacing="12">
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="260" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Position" />
-                                        <ComboBox ItemsSource="{x:Bind Vm.ProgressLocations}"
-                                                  SelectedItem="{x:Bind Vm.SelectedProgressLocation, Mode=TwoWay}"
-                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Progress window position" />
-                                    </StackPanel>
-                                </Grid>
-                                <StackPanel Spacing="6">
-                                    <CheckBox IsChecked="{x:Bind Vm.Progress.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                              Content="Let people move the progress window" />
-                                    <CheckBox IsChecked="{x:Bind Vm.Progress.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                              Content="Don't keep the progress window on top of other windows" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Expander>
-
-                        <!-- Completion & restart (install only) -->
-                        <StackPanel Spacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.IsInstall), Mode=OneWay}">
-                            <Border Style="{StaticResource HorizontalDividerStyle}" Margin="0,4,0,0" />
-                            <StackPanel Spacing="2">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="When the install finishes" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Shown only when someone is signed in and the deployment isn't silent." />
-                            </StackPanel>
-                            <StackPanel Spacing="10">
+                        <!-- Ask to restart card (install only) -->
+                        <Border Style="{StaticResource CardStyle}" Padding="20,18"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.IsInstall), Mode=OneWay}">
+                            <StackPanel Spacing="14">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0"
-                                               Text="Show a completion message" VerticalAlignment="Center" />
-                                    <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Completion.Enabled, Mode=TwoWay}"
-                                                  OnContent="" OffContent="" MinWidth="0"
-                                                  AutomationProperties.Name="Show a completion message" />
-                                </Grid>
-                                <StackPanel Spacing="10" Visibility="{x:Bind local:Bind.Visible(Vm.Completion.Enabled), Mode=OneWay}">
-                                    <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="60"
-                                             Text="{x:Bind Vm.Completion.Message, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="Completion message" />
-                                    <CheckBox IsChecked="{x:Bind Vm.Completion.NoWait, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                              Content="Finish without waiting for people to close the message" />
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Button text" />
-                                        <TextBox Width="220" HorizontalAlignment="Left"
-                                                 Text="{x:Bind Vm.Completion.ButtonText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                 PlaceholderText="OK" AutomationProperties.Name="Completion button text" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </StackPanel>
-                            <Border Style="{StaticResource HorizontalDividerStyle}" />
-                            <StackPanel Spacing="10">
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Ask to restart" />
-                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
-                                                   Text="Leave off when Intune handles restarts from the return code." />
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Ask to restart" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                                   Text="Show a branded countdown asking the user to reboot after installing. Leave off if Intune manages restarts." />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.Restart.Enabled, Mode=TwoWay}"
                                                   OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
                                                   AutomationProperties.Name="Ask to restart" />
                                 </Grid>
+
                                 <StackPanel Spacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.Restart.Enabled), Mode=OneWay}">
                                     <CheckBox IsChecked="{x:Bind Vm.Restart.NoCountdown, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                              Content="Let people choose when to restart, with no countdown" />
+                                              Content="Let people choose when to restart (no automatic countdown)" />
                                     <Grid ColumnSpacing="14"
                                           Visibility="{x:Bind local:Bind.Collapsed(Vm.Restart.NoCountdown), Mode=OneWay}">
                                         <Grid.ColumnDefinitions>
@@ -491,18 +523,18 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel>
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart after" />
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart countdown (seconds)" />
                                             <TextBox Text="{x:Bind Vm.Restart.CountdownSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
                                                      PlaceholderText="Seconds" AutomationProperties.Name="Restart countdown" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Keep on screen for the last" />
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Lock on screen for final (seconds)" />
                                             <TextBox Text="{x:Bind Vm.Restart.CountdownNoHideSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
                                                      PlaceholderText="Seconds" AutomationProperties.Name="Restart no-hide countdown" />
                                         </StackPanel>
                                     </Grid>
                                     <CheckBox IsChecked="{x:Bind Vm.Restart.SilentRestart, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                              Content="Restart without asking when the deployment is silent" />
+                                              Content="Restart automatically when the deployment runs silently" />
                                     <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.Restart.SilentRestart), Mode=OneWay}">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Silent restart delay" />
                                         <Grid ColumnSpacing="10">
@@ -532,9 +564,9 @@
                                             </StackPanel>
                                         </CheckBox>
                                         <CheckBox IsChecked="{x:Bind Vm.Restart.PersistPrompt, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Bring the restart prompt back if it's moved out of sight" />
+                                                  Content="Bring the restart prompt back to centre if moved out of sight" />
                                         <StackPanel Margin="0,4,0,0">
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Shutdown reason" />
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Windows Event Log shutdown reason" />
                                             <TextBox Text="{x:Bind Vm.Restart.ShutdownReasonText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                      PlaceholderText="Optional, recorded in the Windows Event Log"
                                                      AutomationProperties.Name="Shutdown reason" />
@@ -542,337 +574,311 @@
                                     </StackPanel>
                                 </StackPanel>
                             </StackPanel>
-                        </StackPanel>
+                        </Border>
                     </StackPanel>
-                </Border>
-                </StackPanel>
 
-                <!-- TAB 2: Branding & wording -->
-                <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsBrandingTab), Mode=OneWay}">
-
-                <!-- 4. Dialog look & branding -->
-                <Border Style="{StaticResource CardStyle}" Padding="20,18">
-                    <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="3">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Dialog look &amp; branding" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Applies to every dialog in this package. Blank logos automatically fall back to Settings." />
-                            </StackPanel>
-                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
-                                    Command="{x:Bind Vm.ApplySettingsDefaultsCommand}"
-                                    ToolTipService.ToolTip="Copy your organisation name, dialog style, accent colours, language and toolkit defaults from Settings into this package">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
-                                    <TextBlock Text="Apply Settings defaults" FontSize="13" />
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-
-                        <StackPanel Spacing="6">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dialog style" />
-                            <SelectorBar x:Name="DialogStyleBar" SelectionChanged="OnDialogStyleSelected" HorizontalAlignment="Left" Margin="-12,0,0,0">
-                                <SelectorBarItem Text="Fluent" Tag="Fluent" />
-                                <SelectorBarItem Text="Classic" Tag="Classic" />
-                            </SelectorBar>
-                        </StackPanel>
-                        <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.IsFluent), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Accent colour" />
-                            <Grid ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="136" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Width="34" Height="34" CornerRadius="6"
-                                        Background="{x:Bind Vm.AccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
-                                <TextBox x:Name="AccentColorBox" Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
-                                         Text="{x:Bind Vm.AccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                         KeyDown="OnAccentColorKeyDown"
-                                         PlaceholderText="#0078D4" AutomationProperties.Name="Accent colour" />
-                                <ItemsRepeater Grid.Column="2" ItemsSource="{x:Bind Vm.AccentSwatches}" VerticalAlignment="Center">
-                                    <ItemsRepeater.Layout>
-                                        <StackLayout Orientation="Horizontal" Spacing="6" />
-                                    </ItemsRepeater.Layout>
-                                    <ItemsRepeater.ItemTemplate>
-                                        <DataTemplate x:DataType="x:String">
-                                            <Button Width="22" Height="22" Padding="0" CornerRadius="11" BorderThickness="0"
-                                                    Background="{x:Bind Converter={StaticResource HexToBrush}}"
-                                                    ToolTipService.ToolTip="{x:Bind}"
-                                                    AutomationProperties.Name="{x:Bind}"
-                                                    Tag="{x:Bind}" Click="OnUseSwatch" />
-                                        </DataTemplate>
-                                    </ItemsRepeater.ItemTemplate>
-                                </ItemsRepeater>
-                            </Grid>
-                            <StackPanel Spacing="6" Margin="0,6,0,0"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowDarkAccentColor), Mode=OneWay}">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dark mode accent colour" />
-                                <Grid ColumnSpacing="10">
+                    <!-- TAB 3: Branding (Fluent only) -->
+                    <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsBrandingTab), Mode=OneWay}">
+                        <Border Style="{StaticResource CardStyle}" Padding="20,18">
+                            <StackPanel Spacing="16">
+                                <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="136" />
-                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="34" Height="34" CornerRadius="6"
-                                            Background="{x:Bind Vm.DarkAccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
-                                    <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
-                                             Text="{x:Bind Vm.DarkAccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                             KeyDown="OnDarkAccentColorKeyDown"
-                                             PlaceholderText="Match light" AutomationProperties.Name="Dark mode accent colour" />
-                                    <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}"
-                                            Command="{x:Bind Vm.ClearDarkAccentCommand}"
-                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDarkAccentColor), Mode=OneWay}"
-                                            ToolTipService.ToolTip="Match light mode" AutomationProperties.Name="Clear dark mode accent colour">
-                                        <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Colours, logos &amp; language" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                                   Text="Customise how every modern Fluent dialog looks for this package. Blank logos automatically use your defaults from Settings." />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                                            Command="{x:Bind Vm.ApplySettingsDefaultsCommand}"
+                                            ToolTipService.ToolTip="Copy your organisation name, accent colours, language and toolkit defaults from Settings into this package">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
+                                            <TextBlock Text="Apply Settings defaults" FontSize="13" />
+                                        </StackPanel>
                                     </Button>
-                                    <TextBlock Grid.Column="3" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"
-                                               Text="Optional. Leave empty to match light mode." TextWrapping="Wrap" />
+                                </Grid>
+
+                                <!-- Accent colours -->
+                                <StackPanel Spacing="8">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Accent colour (Light mode)" />
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="136" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="34" Height="34" CornerRadius="6"
+                                                Background="{x:Bind Vm.AccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
+                                        <TextBox x:Name="AccentColorBox" Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
+                                                 Text="{x:Bind Vm.AccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                 KeyDown="OnAccentColorKeyDown"
+                                                 PlaceholderText="#0078D4" AutomationProperties.Name="Accent colour" />
+                                        <ItemsRepeater Grid.Column="2" ItemsSource="{x:Bind Vm.AccentSwatches}" VerticalAlignment="Center">
+                                            <ItemsRepeater.Layout>
+                                                <StackLayout Orientation="Horizontal" Spacing="6" />
+                                            </ItemsRepeater.Layout>
+                                            <ItemsRepeater.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Button Width="22" Height="22" Padding="0" CornerRadius="11" BorderThickness="0"
+                                                            Background="{x:Bind Converter={StaticResource HexToBrush}}"
+                                                            ToolTipService.ToolTip="{x:Bind}"
+                                                            AutomationProperties.Name="{x:Bind}"
+                                                            Tag="{x:Bind}" Click="OnUseSwatch" />
+                                                </DataTemplate>
+                                            </ItemsRepeater.ItemTemplate>
+                                        </ItemsRepeater>
+                                    </Grid>
+                                    <StackPanel Spacing="6" Margin="0,6,0,0"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowDarkAccentColor), Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Accent colour (Dark mode)" />
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="136" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="34" Height="34" CornerRadius="6"
+                                                    Background="{x:Bind Vm.DarkAccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
+                                            <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
+                                                     Text="{x:Bind Vm.DarkAccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                     KeyDown="OnDarkAccentColorKeyDown"
+                                                     PlaceholderText="Match light" AutomationProperties.Name="Dark mode accent colour" />
+                                            <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}"
+                                                    Command="{x:Bind Vm.ClearDarkAccentCommand}"
+                                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasDarkAccentColor), Mode=OneWay}"
+                                                    ToolTipService.ToolTip="Match light mode" AutomationProperties.Name="Clear dark mode accent colour">
+                                                <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                            </Button>
+                                            <TextBlock Grid.Column="3" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"
+                                                       Text="Optional (PSADT 4.2+). Leave empty to match light mode." TextWrapping="Wrap" />
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                                <!-- Light logo (App icon) -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="App icon (Light mode &amp; Company Portal)" />
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="38" Height="38" CornerRadius="8"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                                <Grid>
+                                                    <c:AppIconImage SourcePath="{x:Bind Vm.AppIcon.PreviewPath, Mode=OneWay}"
+                                                                    Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay}"
+                                                                    Margin="3"
+                                                                    Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay}" />
+                                                    <c:GlyphIcon IconKey="package" GlyphSize="16" Tone="Muted"
+                                                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasEffectiveIcon), Mode=OneWay}" />
+                                                    <c:ToneBorder CornerRadius="7" Tone="WarningSoft"
+                                                                  Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasProblem), Mode=OneWay}">
+                                                        <c:GlyphIcon IconKey="triangle-alert" GlyphSize="16" Tone="Warning" />
+                                                    </c:ToneBorder>
+                                                </Grid>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.AppIcon.DialogTitleText, Mode=OneWay}"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                                           Text="{x:Bind Vm.AppIcon.DialogSummaryText, Mode=OneWay}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Button Command="{x:Bind Vm.AppIcon.BrowseCommand}" Content="{x:Bind Vm.AppIcon.BrowseLabel, Mode=OneWay}"
+                                                        AutomationProperties.Name="Change app icon" />
+                                                <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.AppIcon.ClearCommand}"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasIcon), Mode=OneWay}"
+                                                        ToolTipService.ToolTip="Remove app icon" AutomationProperties.Name="Remove app icon">
+                                                    <c:GlyphIcon IconKey="x" GlyphSize="13" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Separate Dark mode logo -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dark mode logo (optional)" />
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="38" Height="38" CornerRadius="8" Background="#202020"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                                <Grid>
+                                                    <c:AppIconImage SourcePath="{x:Bind Vm.DarkLogoPreviewPath, Mode=OneWay}"
+                                                                    Revision="{x:Bind Vm.DarkLogoPreviewStamp, Mode=OneWay}"
+                                                                    Margin="3"
+                                                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasDarkLogoPreview), Mode=OneWay}" />
+                                                    <c:GlyphIcon IconKey="moon" GlyphSize="16" Tone="Muted"
+                                                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.HasDarkLogoPreview), Mode=OneWay}" />
+                                                </Grid>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.DarkLogoTitle, Mode=OneWay}"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                                           Text="{x:Bind Vm.DarkLogoSummary, Mode=OneWay}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Button Command="{x:Bind Vm.BrowseDarkLogoCommand}" Content="Choose"
+                                                        AutomationProperties.Name="Choose dark mode logo" />
+                                                <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearDarkLogoCommand}"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasOwnDarkLogo), Mode=OneWay}"
+                                                        ToolTipService.ToolTip="Clear dark mode logo" AutomationProperties.Name="Clear dark mode logo">
+                                                    <c:GlyphIcon IconKey="x" GlyphSize="13" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Taskbar / tray icon (4.2+) -->
+                                <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.ShowTaskbarIcon), Mode=OneWay}">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Taskbar &amp; tray icon (optional)" />
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="38" Height="38" CornerRadius="8"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                                <Grid>
+                                                    <c:AppIconImage SourcePath="{x:Bind Vm.TaskbarIconPreviewPath, Mode=OneWay}"
+                                                                    Revision="{x:Bind Vm.TaskbarIconPreviewStamp, Mode=OneWay}"
+                                                                    Margin="3"
+                                                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasTaskbarIconPreview), Mode=OneWay}" />
+                                                    <c:GlyphIcon IconKey="app-window" GlyphSize="16" Tone="Muted"
+                                                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.HasTaskbarIconPreview), Mode=OneWay}" />
+                                                </Grid>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.TaskbarIconTitle, Mode=OneWay}"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                                           Text="{x:Bind Vm.TaskbarIconSummary, Mode=OneWay}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Button Command="{x:Bind Vm.BrowseTaskbarIconCommand}" Content="Choose"
+                                                        AutomationProperties.Name="Choose taskbar icon" />
+                                                <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearTaskbarIconCommand}"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasOwnTaskbarIcon), Mode=OneWay}"
+                                                        ToolTipService.ToolTip="Clear taskbar icon" AutomationProperties.Name="Clear taskbar icon">
+                                                    <c:GlyphIcon IconKey="x" GlyphSize="13" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog language" />
+                                        <ComboBox ItemsSource="{x:Bind Vm.Languages}"
+                                                  SelectedItem="{x:Bind Vm.SelectedLanguage, Mode=TwoWay}"
+                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Dialog language" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}"
+                                                   Text="Leave on Match Windows to automatically show each user's Windows language." />
+                                    </StackPanel>
                                 </Grid>
                             </StackPanel>
-                        </StackPanel>
-
-                        <!-- Light logo (App icon) -->
-                        <StackPanel Spacing="6">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="App icon (Light mode &amp; Company Portal)" />
-                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="38" Height="38" CornerRadius="8"
-                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                                        <Grid>
-                                            <c:AppIconImage SourcePath="{x:Bind Vm.AppIcon.PreviewPath, Mode=OneWay}"
-                                                            Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay}"
-                                                            Margin="3"
-                                                            Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay}" />
-                                            <c:GlyphIcon IconKey="package" GlyphSize="16" Tone="Muted"
-                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasEffectiveIcon), Mode=OneWay}" />
-                                            <c:ToneBorder CornerRadius="7" Tone="WarningSoft"
-                                                          Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasProblem), Mode=OneWay}">
-                                                <c:GlyphIcon IconKey="triangle-alert" GlyphSize="16" Tone="Warning" />
-                                            </c:ToneBorder>
-                                        </Grid>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.AppIcon.DialogTitleText, Mode=OneWay}"
-                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Style="{StaticResource CaptionStyle}"
-                                                   Text="{x:Bind Vm.AppIcon.DialogSummaryText, Mode=OneWay}" TextWrapping="Wrap" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <Button Command="{x:Bind Vm.AppIcon.BrowseCommand}" Content="{x:Bind Vm.AppIcon.BrowseLabel, Mode=OneWay}"
-                                                AutomationProperties.Name="Change app icon" />
-                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.AppIcon.ClearCommand}"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasIcon), Mode=OneWay}"
-                                                ToolTipService.ToolTip="Remove app icon" AutomationProperties.Name="Remove app icon">
-                                            <c:GlyphIcon IconKey="x" GlyphSize="13" />
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-
-                        <!-- Separate Dark mode logo -->
-                        <StackPanel Spacing="6">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dark mode logo (optional)" />
-                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="38" Height="38" CornerRadius="8" Background="#202020"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                                        <Grid>
-                                            <c:AppIconImage SourcePath="{x:Bind Vm.DarkLogoPreviewPath, Mode=OneWay}"
-                                                            Revision="{x:Bind Vm.DarkLogoPreviewStamp, Mode=OneWay}"
-                                                            Margin="3"
-                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDarkLogoPreview), Mode=OneWay}" />
-                                            <c:GlyphIcon IconKey="moon" GlyphSize="16" Tone="Muted"
-                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasDarkLogoPreview), Mode=OneWay}" />
-                                        </Grid>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.DarkLogoTitle, Mode=OneWay}"
-                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Style="{StaticResource CaptionStyle}"
-                                                   Text="{x:Bind Vm.DarkLogoSummary, Mode=OneWay}" TextWrapping="Wrap" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <Button Command="{x:Bind Vm.BrowseDarkLogoCommand}" Content="Choose"
-                                                AutomationProperties.Name="Choose dark mode logo" />
-                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearDarkLogoCommand}"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasOwnDarkLogo), Mode=OneWay}"
-                                                ToolTipService.ToolTip="Clear dark mode logo" AutomationProperties.Name="Clear dark mode logo">
-                                            <c:GlyphIcon IconKey="x" GlyphSize="13" />
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-
-                        <!-- Taskbar / tray icon (4.2+) -->
-                        <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.ShowTaskbarIcon), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Taskbar &amp; tray icon (optional)" />
-                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="38" Height="38" CornerRadius="8"
-                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                                        <Grid>
-                                            <c:AppIconImage SourcePath="{x:Bind Vm.TaskbarIconPreviewPath, Mode=OneWay}"
-                                                            Revision="{x:Bind Vm.TaskbarIconPreviewStamp, Mode=OneWay}"
-                                                            Margin="3"
-                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasTaskbarIconPreview), Mode=OneWay}" />
-                                            <c:GlyphIcon IconKey="app-window" GlyphSize="16" Tone="Muted"
-                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasTaskbarIconPreview), Mode=OneWay}" />
-                                        </Grid>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.TaskbarIconTitle, Mode=OneWay}"
-                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Style="{StaticResource CaptionStyle}"
-                                                   Text="{x:Bind Vm.TaskbarIconSummary, Mode=OneWay}" TextWrapping="Wrap" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <Button Command="{x:Bind Vm.BrowseTaskbarIconCommand}" Content="Choose"
-                                                AutomationProperties.Name="Choose taskbar icon" />
-                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearTaskbarIconCommand}"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasOwnTaskbarIcon), Mode=OneWay}"
-                                                ToolTipService.ToolTip="Clear taskbar icon" AutomationProperties.Name="Clear taskbar icon">
-                                            <c:GlyphIcon IconKey="x" GlyphSize="13" />
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-
-                        <StackPanel Visibility="{x:Bind local:Bind.Collapsed(Vm.IsFluent), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Banner (Classic style)" />
-                            <Grid ColumnSpacing="4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                         Text="{x:Bind Vm.Toolkit.BannerPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="Toolkit banner" AutomationProperties.Name="Banner" />
-                                <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
-                                        Command="{x:Bind Vm.BrowseBannerCommand}"
-                                        ToolTipService.ToolTip="Choose an image" AutomationProperties.Name="Choose banner">
-                                    <c:GlyphIcon IconKey="folder-open" />
-                                </Button>
-                                <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}"
-                                        Command="{x:Bind Vm.ClearBannerCommand}"
-                                        ToolTipService.ToolTip="Use the toolkit banner" AutomationProperties.Name="Clear banner">
-                                    <c:GlyphIcon IconKey="x" GlyphSize="14" />
-                                </Button>
-                            </Grid>
-                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Shown across the top of Classic dialogs. 450 pixels wide works best." />
-                        </StackPanel>
-
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="260" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Language" />
-                                <ComboBox ItemsSource="{x:Bind Vm.Languages}"
-                                          SelectedItem="{x:Bind Vm.SelectedLanguage, Mode=TwoWay}"
-                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Dialog language" />
-                            </StackPanel>
-                        </Grid>
+                        </Border>
                     </StackPanel>
-                </Border>
 
-                <!-- 5. Custom dialog wording (strings.psd1) -->
-                <Border Style="{StaticResource CardStyle}" Padding="20,18">
-                    <StackPanel Spacing="14">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="3">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Dialog wording" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Customise the user-facing text written to strings.psd1. Leave any field empty to use the default." />
+                    <!-- TAB 4: Messages -->
+                    <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsMessagesTab), Mode=OneWay}">
+                        <Border Style="{StaticResource CardStyle}" Padding="20,18">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Customise dialog messages" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                                   Text="Rewrite the wording people read in deployment prompts — for example to add your IT Service Desk number. Leave any box blank to use the standard message." />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                                            Command="{x:Bind Vm.ResetWordingCommand}"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasCustomWording), Mode=OneWay}"
+                                            Content="Reset to defaults" />
+                                </Grid>
+
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Welcome message when listed apps must close" />
+                                    <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="58"
+                                             Text="{x:Bind Vm.Wording.WelcomeCloseMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="{x:Bind Vm.DefaultWelcomeClosePlaceholder}"
+                                             AutomationProperties.Name="Welcome close apps message" />
+                                </StackPanel>
+
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Welcome message when no apps need closing" />
+                                    <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="58"
+                                             Text="{x:Bind Vm.Wording.WelcomeNoProcessesMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="{x:Bind Vm.DefaultWelcomeNoProcessesPlaceholder}"
+                                             AutomationProperties.Name="Welcome no processes message" />
+                                </StackPanel>
+
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Extra note shown under the welcome message" />
+                                    <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="58"
+                                             Text="{x:Bind Vm.Experience.WelcomeCustomMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="Optional, e.g. Need help? Contact the IT Service Desk on ext. 1234."
+                                             AutomationProperties.Name="Extra welcome message" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Handy for support contact details or a quick note about why the update is needed." />
+                                </StackPanel>
+
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart prompt message" />
+                                    <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="58"
+                                             Text="{x:Bind Vm.Wording.RestartMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="{x:Bind Vm.DefaultRestartPlaceholder}"
+                                             AutomationProperties.Name="Restart prompt message" />
+                                </StackPanel>
+
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Blocked app relaunch message" />
+                                    <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="58"
+                                             Text="{x:Bind Vm.Wording.BlockExecutionMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="{x:Bind Vm.DefaultBlockExecutionPlaceholder}"
+                                             AutomationProperties.Name="Blocked execution message" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Shown if a user tries to reopen a listed app while it is blocked during installation." />
+                                </StackPanel>
                             </StackPanel>
-                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
-                                    Command="{x:Bind Vm.ResetWordingCommand}"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasCustomWording), Mode=OneWay}"
-                                    Content="Reset wording" />
-                        </Grid>
-
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Welcome message (when listed apps must close)" />
-                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
-                                     Text="{x:Bind Vm.Wording.WelcomeCloseMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="{x:Bind Vm.DefaultWelcomeClosePlaceholder}"
-                                     AutomationProperties.Name="Welcome close apps message" />
-                        </StackPanel>
-
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Welcome message (when no apps need closing)" />
-                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
-                                     Text="{x:Bind Vm.Wording.WelcomeNoProcessesMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="{x:Bind Vm.DefaultWelcomeNoProcessesPlaceholder}"
-                                     AutomationProperties.Name="Welcome no processes message" />
-                        </StackPanel>
-
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Extra note in the welcome dialog" />
-                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
-                                     Text="{x:Bind Vm.Experience.WelcomeCustomMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Optional, e.g. Contact the IT Service Desk on ext. 1234 with questions."
-                                     AutomationProperties.Name="Extra welcome message" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Shown beneath the welcome prompt — useful for IT support contacts or important reminders." />
-                        </StackPanel>
-
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart prompt message" />
-                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
-                                     Text="{x:Bind Vm.Wording.RestartMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="{x:Bind Vm.DefaultRestartPlaceholder}"
-                                     AutomationProperties.Name="Restart prompt message" />
-                        </StackPanel>
-
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Blocked app launch message" />
-                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
-                                     Text="{x:Bind Vm.Wording.BlockExecutionMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="{x:Bind Vm.DefaultBlockExecutionPlaceholder}"
-                                     AutomationProperties.Name="Blocked execution message" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Shown when a user tries to reopen an app blocked during installation." />
-                        </StackPanel>
+                        </Border>
                     </StackPanel>
-                </Border>
+
                 </StackPanel>
-            </StackPanel>
-        </ScrollViewer>
+            </ScrollViewer>
+        </Grid>
 
-        <!-- Sticky Preview panel (390px) with Light | Dark toggle -->
+        <!-- Sticky Live Fluent Preview panel (390px) with Light | Dark toggle -->
         <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
             <ScrollViewer>
@@ -892,7 +898,7 @@
                         </SelectorBar>
                     </Grid>
 
-                    <!-- Theme-switched Fluent/Classic dialog mockups -->
+                    <!-- Theme-switched Fluent dialog mockups -->
                     <Border x:Name="PreviewSurface" RequestedTheme="Light"
                             Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
@@ -902,129 +908,7 @@
                                     Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.Preview.IsVisible), Mode=OneWay}">
-                            <StackPanel>
-                                <!-- Classic WinForms banner strip -->
-                                <Border Height="54" CornerRadius="10,10,0,0"
-                                        Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
-                                        Visibility="{x:Bind local:Bind.Collapsed(Vm.IsFluent), Mode=OneWay}">
-                                    <Grid>
-                                        <c:AppIconImage SourcePath="{x:Bind Vm.PreviewBannerPath, Mode=OneWay}"
-                                                        Revision="{x:Bind Vm.PreviewBannerStamp, Mode=OneWay}"
-                                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewBanner), Mode=OneWay}" />
-                                        <TextBlock Text="{x:Bind Vm.ClassicBannerHeading, Mode=OneWay}"
-                                                   Foreground="#FFFFFF" FontSize="14" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" Margin="16,0"
-                                                   Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewBanner), Mode=OneWay}" />
-                                    </Grid>
-                                </Border>
-                            <StackPanel Margin="18,16,18,16" Spacing="14">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid Width="40" Height="40">
-                                        <c:AppIconImage SourcePath="{x:Bind Vm.PreviewIconPath, Mode=OneWay}"
-                                                        Revision="{x:Bind Vm.PreviewIconStamp, Mode=OneWay}"
-                                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewIcon), Mode=OneWay}" />
-                                        <Border Width="40" Height="40" CornerRadius="8"
-                                                Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
-                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewIcon), Mode=OneWay}">
-                                            <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="OnAccent" />
-                                        </Border>
-                                    </Grid>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="{x:Bind Vm.Preview.AppTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
-                                                   TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                        <TextBlock Text="{x:Bind Vm.Preview.Subtitle, Mode=OneWay}" FontSize="12"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Grid>
-                                <TextBlock Text="{x:Bind Vm.Preview.Message, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
-                                           LineHeight="19" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                <TextBlock Text="{x:Bind Vm.Preview.CustomMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
-                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                           Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCustomMessage), Mode=OneWay}" />
-                                <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                        Padding="10,8"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasApps), Mode=OneWay}">
-                                    <ItemsRepeater ItemsSource="{x:Bind Vm.Preview.Apps, Mode=OneWay}">
-                                        <ItemsRepeater.Layout>
-                                            <StackLayout Spacing="6" />
-                                        </ItemsRepeater.Layout>
-                                        <ItemsRepeater.ItemTemplate>
-                                            <DataTemplate x:DataType="x:String">
-                                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                                    <c:GlyphIcon IconKey="app-window" GlyphSize="15" Tone="Muted" />
-                                                    <TextBlock Text="{x:Bind}" FontSize="13" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ItemsRepeater.ItemTemplate>
-                                    </ItemsRepeater>
-                                </Border>
-                                <TextBlock Text="{x:Bind Vm.Preview.DeferralText, Mode=OneWay}" FontSize="12.5"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasDeferral), Mode=OneWay}"
-                                           LineHeight="18" TextWrapping="Wrap" />
-                                <TextBlock Text="{x:Bind Vm.Preview.CountdownText, Mode=OneWay}" FontSize="12.5" FontWeight="SemiBold"
-                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap"
-                                           Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCountdown), Mode=OneWay}" />
-                                <Grid ColumnSpacing="8" Margin="0,4,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border CornerRadius="5" Padding="12,7"
-                                            Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
-                                        <TextBlock Text="{x:Bind Vm.Preview.PrimaryButton, Mode=OneWay}" Foreground="#FFFFFF"
-                                                   FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                    </Border>
-                                    <Border Grid.Column="1" CornerRadius="5"
-                                            Background="{ThemeResource ControlFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                            BorderThickness="1" Padding="18,7"
-                                            Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowDefer), Mode=OneWay}">
-                                        <TextBlock Text="Defer" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="13" FontWeight="SemiBold" />
-                                    </Border>
-                                </Grid>
-                            </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <Border CornerRadius="8" Padding="14,12"
-                                Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                Visibility="{x:Bind local:Bind.Collapsed(Vm.Preview.IsVisible), Mode=OneWay}">
-                            <StackPanel Spacing="8">
-                                <c:GlyphIcon IconKey="eye" GlyphSize="18" Tone="Muted" HorizontalAlignment="Left" />
-                                <TextBlock Style="{StaticResource PageSubtitleStyle}"
-                                           Text="{x:Bind Vm.Preview.NotShownReason, Mode=OneWay}" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-
-                        <StackPanel Spacing="8"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowProgress), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
-                                       Text="{x:Bind Vm.Preview.ProgressHeading, Mode=OneWay}" />
-                            <Border CornerRadius="10"
-                                    Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                                <StackPanel>
-                                    <Border Height="44" CornerRadius="10,10,0,0"
-                                            Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
-                                            Visibility="{x:Bind local:Bind.Collapsed(Vm.IsFluent), Mode=OneWay}">
-                                        <Grid>
-                                            <c:AppIconImage SourcePath="{x:Bind Vm.PreviewBannerPath, Mode=OneWay}"
-                                                            Revision="{x:Bind Vm.PreviewBannerStamp, Mode=OneWay}"
-                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewBanner), Mode=OneWay}" />
-                                            <TextBlock Text="{x:Bind Vm.ClassicBannerHeading, Mode=OneWay}"
-                                                       Foreground="#FFFFFF" FontSize="13" FontWeight="SemiBold"
-                                                       VerticalAlignment="Center" Margin="14,0"
-                                                       Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewBanner), Mode=OneWay}" />
-                                        </Grid>
-                                    </Border>
-                                <StackPanel Margin="18,16,18,16" Spacing="12">
+                                <StackPanel Margin="18,16,18,16" Spacing="14">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -1047,84 +931,175 @@
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Grid>
-                                    <Border CornerRadius="6"
-                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    <TextBlock Text="{x:Bind Vm.Preview.Message, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                               LineHeight="19" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="{x:Bind Vm.Preview.CustomMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCustomMessage), Mode=OneWay}" />
+                                    <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                            Padding="14,12">
-                                        <StackPanel Spacing="10">
-                                            <TextBlock Text="{x:Bind Vm.Preview.ProgressMessage, Mode=OneWay}" FontSize="13"
-                                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                            <Border Style="{StaticResource HorizontalDividerStyle}" />
-                                            <TextBlock Text="{x:Bind Vm.Preview.ProgressDetail, Mode=OneWay}" FontSize="12.5"
-                                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            <ProgressBar IsIndeterminate="{x:Bind Vm.Preview.ProgressIsIndeterminate, Mode=OneWay}"
-                                                         Value="{x:Bind Vm.Preview.ProgressPercent, Mode=OneWay}"
-                                                         Maximum="100"
-                                                         Foreground="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
-                                        </StackPanel>
+                                            Padding="10,8"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasApps), Mode=OneWay}">
+                                        <ItemsRepeater ItemsSource="{x:Bind Vm.Preview.Apps, Mode=OneWay}">
+                                            <ItemsRepeater.Layout>
+                                                <StackLayout Spacing="6" />
+                                            </ItemsRepeater.Layout>
+                                            <ItemsRepeater.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                                        <c:GlyphIcon IconKey="app-window" GlyphSize="15" Tone="Muted" />
+                                                        <TextBlock Text="{x:Bind}" FontSize="13" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsRepeater.ItemTemplate>
+                                        </ItemsRepeater>
                                     </Border>
-                                </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowCompletion), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Completion message" />
-                            <Border CornerRadius="10"
-                                    Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                                <StackPanel Margin="16,14" Spacing="10">
-                                    <TextBlock Text="{x:Bind Vm.Preview.CompletionMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
-                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <Border CornerRadius="5" Padding="14,6" HorizontalAlignment="Right"
-                                            Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
-                                        <TextBlock Text="{x:Bind Vm.Preview.CompletionButton, Mode=OneWay}" Foreground="#FFFFFF"
-                                                   FontSize="12.5" FontWeight="SemiBold" />
-                                    </Border>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowRestart), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
-                                       Text="{x:Bind Vm.Preview.RestartHeading, Mode=OneWay}" />
-                            <Border CornerRadius="10"
-                                    Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                                <StackPanel Margin="16,14" Spacing="10">
-                                    <TextBlock Text="{x:Bind Vm.Preview.RestartMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
-                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="{x:Bind Vm.Preview.RestartDetail, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                        <Border CornerRadius="5" Padding="12,6"
-                                                Background="{ThemeResource ControlFillColorDefaultBrush}"
-                                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.Preview.RestartAllowCancel), Mode=OneWay}">
-                                            <TextBlock Text="Cancel" FontSize="12.5" FontWeight="SemiBold"
-                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                        </Border>
-                                        <Border CornerRadius="5" Padding="12,6"
+                                    <TextBlock Text="{x:Bind Vm.Preview.DeferralText, Mode=OneWay}" FontSize="12.5"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasDeferral), Mode=OneWay}"
+                                               LineHeight="18" TextWrapping="Wrap" />
+                                    <TextBlock Text="{x:Bind Vm.Preview.CountdownText, Mode=OneWay}" FontSize="12.5" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCountdown), Mode=OneWay}" />
+                                    <Grid ColumnSpacing="8" Margin="0,4,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border CornerRadius="5" Padding="12,7"
                                                 Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
-                                            <TextBlock Text="Restart Now" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold" />
+                                            <TextBlock Text="{x:Bind Vm.Preview.PrimaryButton, Mode=OneWay}" Foreground="#FFFFFF"
+                                                       FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                        </Border>
+                                        <Border Grid.Column="1" CornerRadius="5"
+                                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                BorderThickness="1" Padding="18,7"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowDefer), Mode=OneWay}">
+                                            <TextBlock Text="Defer" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="13" FontWeight="SemiBold" />
+                                        </Border>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border CornerRadius="8" Padding="14,12"
+                                    Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.Preview.IsVisible), Mode=OneWay}">
+                                <StackPanel Spacing="8">
+                                    <c:GlyphIcon IconKey="eye" GlyphSize="18" Tone="Muted" HorizontalAlignment="Left" />
+                                    <TextBlock Style="{StaticResource PageSubtitleStyle}"
+                                               Text="{x:Bind Vm.Preview.NotShownReason, Mode=OneWay}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Spacing="8"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowProgress), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                           Text="{x:Bind Vm.Preview.ProgressHeading, Mode=OneWay}" />
+                                <Border CornerRadius="10"
+                                        Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel Margin="18,16,18,16" Spacing="12">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Width="40" Height="40">
+                                                <c:AppIconImage SourcePath="{x:Bind Vm.PreviewIconPath, Mode=OneWay}"
+                                                                Revision="{x:Bind Vm.PreviewIconStamp, Mode=OneWay}"
+                                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewIcon), Mode=OneWay}" />
+                                                <Border Width="40" Height="40" CornerRadius="8"
+                                                        Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
+                                                        Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewIcon), Mode=OneWay}">
+                                                    <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="OnAccent" />
+                                                </Border>
+                                            </Grid>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock Text="{x:Bind Vm.Preview.AppTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
+                                                           TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <TextBlock Text="{x:Bind Vm.Preview.Subtitle, Mode=OneWay}" FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <Border CornerRadius="6"
+                                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                                Padding="14,12">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock Text="{x:Bind Vm.Preview.ProgressMessage, Mode=OneWay}" FontSize="13"
+                                                           TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <Border Style="{StaticResource HorizontalDividerStyle}" />
+                                                <TextBlock Text="{x:Bind Vm.Preview.ProgressDetail, Mode=OneWay}" FontSize="12.5"
+                                                           TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <ProgressBar IsIndeterminate="{x:Bind Vm.Preview.ProgressIsIndeterminate, Mode=OneWay}"
+                                                             Value="{x:Bind Vm.Preview.ProgressPercent, Mode=OneWay}"
+                                                             Maximum="100"
+                                                             Foreground="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
+                                            </StackPanel>
                                         </Border>
                                     </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowCompletion), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Completion message" />
+                                <Border CornerRadius="10"
+                                        Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel Margin="16,14" Spacing="10">
+                                        <TextBlock Text="{x:Bind Vm.Preview.CompletionMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        <Border CornerRadius="5" Padding="14,6" HorizontalAlignment="Right"
+                                                Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
+                                            <TextBlock Text="{x:Bind Vm.Preview.CompletionButton, Mode=OneWay}" Foreground="#FFFFFF"
+                                                       FontSize="12.5" FontWeight="SemiBold" />
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowRestart), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                           Text="{x:Bind Vm.Preview.RestartHeading, Mode=OneWay}" />
+                                <Border CornerRadius="10"
+                                        Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel Margin="16,14" Spacing="10">
+                                        <TextBlock Text="{x:Bind Vm.Preview.RestartMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind Vm.Preview.RestartDetail, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                            <Border CornerRadius="5" Padding="12,6"
+                                                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.RestartAllowCancel), Mode=OneWay}">
+                                                <TextBlock Text="Cancel" FontSize="12.5" FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                            </Border>
+                                            <Border CornerRadius="5" Padding="12,6"
+                                                    Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
+                                                <TextBlock Text="Restart Now" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold" />
+                                            </Border>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <Expander Header="Toolkit call" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <Expander Header="Generated PowerShell command" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="8">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Style="{StaticResource CaptionStyle}" Text="Generated Show-ADTInstallationWelcome call" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="Show-ADTInstallationWelcome call" VerticalAlignment="Center" />
                                 <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyWelcomeCallCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <c:GlyphIcon IconKey="copy" GlyphSize="14" />

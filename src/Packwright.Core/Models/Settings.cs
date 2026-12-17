@@ -37,6 +37,9 @@ public partial class IntuneSettings : ObservableObject
     /// <summary>Each build writes removal scripts for all versions in this scope.</summary>
     [ObservableProperty] public partial RemovalScope RemovalScope { get; set; } = RemovalScope.Everywhere;
 
+    /// <summary>Schedule a delayed Intune Management Extension restart after verified removal so required apps reinstall sooner.</summary>
+    [ObservableProperty] public partial bool RestartIntuneAfterRemoval { get; set; } = true;
+
     public static readonly string[] InstallExperiences = ["system", "user"];
     public static readonly string[] RestartBehaviors = ["basedOnReturnCode", "allow", "suppress", "force"];
     public static readonly string[] DeployModes = ["", "Auto", "Interactive", "NonInteractive", "Silent"];

@@ -170,6 +170,13 @@ public static class RemovalRemediation
             s.Line("left them. Copies installed for the whole PC stay.");
         }
 
+        if (plan.RestartIntuneAfterRemoval)
+        {
+            s.Line("After verified removal, it schedules a one-time delayed Intune Management Extension service restart (waiting");
+            s.Line("for active Intune operations to finish first) so Intune re-evaluates Required app assignments sooner, then");
+            s.Line("removes the temporary scheduled task and staged script automatically.");
+        }
+
         s.Line($"It writes what it did to {LogName(plan)} in the Intune Management Extension's log folder.");
         s.Line();
         s.Line("Run it as System in 64-bit PowerShell.");
@@ -177,7 +184,9 @@ public static class RemovalRemediation
         s.Line($"Built from {Ascii(Built(project, plan))}. The package version does not limit removal.");
         s.Line("#>");
         s.Line();
-        s.Line("param([string]$ProfileOwner, [switch]$CleanupOnly)");
+        s.Line(plan.RestartIntuneAfterRemoval
+            ? "param([string]$ProfileOwner, [switch]$CleanupOnly, [string]$SyncIntuneTask)"
+            : "param([string]$ProfileOwner, [switch]$CleanupOnly)");
         Settings(s, plan, remediation: true);
         s.Raw(Preamble);
         s.Raw(FindFunctions);
@@ -185,11 +194,28 @@ public static class RemovalRemediation
         s.Line($"    else {{ Join-Path $env:ProgramData {Ps.SingleQuote("Microsoft\\IntuneManagementExtension\\Logs\\" + LogName(plan))} }}");
         s.Raw(RemoveFunctions);
         s.Raw(RemovalProfileRunner.Script);
+        if (plan.RestartIntuneAfterRemoval)
+        {
+            s.Raw(RemovalIntuneSync.Script);
+        }
+
         PathVariables(s, plan);
         ProfileCleanup(s, plan);
         if (plan.Scope == RemovalScope.Everywhere)
         {
             MachineCleanup(s, plan);
+        }
+
+        if (plan.RestartIntuneAfterRemoval)
+        {
+            s.Raw("""
+                if ($SyncIntuneTask)
+                {
+                    Invoke-IntuneSyncTask -TaskName $SyncIntuneTask
+                    exit 0
+                }
+
+                """);
         }
 
         s.Raw("""
@@ -321,6 +347,20 @@ public static class RemovalRemediation
             exit 0
 
             """);
+        if (plan.RestartIntuneAfterRemoval)
+        {
+            // Insert the delayed Intune sync call right after verified removal passes and before exit 0.
+            var text = s.ToString();
+            const string anchor = "Write-Output \"Removed $removed $(if ($removed -eq 1) { 'copy' } else { 'copies' }) of $appName.\"";
+            const string syncCall =
+                "if (!$ProfileOwner -and $removed -gt 0)\r\n" +
+                "{\r\n" +
+                "    Register-IntuneSyncTask\r\n" +
+                "}\r\n" +
+                "\r\n";
+            return text.Replace(anchor, syncCall + anchor, StringComparison.Ordinal);
+        }
+
         return s.ToString();
     }
 
@@ -441,6 +481,14 @@ public static class RemovalRemediation
         sb.AppendLine("  that session, the next scheduled check can retry while the app remains registered.");
         sb.AppendLine("  The script retries a busy Windows Installer twice. It checks for remaining registrations before");
         sb.AppendLine("  cleanup and reports incomplete removal if a copy remains or a check fails.");
+        if (plan.RestartIntuneAfterRemoval)
+        {
+            sb.AppendLine("  After verified removal, it registers a one-time SYSTEM task delayed by 90 seconds so Intune can finish");
+            sb.AppendLine("  post-remediation detection and report results first. The task waits up to 10 minutes if AgentExecutor,");
+            sb.AppendLine("  Windows Installer, an app deployment, or IME content staging is active, then restarts the");
+            sb.AppendLine("  IntuneManagementExtension service and deletes its own task and staged file. Assignments, detection rules");
+            sb.AppendLine("  and internal IME registry entries are never modified.");
+        }
         sb.AppendLine();
         sb.AppendLine("Settings for manual upload in the Intune admin center");
         sb.AppendLine("  Run this script using the logged-on credentials:  No");

@@ -9,42 +9,33 @@ using Windows.System;
 
 namespace Packwright.WinUI.Views;
 
-/// <summary>Closing apps, welcome dialog, progress, completion/restart prompts and branding preview.</summary>
+/// <summary>Closing apps, welcome dialog, progress, completion/restart prompts, branding and messages.</summary>
 public sealed partial class ExperiencePage : UserControl, IStoppableView
 {
     private bool _syncingSection;
     private bool _syncingType;
-    private bool _syncingStyle;
     private bool _syncingPreviewTheme;
 
     public ExperiencePage(ExperiencePageViewModel vm)
     {
         Vm = vm;
-        _syncingSection = _syncingType = _syncingStyle = _syncingPreviewTheme = true;
+        _syncingSection = _syncingType = _syncingPreviewTheme = true;
         InitializeComponent();
-        _syncingSection = _syncingType = _syncingStyle = _syncingPreviewTheme = false;
+        _syncingSection = _syncingType = _syncingPreviewTheme = false;
 
         SyncSectionBar();
-        SyncTypeBar();
-        SyncDialogStyleBar();
+        SyncTypeBars();
         SyncPreviewTheme();
 
         Loaded += (_, _) =>
         {
             Vm.PropertyChanged -= OnViewModelChanged;
             Vm.PropertyChanged += OnViewModelChanged;
-            Vm.Toolkit.PropertyChanged -= OnToolkitChanged;
-            Vm.Toolkit.PropertyChanged += OnToolkitChanged;
             SyncSectionBar();
-            SyncTypeBar();
-            SyncDialogStyleBar();
+            SyncTypeBars();
             SyncPreviewTheme();
         };
-        Unloaded += (_, _) =>
-        {
-            Vm.PropertyChanged -= OnViewModelChanged;
-            Vm.Toolkit.PropertyChanged -= OnToolkitChanged;
-        };
+        Unloaded += (_, _) => Vm.PropertyChanged -= OnViewModelChanged;
     }
 
     public ExperiencePageViewModel Vm { get; }
@@ -52,7 +43,6 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
     public void StopTracking()
     {
         Vm.PropertyChanged -= OnViewModelChanged;
-        Vm.Toolkit.PropertyChanged -= OnToolkitChanged;
         Bindings.StopTracking();
     }
 
@@ -64,7 +54,7 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         }
         else if (e.PropertyName == nameof(ExperiencePageViewModel.SelectedType))
         {
-            SyncTypeBar();
+            SyncTypeBars();
         }
         else if (e.PropertyName == nameof(ExperiencePageViewModel.PreviewDarkMode))
         {
@@ -72,24 +62,14 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         }
     }
 
-    private void OnToolkitChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
-        {
-            SyncDialogStyleBar();
-        }
-    }
-
     private void SyncSectionBar() =>
         SelectorBarSync.SelectTag(SectionBar, Vm.SelectedTab.ToString(), ref _syncingSection);
 
-    private void SyncTypeBar() =>
-        SelectorBarSync.SelectTag(TypeBar, Vm.SelectedType.ToString(), ref _syncingType);
-
-    private void SyncDialogStyleBar()
+    private void SyncTypeBars()
     {
-        var target = string.Equals(Vm.Toolkit.DialogStyle, "Classic", StringComparison.OrdinalIgnoreCase) ? "Classic" : "Fluent";
-        SelectorBarSync.SelectTag(DialogStyleBar, target, ref _syncingStyle);
+        var tag = Vm.SelectedType.ToString();
+        SelectorBarSync.SelectTag(TypeBar, tag, ref _syncingType);
+        SelectorBarSync.SelectTag(ProgressTypeBar, tag, ref _syncingType);
     }
 
     private void SyncPreviewTheme()
@@ -112,14 +92,6 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         if (!_syncingType && sender.SelectedItem?.Tag is string tag && Enum.TryParse<DeploymentType>(tag, out var type))
         {
             Vm.SelectedType = type;
-        }
-    }
-
-    private void OnDialogStyleSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
-    {
-        if (!_syncingStyle && sender.SelectedItem?.Tag is string style)
-        {
-            Vm.Toolkit.DialogStyle = style;
         }
     }
 

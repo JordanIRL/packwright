@@ -9,6 +9,15 @@ using Packwright.Core.Packaging;
 
 namespace Packwright.App.ViewModels;
 
+/// <summary>Sub-tabs inside the Settings page.</summary>
+public enum SettingsTab
+{
+    Toolkits,
+    Branding,
+    Defaults,
+    Extensions,
+}
+
 /// <summary>Preferences and the library of toolkit versions used to build packages.</summary>
 public sealed partial class SettingsPageViewModel : PageViewModel
 {
@@ -22,6 +31,32 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         RefreshToolkits();
         RefreshExtensions();
     }
+
+    [ObservableProperty] public partial SettingsTab SelectedTab { get; set; } = SettingsTab.Toolkits;
+
+    public bool IsToolkitsTab => SelectedTab == SettingsTab.Toolkits;
+
+    public bool IsBrandingTab => SelectedTab == SettingsTab.Branding;
+
+    public bool IsDefaultsTab => SelectedTab == SettingsTab.Defaults;
+
+    public bool IsExtensionsTab => SelectedTab == SettingsTab.Extensions;
+
+    partial void OnSelectedTabChanged(SettingsTab value)
+    {
+        OnPropertyChanged(nameof(IsToolkitsTab));
+        OnPropertyChanged(nameof(IsBrandingTab));
+        OnPropertyChanged(nameof(IsDefaultsTab));
+        OnPropertyChanged(nameof(IsExtensionsTab));
+    }
+
+    public void SelectToolkits() => SelectedTab = SettingsTab.Toolkits;
+
+    public void SelectBranding() => SelectedTab = SettingsTab.Branding;
+
+    public void SelectDefaults() => SelectedTab = SettingsTab.Defaults;
+
+    public void SelectExtensions() => SelectedTab = SettingsTab.Extensions;
 
     public override string Title => "Settings";
 
@@ -340,33 +375,6 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             OnPropertyChanged();
         }
     }
-
-    public IReadOnlyList<ChoiceItem> DefaultDialogStyles { get; } =
-    [
-        new("Fluent", "Fluent (modern)"),
-        new("Classic", "Classic (WinForms)"),
-    ];
-
-    public ChoiceItem SelectedDefaultDialogStyle
-    {
-        get => string.Equals(_main.Settings.DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase)
-            ? DefaultDialogStyles[1]
-            : DefaultDialogStyles[0];
-        set
-        {
-            if (value is null || string.Equals(_main.Settings.DefaultDialogStyle, value.Value, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            _main.Settings.DefaultDialogStyle = value.Value;
-            _main.Settings.Save();
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(IsDefaultFluent));
-        }
-    }
-
-    public bool IsDefaultFluent => !string.Equals(_main.Settings.DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase);
 
     public IReadOnlyList<ChoiceItem> DefaultLanguages { get; } = ToolkitOptions.Languages
         .Select(l => new ChoiceItem(l, l.Length == 0 ? "Match Windows" : CultureName(l)))

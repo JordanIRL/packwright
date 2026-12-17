@@ -115,6 +115,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
                 OnPropertyChanged(nameof(HasCatalogueDetails));
                 break;
             case nameof(IntuneSettings.RemovalScope):
+            case nameof(IntuneSettings.RestartIntuneAfterRemoval):
                 RefreshRemoval(readTest: false);
                 break;
         }

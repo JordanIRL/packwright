@@ -125,7 +125,11 @@ public static partial class Psd1Patcher
             p["Toolkit.LogPath"] = Ps.SingleQuote(t.LogPath.Trim());
         }
 
-        if (t.LogToSubfolder)
+        if (t.LogToHierarchy)
+        {
+            p["Toolkit.LogToHierarchy"] = "$true";
+        }
+        else if (t.LogToSubfolder)
         {
             p["Toolkit.LogToSubfolder"] = "$true";
         }
@@ -133,6 +137,16 @@ public static partial class Psd1Patcher
         if (t.CompressLogs)
         {
             p["Toolkit.CompressLogs"] = "$true";
+        }
+
+        if (t.LogDebugMessage)
+        {
+            p["Toolkit.LogDebugMessage"] = "$true";
+        }
+
+        if (string.Equals(t.FileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase))
+        {
+            p["Toolkit.FileCopyMode"] = "'Robocopy'";
         }
 
         if (!string.IsNullOrWhiteSpace(t.LanguageOverride))
@@ -165,9 +179,14 @@ public static partial class Psd1Patcher
     public static Dictionary<string, string> OptionalConfigPatches(ToolkitOptions t)
     {
         var p = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (NormalizeAccent(t.FluentAccentColor) is { } accent)
+        if ((NormalizeAccent(t.FluentAccentColorDark) ?? NormalizeAccent(t.FluentAccentColor)) is { } darkAccent)
         {
-            p["UI.FluentAccentColorDark"] = accent;
+            p["UI.FluentAccentColorDark"] = darkAccent;
+        }
+
+        if (t.PathsBasedOnSystemContext)
+        {
+            p["Toolkit.PathsBasedOnSystemContext"] = "$true";
         }
 
         return p;

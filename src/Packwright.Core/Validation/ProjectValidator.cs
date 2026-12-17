@@ -203,7 +203,12 @@ public static class ProjectValidator
             var check = catalog.Check("Show-ADTInstallationWelcome", parameters);
             if (!check.IsValid)
             {
-                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"{type} welcome dialog: {check.Message}"));
+                var hint = !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, "4.2")
+                    && (parameters.Contains("ContinueOnProcessClosure", StringComparer.OrdinalIgnoreCase)
+                        || parameters.Contains("AllowMinimize", StringComparer.OrdinalIgnoreCase))
+                    ? $" Requires PSAppDeployToolkit 4.2 or later (current toolkit is {catalog.ToolkitVersion})."
+                    : string.Empty;
+                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"{type} welcome dialog: {check.Message}{hint}"));
             }
 
             if (o.AllowDefer && o.DeferTimes is null && o.DeferDays is null && o.DeferDeadline is null)
@@ -214,6 +219,36 @@ public static class ProjectValidator
             if (o.DeferDeadline is { } deadline && deadline < DateTime.Now)
             {
                 issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"{type} deferral deadline {deadline:d} is in the past, so users can't defer."));
+            }
+        }
+
+        if (ux.RestartPrompt.Enabled)
+        {
+            var (dialogParams, silentParams) = ScriptGenerator.RestartPromptParameters(ux.RestartPrompt);
+            var checks = new List<List<(string Name, string Value)>>();
+            if (silentParams is null || dialogParams.Count > 0)
+            {
+                checks.Add(dialogParams);
+            }
+
+            if (silentParams is not null)
+            {
+                checks.Add(silentParams);
+            }
+
+            foreach (var callParams in checks)
+            {
+                var names = callParams.Select(p => p.Name).ToList();
+                var check = catalog.Check("Show-ADTInstallationRestartPrompt", names);
+                if (!check.IsValid)
+                {
+                    var uses42 = names.Any(n => n is "AllowCancel" or "NoForceCloseApps" or "PersistPrompt" or "ShutdownReasonText");
+                    var message = uses42 && !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, "4.2")
+                        ? $"Restart prompt uses options that require PSAppDeployToolkit 4.2 or later (current toolkit is {catalog.ToolkitVersion})."
+                        : $"Restart prompt: {check.Message}";
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Experience, message));
+                    break;
+                }
             }
         }
     }
@@ -360,7 +395,7 @@ public static class ProjectValidator
                 }
             }
 
-            if (step.Type == "msi" && !step.Has("FilePath") && !step.Has("ProductCode"))
+            if (step.Type is "msi" or "msi-user" && !step.Has("FilePath") && !step.Has("ProductCode"))
             {
                 issues.Add(new(IssueSeverity.Error, area, $"{where}: choose an MSI file or enter a product code.", step));
             }
@@ -378,24 +413,50 @@ public static class ProjectValidator
                 issues.Add(new(IssueSeverity.Error, area, $"{where}: enter the application name, a product code or a filter.", step));
             }
 
-            if (StepEmitter.GetInvocation(step) is { } call && def.Emit is null)
+            var stepRequiresNewerToolkit = def.MinToolkitVersion is not null
+                && !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, def.MinToolkitVersion);
+            if (stepRequiresNewerToolkit)
             {
-                var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
-                if (!check.IsValid)
+                issues.Add(new(IssueSeverity.Error, area,
+                    $"{where}: \"{summary}\" requires PSAppDeployToolkit {def.MinToolkitVersion} or later (current toolkit is {catalog.ToolkitVersion}).", step));
+            }
+            else
+            {
+                var fieldVersionProblem = false;
+                foreach (var field in def.Fields.Where(f => f.MinToolkitVersion is not null && f.IsVisible(step.Get) && step.Has(f.Name)))
                 {
-                    issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\": {check.Message}", step));
+                    if (field.Kind == FieldKind.Switch && !step.GetBool(field.Name))
+                    {
+                        continue;
+                    }
+
+                    if (!ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, field.MinToolkitVersion))
+                    {
+                        issues.Add(new(IssueSeverity.Error, area,
+                            $"{where}: \"{summary}\" uses {field.Label}, which requires PSAppDeployToolkit {field.MinToolkitVersion} or later (current toolkit is {catalog.ToolkitVersion}).", step));
+                        fieldVersionProblem = true;
+                    }
+                }
+
+                if (!fieldVersionProblem && StepEmitter.GetInvocation(step) is { } call && def.Emit is null)
+                {
+                    var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
+                    if (!check.IsValid)
+                    {
+                        issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\": {check.Message}", step));
+                    }
                 }
             }
 
             foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
             {
-                foreach (var problem in ScriptAnalyzer.Analyze(step.Get(field.Name)))
+                foreach (var problem in ScriptAnalyzer.Analyze(step.Get(field.Name), catalog))
                 {
                     issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step));
                 }
             }
 
-            if (step.Condition.IsActive && step.Condition.Kind is not ConditionKind.OperatingSystem64Bit and not ConditionKind.UserLoggedOn && string.IsNullOrWhiteSpace(step.Condition.Value))
+            if (step.Condition.IsActive && StepCondition.RequiresValue(step.Condition.Kind) && string.IsNullOrWhiteSpace(step.Condition.Value))
             {
                 issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" has a condition with no value.", step));
             }

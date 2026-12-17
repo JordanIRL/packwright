@@ -141,6 +141,10 @@ public sealed partial class FlowPageViewModel : PageViewModel
     {
         RefreshToolkitActions();
         RefreshProblems();
+        foreach (var step in Phases.SelectMany(p => p.Steps))
+        {
+            step.OnValuesChanged();
+        }
     }
 
     public override void OnAdvancedChanged()
@@ -647,4 +651,8 @@ public sealed record PaletteItem(StepDefinition Definition)
     public string Description => Definition.Description;
 
     public string Icon => StepIcons.For(Definition);
+
+    public string VersionBadge => Definition.MinToolkitVersion is { Length: > 0 } v ? $"{v}+" : string.Empty;
+
+    public bool HasVersionBadge => VersionBadge.Length > 0;
 }

@@ -94,10 +94,22 @@ public partial class ToolkitOptions : ObservableObject
     /// <summary>ARGB hex such as 0xFF0078D7. Empty keeps the toolkit default.</summary>
     [ObservableProperty] public partial string FluentAccentColor { get; set; } = string.Empty;
 
+    /// <summary>Optional dark-mode accent colour (PSADT 4.2+). Empty matches <see cref="FluentAccentColor"/>.</summary>
+    [ObservableProperty] public partial string FluentAccentColorDark { get; set; } = string.Empty;
+
     [ObservableProperty] public partial string CompanyName { get; set; } = string.Empty;
     [ObservableProperty] public partial string LogPath { get; set; } = string.Empty;
     [ObservableProperty] public partial bool LogToSubfolder { get; set; }
+    [ObservableProperty] public partial bool LogToHierarchy { get; set; }
     [ObservableProperty] public partial bool CompressLogs { get; set; }
+    [ObservableProperty] public partial bool LogDebugMessage { get; set; }
+
+    /// <summary>Native or Robocopy. Empty keeps the toolkit default (Native).</summary>
+    [ObservableProperty] public partial string FileCopyMode { get; set; } = string.Empty;
+
+    /// <summary>Use NoAdminRights paths whenever the caller isn't LocalSystem (PSADT 4.2+).</summary>
+    [ObservableProperty] public partial bool PathsBasedOnSystemContext { get; set; }
+
     [ObservableProperty] public partial string LanguageOverride { get; set; } = string.Empty;
     [ObservableProperty] public partial bool BalloonNotifications { get; set; } = true;
     [ObservableProperty] public partial int? DialogTimeoutSeconds { get; set; }
@@ -105,6 +117,7 @@ public partial class ToolkitOptions : ObservableObject
     [ObservableProperty] public partial string BannerPath { get; set; } = string.Empty;
 
     public static readonly string[] DialogStyles = ["Fluent", "Classic"];
+    public static readonly string[] FileCopyModes = ["", "Native", "Robocopy"];
 
     public static readonly string[] Languages =
     [

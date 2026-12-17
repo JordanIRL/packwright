@@ -36,6 +36,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Experience.InstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged += OnProgressPropertyChanged;
+        Experience.RestartPrompt.PropertyChanged += OnRestartPropertyChanged;
         Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
         RefreshPreview();
     }
@@ -53,6 +54,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Experience.InstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged -= OnProgressPropertyChanged;
+        Experience.RestartPrompt.PropertyChanged -= OnRestartPropertyChanged;
         Welcome.Detach();
     }
 
@@ -134,14 +136,23 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     private void OnProgressPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshPreview();
 
+    private void OnRestartPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(ShowToolkit42RestartOptions));
+    }
+
     private void OnToolkitPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
         {
             OnPropertyChanged(nameof(IsFluent));
         }
-        else if (e.PropertyName is nameof(ToolkitOptions.CompanyName) or nameof(ToolkitOptions.FluentAccentColor))
+        else if (e.PropertyName is nameof(ToolkitOptions.CompanyName) or nameof(ToolkitOptions.FluentAccentColor) or nameof(ToolkitOptions.FluentAccentColorDark))
         {
+            OnPropertyChanged(nameof(DarkAccentColor));
+            OnPropertyChanged(nameof(DarkAccentSwatch));
+            OnPropertyChanged(nameof(HasDarkAccentColor));
+            OnPropertyChanged(nameof(ShowDarkAccentColor));
             RefreshPreview();
         }
     }
@@ -204,7 +215,25 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     [ObservableProperty] public partial bool PreviewDarkMode { get; set; }
 
+    partial void OnPreviewDarkModeChanged(bool value) => RefreshPreview();
+
     partial void OnWelcomeChanged(WelcomeEditorViewModel oldValue, WelcomeEditorViewModel newValue) => oldValue?.Detach();
+
+    public bool ShowToolkit42WelcomeOptions =>
+        _session.SupportsToolkit42 || Welcome.Options.ContinueOnProcessClosure || Welcome.Options.AllowMinimize;
+
+    public bool ShowContinueOnProcessClosure =>
+        ShowToolkit42WelcomeOptions && !(Welcome.Options.AllowDeferOnlyWhenAppsOpen && HasProcesses);
+
+    public bool ShowToolkit42RestartOptions =>
+        _session.SupportsToolkit42
+        || Restart.AllowCancel
+        || Restart.NoForceCloseApps
+        || Restart.PersistPrompt
+        || !string.IsNullOrWhiteSpace(Restart.ShutdownReasonText);
+
+    public bool ShowDarkAccentColor =>
+        _session.SupportsToolkit42 || !string.IsNullOrWhiteSpace(Toolkit.FluentAccentColorDark);
 
     public ProgressOptions Progress => Experience.GetProgress(SelectedType);
 
@@ -252,6 +281,30 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         new("BottomCenter", "Bottom centre"),
         new("Center", "Centre"),
     ];
+
+    public ChoiceItem SelectedWelcomeLocation
+    {
+        get
+        {
+            var loc = Welcome.Options.WindowLocation;
+            if (string.IsNullOrWhiteSpace(loc) || string.Equals(loc, "Default", StringComparison.OrdinalIgnoreCase))
+            {
+                return ProgressLocations[0];
+            }
+
+            return ProgressLocations.FirstOrDefault(l => string.Equals(l.Value, loc, StringComparison.OrdinalIgnoreCase))
+                ?? ProgressLocations[0];
+        }
+        set
+        {
+            if (value is not null && !string.Equals(Welcome.Options.WindowLocation, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                Welcome.Options.WindowLocation = value.Value;
+                OnPropertyChanged();
+                RefreshPreview();
+            }
+        }
+    }
 
     public ChoiceItem SelectedProgressLocation
     {
@@ -334,6 +387,39 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     /// <summary>The accent colour as #RRGGBB for the swatch, with the toolkit blue when none is set.</summary>
     public string AccentSwatch => ColorText.ToRgbHex(ToHex(Toolkit.FluentAccentColor), DefaultAccent);
 
+    /// <summary>Optional dark-mode accent colour (PSADT 4.2+). Empty matches the light-mode accent colour.</summary>
+    public string DarkAccentColor
+    {
+        get => ToHex(Toolkit.FluentAccentColorDark);
+        set
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                Toolkit.FluentAccentColorDark = string.Empty;
+            }
+            else if (ColorText.TryParse(text, out var a, out var r, out var g, out var b))
+            {
+                Toolkit.FluentAccentColorDark = $"0x{a:X2}{r:X2}{g:X2}{b:X2}";
+            }
+            else
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DarkAccentSwatch));
+            OnPropertyChanged(nameof(HasDarkAccentColor));
+            OnPropertyChanged(nameof(ShowDarkAccentColor));
+            RefreshPreview();
+        }
+    }
+
+    public string DarkAccentSwatch => ColorText.ToRgbHex(ToHex(Toolkit.FluentAccentColorDark), AccentSwatch);
+
+    public bool HasDarkAccentColor => !string.IsNullOrWhiteSpace(Toolkit.FluentAccentColorDark);
+
     internal const string DefaultAccent = "#0078D4";
 
     public IReadOnlyList<string> AccentSwatches { get; } = ["#0078D4", "#1E6B5A", "#4A4FB5", "#A4262C", "#CA5010", "#5C2E91", "#038387", "#393939"];
@@ -360,7 +446,10 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(Progress));
         OnPropertyChanged(nameof(LiveProgressHint));
         OnPropertyChanged(nameof(DefaultProgressMessage));
+        OnPropertyChanged(nameof(SelectedWelcomeLocation));
         OnPropertyChanged(nameof(SelectedProgressLocation));
+        OnPropertyChanged(nameof(ShowToolkit42WelcomeOptions));
+        OnPropertyChanged(nameof(ShowContinueOnProcessClosure));
         OnPropertyChanged(nameof(IsInstall));
         RefreshPreview();
     }
@@ -397,13 +486,20 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(SelectedPreset));
         OnPropertyChanged(nameof(IsCustomPreset));
         OnPropertyChanged(nameof(AppsToCloseHint));
+        OnPropertyChanged(nameof(SelectedWelcomeLocation));
         OnPropertyChanged(nameof(SelectedProgressLocation));
         OnPropertyChanged(nameof(LiveProgressHint));
-        Preview.Update(Project, SelectedType);
+        OnPropertyChanged(nameof(ShowToolkit42WelcomeOptions));
+        OnPropertyChanged(nameof(ShowContinueOnProcessClosure));
+        OnPropertyChanged(nameof(ShowToolkit42RestartOptions));
+        OnPropertyChanged(nameof(ShowDarkAccentColor));
+        Preview.Update(Project, SelectedType, PreviewDarkMode);
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
         OnPropertyChanged(nameof(IsFluent));
         OnPropertyChanged(nameof(AccentSwatch));
+        OnPropertyChanged(nameof(DarkAccentSwatch));
+        OnPropertyChanged(nameof(HasDarkAccentColor));
     }
 
     [RelayCommand]
@@ -427,6 +523,9 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     [RelayCommand]
     private void UseSwatch(string hex) => AccentColor = hex;
+
+    [RelayCommand]
+    private void ClearDarkAccent() => DarkAccentColor = string.Empty;
 
     [RelayCommand]
     private async Task BrowseBanner()
@@ -678,7 +777,7 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     partial void OnCountdownTextChanged(string value) => OnPropertyChanged(nameof(HasCountdown));
 
-    public void Update(PackageProject project, DeploymentType type)
+    public void Update(PackageProject project, DeploymentType type, bool darkMode = false)
     {
         var ux = project.Experience;
         var welcome = ux.GetWelcome(type);
@@ -732,7 +831,10 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             : canDefer && welcome.ForceCountdown is > 0 ? welcome.ForceCountdown
             : null;
         CountdownText = countdown is { } seconds ? $"Automatic Start Countdown  {TimeSpan.FromSeconds(seconds):hh\\:mm\\:ss}" : string.Empty;
-        Accent = ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), ExperiencePageViewModel.DefaultAccent);
+        var lightAccent = ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), ExperiencePageViewModel.DefaultAccent);
+        Accent = darkMode
+            ? ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColorDark), lightAccent)
+            : lightAccent;
 
         var progress = ux.GetProgress(type);
         var plan = LiveProgress.PlanFor(project, type);

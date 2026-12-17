@@ -43,6 +43,9 @@ public sealed class StepDefinition
     /// <summary>Extra words that help the "Add step" search find this step.</summary>
     public string Keywords { get; init; } = string.Empty;
 
+    /// <summary>Minimum PSADT version required (for example "4.2"). Null means supported from 4.1.</summary>
+    public string? MinToolkitVersion { get; init; }
+
     public string GetSummary(Step step)
     {
         try

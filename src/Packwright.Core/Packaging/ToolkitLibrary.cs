@@ -146,6 +146,22 @@ public sealed partial class ToolkitLibrary
             Math.Max(0, parsed.Revision));
     }
 
+    /// <summary>True when <paramref name="version"/> is at least <paramref name="minimumVersion"/> (comparing core numeric parts).</summary>
+    public static bool MeetsMinimumVersion(string? version, string? minimumVersion)
+    {
+        if (string.IsNullOrWhiteSpace(minimumVersion))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            return false;
+        }
+
+        return ParseCoreVersion(version) >= ParseCoreVersion(minimumVersion);
+    }
+
     /// <summary>
     /// Compares two toolkit version strings using SemVer-style ordering: higher core version first,
     /// stable release before pre-release of the same core version, and numeric pre-release parts

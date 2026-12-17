@@ -122,6 +122,15 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         }
     }
 
+    private void OnDarkAccentColorKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && sender is TextBox box)
+        {
+            Vm.DarkAccentColor = box.Text;
+            e.Handled = true;
+        }
+    }
+
     private void OnNewProcessKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter)

@@ -721,7 +721,11 @@
                                                                 <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="15" Tone="Muted" />
                                                             </c:ToneBorder>
                                                             <StackPanel Grid.Column="1" Spacing="2">
-                                                                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
+                                                                <c:WrapPanel HorizontalSpacing="6" VerticalSpacing="2">
+                                                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                                    <c:StatusBadge Text="{x:Bind VersionBadge}" Tone="Default"
+                                                                                   Visibility="{x:Bind local:Bind.Visible(HasVersionBadge)}" />
+                                                                </c:WrapPanel>
                                                                 <TextBlock Style="{StaticResource CaptionStyle}"
                                                                            Text="{x:Bind Description}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>

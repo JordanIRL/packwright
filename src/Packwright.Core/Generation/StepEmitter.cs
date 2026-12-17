@@ -242,8 +242,13 @@ public static class StepEmitter
             ConditionKind.RegistryKeyExists => $"Test-Path -LiteralPath {Ps.Quote(NormalizeRegistryProviderPath(c.Value))}",
             ConditionKind.RegistryValueExists => $"Test-ADTRegistryValue -Key {Ps.Quote(c.Value)} -Name {Ps.Quote(c.Value2)}",
             ConditionKind.ProcessRunning => $"Get-Process -Name {Ps.Quote(c.Value.Replace(".exe", string.Empty, StringComparison.OrdinalIgnoreCase))} -ErrorAction Ignore",
+            ConditionKind.ServiceExists => $"Test-ADTServiceExists -Name {Ps.Quote(c.Value)}",
             ConditionKind.OperatingSystem64Bit => "$Is64Bit",
             ConditionKind.UserLoggedOn => "$RunAsActiveUser",
+            ConditionKind.PendingRestart => "(Get-ADTPendingReboot).IsSystemRebootPending",
+            ConditionKind.OnAcPower => "Test-ADTBattery",
+            ConditionKind.NetworkConnected => "Test-ADTNetworkConnection",
+            ConditionKind.UserIsBusy => "Test-ADTUserIsBusy",
             ConditionKind.Expression => string.IsNullOrWhiteSpace(c.Value) ? "$true" : c.Value.Trim(),
             _ => "$true",
         };

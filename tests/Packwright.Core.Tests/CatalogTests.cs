@@ -1,6 +1,7 @@
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
 
 namespace Packwright.Core.Tests;
@@ -44,9 +45,15 @@ public class CatalogTests
     public void EveryFieldMapsToARealParameter(string id)
     {
         var definition = StepCatalog.Get(id);
+        if (!ToolkitLibrary.MeetsMinimumVersion(PsadtCommandCatalog.Default.ToolkitVersion, definition.MinToolkitVersion))
+        {
+            return;
+        }
+
         var command = PsadtCommandCatalog.Default.Get(definition.Command!);
         Assert.NotNull(command);
-        foreach (var field in definition.Fields.Where(f => f.Parameter is not null))
+        foreach (var field in definition.Fields.Where(f => f.Parameter is not null
+            && ToolkitLibrary.MeetsMinimumVersion(PsadtCommandCatalog.Default.ToolkitVersion, f.MinToolkitVersion)))
         {
             Assert.True(command!.Find(field.Parameter!) is not null, $"{id}: {definition.Command} has no parameter -{field.Parameter}");
         }
@@ -56,13 +63,14 @@ public class CatalogTests
     [MemberData(nameof(AllSteps))]
     public void RequiredFieldsProduceValidScript(string id)
     {
+        var definition = StepCatalog.Get(id);
         var step = StepCatalog.Create(id);
-        foreach (var field in StepCatalog.Get(id).Fields.Where(f => f.Required && !step.Has(f.Name)))
+        foreach (var field in definition.Fields.Where(f => f.Required && f.IsVisible(step.Get) && !step.Has(f.Name)))
         {
             step.Set(field.Name, SampleValue(field));
         }
 
-        if (id == "msi")
+        if (id is "msi" or "msi-user")
         {
             step.Set("FilePath", "setup.msi");
         }
@@ -70,12 +78,15 @@ public class CatalogTests
         var lines = StepEmitter.Emit(step);
         var script = string.Join("\n", lines);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
-        Assert.Empty(ScriptAnalyzer.Analyze(script));
 
-        if (StepEmitter.GetInvocation(step) is { } invocation)
+        if (ToolkitLibrary.MeetsMinimumVersion(PsadtCommandCatalog.Default.ToolkitVersion, definition.MinToolkitVersion))
         {
-            var check = PsadtCommandCatalog.Default.Check(invocation.Command, invocation.Parameters.Select(p => p.Name));
-            Assert.True(check.IsValid, $"{id}: {check.Message}");
+            Assert.Empty(ScriptAnalyzer.Analyze(script));
+            if (StepEmitter.GetInvocation(step) is { } invocation)
+            {
+                var check = PsadtCommandCatalog.Default.Check(invocation.Command, invocation.Parameters.Select(p => p.Name));
+                Assert.True(check.IsValid, $"{id}: {check.Message}");
+            }
         }
     }
 

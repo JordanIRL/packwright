@@ -53,32 +53,32 @@ public static class StepCatalog
 
     // ---------------------------------------------------------------- field helpers
 
-    private static FieldDefinition Text(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string defaultValue = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.Text, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultValue };
+    private static FieldDefinition Text(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string defaultValue = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Text, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultValue, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition Multi(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.MultiLine, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+    private static FieldDefinition Multi(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.MultiLine, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition PathF(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.Path, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+    private static FieldDefinition PathF(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Path, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
     private static FieldDefinition Reg(string name, string label, string help = "", bool required = false, string placeholder = "HKLM:\\SOFTWARE\\Vendor\\App", string? parameter = "")
         => new() { Name = name, Label = label, Kind = FieldKind.RegistryPath, Help = help, Required = required, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
 
-    private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Parameter = parameter == "" ? name : parameter };
+    private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, string? parameter = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false)
-        => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty };
+    private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false, string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition Choice(string name, string label, string[] choices, string help = "", bool required = false, bool advanced = false, string defaultValue = "", string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.Choice, Choices = choices, Help = help, Required = required, Advanced = advanced, DefaultValue = defaultValue, Parameter = parameter == "" ? name : parameter };
+    private static FieldDefinition Choice(string name, string label, string[] choices, string help = "", bool required = false, bool advanced = false, string defaultValue = "", string? parameter = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Choice, Choices = choices, Help = help, Required = required, Advanced = advanced, DefaultValue = defaultValue, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition List(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.List, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+    private static FieldDefinition List(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.List, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition Int(string name, string label, string help = "", bool advanced = false, string? parameter = "", string placeholder = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.Integer, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder };
+    private static FieldDefinition Int(string name, string label, string help = "", bool advanced = false, string? parameter = "", string placeholder = "", string defaultValue = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Integer, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder, DefaultValue = defaultValue, MinToolkitVersion = minToolkitVersion };
 
     private static FieldDefinition Seconds(string name, string label, string help = "", bool advanced = true, string? parameter = "")
         => new() { Name = name, Label = label, Kind = FieldKind.Seconds, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = "seconds" };
@@ -86,8 +86,8 @@ public static class StepCatalog
     private static FieldDefinition GuidF(string name, string label, string help = "", bool advanced = false, string? parameter = "")
         => new() { Name = name, Label = label, Kind = FieldKind.Guid, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = "{00000000-0000-0000-0000-000000000000}" };
 
-    private static FieldDefinition CodeF(string name, string label, string help = "", bool required = false, bool advanced = false, string? parameter = "", string placeholder = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.Code, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder };
+    private static FieldDefinition CodeF(string name, string label, string help = "", bool required = false, bool advanced = false, string? parameter = "", string placeholder = "", (string Field, string[] Values)? visibleWhen = null, string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Code, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder, VisibleWhen = visibleWhen, MinToolkitVersion = minToolkitVersion };
 
     private static FieldDefinition[] ExitCodeFields() =>
     [
@@ -145,6 +145,38 @@ public static class StepCatalog
         },
         new()
         {
+            Id = "msi-user",
+            Title = "Windows Installer (MSI) as user",
+            Category = StepCategories.Install,
+            Icon = "person",
+            Command = "Start-ADTMsiProcessAsUser",
+            Description = "Install, uninstall or repair a per-user MSI in the signed-in user's context.",
+            Keywords = "msiexec msi mst per-user user context as user",
+            Fields =
+            [
+                Choice("Action", "Action", ["Install", "Uninstall", "Repair", "Patch", "ActiveSetup"], required: true, defaultValue: "Install", help: "What msiexec should do."),
+                File("FilePath", "MSI file", [".msi", ".msp"], help: "A file name is looked up in the package Files folder. Leave empty and use Product code to target an installed product."),
+                GuidF("ProductCode", "Product code", help: "Uninstall or repair an installed product by its product code instead of a file."),
+                List("Transforms", "Transforms (.mst)", help: "One per line. File names are looked up next to the MSI."),
+                Text("AdditionalArgumentList", "Extra properties", placeholder: "PROPERTY=Value", help: "Appended to the toolkit's default msiexec arguments."),
+                Text("ArgumentList", "Replace default arguments", advanced: true),
+                Text("Username", "User (DOMAIN\\user)", advanced: true, help: "Defaults to the signed-in user."),
+                Switch("UseHighestAvailableToken", "Use highest available token", advanced: true),
+                Switch("ContinueWhenNoUserLoggedOn", "Skip silently if nobody is signed in", advanced: true, minToolkitVersion: "4.2"),
+                Text("LogFileName", "Log file name", advanced: true),
+                Switch("SkipMSIAlreadyInstalledCheck", "Skip 'already installed' check", advanced: true),
+                Switch("SecureArgumentList", "Hide arguments in the log", advanced: true),
+                Switch("NoWait", "Don't wait for msiexec to finish", advanced: true),
+                .. ExitCodeFields(),
+            ],
+            Summarize = s =>
+            {
+                var target = s.Has("FilePath") ? Name(s, "FilePath") : s.Has("ProductCode") ? s.Get("ProductCode") : "(choose an MSI)";
+                return $"{s.Get("Action").DefaultIfEmpty("Install")} {target} as the user";
+            },
+        },
+        new()
+        {
             Id = "exe",
             Title = "Run installer or program",
             Category = StepCategories.Install,
@@ -194,6 +226,7 @@ public static class StepCatalog
                 Switch("InheritEnvironmentVariables", "Inherit environment variables", advanced: true),
                 Switch("ExpandEnvironmentVariables", "Expand environment variables", advanced: true),
                 Switch("WaitForChildProcesses", "Wait for child processes", advanced: true),
+                Switch("ContinueWhenNoUserLoggedOn", "Skip silently if nobody is signed in", advanced: true, minToolkitVersion: "4.2"),
                 Seconds("Timeout", "Timeout"),
                 Switch("NoWait", "Don't wait for the program to finish", advanced: true),
                 .. ExitCodeFields(),
@@ -239,6 +272,8 @@ public static class StepCatalog
                 Text("AdditionalArgumentList", "Additional arguments", advanced: true),
                 CodeF("FilterScript", "Filter script", advanced: true, placeholder: "$_.Publisher -match 'Contoso'", help: "A Where-Object style filter evaluated for each installed app ($_)."),
                 Switch("IncludeUpdatesAndHotfixes", "Include updates and hotfixes", advanced: true),
+                Switch("Force", "Include hidden or system components", advanced: true, minToolkitVersion: "4.2", help: "Also match entries marked SystemComponent or NoRemove in the registry."),
+                Switch("ForceUninstallString", "Use the app's own uninstall command", advanced: true, minToolkitVersion: "4.2", help: "Run the registered UninstallString instead of msiexec even for MSI installs."),
                 Text("LoggingOptions", "msiexec logging options", advanced: true, placeholder: "/L*V"),
                 Text("LogFileName", "Log file name", advanced: true),
                 Switch("WaitForChildProcesses", "Wait for child processes", advanced: true),
@@ -344,6 +379,7 @@ public static class StepCatalog
                 PathF("Destination", "Destination folder", required: true, placeholder: "$envProgramFiles\\Contoso"),
                 Switch("Recurse", "Include sub-folders"),
                 Switch("Flatten", "Flatten folder structure", advanced: true),
+                Switch("NoClobber", "Keep existing files (don't overwrite)", advanced: true, minToolkitVersion: "4.2"),
                 Switch("ContinueFileCopyOnError", "Keep copying if a file fails", advanced: true),
                 Choice("FileCopyMode", "Copy engine", ["", "Native", "Robocopy"], advanced: true),
                 Text("RobocopyParams", "Robocopy parameters", advanced: true, help: "Replaces the default robocopy parameters."),
@@ -392,6 +428,7 @@ public static class StepCatalog
             [
                 PathF("Path", "Folder", required: true, placeholder: "$envProgramFiles\\Contoso"),
                 Switch("DisableRecursion", "Only delete if empty of sub-folders", advanced: true),
+                Switch("OnlyIfEmpty", "Only delete if completely empty", advanced: true, minToolkitVersion: "4.2", help: "Skips the folder if it still contains any files or sub-folders."),
             ],
             Summarize = s => $"Delete folder {s.Get("Path").DefaultIfEmpty("(path)")}",
         },
@@ -464,6 +501,7 @@ public static class StepCatalog
                 Choice("BasePath", "Profile location", ["", "Profile", "AppData", "LocalAppData", "Desktop", "Documents", "StartMenu", "Temp", "OneDrive", "OneDriveCommercial"], defaultValue: "AppData"),
                 Switch("Recurse", "Include sub-folders"),
                 Switch("Flatten", "Flatten folder structure", advanced: true),
+                Switch("NoClobber", "Keep existing files (don't overwrite)", advanced: true, minToolkitVersion: "4.2"),
                 Switch("ExcludeDefaultUser", "Skip the default profile", advanced: true),
                 List("ExcludeNTAccount", "Skip these accounts", advanced: true, placeholder: "CONTOSO\\svc-account"),
                 Switch("IncludeSystemProfiles", "Include system profiles", advanced: true),
@@ -489,6 +527,89 @@ public static class StepCatalog
                 List("ExcludeNTAccount", "Skip these accounts", advanced: true),
             ],
             Summarize = s => $"Delete {string.Join(", ", Ps.SplitList(s.Get("Path"))).DefaultIfEmpty("(paths)")} from every profile",
+        },
+        new()
+        {
+            Id = "mount-wim",
+            Title = "Mount WIM image",
+            Category = StepCategories.Files,
+            Icon = "disc",
+            Command = "Mount-ADTWimFile",
+            Description = "Mount a .wim archive (useful for large multi-file installers) so later steps can read from it.",
+            Keywords = "wim image mount archive dism",
+            Fields =
+            [
+                File("ImagePath", "WIM file", [".wim"], required: true, help: "A file name is expanded from the package Files folder, or enter a full path."),
+                PathF("Path", "Mount folder", required: true, placeholder: "$($adtSession.DirFiles)\\Mounted", help: "Empty folder where the image will be mounted."),
+                Int("Index", "Image index", defaultValue: "1", help: "Usually 1. Clear this when selecting an image by name instead."),
+                Text("Name", "Image name", advanced: true, help: "Select an image by name instead of index. Clear Image index when using this."),
+                Switch("Force", "Mount even if the folder isn't empty", advanced: true),
+            ],
+            Summarize = s => $"Mount {Name(s, "ImagePath").DefaultIfEmpty("(WIM)")} at {s.Get("Path").DefaultIfEmpty("(folder)")}",
+            Emit = s =>
+            {
+                var p = new List<(string, string)>();
+                if (s.Has("ImagePath"))
+                {
+                    p.Add(("ImagePath", FilesPath(s.Get("ImagePath"))));
+                }
+
+                foreach (var item in DefaultParameters(Get("mount-wim"), s))
+                {
+                    if (!item.Name.Equals("ImagePath", StringComparison.OrdinalIgnoreCase))
+                    {
+                        p.Add(item);
+                    }
+                }
+
+                return StepEmitter.FormatCall("Mount-ADTWimFile", p, "wimParams");
+            },
+        },
+        new()
+        {
+            Id = "dismount-wim",
+            Title = "Dismount WIM image",
+            Category = StepCategories.Files,
+            Icon = "disc",
+            Command = "Dismount-ADTWimFile",
+            Description = "Dismount a previously mounted .wim archive when installation finishes.",
+            Keywords = "wim image dismount unmount archive",
+            Fields =
+            [
+                PathF("Path", "Mount folder", required: true, placeholder: "$($adtSession.DirFiles)\\Mounted", help: "Folder where the WIM image was mounted."),
+            ],
+            Summarize = s => $"Dismount WIM at {s.Get("Path").DefaultIfEmpty("(folder)")}",
+        },
+        new()
+        {
+            Id = "cache-content",
+            Title = "Cache package files locally",
+            Category = StepCategories.Files,
+            Icon = "archive",
+            Command = "Copy-ADTContentToCache",
+            Description = "Copy package files to the local cache folder so they stay available for repair or uninstall.",
+            Keywords = "cache local copy files repair",
+            Fields =
+            [
+                PathF("LiteralPath", "Cache folder", placeholder: "Leave empty for toolkit default", help: "Leave empty to use CachePath from config.psd1."),
+                Choice("Content", "What to cache", ["", "Files", "SupportFiles", "Toolkit"], advanced: true, minToolkitVersion: "4.2", help: "Leave on Toolkit default to copy everything."),
+            ],
+            Summarize = s => s.Has("LiteralPath") ? $"Cache package files to {s.Get("LiteralPath")}" : "Cache package files locally",
+        },
+        new()
+        {
+            Id = "remove-cache",
+            Title = "Remove cached package files",
+            Category = StepCategories.Files,
+            Icon = "archive",
+            Command = "Remove-ADTContentFromCache",
+            Description = "Delete package files previously copied to the local cache folder.",
+            Keywords = "cache clean remove delete",
+            Fields =
+            [
+                PathF("LiteralPath", "Cache folder", placeholder: "Leave empty for toolkit default", help: "Leave empty to use CachePath from config.psd1."),
+            ],
+            Summarize = s => s.Has("LiteralPath") ? $"Remove cached files from {s.Get("LiteralPath")}" : "Remove cached package files",
         },
         new()
         {
@@ -659,6 +780,57 @@ public static class StepCatalog
             ],
             Summarize = s => $"Update shortcut {Name(s, "LiteralPath").DefaultIfEmpty("(shortcut)")}",
         },
+        new()
+        {
+            Id = "remove-desktop-shortcut",
+            Title = "Remove desktop shortcuts",
+            Category = StepCategories.Shortcuts,
+            Icon = "trash",
+            Command = "Remove-ADTDesktopShortcut",
+            MinToolkitVersion = "4.2",
+            Description = "Remove unwanted desktop shortcuts created during installation or matching a filter.",
+            Keywords = "desktop shortcut icon lnk clean remove",
+            Fields =
+            [
+                Choice("Mode", "Which shortcuts to remove", ["Since install started", "Matching filter", "All desktop shortcuts"], required: true, defaultValue: "Since install started", parameter: null),
+                Choice("Scope", "Desktop", ["", "AllUsersDesktop", "RunAsActiveUser"], help: "Toolkit default is the public desktop (AllUsersDesktop)."),
+                CodeF("FilterScript", "Filter script", required: true, placeholder: "$_.Name -like 'Contoso*'", help: "PowerShell filter evaluated for each shortcut file ($_).", visibleWhen: ("Mode", ["Matching filter"])),
+            ],
+            Summarize = s => s.Get("Mode") switch
+            {
+                "Matching filter" => "Remove desktop shortcuts matching filter",
+                "All desktop shortcuts" => "Remove all desktop shortcuts",
+                _ => "Remove desktop shortcuts created during install",
+            },
+            Emit = s =>
+            {
+                var p = new List<(string, string)>();
+                if (s.Has("Scope"))
+                {
+                    p.Add(("Scope", Ps.Quote(s.Get("Scope").Trim())));
+                }
+
+                switch (s.Get("Mode"))
+                {
+                    case "Matching filter":
+                        var filter = FormatValue(Get("remove-desktop-shortcut").Fields.First(f => f.Name == "FilterScript"), s.Get("FilterScript"));
+                        if (filter is not null)
+                        {
+                            p.Add(("FilterScript", filter));
+                        }
+
+                        break;
+                    case "All desktop shortcuts":
+                        p.Add(("RemoveAllShortcuts", string.Empty));
+                        break;
+                    default:
+                        p.Add(("SinceSessionStart", string.Empty));
+                        break;
+                }
+
+                return StepEmitter.FormatCall("Remove-ADTDesktopShortcut", p, "shortcutParams");
+            },
+        },
 
         // ============================================================ Services
         new()
@@ -727,8 +899,15 @@ public static class StepCatalog
                 Text("Variable", "Name", required: true, placeholder: "CONTOSO_HOME"),
                 Text("Value", "Value", required: true),
                 Choice("Target", "Scope", EnvironmentTargets, defaultValue: "Machine"),
+                Switch("Append", "Append to list (e.g. PATH)", advanced: true, minToolkitVersion: "4.2", help: "Adds the value to a semicolon-separated variable instead of replacing it."),
+                Switch("Remove", "Remove from list (e.g. PATH)", advanced: true, minToolkitVersion: "4.2", help: "Removes the value from a semicolon-separated variable."),
+                Switch("Expandable", "Expandable string (REG_EXPAND_SZ)", advanced: true, minToolkitVersion: "4.2", help: "Allows %VARIABLE% references inside the value."),
             ],
-            Summarize = s => $"Set %{s.Get("Variable")}% = {s.Get("Value")} ({s.Get("Target").DefaultIfEmpty("Machine")})",
+            Summarize = s => s.GetBool("Append")
+                ? $"Append {s.Get("Value")} to %{s.Get("Variable")}% ({s.Get("Target").DefaultIfEmpty("Machine")})"
+                : s.GetBool("Remove")
+                    ? $"Remove {s.Get("Value")} from %{s.Get("Variable")}% ({s.Get("Target").DefaultIfEmpty("Machine")})"
+                    : $"Set %{s.Get("Variable")}% = {s.Get("Value")} ({s.Get("Target").DefaultIfEmpty("Machine")})",
         },
         new()
         {
@@ -871,6 +1050,39 @@ public static class StepCatalog
         },
         new()
         {
+            Id = "add-font",
+            Title = "Install fonts",
+            Category = StepCategories.System,
+            Icon = "file-text",
+            Command = "Add-ADTFont",
+            MinToolkitVersion = "4.2",
+            Description = "Install .ttf, .ttc or .otf font files and register them with Windows.",
+            Keywords = "font ttf otf ttc typography install",
+            Fields =
+            [
+                List("Path", "Font files or folders", required: true, placeholder: "$($adtSession.DirFiles)\\Fonts", help: "One per line. Accepts .ttf, .ttc and .otf files or folders containing them."),
+                Switch("Recurse", "Include sub-folders"),
+            ],
+            Summarize = s => $"Install fonts from {string.Join(", ", Ps.SplitList(s.Get("Path")).Select(System.IO.Path.GetFileName)).DefaultIfEmpty("(path)")}",
+        },
+        new()
+        {
+            Id = "remove-font",
+            Title = "Remove fonts",
+            Category = StepCategories.System,
+            Icon = "file-text",
+            Command = "Remove-ADTFont",
+            MinToolkitVersion = "4.2",
+            Description = "Uninstall fonts from Windows and remove their registry entries.",
+            Keywords = "font ttf otf ttc uninstall remove",
+            Fields =
+            [
+                List("Name", "Font names or file names", required: true, placeholder: "MyFont.ttf", help: "One per line, for example MyFont.ttf or the font's registered name."),
+            ],
+            Summarize = s => $"Remove fonts {string.Join(", ", Ps.SplitList(s.Get("Name"))).DefaultIfEmpty("(name)")}",
+        },
+        new()
+        {
             Id = "update-group-policy",
             Title = "Update Group Policy",
             Category = StepCategories.System,
@@ -878,7 +1090,13 @@ public static class StepCatalog
             Command = "Update-ADTGroupPolicy",
             Description = "Run gpupdate for the computer and user.",
             Keywords = "gpupdate policy",
-            Summarize = _ => "Update Group Policy",
+            Fields =
+            [
+                Choice("Target", "Policy scope", ["", "Computer", "User"], advanced: true, minToolkitVersion: "4.2", help: "Leave on Toolkit default to update both computer and user policy."),
+                Switch("Force", "Reapply all policies (/force)", advanced: true, minToolkitVersion: "4.2"),
+                Switch("NoWait", "Don't wait for gpupdate to finish", advanced: true, minToolkitVersion: "4.2"),
+            ],
+            Summarize = s => s.Has("Target") ? $"Update Group Policy ({s.Get("Target")})" : "Update Group Policy",
         },
 
         // ============================================================ User interface
@@ -997,6 +1215,10 @@ public static class StepCatalog
                 Choice("WindowLocation", "Position", DialogPositions, advanced: true),
                 Switch("NotTopMost", "Not always on top", advanced: true),
                 Switch("AllowMove", "Let the user move the window", advanced: true),
+                Switch("AllowCancel", "Let people cancel the restart", advanced: true, minToolkitVersion: "4.2"),
+                Switch("NoForceCloseApps", "Close apps gracefully instead of forcing them shut", advanced: true, minToolkitVersion: "4.2"),
+                Switch("PersistPrompt", "Bring the prompt back if moved out of sight", advanced: true, minToolkitVersion: "4.2"),
+                Text("ShutdownReasonText", "Shutdown reason (Event Log)", advanced: true, minToolkitVersion: "4.2", placeholder: "Optional"),
             ],
             Summarize = s => s.GetBool("NoCountdown") ? "Ask to restart (no countdown)" : $"Ask to restart ({s.Get("CountdownSeconds").DefaultIfEmpty("default")} s countdown)",
         },

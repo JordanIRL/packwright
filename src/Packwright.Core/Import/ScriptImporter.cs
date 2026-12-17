@@ -204,8 +204,16 @@ public static partial class ScriptImporter
                 t.LogPath = logPath;
             }
 
-            t.LogToSubfolder = Bool("Toolkit.LogToSubfolder") ?? false;
+            t.LogToHierarchy = Bool("Toolkit.LogToHierarchy") ?? false;
+            t.LogToSubfolder = !t.LogToHierarchy && (Bool("Toolkit.LogToSubfolder") ?? false);
             t.CompressLogs = Bool("Toolkit.CompressLogs") ?? false;
+            t.LogDebugMessage = Bool("Toolkit.LogDebugMessage") ?? false;
+            if (Str("Toolkit.FileCopyMode") is { Length: > 0 } copyMode && !copyMode.Equals("Native", StringComparison.OrdinalIgnoreCase))
+            {
+                t.FileCopyMode = copyMode;
+            }
+
+            t.PathsBasedOnSystemContext = Bool("Toolkit.PathsBasedOnSystemContext") ?? false;
             t.BalloonNotifications = Bool("UI.BalloonNotifications") ?? true;
             if (Str("UI.DialogStyle") is { Length: > 0 } style)
             {
@@ -215,6 +223,15 @@ public static partial class ScriptImporter
             if (Psd1Reader.Get(data, "UI.FluentAccentColor") is { } accent and not "")
             {
                 t.FluentAccentColor = accent is long l ? "#" + (l & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture) : accent.ToString() ?? string.Empty;
+            }
+
+            if (Psd1Reader.Get(data, "UI.FluentAccentColorDark") is { } darkAccent and not "")
+            {
+                var darkHex = darkAccent is long dl ? "#" + (dl & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture) : darkAccent.ToString() ?? string.Empty;
+                if (!string.Equals(darkHex, t.FluentAccentColor, StringComparison.OrdinalIgnoreCase))
+                {
+                    t.FluentAccentColorDark = darkHex;
+                }
             }
 
             if (Str("UI.LanguageOverride") is { Length: > 0 } language)

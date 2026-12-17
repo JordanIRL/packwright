@@ -81,7 +81,9 @@ public partial class WelcomeOptions : ObservableObject
     [ObservableProperty] public partial bool BlockExecution { get; set; }
     [ObservableProperty] public partial bool PromptToSave { get; set; }
     [ObservableProperty] public partial bool PersistPrompt { get; set; }
+    [ObservableProperty] public partial bool ContinueOnProcessClosure { get; set; }
     [ObservableProperty] public partial bool MinimizeWindows { get; set; }
+    [ObservableProperty] public partial bool AllowMinimize { get; set; }
     [ObservableProperty] public partial bool HideCloseButton { get; set; }
     [ObservableProperty] public partial bool NotTopMost { get; set; }
     [ObservableProperty] public partial bool AllowMove { get; set; }
@@ -138,4 +140,8 @@ public partial class RestartPromptOptions : ObservableObject
     [ObservableProperty] public partial bool NoCountdown { get; set; }
     [ObservableProperty] public partial bool SilentRestart { get; set; }
     [ObservableProperty] public partial int? SilentCountdownSeconds { get; set; }
+    [ObservableProperty] public partial bool AllowCancel { get; set; }
+    [ObservableProperty] public partial bool NoForceCloseApps { get; set; }
+    [ObservableProperty] public partial bool PersistPrompt { get; set; }
+    [ObservableProperty] public partial string ShutdownReasonText { get; set; } = string.Empty;
 }

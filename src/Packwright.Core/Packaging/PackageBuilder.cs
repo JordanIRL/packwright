@@ -406,10 +406,28 @@ public static partial class PackageBuilder
             }
         }
 
+        if (project.Experience.RestartPrompt.Enabled)
+        {
+            var (dialogParams, silentParams) = ScriptGenerator.RestartPromptParameters(project.Experience.RestartPrompt);
+            foreach (var callParams in new[] { silentParams is null || dialogParams.Count > 0 ? dialogParams : null, silentParams }.Where(p => p is not null))
+            {
+                var check = catalog.Check("Show-ADTInstallationRestartPrompt", callParams!.Select(p => p.Name));
+                if (!check.IsValid)
+                {
+                    result.Warnings.Add($"PSAppDeployToolkit {catalog.ToolkitVersion}: restart prompt: {check.Message}");
+                    break;
+                }
+            }
+        }
+
         foreach (var (type, phase, step) in project.AllSteps().Where(s => s.Step.Enabled))
         {
             var def = StepCatalog.Find(step.Type);
-            if (def?.Emit is null && StepEmitter.GetInvocation(step) is { } call)
+            if (def?.MinToolkitVersion is not null && !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, def.MinToolkitVersion))
+            {
+                result.Warnings.Add($"PSAppDeployToolkit {catalog.ToolkitVersion} ({type} / {phase}): \"{def.Title}\" requires PSAppDeployToolkit {def.MinToolkitVersion} or later.");
+            }
+            else if (def?.Emit is null && StepEmitter.GetInvocation(step) is { } call)
             {
                 var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
                 if (!check.IsValid)

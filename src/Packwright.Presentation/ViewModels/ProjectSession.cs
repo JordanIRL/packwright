@@ -207,6 +207,17 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
     public PackageProject Project { get; }
 
+    /// <summary>The active toolkit template currently selected in Settings, if any.</summary>
+    public ToolkitInfo? ActiveToolkit => _getToolkit?.Invoke();
+
+    public string ActiveToolkitVersion => ActiveToolkit?.Version ?? Core.Generation.ScriptGeneratorOptions.DefaultToolkitVersion;
+
+    /// <summary>True when the active toolkit supports PSAppDeployToolkit 4.2+ features.</summary>
+    public bool SupportsToolkit42 => ActiveToolkit?.IsAtLeast(4, 2) ?? false;
+
+    public bool SupportsVersion(string? minToolkitVersion) =>
+        ToolkitLibrary.MeetsMinimumVersion(ActiveToolkitVersion, minToolkitVersion);
+
     /// <summary>Rebind the editors to a reviewed copy, keeping the original on-disk baseline for Save and Discard.</summary>
     public ProjectSession WithChanges(PackageProject updated)
     {

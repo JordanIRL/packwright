@@ -187,12 +187,15 @@
                                     <Border Style="{StaticResource SunkenCardStyle}" Padding="16,14"
                                             Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.CanDefer), Mode=OneWay}">
                                         <StackPanel Spacing="14">
-                                            <Grid ColumnSpacing="14">
+                                            <Grid ColumnSpacing="14" RowSpacing="12">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
                                                 <StackPanel>
                                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Times" />
                                                     <TextBox Text="{x:Bind Vm.Welcome.Options.DeferTimes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
@@ -203,14 +206,19 @@
                                                     <TextBox Text="{x:Bind Vm.Welcome.Options.DeferDays, Mode=TwoWay, Converter={StaticResource NullableDouble}, UpdateSourceTrigger=LostFocus}"
                                                              PlaceholderText="No limit" AutomationProperties.Name="Deferral days" />
                                                 </StackPanel>
-                                                <StackPanel Grid.Column="2">
+                                                <StackPanel Grid.Row="1">
                                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Countdown" />
                                                     <TextBox Text="{x:Bind Vm.Welcome.Options.ForceCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
                                                              PlaceholderText="Seconds" AutomationProperties.Name="Force countdown" />
                                                 </StackPanel>
+                                                <StackPanel Grid.Row="1" Grid.Column="1">
+                                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Wait between prompts" />
+                                                    <TextBox Text="{x:Bind Vm.Welcome.Options.DeferRunIntervalMinutes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                             PlaceholderText="Minutes" AutomationProperties.Name="Wait between deferral prompts" />
+                                                </StackPanel>
                                             </Grid>
                                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                                       Text="Countdown starts the deployment automatically when time runs out, even if deferrals are left." />
+                                                       Text="Countdown starts automatically when time runs out. Wait between prompts sets a minimum gap before asking again." />
                                             <CheckBox IsChecked="{x:Bind Vm.Welcome.HasDeadline, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                       Content="Stop deferrals after a date" />
                                             <Grid ColumnSpacing="14"
@@ -255,17 +263,38 @@
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0,0,0,2" Text="Behaviour" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PromptToSave, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Ask people to save documents before apps close" />
+                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.ContinueOnProcessClosure, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  Visibility="{x:Bind local:Bind.Visible(Vm.ShowContinueOnProcessClosure), Mode=OneWay}"
+                                                  Content="Continue automatically once listed apps are closed" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PersistPrompt, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Bring the dialog back if it's moved out of sight" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.MinimizeWindows, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Minimise other windows when the dialog opens" />
+                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.AllowMinimize, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  Visibility="{x:Bind local:Bind.Visible(Vm.ShowToolkit42WelcomeOptions), Mode=OneWay}"
+                                                  Content="Let people minimise the welcome dialog" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.HideCloseButton, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Hide the Close Apps button so people close apps themselves" />
+                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  Content="Let people move the welcome dialog" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Don't keep the dialog on top of other windows" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.BlockExecution, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Stop the apps from opening while the deployment runs" />
                                     </StackPanel>
+
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="260" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Position" />
+                                            <ComboBox ItemsSource="{x:Bind Vm.ProgressLocations}"
+                                                      SelectedItem="{x:Bind Vm.SelectedWelcomeLocation, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Welcome dialog position" />
+                                        </StackPanel>
+                                    </Grid>
                                 </StackPanel>
 
                                 <Grid ColumnSpacing="16">
@@ -394,6 +423,12 @@
                                              AutomationProperties.Name="Completion message" />
                                     <CheckBox IsChecked="{x:Bind Vm.Completion.NoWait, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                               Content="Finish without waiting for people to close the message" />
+                                    <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Button text" />
+                                        <TextBox Width="220" HorizontalAlignment="Left"
+                                                 Text="{x:Bind Vm.Completion.ButtonText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="OK" AutomationProperties.Name="Completion button text" />
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                             <Border Style="{StaticResource HorizontalDividerStyle}" />
@@ -434,6 +469,33 @@
                                     </Grid>
                                     <CheckBox IsChecked="{x:Bind Vm.Restart.SilentRestart, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                               Content="Restart without asking when the deployment is silent" />
+                                    <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.Restart.SilentRestart), Mode=OneWay}">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Silent restart delay" />
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="160" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Text="{x:Bind Vm.Restart.SilentCountdownSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                     PlaceholderText="5" AutomationProperties.Name="Silent restart delay seconds" />
+                                            <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="seconds" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </StackPanel>
+                                    <StackPanel Spacing="8"
+                                                Visibility="{x:Bind local:Bind.VisibleAll(Vm.Ui.ShowAdvanced, Vm.ShowToolkit42RestartOptions), Mode=OneWay}">
+                                        <CheckBox IsChecked="{x:Bind Vm.Restart.AllowCancel, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  Content="Let people cancel the restart" />
+                                        <CheckBox IsChecked="{x:Bind Vm.Restart.NoForceCloseApps, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  Content="Close apps gracefully instead of forcing them shut" />
+                                        <CheckBox IsChecked="{x:Bind Vm.Restart.PersistPrompt, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  Content="Bring the restart prompt back if it's moved out of sight" />
+                                        <StackPanel Margin="0,4,0,0">
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Shutdown reason" />
+                                            <TextBox Text="{x:Bind Vm.Restart.ShutdownReasonText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     PlaceholderText="Optional, recorded in the Windows Event Log"
+                                                     AutomationProperties.Name="Shutdown reason" />
+                                        </StackPanel>
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
@@ -485,6 +547,32 @@
                                     </ItemsRepeater.ItemTemplate>
                                 </ItemsRepeater>
                             </Grid>
+                            <StackPanel Spacing="6" Margin="0,6,0,0"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowDarkAccentColor), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dark mode accent colour" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="136" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="34" Height="34" CornerRadius="6"
+                                            Background="{x:Bind Vm.DarkAccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
+                                    <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.DarkAccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                             KeyDown="OnDarkAccentColorKeyDown"
+                                             PlaceholderText="Match light" AutomationProperties.Name="Dark mode accent colour" />
+                                    <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}"
+                                            Command="{x:Bind Vm.ClearDarkAccentCommand}"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDarkAccentColor), Mode=OneWay}"
+                                            ToolTipService.ToolTip="Match light mode" AutomationProperties.Name="Clear dark mode accent colour">
+                                        <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                    </Button>
+                                    <TextBlock Grid.Column="3" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"
+                                               Text="Optional. Leave empty to match light mode." TextWrapping="Wrap" />
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
 
                         <StackPanel Spacing="6">

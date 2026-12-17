@@ -82,6 +82,9 @@ public sealed class FieldDefinition
     /// <summary>Only show this field when another field has one of the given values.</summary>
     public (string Field, string[] Values)? VisibleWhen { get; init; }
 
+    /// <summary>Minimum PSADT version required for this parameter (for example "4.2"). Null means supported from 4.1.</summary>
+    public string? MinToolkitVersion { get; init; }
+
     public bool IsVisible(Func<string, string> getValue)
     {
         if (VisibleWhen is not { } rule)

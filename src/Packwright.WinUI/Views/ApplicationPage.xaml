@@ -66,6 +66,23 @@
                             </StackPanel>
                         </Grid>
 
+                        <Grid ColumnSpacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Script author" />
+                                <TextBox Text="{x:Bind Vm.App.ScriptAuthor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Optional" AutomationProperties.Name="Script author" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Script version" />
+                                <TextBox Text="{x:Bind Vm.App.ScriptVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="1.0.0" AutomationProperties.Name="Script version" />
+                            </StackPanel>
+                        </Grid>
+
                         <StackPanel>
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Description" />
                             <TextBox Style="{StaticResource MultilineTextBoxStyle}"
@@ -214,13 +231,34 @@
                                          PlaceholderText="3300 s" AutomationProperties.Name="Dialog timeout" />
                             </StackPanel>
                         </Grid>
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log organisation" />
+                                <ComboBox ItemsSource="{x:Bind Vm.LogLayouts}"
+                                          SelectedItem="{x:Bind Vm.SelectedLogLayout, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Log organisation" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
+                                <ComboBox ItemsSource="{x:Bind Vm.FileCopyModes}"
+                                          SelectedItem="{x:Bind Vm.SelectedFileCopyMode, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="File copy engine" />
+                            </StackPanel>
+                        </Grid>
                         <StackPanel Spacing="6">
-                            <CheckBox IsChecked="{x:Bind Vm.Toolkit.LogToSubfolder, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Content="Put each app's logs in its own folder" />
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.CompressLogs, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                       Content="Compress logs into a zip when finished" />
+                            <CheckBox IsChecked="{x:Bind Vm.Toolkit.LogDebugMessage, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                      Content="Include detailed debug entries in the log" />
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.BalloonNotifications, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                       Content="Show notifications when the deployment starts and ends" />
+                            <CheckBox IsChecked="{x:Bind Vm.Toolkit.PathsBasedOnSystemContext, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.ShowSystemContextOption), Mode=OneWay}"
+                                      Content="Keep non-SYSTEM admin runs out of machine-wide paths" />
                         </StackPanel>
                     </StackPanel>
                 </Border>

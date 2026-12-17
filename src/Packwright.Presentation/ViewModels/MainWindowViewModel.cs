@@ -87,7 +87,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (Session is not null)
             {
                 RefreshSession(force: true);
-                _deploymentHub?.Script.OnProjectChanged();
+                _deploymentHub?.OnProjectChanged();
+                _experiencePage?.OnProjectChanged();
+                _overviewPage?.Application.OnProjectChanged();
                 _overviewPage?.Refresh();
             }
 

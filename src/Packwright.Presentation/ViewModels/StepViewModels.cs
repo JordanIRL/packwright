@@ -196,7 +196,11 @@ public sealed partial class FieldViewModel : ObservableObject
     internal void Refresh(bool showAdvanced, bool notifyValue = true)
     {
         EnsureChoice(Value);
-        IsVisible = Definition.IsVisible(_owner.Step.Get) && (showAdvanced || !Definition.Advanced || _owner.Step.Has(Definition.Name) || Definition.Required);
+        var hasValue = _owner.Step.Has(Definition.Name);
+        var toolkitSupports = _owner.Session.SupportsVersion(Definition.MinToolkitVersion);
+        IsVisible = Definition.IsVisible(_owner.Step.Get)
+            && (toolkitSupports || hasValue)
+            && (showAdvanced || !Definition.Advanced || hasValue || Definition.Required);
         if (notifyValue)
         {
             OnPropertyChanged(nameof(Value));
@@ -229,8 +233,13 @@ public sealed record ConditionOption(ConditionKind Kind, string Display, string 
         new(ConditionKind.RegistryKeyExists, "A registry key exists", "Key", "", "HKLM\\SOFTWARE\\Contoso", ""),
         new(ConditionKind.RegistryValueExists, "A registry value exists", "Key", "Value name", "HKLM\\SOFTWARE\\Contoso", "Version"),
         new(ConditionKind.ProcessRunning, "A process is running", "Process name", "", "contosoagent", ""),
+        new(ConditionKind.ServiceExists, "A Windows service exists", "Service name", "", "Spooler", ""),
         new(ConditionKind.OperatingSystem64Bit, "Windows is 64-bit", "", "", "", ""),
         new(ConditionKind.UserLoggedOn, "Someone is signed in", "", "", "", ""),
+        new(ConditionKind.PendingRestart, "A restart is pending", "", "", "", ""),
+        new(ConditionKind.OnAcPower, "Device is plugged in (AC power)", "", "", "", ""),
+        new(ConditionKind.NetworkConnected, "Device has a network connection", "", "", "", ""),
+        new(ConditionKind.UserIsBusy, "User is busy (presenting or in Focus mode)", "", "", "", ""),
         new(ConditionKind.Expression, "A PowerShell condition is true", "Condition", "", "$envOSVersionMajor -ge 10", ""),
     ];
 }
@@ -275,7 +284,7 @@ public sealed partial class StepViewModel : ObservableObject
 
     public string Summary => Definition?.GetSummary(Step) ?? Step.Type;
 
-    public bool HasAdvancedFields => Fields.Any(f => f.IsAdvanced);
+    public bool HasAdvancedFields => Fields.Any(f => f.IsAdvanced && (Session.SupportsVersion(f.Definition.MinToolkitVersion) || Step.Has(f.Definition.Name)));
 
     public bool IsCustom => Step.Type == "custom";
 
@@ -393,6 +402,7 @@ public sealed partial class StepViewModel : ObservableObject
         }
 
         RefreshFields(source);
+        OnPropertyChanged(nameof(HasAdvancedFields));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(Preview));
     }

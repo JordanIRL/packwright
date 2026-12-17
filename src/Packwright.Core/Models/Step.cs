@@ -131,6 +131,11 @@ public enum ConditionKind
     OperatingSystem64Bit,
     UserLoggedOn,
     Expression,
+    ServiceExists,
+    PendingRestart,
+    OnAcPower,
+    NetworkConnected,
+    UserIsBusy,
 }
 
 /// <summary>An optional guard that decides whether a step runs.</summary>
@@ -143,6 +148,15 @@ public partial class StepCondition : ObservableObject
 
     [JsonIgnore]
     public bool IsActive => Kind != ConditionKind.Always;
+
+    public static bool RequiresValue(ConditionKind kind) => kind is not (
+        ConditionKind.Always
+        or ConditionKind.OperatingSystem64Bit
+        or ConditionKind.UserLoggedOn
+        or ConditionKind.PendingRestart
+        or ConditionKind.OnAcPower
+        or ConditionKind.NetworkConnected
+        or ConditionKind.UserIsBusy);
 
     partial void OnKindChanged(ConditionKind value) => OnPropertyChanged(nameof(IsActive));
 
@@ -161,8 +175,13 @@ public partial class StepCondition : ObservableObject
             ConditionKind.ApplicationInstalled => $"{Value} is installed",
             ConditionKind.RegistryValueExists => $"{Value}\\{Value2} exists",
             ConditionKind.ProcessRunning => $"{Value} is running",
+            ConditionKind.ServiceExists => $"{Value} service exists",
             ConditionKind.OperatingSystem64Bit => "Windows is 64-bit",
             ConditionKind.UserLoggedOn => "someone is signed in",
+            ConditionKind.PendingRestart => "a restart is pending",
+            ConditionKind.OnAcPower => "the device is plugged in",
+            ConditionKind.NetworkConnected => "the device has a network connection",
+            ConditionKind.UserIsBusy => "the user is busy",
             ConditionKind.Expression => Value,
             _ => $"{Value} exists",
         };

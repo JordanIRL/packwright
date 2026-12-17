@@ -998,7 +998,8 @@ internal sealed partial class Importer
             if (command.Equals("Show-ADTInstallationRestartPrompt", StringComparison.OrdinalIgnoreCase) && !_project.Experience.RestartPrompt.Enabled
                 && remaining.Count == 0 && call.Positional.Count == 0
                 && OnlyArgs(call, "CountdownSeconds", "Countdown", "InteractiveCountdown", "CountdownNoHideSeconds", "CountdownNoHide", "InteractiveCountdownNoHide",
-                    "NoCountdown", "NoInteractiveCountdown", "SilentRestart", "AllowSilentRestart", "SilentCountdownSeconds", "SilentCountdown"))
+                    "NoCountdown", "NoInteractiveCountdown", "SilentRestart", "AllowSilentRestart", "SilentCountdownSeconds", "SilentCountdown",
+                    "AllowCancel", "NoForceCloseApps", "PersistPrompt", "ShutdownReasonText"))
             {
                 var restart = _project.Experience.RestartPrompt;
                 restart.Enabled = true;
@@ -1009,6 +1010,10 @@ internal sealed partial class Importer
                 restart.CountdownNoHideSeconds = noHide ?? (restart.NoCountdown ? null : 30);
                 restart.SilentRestart = SwitchOn(call, "SilentRestart") || SwitchOn(call, "AllowSilentRestart");
                 restart.SilentCountdownSeconds = ArgInt(call, "SilentCountdownSeconds") ?? ArgInt(call, "SilentCountdown");
+                restart.AllowCancel = SwitchOn(call, "AllowCancel");
+                restart.NoForceCloseApps = SwitchOn(call, "NoForceCloseApps");
+                restart.PersistPrompt = SwitchOn(call, "PersistPrompt");
+                restart.ShutdownReasonText = ArgText(call, "ShutdownReasonText") ?? string.Empty;
                 return new Outcome();
             }
         }
@@ -1017,6 +1022,11 @@ internal sealed partial class Importer
         if (command.Equals("Invoke-ADTAllUsersRegistryAction", StringComparison.OrdinalIgnoreCase))
         {
             return ImportAllUsersRegistry(call);
+        }
+
+        if (command.Equals("Remove-ADTDesktopShortcut", StringComparison.OrdinalIgnoreCase))
+        {
+            return ImportRemoveDesktopShortcut(call);
         }
 
         if (!StepsByCommand.TryGetValue(command, out var definitions))
@@ -1166,6 +1176,39 @@ internal sealed partial class Importer
         return outcome;
     }
 
+    private Outcome? ImportRemoveDesktopShortcut(ParsedCall call)
+    {
+        if (call.Positional.Count > 0 || !OnlyArgs(call, "Scope", "SinceSessionStart", "RemoveAllShortcuts", "FilterScript"))
+        {
+            return null;
+        }
+
+        var step = StepCatalog.Create("remove-desktop-shortcut");
+        step.Set("Scope", ArgText(call, "Scope") ?? string.Empty);
+        if (SwitchOn(call, "RemoveAllShortcuts"))
+        {
+            step.Set("Mode", "All desktop shortcuts");
+        }
+        else if (call.Arg("FilterScript") is { Value: ScriptBlockExpressionAst block })
+        {
+            step.Set("Mode", "Matching filter");
+            step.Set("FilterScript", ScriptBlockBody(block));
+        }
+        else if (SwitchOn(call, "SinceSessionStart"))
+        {
+            step.Set("Mode", "Since install started");
+        }
+        else
+        {
+            return null;
+        }
+
+        step.ContinueOnError = call.ContinueOnError;
+        var outcome = new Outcome();
+        outcome.Steps.Add(step);
+        return outcome;
+    }
+
     private bool ApplyWelcome(DeploymentType type, ParsedCall call, bool whenAppsToClose)
     {
         var o = new WelcomeOptions { Mode = whenAppsToClose ? WelcomeMode.WhenAppsToClose : WelcomeMode.Always };
@@ -1200,8 +1243,10 @@ internal sealed partial class Importer
                 case "forcecountdown": o.ForceCountdown = IntOf(arg); break;
                 case "prompttosave": o.PromptToSave = SwitchOn(arg); break;
                 case "persistprompt": o.PersistPrompt = SwitchOn(arg); break;
+                case "continueonprocessclosure": o.ContinueOnProcessClosure = SwitchOn(arg); break;
                 case "blockexecution": o.BlockExecution = SwitchOn(arg); break;
                 case "minimizewindows": o.MinimizeWindows = SwitchOn(arg); break;
+                case "allowminimize": o.AllowMinimize = SwitchOn(arg); break;
                 case "hideclosebutton": o.HideCloseButton = SwitchOn(arg); break;
                 case "nottopmost": o.NotTopMost = SwitchOn(arg); break;
                 case "allowmove": o.AllowMove = SwitchOn(arg); break;
@@ -1507,6 +1552,18 @@ internal sealed partial class Importer
             }
         }
 
+        if (expression is MemberExpressionAst
+            {
+                Member: StringConstantExpressionAst { Value: var memberName },
+                Expression: ParenExpressionAst { Pipeline: PipelineAst { PipelineElements: [CommandAst innerCmd] } },
+            }
+            && memberName.Equals("IsSystemRebootPending", StringComparison.OrdinalIgnoreCase)
+            && ParseCommand(innerCmd) is { Command: var pendingCmd, Args.Count: 0, Positional.Count: 0 }
+            && pendingCmd.Equals("Get-ADTPendingReboot", StringComparison.OrdinalIgnoreCase))
+        {
+            return new StepCondition { Kind = ConditionKind.PendingRestart };
+        }
+
         if (pipeline is not { PipelineElements.Count: 1 } || pipeline.PipelineElements[0] is not CommandAst command || ParseCommand(command) is not { } call || call.Positional.Count > 0)
         {
             return new StepCondition { Kind = ConditionKind.Expression };
@@ -1534,6 +1591,14 @@ internal sealed partial class Importer
                 return new StepCondition { Kind = ConditionKind.RegistryValueExists, Value = key, Value2 = valueName };
             case "get-process" when A("Name") is { } process && names.IsSubsetOf(["name", "erroraction"]):
                 return new StepCondition { Kind = ConditionKind.ProcessRunning, Value = process };
+            case "test-adtserviceexists" or "test-serviceexists" when A("Name") is { } service && names.IsSubsetOf(["name"]):
+                return new StepCondition { Kind = ConditionKind.ServiceExists, Value = service };
+            case "test-adtbattery" or "test-battery" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.OnAcPower };
+            case "test-adtnetworkconnection" or "test-networkconnection" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.NetworkConnected };
+            case "test-adtuserisbusy" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.UserIsBusy };
         }
 
         return new StepCondition { Kind = ConditionKind.Expression };
@@ -2014,7 +2079,7 @@ internal sealed partial class Importer
         var map = new Dictionary<string, List<StepDefinition>>(StringComparer.OrdinalIgnoreCase);
         foreach (var definition in StepCatalog.All)
         {
-            if (definition.Command is null || (definition.Emit is not null && definition.Id is not ("set-reg" or "dialog-box")))
+            if (definition.Command is null || (definition.Emit is not null && definition.Id is not ("set-reg" or "dialog-box" or "mount-wim")))
             {
                 continue;
             }

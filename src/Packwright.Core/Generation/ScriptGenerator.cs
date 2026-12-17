@@ -576,7 +576,7 @@ public static class ScriptGenerator
                     p.Add(("DeferDeadline", Ps.SingleQuote(deadline.ToString("yyyy-MM-dd HH:mm:ss", inv))));
                 }
 
-                if (o.DeferRunIntervalMinutes is > 0 && hasProcesses)
+                if (o.DeferRunIntervalMinutes is > 0)
                 {
                     p.Add(("DeferRunInterval", Ps.TimeSpanFromMinutes(o.DeferRunIntervalMinutes.Value)));
                 }
@@ -605,9 +605,19 @@ public static class ScriptGenerator
                 p.Add(("PersistPrompt", string.Empty));
             }
 
+            if (o.ContinueOnProcessClosure && !(o.AllowDeferOnlyWhenAppsOpen && hasProcesses))
+            {
+                p.Add(("ContinueOnProcessClosure", string.Empty));
+            }
+
             if (o.MinimizeWindows)
             {
                 p.Add(("MinimizeWindows", string.Empty));
+            }
+
+            if (o.AllowMinimize)
+            {
+                p.Add(("AllowMinimize", string.Empty));
             }
 
             if (o.NotTopMost)
@@ -787,11 +797,8 @@ public static class ScriptGenerator
         return wrote;
     }
 
-    /// <summary>
-    /// The restart prompt call. A silent restart is a parameter set of its own, without the dialog's countdown, so a
-    /// package that restarts silently and shows a countdown otherwise needs one call for each case.
-    /// </summary>
-    public static IReadOnlyList<string> RestartPromptLines(RestartPromptOptions r)
+    /// <summary>The parameter lists for the interactive and optional silent restart prompt calls.</summary>
+    public static (List<(string Name, string Value)> Dialog, List<(string Name, string Value)>? Silent) RestartPromptParameters(RestartPromptOptions r)
     {
         var inv = CultureInfo.InvariantCulture;
         var dialog = new List<(string, string)>();
@@ -812,10 +819,29 @@ public static class ScriptGenerator
             }
         }
 
-        var shown = Catalog.StepCatalog.CommandLine("Show-ADTInstallationRestartPrompt", dialog);
+        if (r.AllowCancel)
+        {
+            dialog.Add(("AllowCancel", string.Empty));
+        }
+
+        if (r.NoForceCloseApps)
+        {
+            dialog.Add(("NoForceCloseApps", string.Empty));
+        }
+
+        if (r.PersistPrompt)
+        {
+            dialog.Add(("PersistPrompt", string.Empty));
+        }
+
+        if (!string.IsNullOrWhiteSpace(r.ShutdownReasonText))
+        {
+            dialog.Add(("ShutdownReasonText", Ps.Quote(r.ShutdownReasonText.Trim())));
+        }
+
         if (!r.SilentRestart)
         {
-            return [shown];
+            return (dialog, null);
         }
 
         var silent = new List<(string, string)> { ("SilentRestart", string.Empty) };
@@ -824,21 +850,47 @@ public static class ScriptGenerator
             silent.Add(("SilentCountdownSeconds", r.SilentCountdownSeconds.Value.ToString(inv)));
         }
 
-        var restart = Catalog.StepCatalog.CommandLine("Show-ADTInstallationRestartPrompt", silent);
+        if (r.NoForceCloseApps)
+        {
+            silent.Add(("NoForceCloseApps", string.Empty));
+        }
+
+        if (!string.IsNullOrWhiteSpace(r.ShutdownReasonText))
+        {
+            silent.Add(("ShutdownReasonText", Ps.Quote(r.ShutdownReasonText.Trim())));
+        }
+
+        return (dialog, silent);
+    }
+
+    /// <summary>
+    /// The restart prompt call. A silent restart is a parameter set of its own on PSADT 4.1, without the dialog's
+    /// countdown, so a package that restarts silently and shows a countdown otherwise needs one call for each case.
+    /// </summary>
+    public static IReadOnlyList<string> RestartPromptLines(RestartPromptOptions r)
+    {
+        var (dialog, silent) = RestartPromptParameters(r);
+        var shownLines = StepEmitter.FormatCall("Show-ADTInstallationRestartPrompt", dialog, "restartParams");
+        if (silent is null)
+        {
+            return shownLines;
+        }
+
+        var silentLines = StepEmitter.FormatCall("Show-ADTInstallationRestartPrompt", silent, "restartParams");
         if (dialog.Count == 0)
         {
-            return [restart];
+            return silentLines;
         }
 
         return
         [
             "if ($adtSession.IsSilent())",
             "{",
-            "    " + restart,
+            .. Ps.Indent(silentLines),
             "}",
             "else",
             "{",
-            "    " + shown,
+            .. Ps.Indent(shownLines),
             "}",
         ];
     }

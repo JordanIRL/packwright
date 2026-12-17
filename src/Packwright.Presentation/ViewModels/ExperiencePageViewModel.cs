@@ -26,6 +26,10 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
     private readonly HashSet<ProcessToClose> _watchedProcesses = [];
+    private CancellationTokenSource? _previewCts;
+    private int _previewGeneration;
+    private bool _isShown;
+    private bool _disposed;
 
     public ExperiencePageViewModel(MainWindowViewModel main, ProjectSession session, AppIconViewModel appIcon)
     {
@@ -56,6 +60,9 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public override void Dispose()
     {
+        _disposed = true;
+        _isShown = false;
+        CancelPendingPreview();
         Processes.CollectionChanged -= OnProcessesChanged;
         UnwatchProcesses();
         Experience.PropertyChanged -= OnExperiencePropertyChanged;
@@ -152,6 +159,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         if (e.PropertyName is nameof(AppIconViewModel.PreviewPath) or nameof(AppIconViewModel.PreviewStamp) or nameof(AppIconViewModel.HasPreview))
         {
             RefreshBrandingAssets();
+            ScheduleRealPreview(30);
         }
     }
 
@@ -166,6 +174,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         else if (e.PropertyName is nameof(AppInfo.IconPath) or nameof(AppInfo.DarkIconPath) or nameof(AppInfo.TaskbarIconPath))
         {
             RefreshBrandingAssets();
+            ScheduleRealPreview(30);
         }
     }
 
@@ -194,6 +203,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         else if (e.PropertyName == nameof(ToolkitOptions.LanguageOverride))
         {
             OnPropertyChanged(nameof(SelectedLanguage));
+            RefreshPreview(immediate: true);
         }
     }
 
@@ -219,7 +229,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsCustomPreset));
-            RefreshPreview();
+            RefreshPreview(immediate: true);
         }
     }
 
@@ -265,7 +275,51 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public string DefaultBlockExecutionPlaceholder => Psd1Patcher.DefaultBlockExecutionMessage(DeploymentType.Install);
 
-    public string PreviewStyleSubtitle => "Live Fluent dialog preview";
+    public string PreviewStyleSubtitle => UsingRealPreview
+        ? (RealPreviewToolkitVersion.Length > 0
+            ? $"PSAppDeployToolkit {RealPreviewToolkitVersion} · Select a dialog to enlarge"
+            : "Real PSAppDeployToolkit preview · Select a dialog to enlarge")
+        : IsRenderingRealPreview
+            ? "Rendering real PSAppDeployToolkit preview…"
+            : !CanRenderRealPreview
+                ? "Mockup preview · Download a toolkit for real dialogs"
+                : "Mockup preview · Real preview unavailable";
+
+    public bool CanRenderRealPreview => PsadtDialogPreviewRenderer.CanRenderToolkit(_session.ActiveToolkit?.Path);
+
+    public bool IsRenderingRealPreview { get; private set; }
+
+    public bool UsingRealPreview { get; private set; }
+
+    public bool RealPreviewDarkMode { get; private set; }
+
+    public string RealPreviewToolkitVersion { get; private set; } = string.Empty;
+
+    public string? RealPreviewError { get; private set; }
+
+    public byte[]? RealWelcomePng { get; private set; }
+
+    public byte[]? RealProgressPng { get; private set; }
+
+    public byte[]? RealCompletionPng { get; private set; }
+
+    public byte[]? RealRestartPng { get; private set; }
+
+    public bool HasRealWelcome => Preview.IsVisible && RealWelcomePng is { Length: > 0 };
+
+    public bool ShowMockupWelcome => Preview.IsVisible && !HasRealWelcome;
+
+    public bool HasRealProgress => Preview.ShowProgress && RealProgressPng is { Length: > 0 };
+
+    public bool ShowMockupProgress => Preview.ShowProgress && !HasRealProgress;
+
+    public bool HasRealCompletion => Preview.ShowCompletion && RealCompletionPng is { Length: > 0 };
+
+    public bool ShowMockupCompletion => Preview.ShowCompletion && !HasRealCompletion;
+
+    public bool HasRealRestart => Preview.ShowRestart && RealRestartPng is { Length: > 0 };
+
+    public bool ShowMockupRestart => Preview.ShowRestart && !HasRealRestart;
 
     /// <summary>Concise one-line summary shown in the prompt customisation expander header.</summary>
     public string WelcomeDetailsSummary
@@ -351,7 +405,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     [ObservableProperty] public partial bool PreviewDarkMode { get; set; }
 
-    partial void OnPreviewDarkModeChanged(bool value) => RefreshPreview();
+    partial void OnPreviewDarkModeChanged(bool value) => RefreshPreview(immediate: true);
 
     partial void OnWelcomeChanged(WelcomeEditorViewModel oldValue, WelcomeEditorViewModel newValue) => oldValue?.Detach();
 
@@ -624,22 +678,29 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowContinueOnProcessClosure));
         OnPropertyChanged(nameof(IsInstall));
         ExpandWelcomeDetails = value != DeploymentType.Install || IsCustomPreset;
-        RefreshPreview();
+        RefreshPreview(immediate: true);
     }
 
     public override void OnShown()
     {
+        _isShown = true;
         AppIcon.Refresh();
-        RefreshPreview();
+        RefreshPreview(immediate: true);
+    }
+
+    public override void OnHidden()
+    {
+        _isShown = false;
+        CancelPendingPreview();
     }
 
     public override void OnProjectChanged()
     {
         AppIcon.Refresh();
-        RefreshPreview();
+        RefreshPreview(immediate: true);
     }
 
-    private void RefreshPreview()
+    private void RefreshPreview(bool immediate = false)
     {
         var selectedPreset = SelectedPreset;
         foreach (var option in Presets)
@@ -662,6 +723,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasCustomWording));
         Preview.Update(Project, SelectedType, PreviewDarkMode);
         RefreshBrandingAssets();
+        NotifyRealPreviewVisibility();
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
         OnPropertyChanged(nameof(AccentColor));
@@ -670,6 +732,189 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(DarkAccentSwatch));
         OnPropertyChanged(nameof(HasDarkAccentColor));
         OnPropertyChanged(nameof(SelectedLanguage));
+        ScheduleRealPreview(immediate ? 20 : 220);
+    }
+
+    private void ScheduleRealPreview(int delayMs)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var toolkitPath = _session.ActiveToolkit?.Path;
+        if (!PsadtDialogPreviewRenderer.CanRenderToolkit(toolkitPath))
+        {
+            CancelPendingPreview();
+            ClearRealPreview(error: null);
+            return;
+        }
+
+        if (!_isShown)
+        {
+            OnPropertyChanged(nameof(CanRenderRealPreview));
+            OnPropertyChanged(nameof(PreviewStyleSubtitle));
+            return;
+        }
+
+        CancelPendingPreview();
+        var cts = new CancellationTokenSource();
+        _previewCts = cts;
+        var generation = ++_previewGeneration;
+
+        DialogPreviewRequest request;
+        try
+        {
+            request = DialogPreviewRequest.FromProject(
+                Project,
+                SelectedType,
+                PreviewDarkMode,
+                toolkitPath!,
+                _main.Settings.DefaultLogoPath,
+                _main.Settings.DefaultDarkLogoPath,
+                _main.Settings.DefaultTaskbarIconPath);
+        }
+        catch (Exception ex)
+        {
+            ClearRealPreview(ex.Message);
+            return;
+        }
+
+        _ = RenderRealPreviewAsync(request, generation, delayMs, cts.Token);
+    }
+
+    private async Task RenderRealPreviewAsync(DialogPreviewRequest request, int generation, int delayMs, CancellationToken ct)
+    {
+        try
+        {
+            if (delayMs > 0)
+            {
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+            }
+
+            UiPlatform.Current.Post(() =>
+            {
+                if (_disposed || generation != _previewGeneration)
+                {
+                    return;
+                }
+
+                IsRenderingRealPreview = true;
+                OnPropertyChanged(nameof(IsRenderingRealPreview));
+                OnPropertyChanged(nameof(PreviewStyleSubtitle));
+            });
+
+            var result = await _main.DialogPreviewRenderer.RenderAsync(request, ct).ConfigureAwait(false);
+            UiPlatform.Current.Post(() => ApplyRealPreviewResult(generation, request, result));
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer edit superseded this render or the page closed.
+        }
+        catch (ObjectDisposedException)
+        {
+            // The renderer was disposed during shutdown.
+        }
+    }
+
+    private void ApplyRealPreviewResult(int generation, DialogPreviewRequest request, DialogPreviewResult result)
+    {
+        if (_disposed || generation != _previewGeneration)
+        {
+            return;
+        }
+
+        IsRenderingRealPreview = false;
+        OnPropertyChanged(nameof(IsRenderingRealPreview));
+
+        if (!request.HasAnyDialog && result.Error is null)
+        {
+            RealWelcomePng = null;
+            RealProgressPng = null;
+            RealCompletionPng = null;
+            RealRestartPng = null;
+            UsingRealPreview = true;
+            RealPreviewDarkMode = request.DarkMode;
+            RealPreviewToolkitVersion = result.ToolkitVersion;
+            RealPreviewError = null;
+        }
+        else if (result.HasAnyImage)
+        {
+            RealWelcomePng = result.WelcomePng;
+            RealProgressPng = result.ProgressPng;
+            RealCompletionPng = result.CompletionPng;
+            RealRestartPng = result.RestartPng;
+            UsingRealPreview = true;
+            RealPreviewDarkMode = request.DarkMode;
+            RealPreviewToolkitVersion = result.ToolkitVersion;
+            RealPreviewError = result.Error;
+        }
+        else
+        {
+            ClearRealPreview(result.Error);
+            return;
+        }
+
+        NotifyRealPreviewState();
+    }
+
+    private void ClearRealPreview(string? error)
+    {
+        IsRenderingRealPreview = false;
+        UsingRealPreview = false;
+        RealPreviewToolkitVersion = string.Empty;
+        RealPreviewError = error;
+        RealWelcomePng = null;
+        RealProgressPng = null;
+        RealCompletionPng = null;
+        RealRestartPng = null;
+        NotifyRealPreviewState();
+    }
+
+    private void NotifyRealPreviewState()
+    {
+        OnPropertyChanged(nameof(CanRenderRealPreview));
+        OnPropertyChanged(nameof(IsRenderingRealPreview));
+        OnPropertyChanged(nameof(UsingRealPreview));
+        OnPropertyChanged(nameof(RealPreviewDarkMode));
+        OnPropertyChanged(nameof(RealPreviewToolkitVersion));
+        OnPropertyChanged(nameof(RealPreviewError));
+        OnPropertyChanged(nameof(PreviewStyleSubtitle));
+        OnPropertyChanged(nameof(RealWelcomePng));
+        OnPropertyChanged(nameof(RealProgressPng));
+        OnPropertyChanged(nameof(RealCompletionPng));
+        OnPropertyChanged(nameof(RealRestartPng));
+        NotifyRealPreviewVisibility();
+    }
+
+    private void NotifyRealPreviewVisibility()
+    {
+        OnPropertyChanged(nameof(HasRealWelcome));
+        OnPropertyChanged(nameof(ShowMockupWelcome));
+        OnPropertyChanged(nameof(HasRealProgress));
+        OnPropertyChanged(nameof(ShowMockupProgress));
+        OnPropertyChanged(nameof(HasRealCompletion));
+        OnPropertyChanged(nameof(ShowMockupCompletion));
+        OnPropertyChanged(nameof(HasRealRestart));
+        OnPropertyChanged(nameof(ShowMockupRestart));
+    }
+
+    private void CancelPendingPreview()
+    {
+        var cts = _previewCts;
+        _previewCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            cts.Dispose();
+        }
     }
 
     private void RefreshBrandingAssets()
@@ -1063,6 +1308,8 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial string NotShownReason { get; set; } = string.Empty;
 
+    [ObservableProperty] public partial string WelcomeHeading { get; set; } = "Welcome dialog";
+
     [ObservableProperty] public partial bool ShowProgress { get; set; } = true;
 
     [ObservableProperty] public partial string ProgressHeading { get; set; } = string.Empty;
@@ -1167,6 +1414,9 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             ? ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColorDark), lightAccent)
             : lightAccent;
 
+        var welcomeLocation = FormatWindowLocation(welcome.WindowLocation);
+        WelcomeHeading = $"Welcome dialog · {welcomeLocation}";
+
         var progress = ux.GetProgress(type);
         var plan = LiveProgress.PlanFor(project, type);
         ShowProgress = progress.Enabled;
@@ -1204,17 +1454,7 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             ProgressMessage = baseMessage;
             ProgressDetail = baseDetail;
         }
-        var location = progress.WindowLocation.Trim() switch
-        {
-            "" or "Default" or "Center" => "Centre",
-            "BottomRight" => "Bottom right",
-            "TopRight" => "Top right",
-            "BottomLeft" => "Bottom left",
-            "TopLeft" => "Top left",
-            "TopCenter" or "Top" => "Top centre",
-            "BottomCenter" or "Bottom" => "Bottom centre",
-            var other => other,
-        };
+        var location = FormatWindowLocation(progress.WindowLocation);
         ProgressHeading = $"Progress window · {location}";
 
         var completion = ux.CompletionPrompt;
@@ -1254,6 +1494,18 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
         RestartDetail = string.Join(" ", restartNotes);
     }
+
+    private static string FormatWindowLocation(string? location) => (location ?? string.Empty).Trim() switch
+    {
+        "" or "Default" or "Center" => "Centre",
+        "BottomRight" => "Bottom right",
+        "TopRight" => "Top right",
+        "BottomLeft" => "Bottom left",
+        "TopLeft" => "Top left",
+        "TopCenter" or "Top" => "Top centre",
+        "BottomCenter" or "Bottom" => "Bottom centre",
+        var other => other,
+    };
 }
 
 /// <summary>A ready-made choice for how much people see.</summary>

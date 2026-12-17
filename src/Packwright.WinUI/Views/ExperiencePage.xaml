@@ -9,7 +9,7 @@
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="390" />
+            <ColumnDefinition Width="410" />
         </Grid.ColumnDefinitions>
 
         <Grid>
@@ -883,7 +883,7 @@
             </ScrollViewer>
         </Grid>
 
-        <!-- Sticky Live Fluent Preview panel (390px) with Light | Dark toggle -->
+        <!-- Sticky Live Fluent Preview panel (410px) with Light | Dark toggle -->
         <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
             <ScrollViewer>
@@ -894,8 +894,16 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Preview" />
-                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.PreviewStyleSubtitle, Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Preview" VerticalAlignment="Center" />
+                                <ProgressRing Width="14" Height="14" VerticalAlignment="Center"
+                                              IsActive="{x:Bind Vm.IsRenderingRealPreview, Mode=OneWay}"
+                                              Visibility="{x:Bind local:Bind.Visible(Vm.IsRenderingRealPreview), Mode=OneWay}"
+                                              AutomationProperties.Name="Rendering preview" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.PreviewStyleSubtitle, Mode=OneWay}"
+                                       TextWrapping="Wrap"
+                                       ToolTipService.ToolTip="{x:Bind Vm.RealPreviewError, Mode=OneWay}" />
                         </StackPanel>
                         <SelectorBar x:Name="PreviewThemeBar" Grid.Column="1" SelectionChanged="OnPreviewThemeSelected" VerticalAlignment="Center">
                             <SelectorBarItem Text="Light" Tag="Light" />
@@ -903,89 +911,114 @@
                         </SelectorBar>
                     </Grid>
 
-                    <!-- Theme-switched Fluent dialog mockups -->
+                    <!-- Theme-switched real PSADT dialog renders (with automatic mockup fallback) -->
                     <Border x:Name="PreviewSurface" RequestedTheme="Light"
                             Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                             CornerRadius="10" Padding="14">
                         <StackPanel Spacing="14">
-                            <Border CornerRadius="10"
-                                    Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.IsVisible), Mode=OneWay}">
-                                <StackPanel Margin="18,16,18,16" Spacing="14">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid Width="40" Height="40">
-                                            <c:AppIconImage SourcePath="{x:Bind Vm.PreviewIconPath, Mode=OneWay}"
-                                                            Revision="{x:Bind Vm.PreviewIconStamp, Mode=OneWay}"
-                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewIcon), Mode=OneWay}" />
-                                            <Border Width="40" Height="40" CornerRadius="8"
-                                                    Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
-                                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewIcon), Mode=OneWay}">
-                                                <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="OnAccent" />
+                            <!-- Welcome dialog: real render or fallback mockup -->
+                            <StackPanel Spacing="8"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Preview.IsVisible), Mode=OneWay}">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                               Text="{x:Bind Vm.Preview.WelcomeHeading, Mode=OneWay}" VerticalAlignment="Center" />
+                                    <c:GlyphIcon Grid.Column="1" IconKey="maximize" GlyphSize="11" Tone="Muted" VerticalAlignment="Center"
+                                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasRealWelcome), Mode=OneWay}" />
+                                </Grid>
+                                <Button Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                        Background="Transparent" BorderThickness="0" CornerRadius="8"
+                                        Tag="Welcome" Click="OnZoomPreview"
+                                        ToolTipService.ToolTip="Select to view at actual size"
+                                        AutomationProperties.Name="Welcome dialog preview, select to enlarge"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasRealWelcome), Mode=OneWay}">
+                                    <Border CornerRadius="8" BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <c:DialogPreviewImage ImageBytes="{x:Bind Vm.RealWelcomePng, Mode=OneWay}" />
+                                    </Border>
+                                </Button>
+                                <Border CornerRadius="10"
+                                        Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowMockupWelcome), Mode=OneWay}">
+                                    <StackPanel Margin="18,16,18,16" Spacing="14">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Width="40" Height="40">
+                                                <c:AppIconImage SourcePath="{x:Bind Vm.PreviewIconPath, Mode=OneWay}"
+                                                                Revision="{x:Bind Vm.PreviewIconStamp, Mode=OneWay}"
+                                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewIcon), Mode=OneWay}" />
+                                                <Border Width="40" Height="40" CornerRadius="8"
+                                                        Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
+                                                        Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewIcon), Mode=OneWay}">
+                                                    <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="OnAccent" />
+                                                </Border>
+                                            </Grid>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock Text="{x:Bind Vm.Preview.AppTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
+                                                           TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <TextBlock Text="{x:Bind Vm.Preview.Subtitle, Mode=OneWay}" FontSize="12"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="{x:Bind Vm.Preview.Message, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                                   LineHeight="19" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind Vm.Preview.CustomMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                   Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCustomMessage), Mode=OneWay}" />
+                                        <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                                Padding="10,8"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasApps), Mode=OneWay}">
+                                            <ItemsRepeater ItemsSource="{x:Bind Vm.Preview.Apps, Mode=OneWay}">
+                                                <ItemsRepeater.Layout>
+                                                    <StackLayout Spacing="6" />
+                                                </ItemsRepeater.Layout>
+                                                <ItemsRepeater.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                                            <c:GlyphIcon IconKey="app-window" GlyphSize="15" Tone="Muted" />
+                                                            <TextBlock Text="{x:Bind}" FontSize="13" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsRepeater.ItemTemplate>
+                                            </ItemsRepeater>
+                                        </Border>
+                                        <TextBlock Text="{x:Bind Vm.Preview.DeferralText, Mode=OneWay}" FontSize="12.5"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasDeferral), Mode=OneWay}"
+                                                   LineHeight="18" TextWrapping="Wrap" />
+                                        <TextBlock Text="{x:Bind Vm.Preview.CountdownText, Mode=OneWay}" FontSize="12.5" FontWeight="SemiBold"
+                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap"
+                                                   Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCountdown), Mode=OneWay}" />
+                                        <Grid ColumnSpacing="8" Margin="0,4,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border CornerRadius="5" Padding="12,7"
+                                                    Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
+                                                <TextBlock Text="{x:Bind Vm.Preview.PrimaryButton, Mode=OneWay}" Foreground="#FFFFFF"
+                                                           FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </Border>
+                                            <Border Grid.Column="1" CornerRadius="5"
+                                                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                    BorderThickness="1" Padding="18,7"
+                                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowDefer), Mode=OneWay}">
+                                                <TextBlock Text="Defer" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="13" FontWeight="SemiBold" />
                                             </Border>
                                         </Grid>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock Text="{x:Bind Vm.Preview.AppTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
-                                                       TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                            <TextBlock Text="{x:Bind Vm.Preview.Subtitle, Mode=OneWay}" FontSize="12"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                                        </StackPanel>
-                                    </Grid>
-                                    <TextBlock Text="{x:Bind Vm.Preview.Message, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
-                                               LineHeight="19" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="{x:Bind Vm.Preview.CustomMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
-                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                               Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCustomMessage), Mode=OneWay}" />
-                                    <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                            Padding="10,8"
-                                            Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasApps), Mode=OneWay}">
-                                        <ItemsRepeater ItemsSource="{x:Bind Vm.Preview.Apps, Mode=OneWay}">
-                                            <ItemsRepeater.Layout>
-                                                <StackLayout Spacing="6" />
-                                            </ItemsRepeater.Layout>
-                                            <ItemsRepeater.ItemTemplate>
-                                                <DataTemplate x:DataType="x:String">
-                                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                                        <c:GlyphIcon IconKey="app-window" GlyphSize="15" Tone="Muted" />
-                                                        <TextBlock Text="{x:Bind}" FontSize="13" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </ItemsRepeater.ItemTemplate>
-                                        </ItemsRepeater>
-                                    </Border>
-                                    <TextBlock Text="{x:Bind Vm.Preview.DeferralText, Mode=OneWay}" FontSize="12.5"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasDeferral), Mode=OneWay}"
-                                               LineHeight="18" TextWrapping="Wrap" />
-                                    <TextBlock Text="{x:Bind Vm.Preview.CountdownText, Mode=OneWay}" FontSize="12.5" FontWeight="SemiBold"
-                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextWrapping="Wrap"
-                                               Visibility="{x:Bind local:Bind.Visible(Vm.Preview.HasCountdown), Mode=OneWay}" />
-                                    <Grid ColumnSpacing="8" Margin="0,4,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border CornerRadius="5" Padding="12,7"
-                                                Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
-                                            <TextBlock Text="{x:Bind Vm.Preview.PrimaryButton, Mode=OneWay}" Foreground="#FFFFFF"
-                                                       FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                        </Border>
-                                        <Border Grid.Column="1" CornerRadius="5"
-                                                Background="{ThemeResource ControlFillColorDefaultBrush}"
-                                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                                BorderThickness="1" Padding="18,7"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowDefer), Mode=OneWay}">
-                                            <TextBlock Text="Defer" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="13" FontWeight="SemiBold" />
-                                        </Border>
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
 
                             <Border CornerRadius="8" Padding="14,12"
                                     Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
@@ -998,13 +1031,34 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- Progress window: real render or fallback mockup -->
                             <StackPanel Spacing="8"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowProgress), Mode=OneWay}">
-                                <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
-                                           Text="{x:Bind Vm.Preview.ProgressHeading, Mode=OneWay}" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                               Text="{x:Bind Vm.Preview.ProgressHeading, Mode=OneWay}" VerticalAlignment="Center" />
+                                    <c:GlyphIcon Grid.Column="1" IconKey="maximize" GlyphSize="11" Tone="Muted" VerticalAlignment="Center"
+                                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasRealProgress), Mode=OneWay}" />
+                                </Grid>
+                                <Button Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                        Background="Transparent" BorderThickness="0" CornerRadius="8"
+                                        Tag="Progress" Click="OnZoomPreview"
+                                        ToolTipService.ToolTip="Select to view at actual size"
+                                        AutomationProperties.Name="Progress window preview, select to enlarge"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasRealProgress), Mode=OneWay}">
+                                    <Border CornerRadius="8" BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <c:DialogPreviewImage ImageBytes="{x:Bind Vm.RealProgressPng, Mode=OneWay}" />
+                                    </Border>
+                                </Button>
                                 <Border CornerRadius="10"
                                         Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowMockupProgress), Mode=OneWay}">
                                     <StackPanel Margin="18,16,18,16" Spacing="12">
                                         <Grid ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
@@ -1048,12 +1102,33 @@
                                 </Border>
                             </StackPanel>
 
+                            <!-- Completion message: real render or fallback mockup -->
                             <StackPanel Spacing="8"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowCompletion), Mode=OneWay}">
-                                <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Completion message" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Completion message" VerticalAlignment="Center" />
+                                    <c:GlyphIcon Grid.Column="1" IconKey="maximize" GlyphSize="11" Tone="Muted" VerticalAlignment="Center"
+                                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasRealCompletion), Mode=OneWay}" />
+                                </Grid>
+                                <Button Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                        Background="Transparent" BorderThickness="0" CornerRadius="8"
+                                        Tag="Completion" Click="OnZoomPreview"
+                                        ToolTipService.ToolTip="Select to view at actual size"
+                                        AutomationProperties.Name="Completion message preview, select to enlarge"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasRealCompletion), Mode=OneWay}">
+                                    <Border CornerRadius="8" BorderThickness="1"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                        <c:DialogPreviewImage ImageBytes="{x:Bind Vm.RealCompletionPng, Mode=OneWay}" />
+                                    </Border>
+                                </Button>
                                 <Border CornerRadius="10"
                                         Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowMockupCompletion), Mode=OneWay}">
                                     <StackPanel Margin="16,14" Spacing="10">
                                         <TextBlock Text="{x:Bind Vm.Preview.CompletionMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -1066,13 +1141,38 @@
                                 </Border>
                             </StackPanel>
 
+                            <!-- Restart prompt: real render or fallback mockup -->
                             <StackPanel Spacing="8"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowRestart), Mode=OneWay}">
-                                <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
-                                           Text="{x:Bind Vm.Preview.RestartHeading, Mode=OneWay}" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                               Text="{x:Bind Vm.Preview.RestartHeading, Mode=OneWay}" VerticalAlignment="Center" />
+                                    <c:GlyphIcon Grid.Column="1" IconKey="maximize" GlyphSize="11" Tone="Muted" VerticalAlignment="Center"
+                                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasRealRestart), Mode=OneWay}" />
+                                </Grid>
+                                <StackPanel Spacing="6"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasRealRestart), Mode=OneWay}">
+                                    <Button Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                            Background="Transparent" BorderThickness="0" CornerRadius="8"
+                                            Tag="Restart" Click="OnZoomPreview"
+                                            ToolTipService.ToolTip="Select to view at actual size"
+                                            AutomationProperties.Name="Restart prompt preview, select to enlarge">
+                                        <Border CornerRadius="8" BorderThickness="1"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                            <c:DialogPreviewImage ImageBytes="{x:Bind Vm.RealRestartPng, Mode=OneWay}" />
+                                        </Border>
+                                    </Button>
+                                    <TextBlock Text="{x:Bind Vm.Preview.RestartDetail, Mode=OneWay}" FontSize="11.5" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
                                 <Border CornerRadius="10"
                                         Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowMockupRestart), Mode=OneWay}">
                                     <StackPanel Margin="16,14" Spacing="10">
                                         <TextBlock Text="{x:Bind Vm.Preview.RestartMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
                                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />

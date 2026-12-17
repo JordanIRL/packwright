@@ -59,6 +59,7 @@ public static class Icons
         ["list-checks"] = 0xE762,
         ["list-tree"] = 0xE8FD,
         ["loader-circle"] = 0xE895,
+        ["maximize"] = 0xE740,
         ["message-square"] = 0xE8F2,
         ["message-square-text"] = 0xE8BD,
         ["moon"] = 0xE708,

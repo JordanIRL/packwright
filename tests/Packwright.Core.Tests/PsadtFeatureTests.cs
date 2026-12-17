@@ -1092,7 +1092,7 @@ public class PsadtFeatureTests
             var exp = Assert.IsType<ExperiencePageViewModel>(main.CurrentPage);
             Assert.Equal(ExperienceTab.Welcome, exp.SelectedTab);
             Assert.True(exp.IsWelcomeTab);
-            Assert.Equal("Live Fluent dialog preview", exp.PreviewStyleSubtitle);
+            Assert.Contains("preview", exp.PreviewStyleSubtitle, StringComparison.OrdinalIgnoreCase);
 
             exp.SelectProgress();
             Assert.True(exp.IsProgressTab);

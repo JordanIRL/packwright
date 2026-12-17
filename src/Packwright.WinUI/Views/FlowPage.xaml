@@ -556,17 +556,25 @@
                                                  Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasAdvancedFields), Mode=OneWay, FallbackValue=Collapsed}"
                                                  Command="{x:Bind Vm.ToggleAdvancedCommand}">
                                     <Grid>
-                                        <TextBlock Text="Show more options"
+                                        <TextBlock Text="{x:Bind Vm.SelectedStep.MoreOptionsLabel, Mode=OneWay, FallbackValue='Show more options'}"
+                                                   TextWrapping="Wrap"
                                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.SelectedStep.ShowAdvanced), Mode=OneWay, FallbackValue=Collapsed}" />
                                         <TextBlock Text="Show fewer options"
                                                    Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.ShowAdvanced), Mode=OneWay, FallbackValue=Collapsed}" />
                                     </Grid>
                                 </HyperlinkButton>
 
-                                <!-- Condition disclosure -->
-                                <Expander Header="When to run" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.SelectedStep.HasCondition, Mode=OneWay, FallbackValue=False}"
-                                          Visibility="{x:Bind local:Bind.VisibleAny(Vm.Ui.ShowAdvanced, Vm.SelectedStep.HasCondition), Mode=OneWay, FallbackValue=Collapsed}">
+                                <!-- Condition disclosure (always accessible, with live status summary) -->
+                                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          IsExpanded="{x:Bind Vm.SelectedStep.HasCondition, Mode=OneWay, FallbackValue=False}">
+                                    <Expander.Header>
+                                        <StackPanel Spacing="1" Padding="0,4">
+                                            <TextBlock FontWeight="SemiBold" Text="When to run" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                                       Text="{x:Bind Vm.SelectedStep.ConditionHeaderSummary, Mode=OneWay, FallbackValue='Always runs'}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Expander.Header>
                                     <StackPanel Spacing="10">
                                         <ComboBox ItemsSource="{x:Bind Vm.SelectedStep.ConditionOptions, Mode=OneWay, FallbackValue={x:Null}}"
                                                   SelectedItem="{x:Bind Vm.SelectedStep.SelectedCondition, Mode=OneWay, FallbackValue={x:Null}}"
@@ -594,10 +602,17 @@
                                     </StackPanel>
                                 </Expander>
 
-                                <!-- Error handling disclosure -->
-                                <Expander Header="Failure handling" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=OneWay, FallbackValue=False}"
-                                          Visibility="{x:Bind local:Bind.VisibleAny(Vm.Ui.ShowAdvanced, Vm.SelectedStep.ContinueOnError), Mode=OneWay, FallbackValue=Collapsed}">
+                                <!-- Error handling disclosure (always accessible, with live status summary) -->
+                                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          IsExpanded="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=OneWay, FallbackValue=False}">
+                                    <Expander.Header>
+                                        <StackPanel Spacing="1" Padding="0,4">
+                                            <TextBlock FontWeight="SemiBold" Text="Failure handling" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                                       Text="{x:Bind Vm.SelectedStep.FailureHeaderSummary, Mode=OneWay, FallbackValue='Stops deployment if this step fails'}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Expander.Header>
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -623,9 +638,8 @@
                                              AutomationProperties.Name="Step note" />
                                 </StackPanel>
 
-                                <!-- Generated PowerShell disclosure -->
-                                <Expander Header="Generated PowerShell" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                                <!-- Generated PowerShell disclosure (always accessible in 1 click) -->
+                                <Expander Header="Generated PowerShell" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                     <StackPanel Spacing="10">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyPreviewCommand}">
@@ -693,8 +707,24 @@
                         </Grid>
                         <TextBox x:Name="PaletteSearch"
                                  Text="{x:Bind Vm.Palette.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 PlaceholderText="Search, for example msi, registry or shortcut"
+                                 PlaceholderText="Search, for example msi, wim, font, registry or shortcut"
                                  AutomationProperties.Name="Search steps" />
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.Palette.ShowCategories), Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.Palette.Categories}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Orientation="Horizontal" Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PaletteCategoryChip">
+                                        <Button Padding="10,4" CornerRadius="14" FontSize="12"
+                                                Style="{x:Bind local:Bind.ButtonStyle(IsSelected)}"
+                                                Tag="{x:Bind}" Click="OnPickPaletteCategory"
+                                                Content="{x:Bind Label}" />
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </ScrollViewer>
                     </StackPanel>
                     <ScrollViewer Grid.Row="1">
                         <ItemsRepeater ItemsSource="{x:Bind Vm.Palette.Groups}" Margin="12,0,12,14">
@@ -724,6 +754,7 @@
                                                                 <c:WrapPanel HorizontalSpacing="6" VerticalSpacing="2">
                                                                     <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                                     <c:StatusBadge Text="{x:Bind VersionBadge}" Tone="Default"
+                                                                                   ToolTipService.ToolTip="Requires PSAppDeployToolkit 4.2 or later"
                                                                                    Visibility="{x:Bind local:Bind.Visible(HasVersionBadge)}" />
                                                                 </c:WrapPanel>
                                                                 <TextBlock Style="{StaticResource CaptionStyle}"

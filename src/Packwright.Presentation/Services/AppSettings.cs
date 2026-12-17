@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Packwright.Core.Models;
 
 namespace Packwright.App.Services;
 
@@ -11,6 +12,39 @@ public sealed class AppSettings
     public string Author { get; set; } = string.Empty;
 
     public string Company { get; set; } = string.Empty;
+
+    /// <summary>Central PNG/JPG fallback logo used when a package has no app-specific icon.</summary>
+    public string DefaultLogoPath { get; set; } = string.Empty;
+
+    /// <summary>Default dialog style for new packages: Fluent or Classic.</summary>
+    public string DefaultDialogStyle { get; set; } = "Fluent";
+
+    /// <summary>Default Fluent accent colour (0xAARRGGBB or #RRGGBB) for new packages.</summary>
+    public string DefaultAccentColor { get; set; } = string.Empty;
+
+    /// <summary>Optional dark-mode accent colour (PSADT 4.2+) for new packages.</summary>
+    public string DefaultAccentColorDark { get; set; } = string.Empty;
+
+    /// <summary>Default dialog language override for new packages. Empty matches Windows.</summary>
+    public string DefaultLanguage { get; set; } = string.Empty;
+
+    /// <summary>Default welcome prompt preset for new packages (Quiet, AskToClose, AllowDefer, AlwaysAsk).</summary>
+    public string DefaultExperiencePreset { get; set; } = string.Empty;
+
+    /// <summary>Default toolkit log folder for new packages. Empty uses toolkit default.</summary>
+    public string DefaultLogPath { get; set; } = string.Empty;
+
+    /// <summary>Default log organisation for new packages: Flat, Subfolder or Hierarchy.</summary>
+    public string DefaultLogLayout { get; set; } = "Flat";
+
+    /// <summary>Default file copy engine for new packages: empty/Native or Robocopy.</summary>
+    public string DefaultFileCopyMode { get; set; } = string.Empty;
+
+    public bool DefaultCompressLogs { get; set; }
+
+    public bool DefaultLogDebugMessage { get; set; }
+
+    public bool DefaultBalloonNotifications { get; set; }
 
     /// <summary>System, Light or Dark.</summary>
     public string Theme { get; set; } = "System";
@@ -24,6 +58,74 @@ public sealed class AppSettings
 
     /// <summary>Shows every setting instead of the essentials.</summary>
     public bool ShowAdvanced { get; set; }
+
+    /// <summary>Applies user defaults from Settings to a newly created package.</summary>
+    public void ApplyToNewPackage(PackageProject project)
+    {
+        if (!string.IsNullOrWhiteSpace(Author))
+        {
+            project.App.ScriptAuthor = Author.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(Company))
+        {
+            project.Toolkit.CompanyName = Company.Trim();
+        }
+
+        if (string.Equals(DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase))
+        {
+            project.Toolkit.DialogStyle = "Classic";
+        }
+        else
+        {
+            project.Toolkit.DialogStyle = "Fluent";
+        }
+
+        if (!string.IsNullOrWhiteSpace(DefaultAccentColor))
+        {
+            project.Toolkit.FluentAccentColor = DefaultAccentColor.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(DefaultAccentColorDark))
+        {
+            project.Toolkit.FluentAccentColorDark = DefaultAccentColorDark.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(DefaultLanguage))
+        {
+            project.Toolkit.LanguageOverride = DefaultLanguage.Trim();
+        }
+
+        if (Enum.TryParse<ExperiencePreset>(DefaultExperiencePreset, ignoreCase: true, out var preset))
+        {
+            ExperiencePresets.Apply(project.Experience.InstallWelcome, preset);
+        }
+
+        if (!string.IsNullOrWhiteSpace(DefaultLogPath))
+        {
+            project.Toolkit.LogPath = DefaultLogPath.Trim();
+        }
+
+        if (string.Equals(DefaultLogLayout, "Hierarchy", StringComparison.OrdinalIgnoreCase))
+        {
+            project.Toolkit.LogToHierarchy = true;
+            project.Toolkit.LogToSubfolder = false;
+        }
+        else if (string.Equals(DefaultLogLayout, "Subfolder", StringComparison.OrdinalIgnoreCase))
+        {
+            project.Toolkit.LogToSubfolder = true;
+            project.Toolkit.LogToHierarchy = false;
+        }
+
+        if (string.Equals(DefaultFileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase))
+        {
+            project.Toolkit.FileCopyMode = "Robocopy";
+        }
+
+        project.Toolkit.CompressLogs = DefaultCompressLogs;
+        project.Toolkit.LogDebugMessage = DefaultLogDebugMessage;
+        project.Toolkit.BalloonNotifications = DefaultBalloonNotifications;
+    }
 
     [JsonIgnore]
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packwright");
@@ -48,6 +150,15 @@ public sealed class AppSettings
                 settings.StorageFolder = targetFolder;
                 settings.Author ??= string.Empty;
                 settings.Company ??= string.Empty;
+                settings.DefaultLogoPath ??= string.Empty;
+                settings.DefaultDialogStyle ??= "Fluent";
+                settings.DefaultAccentColor ??= string.Empty;
+                settings.DefaultAccentColorDark ??= string.Empty;
+                settings.DefaultLanguage ??= string.Empty;
+                settings.DefaultExperiencePreset ??= string.Empty;
+                settings.DefaultLogPath ??= string.Empty;
+                settings.DefaultLogLayout ??= "Flat";
+                settings.DefaultFileCopyMode ??= string.Empty;
                 settings.Theme ??= "System";
                 settings.DefaultToolkitVersion ??= string.Empty;
                 settings.RecentProjects ??= [];

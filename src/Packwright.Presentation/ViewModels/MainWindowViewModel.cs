@@ -96,6 +96,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             UpdateBadges();
             RefreshWorkspaceHeader();
         }
+        else if (e.PropertyName == nameof(SettingsPage.DefaultLogoPath))
+        {
+            _appIcon?.Refresh();
+            if (Session is not null)
+            {
+                _deploymentHub?.Script.OnProjectChanged();
+                _experiencePage?.OnProjectChanged();
+                _overviewPage?.Refresh();
+                CheckSourcesInBackground(Session, full: true);
+            }
+        }
     }
 
     private void OnUiPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -1249,7 +1260,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Replaces the open project without asking.</summary>
     public void OpenSession(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
-        Session = new ProjectSession(project, path, () => SettingsPage.DefaultToolkit);
+        Session = new ProjectSession(project, path, () => SettingsPage.DefaultToolkit, () => Settings.DefaultLogoPath);
         foreach (var id in stepsToReview ?? [])
         {
             Session.StepsToReview.Add(id);
@@ -1607,6 +1618,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var project = await Task.Run(() => ProjectFactory.CreateFromInstaller(path, Settings.Author, Settings.Company));
+            Settings.ApplyToNewPackage(project);
             project.Toolkit.Version = SettingsPage.DefaultToolkit?.Version ?? string.Empty;
             if (await OpenSessionAsync(project, null))
             {

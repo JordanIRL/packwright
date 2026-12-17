@@ -15,6 +15,9 @@ public sealed class BuildOptions
 
     /// <summary>Folder that receives Package, Intune, Sandbox and Remediation sub-folders.</summary>
     public required string OutputPath { get; init; }
+
+    /// <summary>Optional central PNG/JPG logo used when the project has no app-specific icon.</summary>
+    public string? DefaultLogoPath { get; init; }
 }
 
 public sealed class BuildResult
@@ -69,7 +72,10 @@ public static partial class PackageBuilder
 
         CheckSource(toolkit.Path, directory: true);
         CheckSource(project.FilePath);
-        CheckSource(project.ResolvePath(project.App.IconPath));
+        var effectiveIcon = !string.IsNullOrWhiteSpace(project.App.IconPath)
+            ? project.ResolvePath(project.App.IconPath)
+            : options.DefaultLogoPath;
+        CheckSource(effectiveIcon);
         CheckSource(project.ResolvePath(project.Toolkit.BannerPath));
         foreach (var rule in RegistryTarget.Markers(project, DeploymentType.Install))
         {
@@ -139,11 +145,13 @@ public static partial class PackageBuilder
 
         // App icon (used for both light and dark toolkit dialogs and Company Portal) and optional Classic banner.
         var assetNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var stagedIcon = CopyAppIcon(project, packageDir, assetNames, result);
+        var stagedIcon = CopyAppIcon(project, options.DefaultLogoPath, packageDir, assetNames, result);
         staged.Add(new(stagedIcon));
         if (stagedIcon is not null)
         {
-            Report("Added app icon for dialogs and Company Portal");
+            Report(string.IsNullOrWhiteSpace(project.App.IconPath)
+                ? "Added default logo from Settings for dialogs and Company Portal"
+                : "Added app icon for dialogs and Company Portal");
         }
 
         staged.Add(new(CopyAsset(project, project.Toolkit.BannerPath, "Banner", packageDir, assetNames, result)));
@@ -438,24 +446,29 @@ public static partial class PackageBuilder
         }
     }
 
-    private static string? CopyAppIcon(PackageProject project, string packageDir, Dictionary<string, string> names, BuildResult result)
+    private static string? CopyAppIcon(PackageProject project, string? defaultLogoPath, string packageDir, Dictionary<string, string> names, BuildResult result)
     {
-        var path = project.App.IconPath;
+        var hasOwnIcon = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var path = hasOwnIcon ? project.App.IconPath : (defaultLogoPath ?? string.Empty);
         if (string.IsNullOrWhiteSpace(path))
         {
             return null;
         }
 
-        var source = project.ResolvePath(path).Trim();
+        var source = (hasOwnIcon ? project.ResolvePath(path) : path).Trim();
         if (!AppIcon.IsSupportedPath(source))
         {
-            result.Warnings.Add($"App icon {path.Trim()} must be a PNG or JPG image.");
+            result.Warnings.Add(hasOwnIcon
+                ? $"App icon {path.Trim()} must be a PNG or JPG image."
+                : $"Default logo {path.Trim()} in Settings must be a PNG or JPG image.");
             return null;
         }
 
         if (!File.Exists(source))
         {
-            result.Warnings.Add($"App icon {path.Trim()} wasn't found.");
+            result.Warnings.Add(hasOwnIcon
+                ? $"App icon {path.Trim()} wasn't found."
+                : $"Default logo {path.Trim()} from Settings wasn't found.");
             return null;
         }
 

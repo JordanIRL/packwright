@@ -9,13 +9,14 @@ public readonly record struct PackageSource(string? Path, bool IsDirectory = fal
 public static class PackageSources
 {
     /// <summary>Capture paths on the caller's thread before reading files in the background.</summary>
-    public static PackageSource[] Capture(PackageProject project)
+    public static PackageSource[] Capture(PackageProject project, string? defaultLogoPath = null)
     {
         PackageSource Image(string path, bool requireSupported = false) =>
             new(string.IsNullOrWhiteSpace(path) || (requireSupported && !AppIcon.IsSupportedPath(path)) ? null : project.ResolvePath(path), Optional: true);
+        var effectiveIcon = !string.IsNullOrWhiteSpace(project.App.IconPath) ? project.App.IconPath : (defaultLogoPath ?? string.Empty);
         return [
             .. project.Files.Select(f => new PackageSource(project.ResolvePath(f.SourcePath), f.IsDirectory)),
-            Image(project.App.IconPath, requireSupported: true),
+            Image(effectiveIcon, requireSupported: true),
             Image(project.Toolkit.BannerPath),
         ];
     }

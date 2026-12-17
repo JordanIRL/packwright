@@ -7,14 +7,15 @@
              xmlns:vm="using:Packwright.App.ViewModels"
              xmlns:pk="using:Packwright.Core.Packaging">
     <ScrollViewer>
-        <Grid Margin="28,8,28,40" MaxWidth="1120" HorizontalAlignment="Stretch" ColumnSpacing="20">
+        <Grid Margin="28,8,28,40" MaxWidth="1160" HorizontalAlignment="Stretch" ColumnSpacing="20">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.15*" />
-                <ColumnDefinition Width="0.85*" />
+                <ColumnDefinition Width="1.05*" />
+                <ColumnDefinition Width="0.95*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left column: PSAppDeployToolkit library -->
-            <Border Style="{StaticResource CardStyle}" Padding="22,20" VerticalAlignment="Top">
+            <!-- Left column: PSAppDeployToolkit library & Toolkit defaults -->
+            <StackPanel Spacing="16" VerticalAlignment="Top">
+            <Border Style="{StaticResource CardStyle}" Padding="22,20">
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="4">
                         <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="PSAppDeployToolkit versions" />
@@ -143,24 +144,204 @@
                 </StackPanel>
             </Border>
 
+            <!-- Toolkit & logging defaults for new packages -->
+            <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                <StackPanel Spacing="14">
+                    <StackPanel Spacing="3">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Default toolkit &amp; logging" />
+                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                   Text="Applied automatically to new packages. Written to Config\config.psd1 on build." />
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default log folder" />
+                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                 Text="{x:Bind Vm.DefaultLogPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="$envWinDir\Logs\Software (toolkit default)"
+                                 AutomationProperties.Name="Default log folder" />
+                    </StackPanel>
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log organisation" />
+                            <ComboBox ItemsSource="{x:Bind Vm.DefaultLogLayouts}"
+                                      SelectedItem="{x:Bind Vm.SelectedDefaultLogLayout, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Default log organisation" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
+                            <ComboBox ItemsSource="{x:Bind Vm.DefaultFileCopyModes}"
+                                      SelectedItem="{x:Bind Vm.SelectedDefaultFileCopyMode, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Default file copy engine" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel Spacing="6">
+                        <CheckBox IsChecked="{x:Bind Vm.DefaultCompressLogs, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                  Content="Compress logs into a zip when finished" />
+                        <CheckBox IsChecked="{x:Bind Vm.DefaultLogDebugMessage, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                  Content="Include detailed debug entries in logs" />
+                        <CheckBox IsChecked="{x:Bind Vm.DefaultBalloonNotifications, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                  Content="Show tray notifications when deployments start and end" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            </StackPanel>
+
             <!-- Right column: Defaults, Appearance and About -->
             <StackPanel Grid.Column="1" Spacing="16" VerticalAlignment="Top">
                 <Border Style="{StaticResource CardStyle}" Padding="22,20">
                     <StackPanel Spacing="14">
-                        <StackPanel Spacing="2">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="New packages" />
+                        <StackPanel Spacing="3">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Branding &amp; new package defaults" />
                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Pre-filled when you start a package from an installer." />
+                                       Text="The default logo applies immediately to any package without its own icon. Other fields pre-fill new packages." />
                         </StackPanel>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Author" />
-                            <TextBox Text="{x:Bind Vm.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Your name or team" AutomationProperties.Name="Author" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Author" />
+                                <TextBox Text="{x:Bind Vm.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Your name or team" AutomationProperties.Name="Author" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation" />
+                                <TextBox Text="{x:Bind Vm.Company, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Shown in dialogs" AutomationProperties.Name="Organisation" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Central default logo -->
+                        <StackPanel Spacing="6">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default app logo" />
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="42" Height="42" CornerRadius="8"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <Grid>
+                                            <c:AppIconImage SourcePath="{x:Bind Vm.DefaultLogoPath, Mode=OneWay}"
+                                                            Revision="{x:Bind Vm.DefaultLogoStamp, Mode=OneWay}"
+                                                            Margin="4"
+                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultLogoPreview), Mode=OneWay}" />
+                                            <c:GlyphIcon IconKey="image" GlyphSize="18" Tone="Muted"
+                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasDefaultLogo), Mode=OneWay}" />
+                                            <c:ToneBorder CornerRadius="7" Tone="WarningSoft"
+                                                          Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultLogoProblem), Mode=OneWay}">
+                                                <c:GlyphIcon IconKey="triangle-alert" GlyphSize="18" Tone="Warning" />
+                                            </c:ToneBorder>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.DefaultLogoTitle, Mode=OneWay}"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.DefaultLogoSubtitle, Mode=OneWay}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Command="{x:Bind Vm.BrowseDefaultLogoCommand}"
+                                                Content="{x:Bind Vm.DefaultLogoBrowseLabel, Mode=OneWay}"
+                                                AutomationProperties.Name="Choose default logo" />
+                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearDefaultLogoCommand}"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultLogo), Mode=OneWay}"
+                                                ToolTipService.ToolTip="Remove default logo" AutomationProperties.Name="Remove default logo">
+                                            <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
                         </StackPanel>
+
                         <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation" />
-                            <TextBox Text="{x:Bind Vm.Company, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Shown in deployment dialogs" AutomationProperties.Name="Organisation" />
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default prompt style" />
+                            <ComboBox ItemsSource="{x:Bind Vm.DefaultPresets}"
+                                      SelectedItem="{x:Bind Vm.SelectedDefaultPreset, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Default prompt style" />
+                        </StackPanel>
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog style" />
+                                <ComboBox ItemsSource="{x:Bind Vm.DefaultDialogStyles}"
+                                          SelectedItem="{x:Bind Vm.SelectedDefaultDialogStyle, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default dialog style" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog language" />
+                                <ComboBox ItemsSource="{x:Bind Vm.DefaultLanguages}"
+                                          SelectedItem="{x:Bind Vm.SelectedDefaultLanguage, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default dialog language" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.IsDefaultFluent), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default accent colour" />
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="32" Height="32" CornerRadius="6"
+                                        Background="{x:Bind Vm.DefaultAccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
+                                <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.DefaultAccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                         KeyDown="OnDefaultAccentKeyDown"
+                                         PlaceholderText="#0078D4" AutomationProperties.Name="Default accent colour" />
+                                <ItemsRepeater Grid.Column="2" ItemsSource="{x:Bind Vm.AccentSwatches}" VerticalAlignment="Center">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Orientation="Horizontal" Spacing="5" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <Button Width="20" Height="20" Padding="0" CornerRadius="10" BorderThickness="0"
+                                                    Background="{x:Bind Converter={StaticResource HexToBrush}}"
+                                                    ToolTipService.ToolTip="{x:Bind}"
+                                                    AutomationProperties.Name="{x:Bind}"
+                                                    Tag="{x:Bind}" Click="OnUseDefaultSwatch" />
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </Grid>
+
+                            <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.ShowDefaultDarkAccent), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default dark mode accent colour" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="32" Height="32" CornerRadius="6"
+                                            Background="{x:Bind Vm.DefaultDarkAccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
+                                    <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.DefaultDarkAccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                             KeyDown="OnDefaultDarkAccentKeyDown"
+                                             PlaceholderText="Match light" AutomationProperties.Name="Default dark mode accent colour" />
+                                    <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}"
+                                            Command="{x:Bind Vm.ClearDefaultDarkAccentCommand}"
+                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultDarkAccent), Mode=OneWay}"
+                                            ToolTipService.ToolTip="Match light mode" AutomationProperties.Name="Clear default dark mode accent colour">
+                                        <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                    </Button>
+                                    <TextBlock Grid.Column="3" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"
+                                               Text="PSADT 4.2+. Empty matches light mode." TextWrapping="Wrap" />
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -181,7 +362,7 @@
                         <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5" TextWrapping="Wrap"
                                    Text="Builds deployment packages for PSAppDeployToolkit, an open-source project licensed under the GNU Lesser General Public License 3.0. Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team." />
                         <StackPanel Orientation="Horizontal" Spacing="12" Margin="-10,2,0,0">
-                            <HyperlinkButton Content="Toolkit documentation" NavigateUri="https://psappdeploytoolkit.com/docs" />
+                            <HyperlinkButton Content="Toolkit documentation" NavigateUri="https://psappdeploytoolkit.com/docs/introduction" />
                             <HyperlinkButton Content="Toolkit releases" NavigateUri="https://github.com/PSAppDeployToolkit/PSAppDeployToolkit/releases" />
                         </StackPanel>
                     </StackPanel>

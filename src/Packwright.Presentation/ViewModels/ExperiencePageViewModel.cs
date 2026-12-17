@@ -36,6 +36,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Experience.InstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged += OnProgressPropertyChanged;
+        Experience.CompletionPrompt.PropertyChanged += OnCompletionPropertyChanged;
         Experience.RestartPrompt.PropertyChanged += OnRestartPropertyChanged;
         Presets = ExperiencePresets.All.Select(p => new PresetOptionViewModel(p)).ToList();
         RefreshPreview();
@@ -54,6 +55,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Experience.InstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged -= OnProgressPropertyChanged;
+        Experience.CompletionPrompt.PropertyChanged -= OnCompletionPropertyChanged;
         Experience.RestartPrompt.PropertyChanged -= OnRestartPropertyChanged;
         Welcome.Detach();
     }
@@ -136,9 +138,12 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     private void OnProgressPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshPreview();
 
+    private void OnCompletionPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshPreview();
+
     private void OnRestartPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         OnPropertyChanged(nameof(ShowToolkit42RestartOptions));
+        RefreshPreview();
     }
 
     private void OnToolkitPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -184,6 +189,62 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     }
 
     public bool IsCustomPreset => SelectedPreset is null;
+
+    public bool ExpandWelcomeDetails => Ui.ShowAdvanced || IsCustomPreset;
+
+    /// <summary>Concise one-line summary shown in the prompt customisation expander header.</summary>
+    public string WelcomeDetailsSummary
+    {
+        get
+        {
+            var o = Welcome.Options;
+            var parts = new List<string>();
+            if (o.Mode == WelcomeMode.Never)
+            {
+                return "Welcome dialog turned off";
+            }
+
+            if (o.Silent)
+            {
+                parts.Add("Silent close");
+            }
+            else
+            {
+                parts.Add(o.Mode == WelcomeMode.Always ? "Always shown" : "Shown when listed apps run");
+                if (o.AllowDefer || o.AllowDeferOnlyWhenAppsOpen)
+                {
+                    parts.Add(o.DeferTimes is > 0 ? $"Up to {o.DeferTimes} deferrals" : "Deferrals on");
+                }
+
+                if (ScriptGenerator.WelcomeCountdown(o, HasProcesses) is { } cd)
+                {
+                    parts.Add($"{cd.Seconds}s countdown");
+                }
+
+                if (o.PromptToSave)
+                {
+                    parts.Add("Ask to save");
+                }
+
+                if (o.ContinueOnProcessClosure)
+                {
+                    parts.Add("Auto-continue");
+                }
+
+                if (o.BlockExecution)
+                {
+                    parts.Add("Block relaunch");
+                }
+            }
+
+            if (o.CheckDiskSpace)
+            {
+                parts.Add("Disk space check");
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
 
     public string AppsToCloseHint => HasProcesses
         ? "Choose what happens before installation."
@@ -467,6 +528,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         {
             SelectedType = DeploymentType.Install;
         }
+
+        OnPropertyChanged(nameof(ExpandWelcomeDetails));
     }
 
     public override void OnProjectChanged()
@@ -485,6 +548,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
         OnPropertyChanged(nameof(SelectedPreset));
         OnPropertyChanged(nameof(IsCustomPreset));
+        OnPropertyChanged(nameof(ExpandWelcomeDetails));
+        OnPropertyChanged(nameof(WelcomeDetailsSummary));
         OnPropertyChanged(nameof(AppsToCloseHint));
         OnPropertyChanged(nameof(SelectedWelcomeLocation));
         OnPropertyChanged(nameof(SelectedProgressLocation));
@@ -761,6 +826,20 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial double ProgressPercent { get; set; }
 
+    [ObservableProperty] public partial bool ShowCompletion { get; set; }
+
+    [ObservableProperty] public partial string CompletionMessage { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string CompletionButton { get; set; } = "OK";
+
+    [ObservableProperty] public partial bool ShowRestart { get; set; }
+
+    [ObservableProperty] public partial string RestartHeading { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial string RestartDetail { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial bool RestartAllowCancel { get; set; }
+
     public bool HasApps => Apps.Count > 0;
 
     public bool HasCustomMessage => CustomMessage.Length > 0;
@@ -885,6 +964,40 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             var other => other,
         };
         ProgressHeading = $"Progress window · {location}";
+
+        var completion = ux.CompletionPrompt;
+        ShowCompletion = type == DeploymentType.Install && completion.Enabled && !string.IsNullOrWhiteSpace(completion.Message);
+        CompletionMessage = completion.Message.Trim();
+        CompletionButton = string.IsNullOrWhiteSpace(completion.ButtonText) ? "OK" : completion.ButtonText.Trim();
+
+        var restart = ux.RestartPrompt;
+        ShowRestart = type == DeploymentType.Install && restart.Enabled;
+        RestartAllowCancel = restart.AllowCancel;
+        var restartNotes = new List<string>();
+        if (restart.NoCountdown)
+        {
+            RestartHeading = "Restart prompt · No countdown";
+            restartNotes.Add("Users choose when to restart.");
+        }
+        else
+        {
+            var secs = restart.CountdownSeconds ?? 60;
+            RestartHeading = $"Restart prompt · {TimeSpan.FromSeconds(secs):hh\\:mm\\:ss} countdown";
+            restartNotes.Add($"Restarts automatically after {secs} seconds.");
+        }
+
+        if (restart.NoForceCloseApps)
+        {
+            restartNotes.Add("Closes apps gracefully.");
+        }
+
+        if (restart.SilentRestart)
+        {
+            var delay = restart.SilentCountdownSeconds is > 0 ? $" after {restart.SilentCountdownSeconds}s" : string.Empty;
+            restartNotes.Add($"Silent installs restart automatically{delay}.");
+        }
+
+        RestartDetail = string.Join(" ", restartNotes);
     }
 }
 

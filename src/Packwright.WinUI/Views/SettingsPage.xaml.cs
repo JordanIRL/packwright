@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Packwright.App.ViewModels;
 using Packwright.Core.Packaging;
 using Packwright.WinUI.Controls;
+using Windows.System;
 
 namespace Packwright.WinUI.Views;
 
@@ -78,6 +80,32 @@ public sealed partial class SettingsPage : UserControl, IStoppableView
         if (sender is FrameworkElement { Tag: ToolkitRelease release } && Vm.DownloadCommand.CanExecute(release))
         {
             Vm.DownloadCommand.Execute(release);
+        }
+    }
+
+    private void OnDefaultAccentKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && sender is TextBox box)
+        {
+            Vm.DefaultAccentColor = box.Text;
+            e.Handled = true;
+        }
+    }
+
+    private void OnDefaultDarkAccentKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && sender is TextBox box)
+        {
+            Vm.DefaultDarkAccentColor = box.Text;
+            e.Handled = true;
+        }
+    }
+
+    private void OnUseDefaultSwatch(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string hex })
+        {
+            Vm.UseDefaultAccentSwatchCommand.Execute(hex);
         }
     }
 }

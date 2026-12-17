@@ -52,35 +52,6 @@
                                 <c:StatusBadge Text="{x:Bind Vm.ArchitectureDisplay, Mode=OneWay}" Tone="Default"
                                                HorizontalAlignment="Left" Margin="0,4,0,0" />
                             </StackPanel>
-                            <StackPanel Grid.Row="1" Grid.Column="1"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Language" />
-                                <TextBox Text="{x:Bind Vm.App.Language, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="EN" AutomationProperties.Name="Language" />
-                            </StackPanel>
-                            <StackPanel Grid.Row="1" Grid.Column="2"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Package revision" />
-                                <TextBox Text="{x:Bind Vm.App.Revision, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="01" AutomationProperties.Name="Package revision" />
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid ColumnSpacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="120" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Script author" />
-                                <TextBox Text="{x:Bind Vm.App.ScriptAuthor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="Optional" AutomationProperties.Name="Script author" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Script version" />
-                                <TextBox Text="{x:Bind Vm.App.ScriptVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="1.0.0" AutomationProperties.Name="Script version" />
-                            </StackPanel>
                         </Grid>
 
                         <StackPanel>
@@ -95,6 +66,60 @@
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="App icon" />
                             <c:AppIconPicker x:Name="IconPicker" ViewModel="{x:Bind Vm.AppIcon, Mode=OneWay}" Compact="False" />
                         </StackPanel>
+
+                        <Expander Header="Dialog naming &amp; script metadata" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                  IsExpanded="{x:Bind Vm.Ui.ShowAdvanced, Mode=OneWay}">
+                            <StackPanel Spacing="14">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Title in dialogs" />
+                                    <TextBox Text="{x:Bind Vm.App.InstallTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="{x:Bind Vm.DefaultTitle, Mode=OneWay}"
+                                             AutomationProperties.Name="Title in dialogs" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Shown at the top of every dialog and progress window. Leave empty to use the app name." />
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install name" />
+                                    <TextBox Text="{x:Bind Vm.App.InstallName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="Built from publisher, name and version"
+                                             AutomationProperties.Name="Install name" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Names the log file and deferral history key. Leave empty unless you need a fixed name." />
+                                </StackPanel>
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Language" />
+                                        <TextBox Text="{x:Bind Vm.App.Language, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="EN" AutomationProperties.Name="Language" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Package revision" />
+                                        <TextBox Text="{x:Bind Vm.App.Revision, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="01" AutomationProperties.Name="Package revision" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="120" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Script author" />
+                                        <TextBox Text="{x:Bind Vm.App.ScriptAuthor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="Optional" AutomationProperties.Name="Script author" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Script version" />
+                                        <TextBox Text="{x:Bind Vm.App.ScriptVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="1.0.0" AutomationProperties.Name="Script version" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Border>
 
@@ -138,81 +163,42 @@
                                           AutomationProperties.Name="Needs administrator rights" />
                         </Grid>
 
-                        <Grid ColumnSpacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Success codes" />
-                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                         Text="{x:Bind Vm.App.SuccessExitCodes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="0" AutomationProperties.Name="Success codes" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart codes" />
-                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                         Text="{x:Bind Vm.App.RebootExitCodes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="1641, 3010" AutomationProperties.Name="Restart codes" />
-                            </StackPanel>
-                        </Grid>
+                        <Expander Header="Installer exit codes" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                  IsExpanded="{x:Bind Vm.Ui.ShowAdvanced, Mode=OneWay}">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Success codes" />
+                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.App.SuccessExitCodes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="0" AutomationProperties.Name="Success codes" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart codes" />
+                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.App.RebootExitCodes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="1641, 3010" AutomationProperties.Name="Restart codes" />
+                                </StackPanel>
+                            </Grid>
+                        </Expander>
                     </StackPanel>
                 </Border>
 
-                <!-- Hint when Advanced is off so right column remains helpful -->
-                <Border Style="{StaticResource SunkenCardStyle}" Padding="16,14"
-                        Visibility="{x:Bind local:Bind.Collapsed(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <c:GlyphIcon IconKey="sliders-horizontal" GlyphSize="16" Tone="Muted" Margin="0,2,0,0" VerticalAlignment="Top" />
-                        <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                   Text="Turn on Advanced in the top bar to customise dialog titles, install names, exit codes, language, revision and PSADT config.psd1 settings." />
-                    </Grid>
-                </Border>
-
-                <Border Style="{StaticResource CardStyle}" Padding="22,20"
-                        Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                    <StackPanel Spacing="16">
-                        <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="What people see" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="The title appears in every dialog and in the progress window." />
-                        </StackPanel>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Title in dialogs" />
-                            <TextBox Text="{x:Bind Vm.App.InstallTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="{x:Bind Vm.DefaultTitle, Mode=OneWay}"
-                                     AutomationProperties.Name="Title in dialogs" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Leave empty to use the app name. The version appears underneath." />
-                        </StackPanel>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install name" />
-                            <TextBox Text="{x:Bind Vm.App.InstallName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="Built from the details above"
-                                     AutomationProperties.Name="Install name" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Names the log file and the deferral history. Leave empty unless you need a fixed name." />
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource CardStyle}" Padding="22,20"
-                        Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                <Border Style="{StaticResource CardStyle}" Padding="22,20">
                     <StackPanel Spacing="16">
                         <StackPanel Spacing="3">
                             <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Toolkit configuration" />
                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Written to config.psd1 in the package. Empty fields keep the toolkit's defaults." />
+                                       Text="Written to Config\config.psd1 in the built package. Empty fields keep toolkit defaults." />
                         </StackPanel>
                         <StackPanel>
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation name" />
                             <TextBox Text="{x:Bind Vm.Toolkit.CompanyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      PlaceholderText="Optional" AutomationProperties.Name="Organisation name" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Text="Shown under the title in every dialog." />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Text="Shown under the title in every deployment dialog." />
                         </StackPanel>
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
@@ -241,24 +227,38 @@
                                 <ComboBox ItemsSource="{x:Bind Vm.LogLayouts}"
                                           SelectedItem="{x:Bind Vm.SelectedLogLayout, Mode=TwoWay}"
                                           HorizontalAlignment="Stretch" AutomationProperties.Name="Log organisation" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}"
+                                           Text="How log files are grouped inside the log folder." />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
                                 <ComboBox ItemsSource="{x:Bind Vm.FileCopyModes}"
                                           SelectedItem="{x:Bind Vm.SelectedFileCopyMode, Mode=TwoWay}"
                                           HorizontalAlignment="Stretch" AutomationProperties.Name="File copy engine" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}"
+                                           Text="Robocopy is faster and more resilient for large multi-file payloads." />
                             </StackPanel>
                         </Grid>
-                        <StackPanel Spacing="6">
+                        <StackPanel Spacing="8">
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.CompressLogs, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                       Content="Compress logs into a zip when finished" />
-                            <CheckBox IsChecked="{x:Bind Vm.Toolkit.LogDebugMessage, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Content="Include detailed debug entries in the log" />
+                            <CheckBox IsChecked="{x:Bind Vm.Toolkit.LogDebugMessage, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="Include detailed debug entries in the log" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                               Text="Logs bound parameters for every toolkit call — helpful when troubleshooting failures." />
+                                </StackPanel>
+                            </CheckBox>
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.BalloonNotifications, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Content="Show notifications when the deployment starts and ends" />
+                                      Content="Show tray notifications when the deployment starts and ends" />
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.PathsBasedOnSystemContext, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Visibility="{x:Bind local:Bind.Visible(Vm.ShowSystemContextOption), Mode=OneWay}"
-                                      Content="Keep non-SYSTEM admin runs out of machine-wide paths" />
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.ShowSystemContextOption), Mode=OneWay}">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="Keep non-SYSTEM admin runs out of machine-wide paths" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                               Text="PSADT 4.2+: keeps manual administrator test runs separate from LocalSystem's log, cache and deferral folders." />
+                                </StackPanel>
+                            </CheckBox>
                         </StackPanel>
                     </StackPanel>
                 </Border>

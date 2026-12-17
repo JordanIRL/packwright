@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
+using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 
 namespace Packwright.App.ViewModels;
@@ -81,6 +83,357 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             _main.Settings.Company = normalized;
             _main.Settings.Save();
             OnPropertyChanged();
+        }
+    }
+
+    public string DefaultLogoPath
+    {
+        get => _main.Settings.DefaultLogoPath;
+        set
+        {
+            var normalized = (value ?? string.Empty).Trim();
+            if (_main.Settings.DefaultLogoPath == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.DefaultLogoPath = normalized;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasDefaultLogo));
+            OnPropertyChanged(nameof(HasDefaultLogoPreview));
+            OnPropertyChanged(nameof(HasDefaultLogoProblem));
+            OnPropertyChanged(nameof(DefaultLogoStamp));
+            OnPropertyChanged(nameof(DefaultLogoTitle));
+            OnPropertyChanged(nameof(DefaultLogoSubtitle));
+            OnPropertyChanged(nameof(DefaultLogoBrowseLabel));
+        }
+    }
+
+    public bool HasDefaultLogo => !string.IsNullOrWhiteSpace(DefaultLogoPath);
+
+    public bool HasDefaultLogoProblem => HasDefaultLogo && (!AppIcon.IsSupportedPath(DefaultLogoPath) || !File.Exists(DefaultLogoPath));
+
+    public bool HasDefaultLogoPreview => HasDefaultLogo && !HasDefaultLogoProblem;
+
+    public long DefaultLogoStamp
+    {
+        get
+        {
+            if (!HasDefaultLogoPreview)
+            {
+                return 0;
+            }
+
+            try
+            {
+                var info = new FileInfo(DefaultLogoPath);
+                return unchecked((info.LastWriteTimeUtc.Ticks * 397L) ^ info.Length);
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+    }
+
+    public string DefaultLogoTitle => HasDefaultLogo ? Path.GetFileName(DefaultLogoPath) : "No default logo set";
+
+    public string DefaultLogoSubtitle => HasDefaultLogoProblem
+        ? (!AppIcon.IsSupportedPath(DefaultLogoPath) ? "Choose a PNG or JPG image." : $"File wasn't found at {DefaultLogoPath}.")
+        : HasDefaultLogo
+            ? "Used automatically when a package has no app icon of its own."
+            : "Optional PNG or JPG used in dialogs and Company Portal when a package has no app icon.";
+
+    public string DefaultLogoBrowseLabel => HasDefaultLogo ? "Change" : "Choose image";
+
+    [RelayCommand]
+    private async Task BrowseDefaultLogoAsync()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose a default logo", FileTypes.Images);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        if (!AppIcon.IsSupportedPath(path) || !File.Exists(path))
+        {
+            _main.ShowToast("Choose an existing PNG or JPG image.");
+            return;
+        }
+
+        DefaultLogoPath = path;
+    }
+
+    [RelayCommand]
+    private void ClearDefaultLogo() => DefaultLogoPath = string.Empty;
+
+    public IReadOnlyList<ChoiceItem> DefaultPresets { get; } = ExperiencePresets.All
+        .Select(p => new ChoiceItem(p.ToString(), ExperiencePresets.Title(p)))
+        .ToList();
+
+    public ChoiceItem SelectedDefaultPreset
+    {
+        get
+        {
+            var saved = _main.Settings.DefaultExperiencePreset;
+            return DefaultPresets.FirstOrDefault(p => string.Equals(p.Value, saved, StringComparison.OrdinalIgnoreCase))
+                ?? DefaultPresets.First(p => p.Value == ExperiencePresets.Default.ToString());
+        }
+        set
+        {
+            if (value is null || string.Equals(_main.Settings.DefaultExperiencePreset, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _main.Settings.DefaultExperiencePreset = value.Value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public IReadOnlyList<ChoiceItem> DefaultDialogStyles { get; } =
+    [
+        new("Fluent", "Fluent (modern)"),
+        new("Classic", "Classic (WinForms)"),
+    ];
+
+    public ChoiceItem SelectedDefaultDialogStyle
+    {
+        get => string.Equals(_main.Settings.DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase)
+            ? DefaultDialogStyles[1]
+            : DefaultDialogStyles[0];
+        set
+        {
+            if (value is null || string.Equals(_main.Settings.DefaultDialogStyle, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _main.Settings.DefaultDialogStyle = value.Value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsDefaultFluent));
+        }
+    }
+
+    public bool IsDefaultFluent => !string.Equals(_main.Settings.DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase);
+
+    public IReadOnlyList<ChoiceItem> DefaultLanguages { get; } = ToolkitOptions.Languages
+        .Select(l => new ChoiceItem(l, l.Length == 0 ? "Match Windows" : CultureName(l)))
+        .ToList();
+
+    public ChoiceItem SelectedDefaultLanguage
+    {
+        get => DefaultLanguages.FirstOrDefault(l => string.Equals(l.Value, _main.Settings.DefaultLanguage, StringComparison.OrdinalIgnoreCase))
+            ?? DefaultLanguages[0];
+        set
+        {
+            if (value is null || string.Equals(_main.Settings.DefaultLanguage, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _main.Settings.DefaultLanguage = value.Value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public string DefaultAccentColor
+    {
+        get => ExperiencePageViewModel.ToHex(_main.Settings.DefaultAccentColor);
+        set
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                _main.Settings.DefaultAccentColor = string.Empty;
+            }
+            else if (ColorText.TryParse(text, out var a, out var r, out var g, out var b))
+            {
+                _main.Settings.DefaultAccentColor = $"0x{a:X2}{r:X2}{g:X2}{b:X2}";
+            }
+            else
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DefaultAccentSwatch));
+            OnPropertyChanged(nameof(DefaultDarkAccentSwatch));
+        }
+    }
+
+    public string DefaultAccentSwatch => ColorText.ToRgbHex(DefaultAccentColor, ExperiencePageViewModel.DefaultAccent);
+
+    public string DefaultDarkAccentColor
+    {
+        get => ExperiencePageViewModel.ToHex(_main.Settings.DefaultAccentColorDark);
+        set
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                _main.Settings.DefaultAccentColorDark = string.Empty;
+            }
+            else if (ColorText.TryParse(text, out var a, out var r, out var g, out var b))
+            {
+                _main.Settings.DefaultAccentColorDark = $"0x{a:X2}{r:X2}{g:X2}{b:X2}";
+            }
+            else
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(DefaultDarkAccentSwatch));
+            OnPropertyChanged(nameof(HasDefaultDarkAccent));
+            OnPropertyChanged(nameof(ShowDefaultDarkAccent));
+        }
+    }
+
+    public string DefaultDarkAccentSwatch => ColorText.ToRgbHex(DefaultDarkAccentColor, DefaultAccentSwatch);
+
+    public bool HasDefaultDarkAccent => !string.IsNullOrWhiteSpace(_main.Settings.DefaultAccentColorDark);
+
+    public bool ShowDefaultDarkAccent => (DefaultToolkit?.IsAtLeast(4, 2) ?? false) || HasDefaultDarkAccent;
+
+    public IReadOnlyList<string> AccentSwatches { get; } = ["#0078D4", "#1E6B5A", "#4A4FB5", "#A4262C", "#CA5010", "#5C2E91", "#038387", "#393939"];
+
+    [RelayCommand]
+    private void UseDefaultAccentSwatch(string hex) => DefaultAccentColor = hex;
+
+    [RelayCommand]
+    private void ClearDefaultDarkAccent() => DefaultDarkAccentColor = string.Empty;
+
+    public string DefaultLogPath
+    {
+        get => _main.Settings.DefaultLogPath;
+        set
+        {
+            var normalized = (value ?? string.Empty).Trim();
+            if (_main.Settings.DefaultLogPath == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.DefaultLogPath = normalized;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public IReadOnlyList<ChoiceItem> DefaultLogLayouts { get; } =
+    [
+        new("Flat", "Single folder (toolkit default)"),
+        new("Subfolder", "Subfolder per app"),
+        new("Hierarchy", "Publisher\\App\\Version folders"),
+    ];
+
+    public ChoiceItem SelectedDefaultLogLayout
+    {
+        get => DefaultLogLayouts.FirstOrDefault(l => string.Equals(l.Value, _main.Settings.DefaultLogLayout, StringComparison.OrdinalIgnoreCase))
+            ?? DefaultLogLayouts[0];
+        set
+        {
+            if (value is null || string.Equals(_main.Settings.DefaultLogLayout, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _main.Settings.DefaultLogLayout = value.Value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public IReadOnlyList<ChoiceItem> DefaultFileCopyModes { get; } =
+    [
+        new(string.Empty, "Native (toolkit default)"),
+        new("Robocopy", "Robocopy"),
+    ];
+
+    public ChoiceItem SelectedDefaultFileCopyMode
+    {
+        get => string.Equals(_main.Settings.DefaultFileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase)
+            ? DefaultFileCopyModes[1]
+            : DefaultFileCopyModes[0];
+        set
+        {
+            if (value is null || string.Equals(_main.Settings.DefaultFileCopyMode, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _main.Settings.DefaultFileCopyMode = value.Value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public bool DefaultCompressLogs
+    {
+        get => _main.Settings.DefaultCompressLogs;
+        set
+        {
+            if (_main.Settings.DefaultCompressLogs == value)
+            {
+                return;
+            }
+
+            _main.Settings.DefaultCompressLogs = value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public bool DefaultLogDebugMessage
+    {
+        get => _main.Settings.DefaultLogDebugMessage;
+        set
+        {
+            if (_main.Settings.DefaultLogDebugMessage == value)
+            {
+                return;
+            }
+
+            _main.Settings.DefaultLogDebugMessage = value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    public bool DefaultBalloonNotifications
+    {
+        get => _main.Settings.DefaultBalloonNotifications;
+        set
+        {
+            if (_main.Settings.DefaultBalloonNotifications == value)
+            {
+                return;
+            }
+
+            _main.Settings.DefaultBalloonNotifications = value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    private static string CultureName(string code)
+    {
+        try
+        {
+            return $"{CultureInfo.GetCultureInfo(code).EnglishName} ({code})";
+        }
+        catch (CultureNotFoundException)
+        {
+            return code;
         }
     }
 
@@ -206,6 +559,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
         OnPropertyChanged(nameof(HasToolkits));
         OnPropertyChanged(nameof(DefaultToolkit));
+        OnPropertyChanged(nameof(ShowDefaultDarkAccent));
     }
 
     internal void MakeDefault(ToolkitRowViewModel row)
@@ -218,6 +572,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
 
         OnPropertyChanged(nameof(DefaultToolkit));
+        OnPropertyChanged(nameof(ShowDefaultDarkAccent));
     }
 
     internal async Task RemoveAsync(ToolkitRowViewModel row)

@@ -136,13 +136,21 @@
 
                         <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
                                  Visibility="{x:Bind local:Bind.VisibleAll(Vm.IsInstall, Vm.IsCustomPreset), Mode=OneWay}"
-                                 Message="This package uses a custom prompt. Adjust it under Advanced settings or select a preset to replace it." />
+                                 Message="This package uses a custom prompt. Fine-tune it below or select a preset to replace it." />
 
-                        <!-- Detailed welcome dialog controls (Advanced) -->
-                        <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                            <Border Style="{StaticResource HorizontalDividerStyle}" />
+                        <!-- Detailed welcome dialog controls (always reachable in 1 click via Expander) -->
+                        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                  IsExpanded="{x:Bind Vm.ExpandWelcomeDetails, Mode=OneWay}">
+                            <Expander.Header>
+                                <StackPanel Spacing="1" Padding="0,4">
+                                    <TextBlock FontWeight="SemiBold" Text="Customise prompt, deferrals &amp; behaviour" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.WelcomeDetailsSummary, Mode=OneWay}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Expander.Header>
+                        <StackPanel Spacing="16">
                             <StackPanel Spacing="6">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Welcome dialog" />
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="When to show the welcome dialog" />
                                 <RadioButton GroupName="WelcomeMode"
                                              IsChecked="{x:Bind Vm.Welcome.IsAlways, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                              Content="Always show it" />
@@ -259,13 +267,30 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <StackPanel Spacing="6">
+                                    <StackPanel Spacing="8">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0,0,0,2" Text="Behaviour" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PromptToSave, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Ask people to save documents before apps close" />
+                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PromptToSave, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Ask people to save documents before apps close" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                           Text="Requests a graceful close first so apps like Word or Excel show their Save prompt." />
+                                            </StackPanel>
+                                        </CheckBox>
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.ContinueOnProcessClosure, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Visibility="{x:Bind local:Bind.Visible(Vm.ShowContinueOnProcessClosure), Mode=OneWay}"
-                                                  Content="Continue automatically once listed apps are closed" />
+                                                  Visibility="{x:Bind local:Bind.Visible(Vm.ShowContinueOnProcessClosure), Mode=OneWay}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Continue automatically once listed apps are closed" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                           Text="Starts immediately when the user closes the apps themselves, without needing to click Continue." />
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.BlockExecution, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Stop listed apps from opening while the deployment runs" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                           Text="Temporarily blocks users from relaunching listed apps until installation finishes." />
+                                            </StackPanel>
+                                        </CheckBox>
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.PersistPrompt, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Bring the dialog back if it's moved out of sight" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.MinimizeWindows, Mode=TwoWay, Converter={StaticResource NullableBool}}"
@@ -279,8 +304,6 @@
                                                   Content="Let people move the welcome dialog" />
                                         <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Don't keep the dialog on top of other windows" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Welcome.Options.BlockExecution, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Stop the apps from opening while the deployment runs" />
                                     </StackPanel>
 
                                     <Grid ColumnSpacing="16">
@@ -325,6 +348,7 @@
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Border>
 
@@ -375,27 +399,30 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <StackPanel Spacing="12"
-                                    Visibility="{x:Bind local:Bind.VisibleAll(Vm.Progress.Enabled, Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="260" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Position" />
-                                    <ComboBox ItemsSource="{x:Bind Vm.ProgressLocations}"
-                                              SelectedItem="{x:Bind Vm.SelectedProgressLocation, Mode=TwoWay}"
-                                              HorizontalAlignment="Stretch" AutomationProperties.Name="Progress window position" />
+                        <Expander Header="Window position &amp; behaviour" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                  IsExpanded="{x:Bind Vm.Ui.ShowAdvanced, Mode=OneWay}"
+                                  Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Position" />
+                                        <ComboBox ItemsSource="{x:Bind Vm.ProgressLocations}"
+                                                  SelectedItem="{x:Bind Vm.SelectedProgressLocation, Mode=TwoWay}"
+                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Progress window position" />
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Spacing="6">
+                                    <CheckBox IsChecked="{x:Bind Vm.Progress.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                              Content="Let people move the progress window" />
+                                    <CheckBox IsChecked="{x:Bind Vm.Progress.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                              Content="Don't keep the progress window on top of other windows" />
                                 </StackPanel>
-                            </Grid>
-                            <StackPanel Spacing="6">
-                                <CheckBox IsChecked="{x:Bind Vm.Progress.AllowMove, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                          Content="Let people move the progress window" />
-                                <CheckBox IsChecked="{x:Bind Vm.Progress.NotTopMost, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                          Content="Don't keep the progress window on top of other windows" />
                             </StackPanel>
-                        </StackPanel>
+                        </Expander>
 
                         <!-- Completion & restart (install only) -->
                         <StackPanel Spacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.IsInstall), Mode=OneWay}">
@@ -423,7 +450,7 @@
                                              AutomationProperties.Name="Completion message" />
                                     <CheckBox IsChecked="{x:Bind Vm.Completion.NoWait, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                               Content="Finish without waiting for people to close the message" />
-                                    <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                                    <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Button text" />
                                         <TextBox Width="220" HorizontalAlignment="Left"
                                                  Text="{x:Bind Vm.Completion.ButtonText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -482,11 +509,21 @@
                                         </Grid>
                                     </StackPanel>
                                     <StackPanel Spacing="8"
-                                                Visibility="{x:Bind local:Bind.VisibleAll(Vm.Ui.ShowAdvanced, Vm.ShowToolkit42RestartOptions), Mode=OneWay}">
-                                        <CheckBox IsChecked="{x:Bind Vm.Restart.AllowCancel, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Let people cancel the restart" />
-                                        <CheckBox IsChecked="{x:Bind Vm.Restart.NoForceCloseApps, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                  Content="Close apps gracefully instead of forcing them shut" />
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowToolkit42RestartOptions), Mode=OneWay}">
+                                        <CheckBox IsChecked="{x:Bind Vm.Restart.AllowCancel, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Let people cancel the restart" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                           Text="Adds a Cancel button so users can dismiss the pending restart." />
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox IsChecked="{x:Bind Vm.Restart.NoForceCloseApps, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="Close apps gracefully instead of forcing them shut" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                           Text="Gives open apps a chance to save work before Windows restarts." />
+                                            </StackPanel>
+                                        </CheckBox>
                                         <CheckBox IsChecked="{x:Bind Vm.Restart.PersistPrompt, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                   Content="Bring the restart prompt back if it's moved out of sight" />
                                         <StackPanel Margin="0,4,0,0">
@@ -502,14 +539,13 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 4. Dialog look & branding (Advanced) -->
-                <Border Style="{StaticResource CardStyle}" Padding="20,18"
-                        Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                <!-- 4. Dialog look & branding (always visible) -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,18">
                     <StackPanel Spacing="16">
                         <StackPanel Spacing="3">
                             <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Dialog look &amp; branding" />
                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Applies to every dialog in the package." />
+                                       Text="Applies to every dialog in the package. Set central defaults in Settings." />
                         </StackPanel>
                         <StackPanel Spacing="6">
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dialog style" />
@@ -593,7 +629,7 @@
                                                             Margin="3"
                                                             Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay}" />
                                             <c:GlyphIcon IconKey="package" GlyphSize="16" Tone="Muted"
-                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasIcon), Mode=OneWay}" />
+                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasEffectiveIcon), Mode=OneWay}" />
                                             <c:ToneBorder CornerRadius="7" Tone="WarningSoft"
                                                           Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasProblem), Mode=OneWay}">
                                                 <c:GlyphIcon IconKey="triangle-alert" GlyphSize="16" Tone="Warning" />
@@ -664,6 +700,8 @@
                                      Text="{x:Bind Vm.Experience.WelcomeCustomMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      PlaceholderText="For example, who to contact with questions."
                                      AutomationProperties.Name="Extra welcome message" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}"
+                                       Text="Shown beneath the main welcome prompt — useful for IT support contacts or important reminders." />
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -831,6 +869,53 @@
                                                          Foreground="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
                                         </StackPanel>
                                     </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel Spacing="8"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowCompletion), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Completion message" />
+                            <Border CornerRadius="10"
+                                    Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Margin="16,14" Spacing="10">
+                                    <TextBlock Text="{x:Bind Vm.Preview.CompletionMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <Border CornerRadius="5" Padding="14,6" HorizontalAlignment="Right"
+                                            Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
+                                        <TextBlock Text="{x:Bind Vm.Preview.CompletionButton, Mode=OneWay}" Foreground="#FFFFFF"
+                                                   FontSize="12.5" FontWeight="SemiBold" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel Spacing="8"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.Preview.ShowRestart), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold"
+                                       Text="{x:Bind Vm.Preview.RestartHeading, Mode=OneWay}" />
+                            <Border CornerRadius="10"
+                                    Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel Margin="16,14" Spacing="10">
+                                    <TextBlock Text="Restart your computer to finish installing." FontSize="13" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="{x:Bind Vm.Preview.RestartDetail, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                        <Border CornerRadius="5" Padding="12,6"
+                                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.Preview.RestartAllowCancel), Mode=OneWay}">
+                                            <TextBlock Text="Cancel" FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        </Border>
+                                        <Border CornerRadius="5" Padding="12,6"
+                                                Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}">
+                                            <TextBlock Text="Restart Now" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold" />
+                                        </Border>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

@@ -286,6 +286,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
     public void OpenPalette(PhaseViewModel phase)
     {
         Palette.TargetPhase = phase;
+        Palette.SelectedCategory = string.Empty;
         Palette.SearchText = string.Empty;
         Palette.IsOpen = true;
     }
@@ -595,13 +596,21 @@ public sealed partial class StepPaletteViewModel : ObservableObject
 
     [ObservableProperty] public partial string SearchText { get; set; } = string.Empty;
 
+    [ObservableProperty] public partial string SelectedCategory { get; set; } = string.Empty;
+
     [ObservableProperty] public partial PhaseViewModel? TargetPhase { get; set; }
 
     public ObservableCollection<PaletteGroup> Groups { get; } = [];
 
+    public ObservableCollection<PaletteCategoryChip> Categories { get; } = [];
+
+    public bool ShowCategories => !_page.Session.Project.RemediationOnly;
+
     public string TargetText => TargetPhase is null ? string.Empty : $"Adds to \"{TargetPhase.Title}\"";
 
     partial void OnSearchTextChanged(string value) => Filter();
+
+    partial void OnSelectedCategoryChanged(string value) => Filter();
 
     partial void OnTargetPhaseChanged(PhaseViewModel? value) => OnPropertyChanged(nameof(TargetText));
 
@@ -616,10 +625,34 @@ public sealed partial class StepPaletteViewModel : ObservableObject
     {
         Groups.Clear();
         var remediationOnly = _page.Session.Project.RemediationOnly;
+        var allEligible = StepCatalog.All
+            .Where(d => (!remediationOnly || RemediationSteps.Contains(d.Id)) && d.Matches(SearchText))
+            .ToList();
+
+        Categories.Clear();
+        if (!remediationOnly)
+        {
+            Categories.Add(new PaletteCategoryChip(string.Empty, $"All ({allEligible.Count})", string.IsNullOrEmpty(SelectedCategory)));
+            foreach (var category in StepCategories.Ordered)
+            {
+                var count = allEligible.Count(d => d.Category == category);
+                if (count > 0 || string.Equals(SelectedCategory, category, StringComparison.Ordinal))
+                {
+                    Categories.Add(new PaletteCategoryChip(category, $"{category} ({count})", string.Equals(SelectedCategory, category, StringComparison.Ordinal)));
+                }
+            }
+        }
+
         foreach (var category in StepCategories.Ordered)
         {
-            var items = StepCatalog.All
-                .Where(d => d.Category == category && (!remediationOnly || RemediationSteps.Contains(d.Id)) && d.Matches(SearchText))
+            if (!remediationOnly && !string.IsNullOrEmpty(SelectedCategory)
+                && !string.Equals(SelectedCategory, category, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var items = allEligible
+                .Where(d => d.Category == category)
                 .Select(d => new PaletteItem(d))
                 .ToList();
             if (items.Count > 0)
@@ -628,6 +661,9 @@ public sealed partial class StepPaletteViewModel : ObservableObject
             }
         }
     }
+
+    [RelayCommand]
+    private void SelectCategory(PaletteCategoryChip chip) => SelectedCategory = chip.Key;
 
     [RelayCommand]
     private void Pick(PaletteItem item)
@@ -643,6 +679,8 @@ public sealed partial class StepPaletteViewModel : ObservableObject
 }
 
 public sealed record PaletteGroup(string Name, IReadOnlyList<PaletteItem> Items);
+
+public sealed record PaletteCategoryChip(string Key, string Label, bool IsSelected);
 
 public sealed record PaletteItem(StepDefinition Definition)
 {

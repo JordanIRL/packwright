@@ -408,6 +408,188 @@ public class PsadtFeatureTests
         Assert.False(project.Experience.RestartPrompt.AllowCancel);
     }
 
+    [Fact]
+    public async Task CentralDefaultLogoAppliesAsFallbackAcrossUiPreviewAndBuilds()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var work = Path.Combine(Path.GetTempPath(), "pw-deflogo-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(work);
+            var defaultLogo = Path.Combine(work, "company-logo.png");
+            var appLogo = Path.Combine(work, "app-specific.png");
+            File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), defaultLogo);
+            File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), appLogo);
+
+            var settings = new AppSettings { PersistChanges = false, DefaultLogoPath = defaultLogo };
+            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            var session = new ProjectSession(project, null, () => null, () => settings.DefaultLogoPath);
+            using var iconVm = new AppIconViewModel(main, session);
+
+            // Fallback active when app has no own icon.
+            Assert.False(iconVm.HasIcon);
+            Assert.True(iconVm.HasEffectiveIcon);
+            Assert.True(iconVm.IsUsingDefaultLogo);
+            Assert.True(iconVm.HasPreview);
+            Assert.Equal(defaultLogo, iconVm.PreviewPath);
+            Assert.Contains("default", iconVm.StatusText, StringComparison.OrdinalIgnoreCase);
+
+            // PackageSources tracks the fallback logo when App.IconPath is empty.
+            var sources = PackageSources.Capture(project, defaultLogo);
+            Assert.Contains(sources, s => string.Equals(s.Path, defaultLogo, StringComparison.OrdinalIgnoreCase));
+
+            // Building with DefaultLogoPath stages Logo.png and Intune\Icon.png.
+            var tk = TestPaths.CreateToolkit();
+            var outDir = Path.Combine(work, "out");
+            try
+            {
+                var build = await PackageBuilder.BuildAsync(project, new BuildOptions
+                {
+                    ToolkitPath = tk,
+                    OutputPath = outDir,
+                    DefaultLogoPath = defaultLogo,
+                });
+                Assert.True(File.Exists(Path.Combine(build.PackagePath, "Assets", "Logo.png")));
+                Assert.True(File.Exists(Path.Combine(build.IntunePath, "Icon.png")));
+                var config = Psd1Reader.Read(File.ReadAllText(Path.Combine(build.PackagePath, "Config", "config.psd1")));
+                Assert.Equal(@"..\Assets\Logo.png", Psd1Reader.GetString(config, "Assets.Logo"));
+            }
+            finally
+            {
+                if (Directory.Exists(tk))
+                {
+                    Directory.Delete(tk, recursive: true);
+                }
+            }
+
+            // Per-app icon overrides central default; clearing falls right back to central default.
+            project.App.IconPath = appLogo;
+            Assert.True(iconVm.HasIcon);
+            Assert.False(iconVm.IsUsingDefaultLogo);
+            Assert.Equal(appLogo, iconVm.PreviewPath);
+
+            project.App.IconPath = string.Empty;
+            Assert.False(iconVm.HasIcon);
+            Assert.True(iconVm.IsUsingDefaultLogo);
+            Assert.Equal(defaultLogo, iconVm.PreviewPath);
+        }
+        finally
+        {
+            if (Directory.Exists(work))
+            {
+                Directory.Delete(work, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void SettingsDefaultsPersistAndApplyToNewPackages()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var work = Path.Combine(Path.GetTempPath(), "pw-settings-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var settings = new AppSettings { StorageFolder = work, PersistChanges = true };
+            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            var sp = main.SettingsPage;
+
+            sp.Author = "Packaging Team";
+            sp.Company = "Contoso Ltd";
+            sp.SelectedDefaultPreset = sp.DefaultPresets.First(p => p.Value == nameof(ExperiencePreset.AllowDefer));
+            sp.SelectedDefaultDialogStyle = sp.DefaultDialogStyles[0];
+            sp.DefaultAccentColor = "#1E6B5A";
+            sp.DefaultDarkAccentColor = "#4CC2FF";
+            sp.SelectedDefaultLanguage = sp.DefaultLanguages.First(l => l.Value == "en");
+            sp.DefaultLogPath = @"C:\Logs\Apps";
+            sp.SelectedDefaultLogLayout = sp.DefaultLogLayouts[2];
+            sp.SelectedDefaultFileCopyMode = sp.DefaultFileCopyModes[1];
+            sp.DefaultCompressLogs = true;
+            sp.DefaultLogDebugMessage = true;
+            sp.DefaultBalloonNotifications = true;
+
+            var reloaded = AppSettings.Load(work);
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            reloaded.ApplyToNewPackage(project);
+
+            Assert.Equal("Packaging Team", project.App.ScriptAuthor);
+            Assert.Equal("Contoso Ltd", project.Toolkit.CompanyName);
+            Assert.Equal(ExperiencePreset.AllowDefer, ExperiencePresets.Match(project.Experience.InstallWelcome));
+            Assert.Equal("0xFF1E6B5A", project.Toolkit.FluentAccentColor);
+            Assert.Equal("0xFF4CC2FF", project.Toolkit.FluentAccentColorDark);
+            Assert.Equal("en", project.Toolkit.LanguageOverride);
+            Assert.Equal(@"C:\Logs\Apps", project.Toolkit.LogPath);
+            Assert.True(project.Toolkit.LogToHierarchy);
+            Assert.False(project.Toolkit.LogToSubfolder);
+            Assert.Equal("Robocopy", project.Toolkit.FileCopyMode);
+            Assert.True(project.Toolkit.CompressLogs);
+            Assert.True(project.Toolkit.LogDebugMessage);
+            Assert.True(project.Toolkit.BalloonNotifications);
+        }
+        finally
+        {
+            if (Directory.Exists(work))
+            {
+                Directory.Delete(work, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void DiscoverabilityHelpersSummarizeStepOptionsConditionsPaletteAndFinishPreviews()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var work = Path.Combine(Path.GetTempPath(), "pw-disc-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var toolkit42 = new ToolkitInfo("4.2.0-rc2", TestPaths.ToolkitTemplate, IsPrerelease: true);
+            using var main = new MainWindowViewModel(new StubDialogs(), new AppSettings { PersistChanges = false }, new ToolkitLibrary(work));
+            var project = ProjectFactory.CreateEmpty();
+            var session = new ProjectSession(project, null, () => toolkit42);
+            var appIcon = new AppIconViewModel(main, session);
+
+            // Step MoreOptionsLabel previews hidden fields; condition & failure headers summarize cleanly.
+            var uninstall = StepCatalog.Create("uninstall-app", new Dictionary<string, string> { ["Name"] = "Contoso" });
+            var stepVm = new StepViewModel(session, uninstall, Phase.Main) { ShowAdvanced = false };
+            Assert.StartsWith("More options (", stepVm.MoreOptionsLabel);
+            Assert.Equal("Always runs", stepVm.ConditionHeaderSummary);
+            Assert.Equal("Stops deployment if this step fails", stepVm.FailureHeaderSummary);
+
+            stepVm.ContinueOnError = true;
+            Assert.Equal("Logs a warning and carries on", stepVm.FailureHeaderSummary);
+
+            uninstall.Condition = new StepCondition { Kind = ConditionKind.NetworkConnected };
+            Assert.Equal("Only if the device has a network connection", stepVm.ConditionHeaderSummary);
+
+            // Step palette category chips filter groups cleanly.
+            using var flowVm = new FlowPageViewModel(main, session, DeploymentType.Install);
+            Assert.True(flowVm.Palette.Categories.Count > 1);
+            var sysChip = flowVm.Palette.Categories.First(c => c.Key == StepCategories.System);
+            flowVm.Palette.SelectCategoryCommand.Execute(sysChip);
+            Assert.Single(flowVm.Palette.Groups);
+            Assert.Equal(StepCategories.System, flowVm.Palette.Groups[0].Name);
+
+            // Experience completion & restart live previews + welcome summary.
+            using var expVm = new ExperiencePageViewModel(main, session, appIcon);
+            Assert.NotEmpty(expVm.WelcomeDetailsSummary);
+            project.Experience.CompletionPrompt.Enabled = true;
+            project.Experience.CompletionPrompt.ButtonText = "Done";
+            project.Experience.RestartPrompt.Enabled = true;
+            project.Experience.RestartPrompt.AllowCancel = true;
+            Assert.True(expVm.Preview.ShowCompletion);
+            Assert.Equal("Done", expVm.Preview.CompletionButton);
+            Assert.True(expVm.Preview.ShowRestart);
+            Assert.True(expVm.Preview.RestartAllowCancel);
+        }
+        finally
+        {
+            if (Directory.Exists(work))
+            {
+                Directory.Delete(work, recursive: true);
+            }
+        }
+    }
+
     private static PsadtCommandCatalog CreateCatalog42(out Action cleanup)
     {
         var dir = Path.Combine(Path.GetTempPath(), "packwright-cat42-" + Guid.NewGuid().ToString("N"));

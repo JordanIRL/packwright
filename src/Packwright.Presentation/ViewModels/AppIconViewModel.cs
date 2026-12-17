@@ -38,6 +38,10 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial bool HasIcon { get; private set; }
 
+    [ObservableProperty] public partial bool HasEffectiveIcon { get; private set; }
+
+    [ObservableProperty] public partial bool IsUsingDefaultLogo { get; private set; }
+
     [ObservableProperty] public partial bool IsMissing { get; private set; }
 
     [ObservableProperty] public partial bool HasProblem { get; private set; }
@@ -70,14 +74,18 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
 
     public void Refresh()
     {
-        var raw = _session.Project.App.IconPath.Trim();
-        var hasIcon = raw.Length > 0;
-        var fullPath = hasIcon ? _session.Project.ResolvePath(raw) : string.Empty;
-        var fileName = hasIcon ? Path.GetFileName(raw) : string.Empty;
-        var invalidFormat = hasIcon && !AppIcon.IsSupportedPath(fullPath);
-        var missing = hasIcon && !invalidFormat && !File.Exists(fullPath);
+        var ownRaw = _session.Project.App.IconPath.Trim();
+        var defaultRaw = (_main.Settings.DefaultLogoPath ?? string.Empty).Trim();
+        var hasOwnIcon = ownRaw.Length > 0;
+        var usingDefault = !hasOwnIcon && defaultRaw.Length > 0;
+        var raw = hasOwnIcon ? ownRaw : defaultRaw;
+        var hasEffective = raw.Length > 0;
+        var fullPath = hasOwnIcon ? _session.Project.ResolvePath(ownRaw) : defaultRaw;
+        var fileName = hasEffective ? Path.GetFileName(raw) : string.Empty;
+        var invalidFormat = hasEffective && !AppIcon.IsSupportedPath(fullPath);
+        var missing = hasEffective && !invalidFormat && !File.Exists(fullPath);
         var hasProblem = invalidFormat || missing;
-        var hasPreview = hasIcon && !hasProblem;
+        var hasPreview = hasEffective && !hasProblem;
 
         long stamp = 0;
         if (hasPreview)
@@ -95,8 +103,9 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
             }
         }
 
+        var cacheKey = (hasOwnIcon ? "own:" : "def:") + raw;
         if (_hasRefreshed
-            && string.Equals(raw, _lastRaw, StringComparison.Ordinal)
+            && string.Equals(cacheKey, _lastRaw, StringComparison.Ordinal)
             && string.Equals(fullPath, _lastFullPath, StringComparison.Ordinal)
             && invalidFormat == _lastInvalid
             && missing == _lastMissing
@@ -106,13 +115,15 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
         }
 
         _hasRefreshed = true;
-        _lastRaw = raw;
+        _lastRaw = cacheKey;
         _lastFullPath = fullPath;
         _lastInvalid = invalidFormat;
         _lastMissing = missing;
         _lastStamp = stamp;
 
-        HasIcon = hasIcon;
+        HasIcon = hasOwnIcon;
+        HasEffectiveIcon = hasEffective;
+        IsUsingDefaultLogo = usingDefault && !hasProblem;
         IsMissing = missing;
         HasProblem = hasProblem;
         HasPreview = hasPreview;
@@ -120,34 +131,46 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
         PreviewStamp = stamp;
         FileName = fileName;
         FullPath = fullPath;
-        BrowseLabel = hasIcon ? "Change" : "Choose image";
-        StatusText = hasIcon ? fileName : "No icon set";
-        GuidanceText = hasIcon
+        BrowseLabel = hasOwnIcon ? "Change" : "Choose image";
+        StatusText = hasOwnIcon
+            ? fileName
+            : usingDefault
+                ? $"{fileName} (default logo)"
+                : "No icon set";
+        GuidanceText = hasOwnIcon
             ? "Used in installer dialogs and Company Portal. Drop a PNG or JPG here to replace it."
-            : "Used in installer dialogs and Company Portal. Drop a PNG or JPG here, or choose an image.";
+            : usingDefault
+                ? "Using the central default logo from Settings. Drop or choose a PNG or JPG to override for this app."
+                : "Used in installer dialogs and Company Portal. Drop a PNG or JPG here, or set a central default logo in Settings.";
         ProblemText = invalidFormat
-            ? "Choose a PNG or JPG image for the app icon."
+            ? (usingDefault ? "The default logo in Settings must be a PNG or JPG image." : "Choose a PNG or JPG image for the app icon.")
             : missing
-                ? $"{fileName} can't be found at {fullPath}. Choose another image or remove it."
+                ? (usingDefault
+                    ? $"Default logo {fileName} from Settings can't be found at {fullPath}. Update it in Settings or choose an icon for this app."
+                    : $"{fileName} can't be found at {fullPath}. Choose another image or remove it.")
                 : string.Empty;
-        DialogTitleText = hasIcon ? fileName : "Toolkit logo";
+        DialogTitleText = hasOwnIcon ? fileName : usingDefault ? $"{fileName} (default)" : "Toolkit logo";
         DialogSummaryText = hasPreview
-            ? "Shared with Company Portal"
+            ? (usingDefault ? "Central default logo from Settings · Shared with Company Portal" : "Shared with Company Portal")
             : invalidFormat
                 ? "Choose a PNG or JPG image"
                 : missing
                     ? "Icon file wasn't found"
-                    : "Set one on Overview or App details";
+                    : "Set an icon here, on Overview, or a default logo in Settings";
         Tooltip = hasProblem
             ? ProblemText
             : hasPreview
-                ? $"{fileName}\nUsed in installer dialogs and Company Portal.\nClick to change or drop a PNG or JPG."
+                ? (usingDefault
+                    ? $"{fileName} (default logo from Settings)\nUsed in installer dialogs and Company Portal.\nClick or drop a PNG or JPG to override for this app."
+                    : $"{fileName}\nUsed in installer dialogs and Company Portal.\nClick to change or drop a PNG or JPG.")
                 : "Add an app icon (PNG or JPG).\nUsed in installer dialogs and Company Portal.\nClick to browse or drop an image here.";
         SummaryTooltip = hasProblem
             ? ProblemText
             : hasPreview
-                ? $"{fileName}\nShared with installer dialogs. Edit on Overview or in App details."
-                : "No icon set. Add one on Overview or in App details.";
+                ? (usingDefault
+                    ? $"{fileName} (default logo from Settings)\nShared with installer dialogs. Choose an icon on Overview to override."
+                    : $"{fileName}\nShared with installer dialogs. Edit on Overview or in App details.")
+                : "No icon set. Add one on Overview, App details, or set a default logo in Settings.";
     }
 
     public bool TrySetPath(string? path)

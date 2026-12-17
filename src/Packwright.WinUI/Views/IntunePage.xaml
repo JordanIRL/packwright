@@ -77,7 +77,7 @@
                                                         Margin="5"
                                                         Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay}" />
                                         <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="Muted"
-                                                     Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasIcon), Mode=OneWay}" />
+                                                     Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasEffectiveIcon), Mode=OneWay}" />
                                         <c:ToneBorder CornerRadius="9" Tone="WarningSoft"
                                                       Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasProblem), Mode=OneWay}">
                                             <c:GlyphIcon IconKey="triangle-alert" GlyphSize="20" Tone="Warning" />

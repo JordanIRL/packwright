@@ -21,7 +21,7 @@
                                     Margin="6"
                                     Visibility="{x:Bind local:Bind.Visible(ViewModel.HasPreview), Mode=OneWay, FallbackValue=Collapsed}" />
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="2"
-                                Visibility="{x:Bind local:Bind.Collapsed(ViewModel.HasIcon), Mode=OneWay, FallbackValue=Visible}">
+                                Visibility="{x:Bind local:Bind.Collapsed(ViewModel.HasEffectiveIcon), Mode=OneWay, FallbackValue=Visible}">
                         <c:GlyphIcon IconKey="image" GlyphSize="20" Tone="Muted" />
                         <TextBlock Text="Icon" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    HorizontalAlignment="Center" />
@@ -66,7 +66,7 @@
                                                 Margin="4"
                                                 Visibility="{x:Bind local:Bind.Visible(ViewModel.HasPreview), Mode=OneWay, FallbackValue=Collapsed}" />
                                 <c:GlyphIcon IconKey="image" GlyphSize="20" Tone="Muted"
-                                             Visibility="{x:Bind local:Bind.Collapsed(ViewModel.HasIcon), Mode=OneWay, FallbackValue=Visible}" />
+                                             Visibility="{x:Bind local:Bind.Collapsed(ViewModel.HasEffectiveIcon), Mode=OneWay, FallbackValue=Visible}" />
                                 <c:ToneBorder CornerRadius="9" Tone="WarningSoft"
                                               Visibility="{x:Bind local:Bind.Visible(ViewModel.HasProblem), Mode=OneWay, FallbackValue=Collapsed}">
                                     <c:GlyphIcon IconKey="triangle-alert" GlyphSize="20" Tone="Warning" />

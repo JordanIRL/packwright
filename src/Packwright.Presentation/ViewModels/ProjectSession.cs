@@ -16,6 +16,7 @@ namespace Packwright.App.ViewModels;
 public sealed partial class ProjectSession : ObservableObject, IDisposable
 {
     private readonly Func<ToolkitInfo?>? _getToolkit;
+    private readonly Func<string?>? _getDefaultLogo;
     private readonly Dictionary<string, string> _linkedBefore = [];
     private readonly HashSet<INotifyPropertyChanged> _trackedObjects = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<INotifyCollectionChanged> _trackedCollections = new(ReferenceEqualityComparer.Instance);
@@ -27,9 +28,10 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private bool _modelDirty = true;
     private bool _disposed;
 
-    public ProjectSession(PackageProject project, string? path, Func<ToolkitInfo?>? getToolkit = null)
+    public ProjectSession(PackageProject project, string? path, Func<ToolkitInfo?>? getToolkit = null, Func<string?>? getDefaultLogo = null)
     {
         _getToolkit = getToolkit;
+        _getDefaultLogo = getDefaultLogo;
         Project = project;
         Project.FilePath = path;
         _savedSnapshot = path is null ? string.Empty : ProjectSerializer.Serialize(project);
@@ -221,7 +223,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     /// <summary>Rebind the editors to a reviewed copy, keeping the original on-disk baseline for Save and Discard.</summary>
     public ProjectSession WithChanges(PackageProject updated)
     {
-        var session = new ProjectSession(updated, FilePath, _getToolkit) { _savedSnapshot = this._savedSnapshot };
+        var session = new ProjectSession(updated, FilePath, _getToolkit, _getDefaultLogo) { _savedSnapshot = this._savedSnapshot };
         session.StepsToReview.UnionWith(StepsToReview);
         return session;
     }
@@ -305,7 +307,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         CancelSourceCheck();
         using var check = new CancellationTokenSource();
         _sourceCheck = check;
-        var sources = PackageSources.Capture(Project);
+        var defaultLogo = _getDefaultLogo?.Invoke();
+        var sources = PackageSources.Capture(Project, defaultLogo);
         var previous = _sourceMetadata;
         IsCheckingSources = full;
         try
@@ -322,7 +325,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
             var digest = metadata.Length == 0 ? string.Empty
                 : await Task.Run(() => PackageSources.TryCompute(sources, ct: check.Token));
             if (check.IsCancellationRequested || build != Project.Status.LastBuildFingerprint
-                || !sources.SequenceEqual(PackageSources.Capture(Project)))
+                || !sources.SequenceEqual(PackageSources.Capture(Project, _getDefaultLogo?.Invoke())))
             {
                 return false;
             }

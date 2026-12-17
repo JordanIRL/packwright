@@ -286,6 +286,31 @@ public sealed partial class StepViewModel : ObservableObject
 
     public bool HasAdvancedFields => Fields.Any(f => f.IsAdvanced && (Session.SupportsVersion(f.Definition.MinToolkitVersion) || Step.Has(f.Definition.Name)));
 
+    /// <summary>Tells the user how many extra options exist and previews the first couple before they expand.</summary>
+    public string MoreOptionsLabel
+    {
+        get
+        {
+            var hidden = Fields
+                .Where(f => f.IsAdvanced && !f.IsVisible && f.Definition.IsVisible(Step.Get)
+                    && (Session.SupportsVersion(f.Definition.MinToolkitVersion) || Step.Has(f.Definition.Name)))
+                .Select(f => f.Label)
+                .ToList();
+            if (hidden.Count == 0)
+            {
+                return "Show more options";
+            }
+
+            var preview = string.Join(", ", hidden.Take(2));
+            var suffix = hidden.Count > 2 ? "…" : string.Empty;
+            return $"More options ({hidden.Count}): {preview}{suffix}";
+        }
+    }
+
+    public string ConditionHeaderSummary => HasCondition ? ConditionSummary : "Always runs";
+
+    public string FailureHeaderSummary => ContinueOnError ? "Logs a warning and carries on" : "Stops deployment if this step fails";
+
     public bool IsCustom => Step.Type == "custom";
 
     [ObservableProperty] public partial bool ShowAdvanced { get; set; }
@@ -335,6 +360,7 @@ public sealed partial class StepViewModel : ObservableObject
 
             Step.ContinueOnError = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(FailureHeaderSummary));
             OnPropertyChanged(nameof(Preview));
         }
     }
@@ -403,6 +429,7 @@ public sealed partial class StepViewModel : ObservableObject
 
         RefreshFields(source);
         OnPropertyChanged(nameof(HasAdvancedFields));
+        OnPropertyChanged(nameof(MoreOptionsLabel));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(Preview));
     }
@@ -415,10 +442,15 @@ public sealed partial class StepViewModel : ObservableObject
         OnPropertyChanged(nameof(ConditionNegate));
         OnPropertyChanged(nameof(HasCondition));
         OnPropertyChanged(nameof(ConditionSummary));
+        OnPropertyChanged(nameof(ConditionHeaderSummary));
         OnPropertyChanged(nameof(Preview));
     }
 
-    partial void OnShowAdvancedChanged(bool value) => RefreshFields();
+    partial void OnShowAdvancedChanged(bool value)
+    {
+        RefreshFields();
+        OnPropertyChanged(nameof(MoreOptionsLabel));
+    }
 
     partial void OnProblemsChanged(IReadOnlyList<ValidationIssue> value)
     {

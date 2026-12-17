@@ -74,6 +74,14 @@ public sealed partial class FlowPage : UserControl, IStoppableView
         }
     }
 
+    private void OnPickPaletteCategory(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PaletteCategoryChip chip })
+        {
+            Vm.Palette.SelectCategoryCommand.Execute(chip);
+        }
+    }
+
     private void OnMoveUp(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.MoveUpCommand, args);
 
     private void OnMoveDown(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.MoveDownCommand, args);

@@ -93,9 +93,17 @@ public sealed partial class ScriptPageViewModel : PageViewModel
         OnPropertyChanged(nameof(ToolkitVersion));
     }
 
-    private static string SettingsText(PackageProject project)
+    private string SettingsText(PackageProject project)
     {
-        var config = Psd1Patcher.ConfigPatches(project.Toolkit, AssetNames(project));
+        var config = Psd1Patcher.ConfigPatches(project.Toolkit, AssetNames(project, _main.Settings.DefaultLogoPath));
+        if (_session.SupportsToolkit42)
+        {
+            foreach (var (key, value) in Psd1Patcher.OptionalConfigPatches(project.Toolkit))
+            {
+                config.TryAdd(key, value);
+            }
+        }
+
         var strings = Psd1Patcher.StringsPatches(project.Experience);
         var sb = new StringBuilder();
         sb.Append("# Config\\config.psd1\n");
@@ -123,10 +131,12 @@ public sealed partial class ScriptPageViewModel : PageViewModel
         return sb.ToString();
     }
 
-    private static Dictionary<string, string> AssetNames(PackageProject project)
+    private static Dictionary<string, string> AssetNames(PackageProject project, string? defaultLogoPath)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var iconPath = project.App.IconPath.Trim();
+        var iconPath = !string.IsNullOrWhiteSpace(project.App.IconPath)
+            ? project.App.IconPath.Trim()
+            : (defaultLogoPath ?? string.Empty).Trim();
         if (AppIcon.IsSupportedPath(iconPath))
         {
             var logo = "Logo" + Path.GetExtension(iconPath).ToLowerInvariant();

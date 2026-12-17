@@ -941,6 +941,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             {
                 ToolkitPath = toolkit.Path,
                 OutputPath = output,
+                DefaultLogoPath = _main.Settings.DefaultLogoPath,
             };
             var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, _cts.Token));
             if (_main.Session != _session)

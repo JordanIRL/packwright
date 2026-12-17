@@ -43,7 +43,6 @@ public partial class Step : ObservableObject
     [ObservableProperty] public partial int RetryCount { get; set; }
 
     /// <summary>Seconds to wait between automatic retries when <see cref="RetryCount"/> is greater than zero.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     [ObservableProperty] public partial int RetryDelaySeconds { get; set; } = 15;
 
     [ObservableProperty] public partial StepCondition Condition { get; set; } = new();

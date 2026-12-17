@@ -147,9 +147,10 @@ public partial class RequirementSettings : ObservableObject
 
     partial void OnArchitectureChanged(string value)
     {
-        if (!Architectures.Contains(value, StringComparer.Ordinal))
+        var match = Array.Find(Architectures, a => string.Equals(a, value?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "x64";
+        if (!string.Equals(value, match, StringComparison.Ordinal))
         {
-            Architecture = "x64";
+            Architecture = match;
         }
     }
 

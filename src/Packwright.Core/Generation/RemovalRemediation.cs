@@ -804,7 +804,20 @@ public static class RemovalRemediation
         if ([System.Environment]::Is64BitOperatingSystem -and ![System.Environment]::Is64BitProcess)
         {
             $powerShell = Join-Path -Path $env:WINDIR -ChildPath 'SysNative\WindowsPowerShell\v1.0\powershell.exe'
-            & $powerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath @PSBoundParameters
+            $forwardArgs = [System.Collections.Generic.List[string]]::new()
+            foreach ($entry in $PSBoundParameters.GetEnumerator())
+            {
+                if ($entry.Value -is [System.Management.Automation.SwitchParameter])
+                {
+                    if ($entry.Value.IsPresent) { $forwardArgs.Add("-$($entry.Key)") }
+                }
+                else
+                {
+                    $forwardArgs.Add("-$($entry.Key)")
+                    $forwardArgs.Add([string]$entry.Value)
+                }
+            }
+            & $powerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath @forwardArgs
             exit $LASTEXITCODE
         }
 
@@ -813,7 +826,16 @@ public static class RemovalRemediation
         $elevated = $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
         if ($ProfileOwner)
         {
-            if ($elevated -or $identity.IsSystem -or $identity.User.Value -ne $ProfileOwner) { exit 2 }
+            if ($identity.IsSystem -or $identity.User.Value -ne $ProfileOwner)
+            {
+                Write-Output "Profile removal blocked: running as $($identity.User.Value) instead of $ProfileOwner."
+                exit 2
+            }
+            if ($elevated)
+            {
+                Write-Output "Profile removal skipped for $ProfileOwner because the task token is still elevated (for example UAC is disabled or this is the built-in Administrator account)."
+                exit 3
+            }
         }
         elseif (!$elevated -or $CleanupOnly)
         {
@@ -1188,25 +1210,28 @@ public static class RemovalRemediation
                 return Start-Uninstaller -FilePath "$env:WINDIR\System32\msiexec.exe" -Arguments ("/x $($Copy.Code) /qn /norestart REBOOT=ReallySuppress $additional").Trim()
             }
 
-            # Prefer the registered quiet command. If unavailable, try the original command with
-            # the package switches, then this installation's own cached bootstrapper.
-            $commands = @($Copy.QuietUninstallString, $Copy.UninstallString)
+            # Prefer the registered quiet command with its own arguments. If unavailable or unsuccessful,
+            # fall back to the original command with the package switches, then this installation's own cached bootstrapper.
+            $candidates = [System.Collections.Generic.List[object]]::new()
+            if ($Copy.QuietUninstallString) { $candidates.Add([pscustomobject]@{ CommandLine = [string]$Copy.QuietUninstallString; PreserveArgs = $true }) }
+            if ($Copy.UninstallString) { $candidates.Add([pscustomobject]@{ CommandLine = [string]$Copy.UninstallString; PreserveArgs = $false }) }
             if ($Copy.Rule -and $Copy.Rule.Arguments)
             {
-                if ($Copy.BundleCachePath) { $commands += '"' + $Copy.BundleCachePath.Trim('"') + '"' }
+                if ($Copy.BundleCachePath) { $candidates.Add([pscustomobject]@{ CommandLine = '"' + $Copy.BundleCachePath.Trim('"') + '"'; PreserveArgs = $false }) }
                 $cache = Get-BundleFolder $Copy
-                if ($cache -and $bundleFile -match '^[^\\/:]+\.exe$') { $commands += '"' + $cache + '\' + $bundleFile + '"' }
+                if ($cache -and $bundleFile -match '^[^\\/:]+\.exe$') { $candidates.Add([pscustomobject]@{ CommandLine = '"' + $cache + '\' + $bundleFile + '"'; PreserveArgs = $false }) }
             }
             $attempted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             $last = $null
-            foreach ($commandLine in $commands)
+            foreach ($candidate in $candidates)
             {
+                $commandLine = $candidate.CommandLine
                 if (!$commandLine) { continue }
                 $command = Split-Command $commandLine
                 if ($command.FilePath -match '(^|\\)msiexec(\.exe)?$' -and $commandLine -match '\{[0-9A-Fa-f-]{36}\}')
                 {
                     $file = "$env:WINDIR\System32\msiexec.exe"
-                    $arguments = "/x $($Matches[0]) /qn /norestart REBOOT=ReallySuppress"
+                    $arguments = ("/x $($Matches[0]) /qn /norestart REBOOT=ReallySuppress $additional").Trim()
                 }
                 else
                 {
@@ -1218,7 +1243,7 @@ public static class RemovalRemediation
                         Write-Log "Skipped an unprotected or unreadable uninstaller: $file"
                         continue
                     }
-                    $arguments = if ($Copy.Rule -and $null -ne $Copy.Rule.Arguments) { [string]$Copy.Rule.Arguments } else { $command.Arguments }
+                    $arguments = if (!$candidate.PreserveArgs -and $Copy.Rule -and $null -ne $Copy.Rule.Arguments) { [string]$Copy.Rule.Arguments } else { $command.Arguments }
                     $arguments = "$arguments $additional".Trim()
                 }
                 if (!$attempted.Add("$file|$arguments")) { continue }

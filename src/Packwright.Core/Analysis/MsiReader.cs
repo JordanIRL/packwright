@@ -171,6 +171,7 @@ public sealed class MsiReader
                 }
 
                 len = (int)longLen;
+                // Extended (>64 KB) entries consume two 4-byte _StringPool records (i += 2), while Windows Installer string IDs still advance by 1.
                 strings.Add(encoding.GetString(data, offset, len));
                 offset += len;
                 i += 2;

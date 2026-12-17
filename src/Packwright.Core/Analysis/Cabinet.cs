@@ -272,8 +272,16 @@ public sealed class Cabinet
                     if (entry.Offset + entry.Size <= stop)
                     {
                         open_.Remove(entry);
-                        stream.Position = 0;
-                        completed(entry, stream);
+                        try
+                        {
+                            stream.Position = 0;
+                            completed(entry, stream);
+                        }
+                        catch
+                        {
+                            stream.Dispose();
+                            throw;
+                        }
                     }
                 }
 
@@ -290,7 +298,16 @@ public sealed class Cabinet
             foreach (var empty in targets.Where(t => t.Size == 0).ToList())
             {
                 var s = open(empty);
-                completed(empty, s);
+                try
+                {
+                    completed(empty, s);
+                }
+                catch
+                {
+                    s.Dispose();
+                    throw;
+                }
+
                 targets.Remove(empty);
             }
 

@@ -53,14 +53,14 @@ public static class StepCatalog
 
     // ---------------------------------------------------------------- field helpers
 
-    private static FieldDefinition Text(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string defaultValue = "", string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.Text, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultValue, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition Text(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string defaultValue = "", string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Text, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultValue, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
 
     private static FieldDefinition Multi(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null)
         => new() { Name = name, Label = label, Kind = FieldKind.MultiLine, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition PathF(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.Path, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition PathF(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Path, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
 
     private static FieldDefinition Reg(string name, string label, string help = "", bool required = false, string placeholder = "HKLM:\\SOFTWARE\\Vendor\\App", string? parameter = "")
         => new() { Name = name, Label = label, Kind = FieldKind.RegistryPath, Help = help, Required = required, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
@@ -68,8 +68,8 @@ public static class StepCatalog
     private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, bool advanced = false, string? parameter = "", string? minToolkitVersion = null)
         => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false, string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false, string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
 
     private static FieldDefinition Choice(string name, string label, string[] choices, string help = "", bool required = false, bool advanced = false, string defaultValue = "", string? parameter = "", string? minToolkitVersion = null)
         => new() { Name = name, Label = label, Kind = FieldKind.Choice, Choices = choices, Help = help, Required = required, Advanced = advanced, DefaultValue = defaultValue, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
@@ -568,6 +568,8 @@ public static class StepCatalog
                 Switch("Recurse", "Include sub-folders"),
                 Switch("ExcludeDefaultUser", "Skip the default profile", advanced: true),
                 List("ExcludeNTAccount", "Skip these accounts", advanced: true),
+                Switch("IncludeSystemProfiles", "Include system profiles", advanced: true),
+                Switch("IncludeServiceProfiles", "Include service profiles", advanced: true),
             ],
             Summarize = s => $"Delete {string.Join(", ", Ps.SplitList(s.Get("Path"))).DefaultIfEmpty("(paths)")} from every profile",
         },
@@ -609,24 +611,8 @@ public static class StepCatalog
                 Switch("Force", "Mount even if the folder isn't empty", advanced: true),
             ],
             Summarize = s => $"Mount {Name(s, "ImagePath").DefaultIfEmpty("(WIM)")} at {s.Get("Path").DefaultIfEmpty("(folder)")}",
-            Emit = s =>
-            {
-                var p = new List<(string, string)>();
-                if (s.Has("ImagePath"))
-                {
-                    p.Add(("ImagePath", FilesPath(s.Get("ImagePath"))));
-                }
-
-                foreach (var item in DefaultParameters(Get("mount-wim"), s))
-                {
-                    if (!item.Name.Equals("ImagePath", StringComparison.OrdinalIgnoreCase))
-                    {
-                        p.Add(item);
-                    }
-                }
-
-                return StepEmitter.FormatCall("Mount-ADTWimFile", p, "wimParams");
-            },
+            BuildParameters = BuildMountWimParameters,
+            Emit = s => StepEmitter.FormatCall("Mount-ADTWimFile", BuildMountWimParameters(s), "wimParams"),
         },
         new()
         {
@@ -718,6 +704,7 @@ public static class StepCatalog
             Summarize = s => s.Has("Name")
                 ? $"Set {s.Get("LiteralPath")}\\{s.Get("Name")} = {s.Get("Value")} ({s.Get("Type").DefaultIfEmpty("String")})"
                 : $"Create key {s.Get("LiteralPath").DefaultIfEmpty("(key)")}",
+            BuildParameters = s => RegistryParameters(s, includeValue: true).ToList(),
             Emit = s => [CommandLine("Set-ADTRegistryKey", RegistryParameters(s, includeValue: true))],
         },
         new()
@@ -865,34 +852,8 @@ public static class StepCatalog
                 "All desktop shortcuts" => "Remove all desktop shortcuts",
                 _ => "Remove desktop shortcuts created during install",
             },
-            Emit = s =>
-            {
-                var p = new List<(string, string)>();
-                if (s.Has("Scope"))
-                {
-                    p.Add(("Scope", Ps.Quote(s.Get("Scope").Trim())));
-                }
-
-                switch (s.Get("Mode"))
-                {
-                    case "Matching filter":
-                        var filter = FormatValue(Get("remove-desktop-shortcut").Fields.First(f => f.Name == "FilterScript"), s.Get("FilterScript"));
-                        if (filter is not null)
-                        {
-                            p.Add(("FilterScript", filter));
-                        }
-
-                        break;
-                    case "All desktop shortcuts":
-                        p.Add(("RemoveAllShortcuts", string.Empty));
-                        break;
-                    default:
-                        p.Add(("SinceSessionStart", string.Empty));
-                        break;
-                }
-
-                return StepEmitter.FormatCall("Remove-ADTDesktopShortcut", p, "shortcutParams");
-            },
+            BuildParameters = BuildRemoveDesktopShortcutParameters,
+            Emit = s => StepEmitter.FormatCall("Remove-ADTDesktopShortcut", BuildRemoveDesktopShortcutParameters(s), "shortcutParams"),
         },
 
         // ============================================================ Services
@@ -999,13 +960,13 @@ public static class StepCatalog
             Keywords = "active setup stubpath per-user once logon",
             Fields =
             [
-                PathF("StubExePath", "Command or script", required: true, placeholder: "$envProgramFiles\\Contoso\\UserSetup.exe", help: ".exe, .vbs, .cmd, .bat, .ps1 and .js are supported."),
-                Text("Arguments", "Arguments"),
-                Text("Version", "Version", advanced: true, help: "Increase to make the command run again for everyone."),
-                Text("Locale", "Locale", advanced: true),
+                PathF("StubExePath", "Command or script", required: true, placeholder: "$envProgramFiles\\Contoso\\UserSetup.exe", help: ".exe, .vbs, .cmd, .bat, .ps1 and .js are supported.", visibleWhen: ("PurgeActiveSetupKey", ["", "false"])),
+                Text("Arguments", "Arguments", visibleWhen: ("PurgeActiveSetupKey", ["", "false"])),
+                Text("Version", "Version", advanced: true, help: "Increase to make the command run again for everyone.", visibleWhen: ("PurgeActiveSetupKey", ["", "false"])),
+                Text("Locale", "Locale", advanced: true, visibleWhen: ("PurgeActiveSetupKey", ["", "false"])),
                 Switch("Wow6432Node", "Register in the 32-bit view", advanced: true),
-                Switch("NoExecuteForCurrentUser", "Don't run now for the signed-in user", advanced: true),
-                Switch("DisableActiveSetup", "Register disabled", advanced: true),
+                Switch("NoExecuteForCurrentUser", "Don't run now for the signed-in user", advanced: true, visibleWhen: ("PurgeActiveSetupKey", ["", "false"])),
+                Switch("DisableActiveSetup", "Register disabled", advanced: true, visibleWhen: ("PurgeActiveSetupKey", ["", "false"])),
                 Switch("PurgeActiveSetupKey", "Remove this Active Setup entry instead", advanced: true, help: "Use in uninstall to remove the registration."),
             ],
             Summarize = s => s.GetBool("PurgeActiveSetupKey") ? "Remove Active Setup entry" : $"Active Setup: {Name(s, "StubExePath").DefaultIfEmpty("(command)")} {s.Get("Arguments")}".Trim(),
@@ -1314,6 +1275,7 @@ public static class StepCatalog
                 Switch("AllowMove", "Let the user move the message", advanced: true),
             ],
             Summarize = s => $"Ask to pick from list: \"{Truncate(FirstLine(s.Get("Message")), 50)}\"",
+            BuildParameters = s => DefaultParameters(Get("prompt-list"), s),
             Emit = s => FormatAssignment("$promptResult", "Show-ADTInstallationPrompt", DefaultParameters(Get("prompt-list"), s), "promptParams"),
         },
         new()
@@ -1412,6 +1374,7 @@ public static class StepCatalog
                 Switch("NotTopMost", "Not always on top", advanced: true),
             ],
             Summarize = s => $"Ask \"{Truncate(FirstLine(s.Get("Text")), 60)}\"",
+            BuildParameters = s => DefaultParameters(Get("dialog-box"), s),
             Emit = s => ["$dialogResult = " + CommandLine("Show-ADTDialogBox", DefaultParameters(Get("dialog-box"), s))],
         },
         new()
@@ -1497,6 +1460,54 @@ public static class StepCatalog
     ];
 
     // ---------------------------------------------------------------- generation helpers
+
+    private static List<(string Name, string Value)> BuildMountWimParameters(Step s)
+    {
+        var p = new List<(string, string)>();
+        if (s.Has("ImagePath"))
+        {
+            p.Add(("ImagePath", FilesPath(s.Get("ImagePath"))));
+        }
+
+        foreach (var item in DefaultParameters(Get("mount-wim"), s))
+        {
+            if (!item.Name.Equals("ImagePath", StringComparison.OrdinalIgnoreCase))
+            {
+                p.Add(item);
+            }
+        }
+
+        return p;
+    }
+
+    private static List<(string Name, string Value)> BuildRemoveDesktopShortcutParameters(Step s)
+    {
+        var p = new List<(string, string)>();
+        if (s.Has("Scope"))
+        {
+            p.Add(("Scope", Ps.Quote(s.Get("Scope").Trim())));
+        }
+
+        switch (s.Get("Mode"))
+        {
+            case "Matching filter":
+                var filter = FormatValue(Get("remove-desktop-shortcut").Fields.First(f => f.Name == "FilterScript"), s.Get("FilterScript"));
+                if (filter is not null)
+                {
+                    p.Add(("FilterScript", filter));
+                }
+
+                break;
+            case "All desktop shortcuts":
+                p.Add(("RemoveAllShortcuts", string.Empty));
+                break;
+            default:
+                p.Add(("SinceSessionStart", string.Empty));
+                break;
+        }
+
+        return p;
+    }
 
     private static List<(string Name, string Value)> BuildPromptInputParameters(Step s)
     {
@@ -1587,6 +1598,7 @@ public static class StepCatalog
     internal static string HashtableLiteral(string raw)
     {
         var pairs = new List<(string Key, string Value)>();
+        var indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var rawLine in raw.Replace("\r\n", "\n").Split('\n'))
         {
             var line = rawLine.Trim();
@@ -1605,7 +1617,15 @@ public static class StepCatalog
             var value = line[(eq + 1)..].Trim();
             if (key.Length > 0)
             {
-                pairs.Add((key, value));
+                if (indexByKey.TryGetValue(key, out var existingIndex))
+                {
+                    pairs[existingIndex] = (key, value);
+                }
+                else
+                {
+                    indexByKey[key] = pairs.Count;
+                    pairs.Add((key, value));
+                }
             }
         }
 
@@ -1820,8 +1840,20 @@ public static class StepCatalog
                 var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 return $"@({string.Join(", ", parts.Select(Ps.Quote))})";
             case "Binary":
-                var bytes = value.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(b => b.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? b : "0x" + b);
+                var bytes = new List<string>();
+                foreach (var token in value.Split([',', ' ', '\t', '\r', '\n', '-'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var hex = token.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? token[2..] : token;
+                    if (byte.TryParse(hex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                    {
+                        bytes.Add("0x" + parsed.ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        return Ps.Quote(value);
+                    }
+                }
+
                 return $"([byte[]]@({string.Join(", ", bytes)}))";
             default:
                 return Ps.Quote(value);

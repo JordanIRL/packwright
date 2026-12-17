@@ -127,8 +127,9 @@ public static class PackageWorkflow
             return new("installer", "Installer", $"{installer.FileName}. {a.FrameworkDisplayName}, which installs silently without switches.", GuideState.Done, "Review");
         }
 
-        var source = a.SwitchCandidates.FirstOrDefault()?.Source;
         var args = Analysis.InstallerSwitches.InstallStep(project, installer)?.Get("ArgumentList") ?? a.SilentInstallArgs;
+        var matched = Analysis.InstallerSwitches.MatchingCandidates(a, args);
+        var source = a.SwitchCandidates.FirstOrDefault(matched.Contains)?.Source;
         var switches = string.IsNullOrWhiteSpace(args) ? "no switches" : args;
         var from = source switch
         {
@@ -264,9 +265,28 @@ public static class PackageWorkflow
         }
 
         var prompt = welcome.Mode == WelcomeMode.Always ? "Ask before installing" : $"Ask to close {Plural(apps, "app")}";
-        return (welcome.AllowDefer || (welcome.AllowDeferOnlyWhenAppsOpen && apps > 0)) && welcome.DeferTimes is > 0
-            ? $"{prompt}, up to {Plural(welcome.DeferTimes.Value, "deferral")}."
-            : prompt + ".";
+        var canDefer = welcome.AllowDefer || (welcome.AllowDeferOnlyWhenAppsOpen && apps > 0);
+        if (canDefer)
+        {
+            if (welcome.DeferTimes is > 0)
+            {
+                return $"{prompt}, up to {Plural(welcome.DeferTimes.Value, "deferral")}.";
+            }
+
+            if (welcome.DeferDays is > 0)
+            {
+                var days = welcome.DeferDays.Value;
+                var formatted = days.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+                return $"{prompt}, deferrable for {formatted} {(days == 1 ? "day" : "days")}.";
+            }
+
+            if (welcome.DeferDeadline is { } deadline)
+            {
+                return $"{prompt}, deferrable until {deadline:d MMM yyyy}.";
+            }
+        }
+
+        return prompt + ".";
     }
 
     private static string IntuneSummary(PackageProject project)

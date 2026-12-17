@@ -84,10 +84,10 @@ public static partial class V3CommandMap
         Add("Execute-Process", "Start-ADTProcess", ["ExitOnProcessFailure"], false,
             ("Path", "FilePath"), ("Parameters", "ArgumentList"), ("Arguments", "ArgumentList"), ("SecureParameters", "SecureArgumentList"), ("ExitOnProcessFailure", null));
         Add("Execute-ProcessAsUser", "Start-ADTProcessAsUser", null, true,
-            ("UserName", "Username"), ("Path", "FilePath"), ("Parameters", "ArgumentList"), ("SecureParameters", "SecureArgumentList"), ("TempPath", null), ("RunLevel", "RunLevel"), ("Wait", "Wait"));
+            ("UserName", "Username"), ("Path", "FilePath"), ("Parameters", "ArgumentList"), ("SecureParameters", "SecureArgumentList"), ("TempPath", null), ("RunLevel", null), ("Wait", null));
         Add("Execute-MSP", "Start-ADTMspProcess", null, false, ("Path", "FilePath"), ("AddParameters", "AdditionalArgumentList"));
         Add("Remove-MSIApplications", "Uninstall-ADTApplication", null, true,
-            ("Parameters", "ArgumentList"), ("AddParameters", "AdditionalArgumentList"), ("LogName", "LogFileName"), ("Exact", "Exact"), ("WildCard", "WildCard"));
+            ("Parameters", "ArgumentList"), ("AddParameters", "AdditionalArgumentList"), ("LogName", "LogFileName"), ("Exact", null), ("WildCard", null));
         Add("Show-InstallationWelcome", "Show-ADTInstallationWelcome", ["MinimizeWindows", "TopMost"], false,
             ("CloseApps", "CloseProcesses"), ("CloseAppsCountdown", "CloseProcessesCountdown"), ("ForceCloseAppsCountdown", "ForceCloseProcessesCountdown"),
             ("AllowDeferCloseApps", "AllowDeferCloseProcesses"));

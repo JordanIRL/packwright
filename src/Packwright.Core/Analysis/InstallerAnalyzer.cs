@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Packwright.Core.Models;
 
@@ -168,10 +169,10 @@ public static class InstallerAnalyzer
         result.Evidence.Add("It's an MSIX package. The toolkit provisions it for every user without any switches.");
 
         using var zip = ZipFile.OpenRead(path);
-        var manifest = zip.GetEntry("AppxManifest.xml");
+        var manifest = FindZipEntry(zip, "AppxManifest.xml");
         if (manifest is null)
         {
-            var bundle = zip.GetEntry("AppxMetadata/AppxBundleManifest.xml");
+            var bundle = FindZipEntry(zip, "AppxMetadata/AppxBundleManifest.xml");
             if (bundle is not null)
             {
                 using var bs = bundle.Open();
@@ -191,9 +192,9 @@ public static class InstallerAnalyzer
                 result.Manufacturer = PublisherDisplay(result.PackagePublisher);
 
                 // The display name lives in the inner package manifest.
-                var inner = bdoc.Descendants().Where(e => e.Name.LocalName == "Package" && (string?)e.Attribute("Type") == "application")
+                var inner = bdoc.Descendants().Where(e => e.Name.LocalName == "Package" && string.Equals((string?)e.Attribute("Type"), "application", StringComparison.OrdinalIgnoreCase))
                     .Select(e => (string?)e.Attribute("FileName")).FirstOrDefault(n => n is not null);
-                var innerEntry = inner is null ? null : zip.GetEntry(inner.Replace('\\', '/')) ?? zip.GetEntry(inner);
+                var innerEntry = inner is null ? null : FindZipEntry(zip, inner);
                 if (innerEntry is not null)
                 {
                     ReadInnerAppxManifest(innerEntry, result);
@@ -204,6 +205,14 @@ public static class InstallerAnalyzer
         }
 
         ReadAppxManifest(manifest, result, keepIdentity: false);
+    }
+
+    private static ZipArchiveEntry? FindZipEntry(ZipArchive zip, string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        return zip.GetEntry(normalized)
+            ?? zip.GetEntry(path)
+            ?? zip.Entries.FirstOrDefault(e => string.Equals(e.FullName.Replace('\\', '/'), normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     private const long MaxInMemoryInnerMsixBytes = 32L * 1024 * 1024;
@@ -217,7 +226,7 @@ public static class InstallerAnalyzer
             innerStream.CopyTo(ms);
             ms.Position = 0;
             using var innerZip = new ZipArchive(ms);
-            if (innerZip.GetEntry("AppxManifest.xml") is { } innerManifest)
+            if (FindZipEntry(innerZip, "AppxManifest.xml") is { } innerManifest)
             {
                 ReadAppxManifest(innerManifest, result, keepIdentity: true);
             }
@@ -235,7 +244,7 @@ public static class InstallerAnalyzer
             }
 
             using var innerZip = ZipFile.OpenRead(temp);
-            if (innerZip.GetEntry("AppxManifest.xml") is { } innerManifest)
+            if (FindZipEntry(innerZip, "AppxManifest.xml") is { } innerManifest)
             {
                 ReadAppxManifest(innerManifest, result, keepIdentity: true);
             }
@@ -338,7 +347,17 @@ public static class InstallerAnalyzer
             end++;
         }
 
-        var cleaned = end == 0 ? v : v[..end].TrimEnd('.');
+        string cleaned;
+        if (end > 0)
+        {
+            cleaned = v[..end].TrimEnd('.');
+        }
+        else
+        {
+            var embedded = Regex.Match(v, @"(?<!\d)\d+(?:\.\d+)+");
+            cleaned = embedded.Success ? embedded.Value : string.Empty;
+        }
+
         return cleaned.Length > 0 && cleaned.All(c => c is '0' or '.') ? string.Empty : cleaned;
     }
 
@@ -505,7 +524,7 @@ public static class InstallerAnalyzer
 
         string Found(string text) => Has(s, text) ? $"The file contains \"{text}\"." : string.Empty;
 
-        if (sections.Contains(".wixburn"))
+        if (sections.Contains(".wixburn", StringComparer.OrdinalIgnoreCase))
         {
             Set(InstallerFramework.WixBurn, Confidence.High, "/quiet /norestart", "/uninstall /quiet /norestart",
                 "It has the .wixburn section that every WiX bundle carries.",

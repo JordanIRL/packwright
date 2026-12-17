@@ -118,8 +118,25 @@ public sealed class BinaryStrings
         var sections = BitConverter.ToUInt16(data[(pe + 6)..]);
         var optionalSize = BitConverter.ToUInt16(data[(pe + 20)..]);
         var optional = pe + 24;
+        if (optional + optionalSize > data.Length || optionalSize < 96)
+        {
+            return;
+        }
+
         var magic = BitConverter.ToUInt16(data[optional..]);
+        var numDirsOffset = optional + (magic == 0x20B ? 108 : 92);
         var directories = optional + (magic == 0x20B ? 112 : 96);
+        if (directories + 15 * 8 > optional + optionalSize || directories + 15 * 8 > data.Length)
+        {
+            return;
+        }
+
+        var numberOfRvaAndSizes = BitConverter.ToUInt32(data[numDirsOffset..]);
+        if (numberOfRvaAndSizes <= 14)
+        {
+            return;
+        }
+
         var clrRva = BitConverter.ToUInt32(data[(directories + 14 * 8)..]);
         if (clrRva == 0)
         {
@@ -127,6 +144,11 @@ public sealed class BinaryStrings
         }
 
         var sectionTable = optional + optionalSize;
+        if (sectionTable + sections * 40 > data.Length)
+        {
+            return;
+        }
+
         var map = new List<(uint Rva, uint Size, uint Raw, uint RawSize)>();
         for (var i = 0; i < sections; i++)
         {
@@ -134,13 +156,21 @@ public sealed class BinaryStrings
             map.Add((BitConverter.ToUInt32(data[(s + 12)..]), BitConverter.ToUInt32(data[(s + 8)..]), BitConverter.ToUInt32(data[(s + 20)..]), BitConverter.ToUInt32(data[(s + 16)..])));
         }
 
+        var dataLength = data.Length;
         int ToOffset(uint rva)
         {
             foreach (var (va, size, raw, rawSize) in map)
             {
                 if (rva >= va && rva < va + Math.Max(size, rawSize))
                 {
-                    return (int)(rva - va + raw);
+                    var delta = rva - va;
+                    if (delta >= rawSize)
+                    {
+                        return -1;
+                    }
+
+                    var fileOffset = (long)raw + delta;
+                    return fileOffset <= int.MaxValue && fileOffset < dataLength ? (int)fileOffset : -1;
                 }
             }
 

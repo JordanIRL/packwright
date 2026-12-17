@@ -125,7 +125,9 @@ public static class InstallerHelp
             }
 
             using (process)
+            using (var job = Native.TryCreateKillOnCloseJob(process))
             {
+                var startedAt = DateTime.UtcNow;
                 var output = new StringBuilder();
                 process.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
                 process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
@@ -141,8 +143,8 @@ public static class InstallerHelp
                     while (DateTime.UtcNow < deadline)
                     {
                         await Task.Delay(400, ct);
-                        Native.AddDescendants(family);
-                        var text = Native.ReadWindows(family);
+                        var activePids = job is not null ? job.GetProcessIds() : RefreshFallbackFamily(family);
+                        var text = Native.ReadWindows(activePids);
                         if (text != windowText)
                         {
                             windowText = text;
@@ -155,8 +157,9 @@ public static class InstallerHelp
                             printed = output.Length > 0;
                         }
 
+                        var anyAlive = job is not null ? activePids.Count > 0 : Native.AnyAlive(activePids, startedAt);
                         var settled = DateTime.UtcNow - lastChange > TimeSpan.FromSeconds(2);
-                        if ((windowText.Length > 0 && settled) || (process.HasExited && !Native.AnyAlive(family) && (printed || settled)))
+                        if ((windowText.Length > 0 && settled) || (process.HasExited && !anyAlive && (printed || settled)))
                         {
                             break;
                         }
@@ -164,16 +167,42 @@ public static class InstallerHelp
                 }
                 finally
                 {
-                    Native.CloseWindows(family);
-                    await Task.Delay(500, CancellationToken.None);
-                    Native.Kill(family);
+                    var activePids = job is not null ? job.GetProcessIds() : RefreshFallbackFamily(family);
+                    if (activePids.Count > 0)
+                    {
+                        Native.CloseWindows(activePids);
+                        await Task.Delay(500, CancellationToken.None);
+                    }
+
+                    if (job is not null)
+                    {
+                        job.Terminate();
+                    }
+                    else
+                    {
+                        Native.Kill(family, startedAt);
+                    }
+
                     try
                     {
-                        process.Kill(entireProcessTree: true);
+                        if (!process.HasExited)
+                        {
+                            process.Kill(entireProcessTree: true);
+                        }
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
                     {
                         // Already gone.
+                    }
+
+                    try
+                    {
+                        // Drain asynchronous OutputDataReceived/ErrorDataReceived callbacks after exit.
+                        process.WaitForExit(1000);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+                    {
+                        // Process handle no longer valid.
                     }
                 }
 
@@ -199,6 +228,12 @@ public static class InstallerHelp
         }
     }
 
+    private static HashSet<int> RefreshFallbackFamily(HashSet<int> family)
+    {
+        Native.AddDescendants(family);
+        return family;
+    }
+
     private static class Native
     {
         private const uint WmGetText = 0x000D;
@@ -206,6 +241,9 @@ public static class InstallerHelp
         private const uint WmClose = 0x0010;
         private const uint SmtoAbortIfHung = 0x0002;
         private const uint Th32csSnapProcess = 0x00000002;
+        private const int JobObjectBasicProcessIdList = 3;
+        private const int JobObjectExtendedLimitInformation = 9;
+        private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -239,8 +277,150 @@ public static class InstallerHelp
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, ref JobObjectExtendedLimitInfo lpJobObjectInfo, uint cbJobObjectInfoLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool QueryInformationJobObject(IntPtr hJob, int infoClass, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength, out uint lpReturnLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateJobObject(IntPtr hJob, uint uExitCode);
+
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectBasicLimitInfo
+        {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IoCounters
+        {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectExtendedLimitInfo
+        {
+            public JobObjectBasicLimitInfo BasicLimitInformation;
+            public IoCounters IoInfo;
+            public UIntPtr ProcessMemoryLimit;
+            public UIntPtr JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed;
+            public UIntPtr PeakJobMemoryUsed;
+        }
+
+        internal sealed class JobHandle : IDisposable
+        {
+            private IntPtr _handle;
+
+            public JobHandle(IntPtr handle) => _handle = handle;
+
+            public HashSet<int> GetProcessIds()
+            {
+                var pids = new HashSet<int>();
+                if (_handle == IntPtr.Zero)
+                {
+                    return pids;
+                }
+
+                const int maxPids = 128;
+                var size = 8 + (maxPids * IntPtr.Size);
+                var buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    if (QueryInformationJobObject(_handle, JobObjectBasicProcessIdList, buffer, (uint)size, out _))
+                    {
+                        var count = Math.Min(maxPids, Marshal.ReadInt32(buffer, 4));
+                        for (var i = 0; i < count; i++)
+                        {
+                            var pid = Marshal.ReadIntPtr(buffer, 8 + (i * IntPtr.Size)).ToInt64();
+                            if (pid is > 0 and <= int.MaxValue)
+                            {
+                                pids.Add((int)pid);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+
+                return pids;
+            }
+
+            public void Terminate()
+            {
+                if (_handle != IntPtr.Zero)
+                {
+                    TerminateJobObject(_handle, 1);
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_handle != IntPtr.Zero)
+                {
+                    CloseHandle(_handle);
+                    _handle = IntPtr.Zero;
+                }
+            }
+        }
+
+        public static JobHandle? TryCreateKillOnCloseJob(Process process)
+        {
+            var handle = CreateJobObjectW(IntPtr.Zero, null);
+            if (handle == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            try
+            {
+                var info = new JobObjectExtendedLimitInfo
+                {
+                    BasicLimitInformation = new JobObjectBasicLimitInfo
+                    {
+                        LimitFlags = JobObjectLimitKillOnJobClose,
+                    },
+                };
+                if (!SetInformationJobObject(handle, JobObjectExtendedLimitInformation, ref info, (uint)Marshal.SizeOf<JobObjectExtendedLimitInfo>())
+                    || !AssignProcessToJobObject(handle, process.Handle))
+                {
+                    CloseHandle(handle);
+                    return null;
+                }
+
+                return new JobHandle(handle);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+            {
+                CloseHandle(handle);
+                return null;
+            }
+        }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct ProcessEntry
@@ -301,12 +481,12 @@ public static class InstallerHelp
             }
         }
 
-        public static bool AnyAlive(HashSet<int> family) => family.Any(id =>
+        public static bool AnyAlive(HashSet<int> family, DateTime startedAt) => family.Any(id =>
         {
             try
             {
                 using var p = Process.GetProcessById(id);
-                return !p.HasExited;
+                return !p.HasExited && p.StartTime.ToUniversalTime() >= startedAt - TimeSpan.FromSeconds(2);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
             {
@@ -377,13 +557,18 @@ public static class InstallerHelp
             }
         }
 
-        public static void Kill(HashSet<int> family)
+        public static void Kill(HashSet<int> family, DateTime startedAt)
         {
             foreach (var id in family)
             {
                 try
                 {
                     using var p = Process.GetProcessById(id);
+                    if (p.StartTime.ToUniversalTime() < startedAt - TimeSpan.FromSeconds(2))
+                    {
+                        continue;
+                    }
+
                     p.Kill(entireProcessTree: true);
                 }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)

@@ -64,7 +64,7 @@ public static class KnownInstallers
 
         analysis.KnownApp = known.App;
         analysis.Evidence.Add($"It matches {known.App} in Packwright's list of known installers.");
-        analysis.SwitchCandidates.RemoveAll(c => c.Install == known.Install && c.Uninstall == known.Uninstall);
+        analysis.SwitchCandidates.RemoveAll(c => SwitchSuggestions.Same(c.Install, known.Install));
         analysis.SwitchCandidates.Insert(0, new SwitchCandidate
         {
             Label = known.App,

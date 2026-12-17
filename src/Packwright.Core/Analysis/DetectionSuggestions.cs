@@ -41,6 +41,15 @@ public static partial class DetectionSuggestions
     [GeneratedRegex(@"visual c\+\+|vc_?redist|vcruntime|\.net (desktop )?runtime|windowsdesktop-runtime|webview2|directx|sql server.*(local ?db|express)|redistributable", RegexOptions.IgnoreCase)]
     private static partial Regex SharedRuntime();
 
+    [GeneratedRegex(@"^[A-Za-z]:\\Users\\(?!Public(?:\\|$)|Default(?:\\|$))[^\\]+\\AppData\\Local(?<rest>\\.*)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex UserLocalAppData();
+
+    [GeneratedRegex(@"^[A-Za-z]:\\Users\\(?!Public(?:\\|$)|Default(?:\\|$))[^\\]+\\AppData\\Roaming(?<rest>\\.*)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex UserRoamingAppData();
+
+    [GeneratedRegex(@"^[A-Za-z]:\\Users\\(?!Public(?:\\|$)|Default(?:\\|$))[^\\]+(?<rest>\\.*)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex UserProfileFolder();
+
     /// <summary>The detection method that suits the project's installer best.</summary>
     public static DetectionKind Recommended(PackageProject project) => Recommended(project, InstallerSwitches.MainInstaller(project));
 
@@ -236,6 +245,7 @@ public static partial class DetectionSuggestions
         if (a?.InstalledApp is { DisplayName.Length: > 0 } seen)
         {
             rule.DisplayName = WildcardName(seen.DisplayName, seen.DisplayVersion);
+            rule.MinimumVersion = FirstNonEmpty(seen.DisplayVersion, app.Version, a.BestVersion);
             rule.PublisherFilter = seen.Publisher;
             return new DetectionFill { Rule = rule, Source = $"The name the Windows Sandbox check saw {installer!.FileName} add to Installed apps." };
         }
@@ -293,14 +303,14 @@ public static partial class DetectionSuggestions
         var app = project.App;
         var a = installer?.Analysis;
         var version = FirstNonEmpty(app.Version, a?.BestVersion);
-        DetectionFill Uninstall(string key, string source, string displayVersion)
+        DetectionFill Uninstall(string key, string source, string displayVersion, bool use32BitView = false)
         {
             // The probe reports PSPath including the hive and view. Catalogue entries
             // and older reports may only have the name below Uninstall.
             var target = RegistryTarget.Parse(key);
             if (!target.IsValid)
             {
-                target = RegistryTarget.Parse(UninstallKey + key);
+                target = RegistryTarget.Parse(UninstallKey + key, is32Bit: use32BitView);
             }
 
             var numeric = Regex.IsMatch(displayVersion, @"^\d+(\.\d+){1,3}$");
@@ -327,7 +337,8 @@ public static partial class DetectionSuggestions
 
         if (a is { Kind: InstallerKind.Msi } && IsProductCode(a.ProductCode))
         {
-            return Uninstall(Normalise(a.ProductCode), $"The Installed apps entry Windows Installer adds for {installer!.FileName}.", version);
+            return Uninstall(Normalise(a.ProductCode), $"The Installed apps entry Windows Installer adds for {installer!.FileName}.", version,
+                use32BitView: string.Equals(a.Architecture, "x86", StringComparison.OrdinalIgnoreCase));
         }
 
         if (a?.Winget is { Found: true, ProductCode.Length: > 0 } w)
@@ -360,17 +371,31 @@ public static partial class DetectionSuggestions
 
         // Like the other methods, the starting point finds this version or later.
         var version = Version.TryParse(entry.MinimumVersion.Trim(), out _) ? entry.MinimumVersion.Trim() : string.Empty;
-        var match = $"$_.DisplayName -like {Ps.SingleQuote(name)}"
-            + (version.Length > 0 ? " -and ($_.DisplayVersion -as [System.Version]) -ge $requiredVersion" : string.Empty);
+        var matchParts = new List<string> { $"$_.DisplayName -like {Ps.SingleQuote(name)}" };
+        if (!string.IsNullOrWhiteSpace(entry.PublisherFilter))
+        {
+            matchParts.Add($"$_.Publisher -like {Ps.SingleQuote(entry.PublisherFilter.Trim())}");
+        }
+
+        if (version.Length > 0)
+        {
+            matchParts.Add("($v = ($_.DisplayVersion -replace '^(\\d+)$', '$1.0') -as [System.Version]) -and [System.Version]::new($v.Major, $v.Minor, [Math]::Max(0, $v.Build), [Math]::Max(0, $v.Revision)) -ge $requiredVersion");
+        }
+
+        var match = string.Join(" -and ", matchParts);
         var lines = new List<string> { "# Write something and exit with 0 when the app is installed. Write nothing when it isn't." };
         if (version.Length > 0)
         {
             lines.Add($"$requiredVersion = [System.Version]{Ps.SingleQuote(version)}");
+            lines.Add("$requiredVersion = [System.Version]::new($requiredVersion.Major, $requiredVersion.Minor, [Math]::Max(0, $requiredVersion.Build), [Math]::Max(0, $requiredVersion.Revision))");
         }
 
+        var keys = string.Equals(project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase)
+            ? "'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'"
+            : "'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'";
         lines.AddRange(
         [
-            "$keys = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'",
+            $"$keys = {keys}",
             $"$app = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object {{ {match} }} | Select-Object -First 1",
             "if ($app) {",
             "    Write-Output \"Found $($app.DisplayName) $($app.DisplayVersion)\"",
@@ -425,6 +450,21 @@ public static partial class DetectionSuggestions
         var path = location.Trim().Trim('"').TrimEnd('\\');
         var item = Path.GetFileName(path.Replace('\\', '/'));
         var parent = path.Length > item.Length ? path[..(path.Length - item.Length)].TrimEnd('\\') : string.Empty;
+        if (UserLocalAppData().Match(parent) is { Success: true } local)
+        {
+            return ("%LocalAppData%" + local.Groups["rest"].Value, item);
+        }
+
+        if (UserRoamingAppData().Match(parent) is { Success: true } roaming)
+        {
+            return ("%AppData%" + roaming.Groups["rest"].Value, item);
+        }
+
+        if (UserProfileFolder().Match(parent) is { Success: true } profile)
+        {
+            return ("%UserProfile%" + profile.Groups["rest"].Value, item);
+        }
+
         (string Prefix, string Variable)[] known =
         [
             (@"C:\Program Files (x86)", "%ProgramFiles(x86)%"),

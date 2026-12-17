@@ -116,6 +116,7 @@ public sealed class PsadtCommandCatalog
 
         var names = parameterNames.Where(n => !CommonParameters.Contains(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var resolved = new List<ParameterInfo>();
+        var seenCanonical = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
         {
             var p = info.Find(name);
@@ -124,13 +125,22 @@ public sealed class PsadtCommandCatalog
                 return ParameterCheck.Fail($"{command} has no parameter -{name}.");
             }
 
+            if (seenCanonical.TryGetValue(p.Name, out var earlier))
+            {
+                return ParameterCheck.Fail($"{command} can't specify -{earlier} and -{name} together (they refer to the same parameter -{p.Name}).");
+            }
+
+            seenCanonical[p.Name] = name;
             resolved.Add(p);
         }
 
-        var setNames = info.Parameters.SelectMany(p => p.Sets.Keys).Where(s => s != AllSets).Distinct().ToList();
+        var setNames = info.Parameters.SelectMany(p => p.Sets.Keys)
+            .Where(s => !s.Equals(AllSets, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         // A default set can exist without parameters of its own (for example 'None'); it then holds only the shared parameters.
-        if (info.DefaultParameterSet is { Length: > 0 } defaultSet && !setNames.Contains(defaultSet))
+        if (info.DefaultParameterSet is { Length: > 0 } defaultSet && !setNames.Contains(defaultSet, StringComparer.OrdinalIgnoreCase))
         {
             setNames.Insert(0, defaultSet);
         }
@@ -304,7 +314,7 @@ public sealed class PsadtCommandCatalog
     {
         var name = p.Name.VariablePath.UserPath;
         var type = "System.Object";
-        var sets = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var sets = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var validValues = new List<string>();
         var aliases = new List<string>();
 
@@ -395,72 +405,17 @@ public sealed class PsadtCommandCatalog
                 ? NormalizeTypeName(paramType.TypeName.FullName)
                 : "System.Object";
 
-            var sets = new Dictionary<string, bool>(StringComparer.Ordinal);
+            var sets = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             var validValues = new List<string>();
             var aliases = new List<string>();
 
             if (call.Arguments.Count >= 3)
             {
                 var attrAst = call.Arguments[2];
-                foreach (var convert in attrAst.FindAll(a => a is ConvertExpressionAst, searchNestedScriptBlocks: true).Cast<ConvertExpressionAst>())
+                var attrSources = CollectDynamicAttributeSources(dynamicBlock, attrAst, call.Extent.StartOffset);
+                foreach (var source in attrSources)
                 {
-                    if (!IsAttributeName(convert.Type.TypeName.Name, "Parameter") || convert.Child is not HashtableAst table)
-                    {
-                        continue;
-                    }
-
-                    var setName = AllSets;
-                    var mandatory = false;
-                    foreach (var (keyAst, valueAst) in table.KeyValuePairs)
-                    {
-                        var key = keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text;
-                        var expr = ScriptImporter.PureExpression(valueAst);
-                        if (key.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
-                            && ReadStringConstant(expr) is { Length: > 0 } psn)
-                        {
-                            setName = psn;
-                        }
-                        else if (key.Equals("Mandatory", StringComparison.OrdinalIgnoreCase))
-                        {
-                            // Runtime expressions such as !$adtSession are false inside a deployment script where a session is active.
-                            mandatory = ReadBoolConstant(expr) == true;
-                        }
-                    }
-
-                    sets[setName] = sets.TryGetValue(setName, out var existing) ? existing || mandatory : mandatory;
-                }
-
-                foreach (var ctor in attrAst.FindAll(a => a is InvokeMemberExpressionAst, searchNestedScriptBlocks: true).Cast<InvokeMemberExpressionAst>())
-                {
-                    if (!ctor.Static
-                        || ctor.Member is not StringConstantExpressionAst { Value: var ctorMember }
-                        || !ctorMember.Equals("new", StringComparison.OrdinalIgnoreCase)
-                        || ctor.Expression is not TypeExpressionAst ctorType
-                        || ctor.Arguments is null)
-                    {
-                        continue;
-                    }
-
-                    if (IsAttributeName(ctorType.TypeName.Name, "Alias"))
-                    {
-                        foreach (var arg in ctor.Arguments)
-                        {
-                            foreach (var value in ReadStringConstants(arg))
-                            {
-                                if (!aliases.Contains(value, StringComparer.OrdinalIgnoreCase))
-                                {
-                                    aliases.Add(value);
-                                }
-                            }
-                        }
-                    }
-                    else if (IsAttributeName(ctorType.TypeName.Name, "ValidateSet"))
-                    {
-                        foreach (var arg in ctor.Arguments)
-                        {
-                            validValues.AddRange(ReadStringConstants(arg));
-                        }
-                    }
+                    CollectAttributesFromAst(source, sets, validValues, aliases);
                 }
             }
 
@@ -470,6 +425,183 @@ public sealed class PsadtCommandCatalog
             }
 
             yield return new ParameterInfo(name, type, sets, validValues, aliases);
+        }
+    }
+
+    private static List<Ast> CollectDynamicAttributeSources(NamedBlockAst dynamicBlock, Ast attrAst, int callStartOffset)
+    {
+        var sources = new List<Ast> { attrAst };
+        var visitedVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>();
+
+        void EnqueueVars(Ast node)
+        {
+            foreach (var v in node.FindAll(a => a is VariableExpressionAst, searchNestedScriptBlocks: true).Cast<VariableExpressionAst>())
+            {
+                var varName = v.VariablePath.UserPath;
+                if (varName.Length > 0 && visitedVars.Add(varName))
+                {
+                    queue.Enqueue(varName);
+                }
+            }
+        }
+
+        EnqueueVars(attrAst);
+
+        while (queue.Count > 0)
+        {
+            var varName = queue.Dequeue();
+            var priorStatements = dynamicBlock
+                .FindAll(a => a is StatementAst && a.Extent.EndOffset <= callStartOffset, searchNestedScriptBlocks: true)
+                .Cast<StatementAst>()
+                .OrderBy(s => s.Extent.StartOffset)
+                .ToList();
+
+            // When a variable like $attributeCollection is reused across dynamic parameters, only inspect
+            // from its most recent full assignment before this RuntimeDefinedParameter::new call.
+            var lastAssignOffset = 0;
+            foreach (var stmt in priorStatements)
+            {
+                if (stmt is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst lhs }
+                    && lhs.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastAssignOffset = stmt.Extent.StartOffset;
+                }
+            }
+
+            foreach (var stmt in priorStatements)
+            {
+                if (stmt.Extent.StartOffset < lastAssignOffset)
+                {
+                    continue;
+                }
+
+                if (stmt is AssignmentStatementAst assign)
+                {
+                    if (assign.Left is VariableExpressionAst lhs && lhs.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        sources.Add(assign.Right);
+                        EnqueueVars(assign.Right);
+                    }
+                    else if (assign.Left is MemberExpressionAst { Expression: VariableExpressionAst target, Member: StringConstantExpressionAst prop }
+                        && target.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase)
+                        && (prop.Value.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
+                            || prop.Value.Equals("Mandatory", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        sources.Add(assign);
+                    }
+                }
+                else if (ScriptImporter.PureExpression(stmt) is InvokeMemberExpressionAst { Static: false, Expression: VariableExpressionAst target, Member: StringConstantExpressionAst { Value: var method }, Arguments: { Count: > 0 } args }
+                    && target.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase)
+                    && (method.Equals("Add", StringComparison.OrdinalIgnoreCase) || method.Equals("AddRange", StringComparison.OrdinalIgnoreCase)))
+                {
+                    foreach (var arg in args)
+                    {
+                        sources.Add(arg);
+                        EnqueueVars(arg);
+                    }
+                }
+            }
+        }
+
+        return sources;
+    }
+
+    private static void CollectAttributesFromAst(Ast attrAst, Dictionary<string, bool> sets, List<string> validValues, List<string> aliases)
+    {
+        if (attrAst is AssignmentStatementAst { Left: MemberExpressionAst { Member: StringConstantExpressionAst prop }, Right: var rhs })
+        {
+            var expr = ScriptImporter.PureExpression(rhs);
+            if (prop.Value.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
+                && ReadStringConstant(expr) is { Length: > 0 } psn)
+            {
+                var mandatory = sets.Remove(AllSets, out var allMandatory) && allMandatory;
+                sets[psn] = sets.TryGetValue(psn, out var existing) ? existing || mandatory : mandatory;
+            }
+            else if (prop.Value.Equals("Mandatory", StringComparison.OrdinalIgnoreCase)
+                && ReadBoolConstant(expr) == true)
+            {
+                if (sets.Count == 0)
+                {
+                    sets[AllSets] = true;
+                }
+                else
+                {
+                    foreach (var key in sets.Keys.ToList())
+                    {
+                        sets[key] = true;
+                    }
+                }
+            }
+
+            return;
+        }
+
+        foreach (var convert in attrAst.FindAll(a => a is ConvertExpressionAst, searchNestedScriptBlocks: true).Cast<ConvertExpressionAst>())
+        {
+            if (!IsAttributeName(convert.Type.TypeName.Name, "Parameter") || convert.Child is not HashtableAst table)
+            {
+                continue;
+            }
+
+            var setName = AllSets;
+            var mandatory = false;
+            foreach (var (keyAst, valueAst) in table.KeyValuePairs)
+            {
+                var key = keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text;
+                var expr = ScriptImporter.PureExpression(valueAst);
+                if (key.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
+                    && ReadStringConstant(expr) is { Length: > 0 } psn)
+                {
+                    setName = psn;
+                }
+                else if (key.Equals("Mandatory", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Runtime expressions such as !$adtSession are false inside a deployment script where a session is active.
+                    mandatory = ReadBoolConstant(expr) == true;
+                }
+            }
+
+            sets[setName] = sets.TryGetValue(setName, out var existing) ? existing || mandatory : mandatory;
+        }
+
+        foreach (var ctor in attrAst.FindAll(a => a is InvokeMemberExpressionAst, searchNestedScriptBlocks: true).Cast<InvokeMemberExpressionAst>())
+        {
+            if (!ctor.Static
+                || ctor.Member is not StringConstantExpressionAst { Value: var ctorMember }
+                || !ctorMember.Equals("new", StringComparison.OrdinalIgnoreCase)
+                || ctor.Expression is not TypeExpressionAst ctorType
+                || ctor.Arguments is null)
+            {
+                continue;
+            }
+
+            if (IsAttributeName(ctorType.TypeName.Name, "Alias"))
+            {
+                foreach (var arg in ctor.Arguments)
+                {
+                    foreach (var value in ReadStringConstants(arg))
+                    {
+                        if (!aliases.Contains(value, StringComparer.OrdinalIgnoreCase))
+                        {
+                            aliases.Add(value);
+                        }
+                    }
+                }
+            }
+            else if (IsAttributeName(ctorType.TypeName.Name, "ValidateSet"))
+            {
+                foreach (var arg in ctor.Arguments)
+                {
+                    foreach (var value in ReadStringConstants(arg))
+                    {
+                        if (!validValues.Contains(value, StringComparer.OrdinalIgnoreCase))
+                        {
+                            validValues.Add(value);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -507,13 +639,39 @@ public sealed class PsadtCommandCatalog
             yield break;
         }
 
+        if (ast is ParenExpressionAst { Pipeline: PipelineAst p } && p.GetPureExpression() is { } inner)
+        {
+            foreach (var item in ReadStringConstants(inner))
+            {
+                yield return item;
+            }
+
+            yield break;
+        }
+
         if (ast is ArrayLiteralAst array)
         {
             foreach (var elem in array.Elements)
             {
-                if (ReadStringConstant(elem) is { Length: > 0 } item)
+                foreach (var item in ReadStringConstants(elem))
                 {
                     yield return item;
+                }
+            }
+
+            yield break;
+        }
+
+        if (ast is ArrayExpressionAst arrayExpr)
+        {
+            foreach (var stmt in arrayExpr.SubExpression.Statements)
+            {
+                if (ScriptImporter.PureExpression(stmt) is { } expr)
+                {
+                    foreach (var item in ReadStringConstants(expr))
+                    {
+                        yield return item;
+                    }
                 }
             }
         }
@@ -536,7 +694,15 @@ public sealed class PsadtCommandCatalog
         var raw = JsonSerializer.Deserialize<RawCatalog>(stream) ?? throw new InvalidOperationException("Command catalogue is empty.");
         var commands = raw.Commands.ToDictionary(
             kv => kv.Key,
-            kv => new CommandInfo(kv.Key, kv.Value.Default, kv.Value.Params.Select(p => new ParameterInfo(p.Name, p.Type, p.Sets, p.ValidValues ?? [], p.Aliases ?? [])).ToList()));
+            kv => new CommandInfo(
+                kv.Key,
+                kv.Value.Default,
+                kv.Value.Params.Select(p => new ParameterInfo(
+                    p.Name,
+                    p.Type,
+                    new Dictionary<string, bool>(p.Sets, StringComparer.OrdinalIgnoreCase),
+                    p.ValidValues ?? [],
+                    p.Aliases ?? [])).ToList()));
         return new PsadtCommandCatalog(raw.ToolkitVersion, commands);
     }
 

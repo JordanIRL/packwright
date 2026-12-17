@@ -167,7 +167,7 @@ public static partial class SwitchText
     }
 
     /// <summary>Order of preference for the switch that makes an installer silent.</summary>
-    private static readonly string[] SilentPreference = ["/VERYSILENT", "/silent", "/quiet", "/qn", "--silent", "-silent", "--quiet", "-quiet", "-q", "/q", "/S", "/s", "/passive"];
+    private static readonly string[] SilentPreference = ["/VERYSILENT", "/silent", "/quiet", "/qn", "--silent", "-silent", "--quiet", "-quiet", "--unattended", "/unattended", "-unattended", "-q", "/q", "/S", "/s", "/passive"];
 
     /// <summary>Builds a set of silent switches from the switches some text mentions, or null when none of them is silent.</summary>
     public static SwitchCandidate? Suggest(SwitchMentions mentions, SwitchSource source, string reason)
@@ -202,7 +202,8 @@ public static partial class SwitchText
             ? $"{string.Join(' ', install)} {remove}"
             : string.Join(' ', install);
 
-        var strong = !silent.Equals("/S", StringComparison.Ordinal) && !silent.Equals("/s", StringComparison.Ordinal) && silent.Length > 3;
+        var strong = !silent.Equals("/S", StringComparison.Ordinal) && !silent.Equals("/s", StringComparison.Ordinal)
+            && (silent.Length > 3 || silent.Equals("/qn", StringComparison.OrdinalIgnoreCase));
         return new SwitchCandidate
         {
             Label = string.Join(' ', install),

@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Packwright.App.ViewModels;
 
@@ -18,5 +19,13 @@ public sealed partial class ApplicationPage : UserControl, IStoppableView
     {
         IconPicker.StopTracking();
         Bindings.StopTracking();
+    }
+
+    private void OnRemoveCustomExtension(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PackageCustomExtensionViewModel ext })
+        {
+            Vm.RemoveCustomExtensionCommand.Execute(ext);
+        }
     }
 }

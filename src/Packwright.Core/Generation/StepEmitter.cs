@@ -37,10 +37,38 @@ public static class StepEmitter
         }
 
         var body = Body(def, step, commandOverride, extraParameters).ToList();
+        var label = Ps.DoubleQuote(def.GetSummary(step), literal: true)[1..^1];
+        if (step.RetryCount > 0)
+        {
+            var maxRetries = Math.Clamp(step.RetryCount, 1, 20);
+            var delaySeconds = Math.Clamp(step.RetryDelaySeconds, 1, 3600);
+            body =
+            [
+                "$retryAttempt = 0",
+                "while ($true)",
+                "{",
+                "    try",
+                "    {",
+                .. Ps.Indent(body, 2),
+                "        break",
+                "    }",
+                "    catch",
+                "    {",
+                "        $retryAttempt++",
+                $"        if ($retryAttempt -gt {maxRetries})",
+                "        {",
+                "            throw",
+                "        }",
+                $"        Write-ADTLogEntry -Message \"Step [{label}] failed (retry $retryAttempt of {maxRetries} in {delaySeconds}s): $($_.Exception.Message)\" -Severity 2",
+                $"        Start-Sleep -Seconds {delaySeconds}",
+                "    }",
+                "}",
+            ];
+        }
+
         if (step.ContinueOnError)
         {
             // The summary goes inside a double-quoted message, so it's escaped to stay exactly as written.
-            var label = Ps.DoubleQuote(def.GetSummary(step), literal: true)[1..^1];
             body =
             [
                 "try",
@@ -79,7 +107,10 @@ public static class StepEmitter
             return null;
         }
 
-        return (def.Command, StepCatalog.DefaultParameters(def, step));
+        var parameters = def.BuildParameters is not null
+            ? def.BuildParameters(step)
+            : StepCatalog.DefaultParameters(def, step);
+        return (def.Command, parameters);
     }
 
     private static IEnumerable<string> Body(
@@ -249,6 +280,12 @@ public static class StepEmitter
             ConditionKind.OnAcPower => "Test-ADTBattery",
             ConditionKind.NetworkConnected => "Test-ADTNetworkConnection",
             ConditionKind.UserIsBusy => "Test-ADTUserIsBusy",
+            ConditionKind.AutopilotEspActive => "Test-ADTEspActive",
+            ConditionKind.OobeCompleted => "Test-ADTOobeCompleted",
+            ConditionKind.PowerPointRunning => "Test-ADTPowerPoint",
+            ConditionKind.MicrophoneInUse => "Test-ADTMicrophoneInUse",
+            ConditionKind.UserInFocusMode => "Test-ADTUserInFocusMode",
+            ConditionKind.CallerIsAdmin => "Test-ADTCallerIsAdmin",
             ConditionKind.Expression => string.IsNullOrWhiteSpace(c.Value) ? "$true" : c.Value.Trim(),
             _ => "$true",
         };

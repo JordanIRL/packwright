@@ -45,7 +45,6 @@
                                 </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Top"
                                         Command="{x:Bind Vm.AddAnotherRuleCommand}"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}"
                                         ToolTipService.ToolTip="Add another rule"
                                         AutomationProperties.Name="Add another rule">
                                     <c:GlyphIcon IconKey="plus" GlyphSize="14" Tone="Accent" />
@@ -479,34 +478,38 @@
                                     <TextBlock FontSize="13.5" Margin="0,6,0,0" Text="{x:Bind Vm.MinimumWindows}" />
                                 </StackPanel>
                             </Grid>
-                            <Grid ColumnSpacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Free disk (MB)" />
-                                    <TextBox Text="{x:Bind Vm.Requirements.MinimumFreeDiskSpaceMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                             PlaceholderText="Any" AutomationProperties.Name="Free disk MB" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Memory (MB)" />
-                                    <TextBox Text="{x:Bind Vm.Requirements.MinimumMemoryMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                             PlaceholderText="Any" AutomationProperties.Name="Memory MB" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Processors" />
-                                    <TextBox Text="{x:Bind Vm.Requirements.MinimumProcessors, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                             PlaceholderText="Any" AutomationProperties.Name="Processors" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="3">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="CPU speed (MHz)" />
-                                    <TextBox Text="{x:Bind Vm.Requirements.MinimumCpuSpeedMHz, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                             PlaceholderText="Any" AutomationProperties.Name="CPU speed MHz" />
-                                </StackPanel>
-                            </Grid>
+                            <Expander Header="{x:Bind Vm.HardwareRequirementsSummary, Mode=OneWay}"
+                                      IsExpanded="{x:Bind Vm.HasHardwareRequirements, Mode=OneWay}"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Free disk (MB)" />
+                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumFreeDiskSpaceMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                 PlaceholderText="Any" AutomationProperties.Name="Free disk MB" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Memory (MB)" />
+                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumMemoryMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                 PlaceholderText="Any" AutomationProperties.Name="Memory MB" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Processors" />
+                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumProcessors, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                 PlaceholderText="Any" AutomationProperties.Name="Processors" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="3">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="CPU speed (MHz)" />
+                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumCpuSpeedMHz, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                 PlaceholderText="Any" AutomationProperties.Name="CPU speed MHz" />
+                                    </StackPanel>
+                                </Grid>
+                            </Expander>
                         </StackPanel>
                     </Border>
                 </StackPanel>

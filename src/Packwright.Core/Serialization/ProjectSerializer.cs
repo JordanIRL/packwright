@@ -87,6 +87,8 @@ public static class ProjectSerializer
             DetectionRules.Use64BitPaths(rule);
         }
 
+        project.Experience.Wording ??= new DialogWordingOptions();
+        project.Toolkit.Extensions ??= [];
         return project;
     }
 
@@ -122,7 +124,17 @@ public static class ProjectSerializer
         }
 
         saved.App.IconPath = Rebase(saved.App.IconPath);
+        saved.App.DarkIconPath = Rebase(saved.App.DarkIconPath);
+        saved.App.TaskbarIconPath = Rebase(saved.App.TaskbarIconPath);
         saved.Toolkit.BannerPath = Rebase(saved.Toolkit.BannerPath);
+        for (var i = 0; i < saved.Toolkit.Extensions.Count; i++)
+        {
+            var entry = saved.Toolkit.Extensions[i].Trim();
+            if (entry.Contains('\\') || entry.Contains('/'))
+            {
+                saved.Toolkit.Extensions[i] = Rebase(entry);
+            }
+        }
 
         var tmp = Path.Combine(dir, Path.GetRandomFileName());
         var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write);
@@ -156,7 +168,13 @@ public static class ProjectSerializer
         }
 
         project.App.IconPath = saved.App.IconPath;
+        project.App.DarkIconPath = saved.App.DarkIconPath;
+        project.App.TaskbarIconPath = saved.App.TaskbarIconPath;
         project.Toolkit.BannerPath = saved.Toolkit.BannerPath;
+        for (var i = 0; i < project.Toolkit.Extensions.Count && i < saved.Toolkit.Extensions.Count; i++)
+        {
+            project.Toolkit.Extensions[i] = saved.Toolkit.Extensions[i];
+        }
     }
 
     private static string? ReadLegacyString(JsonElement root, string section, string property) =>

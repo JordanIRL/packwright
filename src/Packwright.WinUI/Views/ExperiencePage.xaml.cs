@@ -12,6 +12,7 @@ namespace Packwright.WinUI.Views;
 /// <summary>Closing apps, welcome dialog, progress, completion/restart prompts and branding preview.</summary>
 public sealed partial class ExperiencePage : UserControl, IStoppableView
 {
+    private bool _syncingSection;
     private bool _syncingType;
     private bool _syncingStyle;
     private bool _syncingPreviewTheme;
@@ -19,10 +20,11 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
     public ExperiencePage(ExperiencePageViewModel vm)
     {
         Vm = vm;
-        _syncingType = _syncingStyle = _syncingPreviewTheme = true;
+        _syncingSection = _syncingType = _syncingStyle = _syncingPreviewTheme = true;
         InitializeComponent();
-        _syncingType = _syncingStyle = _syncingPreviewTheme = false;
+        _syncingSection = _syncingType = _syncingStyle = _syncingPreviewTheme = false;
 
+        SyncSectionBar();
         SyncTypeBar();
         SyncDialogStyleBar();
         SyncPreviewTheme();
@@ -33,6 +35,7 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
             Vm.PropertyChanged += OnViewModelChanged;
             Vm.Toolkit.PropertyChanged -= OnToolkitChanged;
             Vm.Toolkit.PropertyChanged += OnToolkitChanged;
+            SyncSectionBar();
             SyncTypeBar();
             SyncDialogStyleBar();
             SyncPreviewTheme();
@@ -55,7 +58,11 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ExperiencePageViewModel.SelectedType))
+        if (e.PropertyName == nameof(ExperiencePageViewModel.SelectedTab))
+        {
+            SyncSectionBar();
+        }
+        else if (e.PropertyName == nameof(ExperiencePageViewModel.SelectedType))
         {
             SyncTypeBar();
         }
@@ -73,6 +80,9 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         }
     }
 
+    private void SyncSectionBar() =>
+        SelectorBarSync.SelectTag(SectionBar, Vm.SelectedTab.ToString(), ref _syncingSection);
+
     private void SyncTypeBar() =>
         SelectorBarSync.SelectTag(TypeBar, Vm.SelectedType.ToString(), ref _syncingType);
 
@@ -87,6 +97,14 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         var target = Vm.PreviewDarkMode ? "Dark" : "Light";
         SelectorBarSync.SelectTag(PreviewThemeBar, target, ref _syncingPreviewTheme);
         PreviewSurface.RequestedTheme = Vm.PreviewDarkMode ? ElementTheme.Dark : ElementTheme.Light;
+    }
+
+    private void OnSectionSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (!_syncingSection && sender.SelectedItem?.Tag is string tag && Enum.TryParse<ExperienceTab>(tag, out var tab))
+        {
+            Vm.SelectedTab = tab;
+        }
     }
 
     private void OnTypeSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)

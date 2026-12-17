@@ -31,8 +31,15 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         Rules = new ObservableCollection<DetectionRuleViewModel>(Detection.Rules.Select(Wrap));
         Methods = RuleKindOption.All.Select(o => new DetectionMethodViewModel(o)).ToList();
         SelectedRule = Rules.FirstOrDefault();
+        Requirements.PropertyChanged += OnRequirementsPropertyChanged;
         RefreshMethods();
         Refresh();
+    }
+
+    private void OnRequirementsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasHardwareRequirements));
+        OnPropertyChanged(nameof(HardwareRequirementsSummary));
     }
 
     public override string Title => "Detection";
@@ -76,7 +83,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     /// <summary>Several rules, all of which must match. Shown as a list; with one rule the list is left out.</summary>
     public bool HasSeveralRules => Rules.Count > 1;
 
-    public bool ShowsRuleList => HasSeveralRules || (_main.Ui.ShowAdvanced && HasRules);
+    public bool ShowsRuleList => HasRules;
 
     public bool HasSelection => SelectedRule is not null;
 
@@ -84,8 +91,43 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public bool HasScriptPreview => ScriptPreview.Length > 0;
 
-    /// <summary>The script Packwright writes for an Installed apps entry, shown with advanced settings.</summary>
-    public bool ShowsScriptPreview => HasScriptPreview && _main.Ui.ShowAdvanced;
+    /// <summary>The script Packwright writes for an Installed apps entry, shown inside a collapsible section.</summary>
+    public bool ShowsScriptPreview => HasScriptPreview;
+
+    public bool HasHardwareRequirements =>
+        Requirements.MinimumFreeDiskSpaceMB.HasValue
+        || Requirements.MinimumMemoryMB.HasValue
+        || Requirements.MinimumProcessors.HasValue
+        || Requirements.MinimumCpuSpeedMHz.HasValue;
+
+    public string HardwareRequirementsSummary
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (Requirements.MinimumFreeDiskSpaceMB is { } disk)
+            {
+                parts.Add($"{disk} MB disk");
+            }
+
+            if (Requirements.MinimumMemoryMB is { } mem)
+            {
+                parts.Add($"{mem} MB RAM");
+            }
+
+            if (Requirements.MinimumProcessors is { } procs)
+            {
+                parts.Add($"{procs} CPU");
+            }
+
+            if (Requirements.MinimumCpuSpeedMHz is { } mhz)
+            {
+                parts.Add($"{mhz} MHz");
+            }
+
+            return parts.Count == 0 ? "Hardware minimums · None" : $"Hardware minimums · {string.Join(", ", parts)}";
+        }
+    }
 
     public string RecommendedTitle => RuleKindOption.For(DetectionSuggestions.Recommended(_session.Project)).Title;
 
@@ -182,6 +224,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public override void Dispose()
     {
+        Requirements.PropertyChanged -= OnRequirementsPropertyChanged;
         ClearPrevious();
         foreach (var rule in Rules)
         {
@@ -255,9 +298,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             method.IsRecommended = method.Kind == recommended;
         }
 
-        var visible = Methods
-            .Where(m => !m.Option.IsAdvanced || _main.Ui.ShowAdvanced || m.Kind == SelectedRule?.Rule.Kind)
-            .ToList();
+        var visible = Methods.ToList();
         _quiet++;
         try
         {

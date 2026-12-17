@@ -65,7 +65,20 @@ public static class ProjectFingerprint
         {
             string Resolve(string source) => string.IsNullOrWhiteSpace(source) ? string.Empty : project.ResolvePath(source).Replace('\\', '/');
             node["app"]!["iconPath"] = Resolve(project.App.IconPath);
+            node["app"]!["darkIconPath"] = Resolve(project.App.DarkIconPath);
+            node["app"]!["taskbarIconPath"] = Resolve(project.App.TaskbarIconPath);
             node["toolkit"]!["bannerPath"] = Resolve(project.Toolkit.BannerPath);
+            if (node["toolkit"]?["extensions"] is JsonArray exts)
+            {
+                for (var i = 0; i < exts.Count && i < project.Toolkit.Extensions.Count; i++)
+                {
+                    var raw = project.Toolkit.Extensions[i].Trim();
+                    if (raw.Contains('\\') || raw.Contains('/'))
+                    {
+                        exts[i] = Resolve(raw);
+                    }
+                }
+            }
         }
 
         return Hash(node);

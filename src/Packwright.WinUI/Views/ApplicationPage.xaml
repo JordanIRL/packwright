@@ -3,15 +3,16 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:Packwright.WinUI"
-             xmlns:c="using:Packwright.WinUI.Controls">
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:vm="using:Packwright.App.ViewModels">
     <ScrollViewer>
-        <Grid Margin="28,20,28,40" MaxWidth="1160" HorizontalAlignment="Stretch" ColumnSpacing="20">
+        <Grid Margin="28,20,28,40" MaxWidth="1180" HorizontalAlignment="Stretch" ColumnSpacing="20">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.15*" />
-                <ColumnDefinition Width="0.85*" />
+                <ColumnDefinition Width="1.05*" />
+                <ColumnDefinition Width="0.95*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left column: Identity, Icon and Notes -->
+            <!-- Left column: Identity, Icon, Permissions and Notes -->
             <StackPanel Spacing="16">
                 <Border Style="{StaticResource CardStyle}" Padding="22,20">
                     <StackPanel Spacing="16">
@@ -67,8 +68,8 @@
                             <c:AppIconPicker x:Name="IconPicker" ViewModel="{x:Bind Vm.AppIcon, Mode=OneWay}" Compact="False" />
                         </StackPanel>
 
-                        <Expander Header="Dialog naming &amp; script metadata" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                  IsExpanded="{x:Bind Vm.Ui.ShowAdvanced, Mode=OneWay}">
+                        <Expander Header="{x:Bind Vm.NamingMetadataSummary, Mode=OneWay}"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                             <StackPanel Spacing="14">
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Title in dialogs" />
@@ -123,24 +124,6 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Notes always accessible -->
-                <Border Style="{StaticResource CardStyle}" Padding="22,20">
-                    <StackPanel Spacing="10">
-                        <StackPanel Spacing="2">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Notes" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Private notes for the next person to maintain this package. Not included in the script." />
-                        </StackPanel>
-                        <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="96"
-                                 Text="{x:Bind Vm.Project.Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 PlaceholderText="Source links, licence caveats, upgrade quirks or testing notes."
-                                 AutomationProperties.Name="Notes" />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-
-            <!-- Right column: Permissions, Dialog naming and Toolkit configuration -->
-            <StackPanel Grid.Column="1" Spacing="16">
                 <Border Style="{StaticResource CardStyle}" Padding="22,20">
                     <StackPanel Spacing="16">
                         <StackPanel Spacing="3">
@@ -163,8 +146,8 @@
                                           AutomationProperties.Name="Needs administrator rights" />
                         </Grid>
 
-                        <Expander Header="Installer exit codes" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                  IsExpanded="{x:Bind Vm.Ui.ShowAdvanced, Mode=OneWay}">
+                        <Expander Header="{x:Bind Vm.ExitCodesSummary, Mode=OneWay}"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -187,23 +170,71 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Notes always accessible -->
                 <Border Style="{StaticResource CardStyle}" Padding="22,20">
-                    <StackPanel Spacing="16">
-                        <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Toolkit configuration" />
+                    <StackPanel Spacing="10">
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Notes" />
                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Written to Config\config.psd1 in the built package. Empty fields keep toolkit defaults." />
+                                       Text="Private notes for the next person to maintain this package. Not included in the script." />
                         </StackPanel>
+                        <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="96"
+                                 Text="{x:Bind Vm.Project.Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="Source links, licence caveats, upgrade quirks or testing notes."
+                                 AutomationProperties.Name="Notes" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Right column: Toolkit configuration (collapsible cards with live summaries) -->
+            <StackPanel Grid.Column="1" Spacing="14">
+                <Border Style="{StaticResource CardStyle}" Padding="22,18">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="3">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Toolkit configuration" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                           Text="Written to Config\config.psd1 and Open-ADTSession. Empty fields keep toolkit defaults." />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.CanApplySettingsDefaults)}"
+                                    Command="{x:Bind Vm.ApplySettingsDefaultsCommand}"
+                                    ToolTipService.ToolTip="Copy your organisation, logging, branding and default extensions from Settings into this package">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
+                                    <TextBlock Text="Apply Settings defaults" FontSize="13" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
                         <StackPanel>
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation name" />
                             <TextBox Text="{x:Bind Vm.Toolkit.CompanyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      PlaceholderText="Optional" AutomationProperties.Name="Organisation name" />
                             <TextBlock Style="{StaticResource HelpTextStyle}" Text="Shown under the title in every deployment dialog." />
                         </StackPanel>
-                        <Grid ColumnSpacing="14">
+                    </StackPanel>
+                </Border>
+
+                <!-- 1. Logging & file copy -->
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          IsExpanded="{x:Bind Vm.HasCustomLogging, Mode=OneWay}">
+                    <Expander.Header>
+                        <StackPanel Spacing="1" Padding="0,4">
+                            <TextBlock FontWeight="SemiBold" Text="Logging &amp; file copy" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.LoggingSummary, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="14">
+                        <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <StackPanel>
                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log folder" />
@@ -212,12 +243,14 @@
                                          PlaceholderText="$envWinDir\Logs\Software" AutomationProperties.Name="Log folder" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog timeout" />
-                                <TextBox Text="{x:Bind Vm.Toolkit.DialogTimeoutSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
-                                         PlaceholderText="3300 s" AutomationProperties.Name="Dialog timeout" />
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="No-admin log folder" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.LogPathNoAdminRights, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="$envProgramData\Logs\Software" AutomationProperties.Name="No-admin log folder" />
                             </StackPanel>
                         </Grid>
-                        <Grid ColumnSpacing="14">
+
+                        <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
@@ -227,19 +260,50 @@
                                 <ComboBox ItemsSource="{x:Bind Vm.LogLayouts}"
                                           SelectedItem="{x:Bind Vm.SelectedLogLayout, Mode=TwoWay}"
                                           HorizontalAlignment="Stretch" AutomationProperties.Name="Log organisation" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}"
-                                           Text="How log files are grouped inside the log folder." />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
-                                <ComboBox ItemsSource="{x:Bind Vm.FileCopyModes}"
-                                          SelectedItem="{x:Bind Vm.SelectedFileCopyMode, Mode=TwoWay}"
-                                          HorizontalAlignment="Stretch" AutomationProperties.Name="File copy engine" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}"
-                                           Text="Robocopy is faster and more resilient for large multi-file payloads." />
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log format" />
+                                <ComboBox ItemsSource="{x:Bind Vm.LogStyles}"
+                                          SelectedItem="{x:Bind Vm.SelectedLogStyle, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Log format" />
                             </StackPanel>
                         </Grid>
-                        <StackPanel Spacing="8">
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Max history" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.LogMaxHistory, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="10 files" AutomationProperties.Name="Log max history" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Max size (MB)" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.LogMaxSizeMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="10 MB" AutomationProperties.Name="Log max size MB" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Visibility="{x:Bind local:Bind.Visible(Vm.ShowToolkit42LoggingOptions), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Max hierarchy" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.LogMaxHierarchy, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="3 versions" AutomationProperties.Name="Log max hierarchy" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
+                            <ComboBox ItemsSource="{x:Bind Vm.FileCopyModes}"
+                                      SelectedItem="{x:Bind Vm.SelectedFileCopyMode, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch" AutomationProperties.Name="File copy engine" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}"
+                                       Text="Robocopy is faster and more resilient for large multi-file payloads." />
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <CheckBox IsChecked="{x:Bind Vm.LogAppendEnabled, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                      Content="Append to existing log file instead of starting a new one" />
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.CompressLogs, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                       Content="Compress logs into a zip when finished" />
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.LogDebugMessage, Mode=TwoWay, Converter={StaticResource NullableBool}}">
@@ -249,19 +313,344 @@
                                                Text="Logs bound parameters for every toolkit call — helpful when troubleshooting failures." />
                                 </StackPanel>
                             </CheckBox>
-                            <CheckBox IsChecked="{x:Bind Vm.Toolkit.BalloonNotifications, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Content="Show tray notifications when the deployment starts and ends" />
                             <CheckBox IsChecked="{x:Bind Vm.Toolkit.PathsBasedOnSystemContext, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                       Visibility="{x:Bind local:Bind.Visible(Vm.ShowSystemContextOption), Mode=OneWay}">
                                 <StackPanel Spacing="1">
                                     <TextBlock Text="Keep non-SYSTEM admin runs out of machine-wide paths" />
                                     <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                               Text="PSADT 4.2+: keeps manual administrator test runs separate from LocalSystem's log, cache and deferral folders." />
+                                               Text="PSADT 4.2+: keeps manual admin test runs separate from LocalSystem's log, cache and deferral folders." />
                                 </StackPanel>
                             </CheckBox>
                         </StackPanel>
                     </StackPanel>
-                </Border>
+                </Expander>
+
+                <!-- 2. MSI defaults -->
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          IsExpanded="{x:Bind Vm.HasCustomMsi, Mode=OneWay}">
+                    <Expander.Header>
+                        <StackPanel Spacing="1" Padding="0,4">
+                            <TextBlock FontWeight="SemiBold" Text="MSI defaults" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.MsiSummary, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="12">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Install parameters (MSI.InstallParams)" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.Toolkit.MsiInstallParams, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="REBOOT=ReallySuppress /QN" AutomationProperties.Name="MSI install parameters" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Silent parameters (MSI.SilentParams)" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.Toolkit.MsiSilentParams, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="REBOOT=ReallySuppress /QN" AutomationProperties.Name="MSI silent parameters" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Uninstall parameters (MSI.UninstallParams)" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.Toolkit.MsiUninstallParams, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="REBOOT=ReallySuppress /QN" AutomationProperties.Name="MSI uninstall parameters" />
+                        </StackPanel>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="140" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Logging options" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.MsiLoggingOptions, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="/L*V" AutomationProperties.Name="MSI logging options" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Mutex wait (s)" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.MsiMutexWaitTimeSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="600 s" AutomationProperties.Name="MSI mutex wait seconds" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="MSI log folder" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.MsiLogPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Same as toolkit log folder" AutomationProperties.Name="MSI log folder" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="No-admin MSI log folder" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.MsiLogPathNoAdminRights, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Same as no-admin log folder" AutomationProperties.Name="No-admin MSI log folder" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+
+                <!-- 3. Dialog timings & exit codes -->
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          IsExpanded="{x:Bind Vm.HasCustomUiTimings, Mode=OneWay}">
+                    <Expander.Header>
+                        <StackPanel Spacing="1" Padding="0,4">
+                            <TextBlock FontWeight="SemiBold" Text="Dialog timings &amp; exit codes" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.UiTimingsSummary, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog timeout (s)" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.DialogTimeoutSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="3300 s" AutomationProperties.Name="Dialog timeout" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Prompt-to-save timeout (s)" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.PromptToSaveTimeoutSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="120 s" AutomationProperties.Name="Prompt to save timeout" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Timeout exit code" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.DefaultExitCode, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="1618" AutomationProperties.Name="Default UI exit code" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Defer exit code" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.DeferExitCode, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="1602" AutomationProperties.Name="Defer exit code" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Prompt persist interval (s)" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.PromptPersistIntervalSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="60 s" AutomationProperties.Name="Prompt persist interval" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart persist interval (s)" />
+                                <TextBox Text="{x:Bind Vm.Toolkit.RestartPromptPersistIntervalSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                         PlaceholderText="600 s" AutomationProperties.Name="Restart persist interval" />
+                            </StackPanel>
+                        </Grid>
+                        <CheckBox IsChecked="{x:Bind Vm.Toolkit.BalloonNotifications, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                  Content="Show tray notifications when the deployment starts and ends" />
+                    </StackPanel>
+                </Expander>
+
+                <!-- 4. Toolkit paths -->
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          IsExpanded="{x:Bind Vm.HasCustomPaths, Mode=OneWay}">
+                    <Expander.Header>
+                        <StackPanel Spacing="1" Padding="0,4">
+                            <TextBlock FontWeight="SemiBold" Text="Toolkit paths" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.PathsSummary, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Cache folder" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.CachePath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="$envProgramData\SoftwareCache" AutomationProperties.Name="Cache path" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Visibility="{x:Bind local:Bind.Visible(Vm.ShowToolkit42PathOptions), Mode=OneWay}">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="No-admin cache folder" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.CachePathNoAdminRights, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="$envLocalAppData\SoftwareCache" AutomationProperties.Name="No-admin cache path" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Temp folder" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.TempPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="$envTemp" AutomationProperties.Name="Temp path" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="No-admin temp folder" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.TempPathNoAdminRights, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="$envTemp" AutomationProperties.Name="No-admin temp path" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Registry root (deferrals)" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.RegPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="HKLM:\SOFTWARE" AutomationProperties.Name="Registry root" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="No-admin registry root" />
+                                <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                         Text="{x:Bind Vm.Toolkit.RegPathNoAdminRights, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="HKCU:\SOFTWARE" AutomationProperties.Name="No-admin registry root" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+
+                <!-- 5. Session & detection overrides (Open-ADTSession) -->
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          IsExpanded="{x:Bind Vm.HasSessionOverrides, Mode=OneWay}">
+                    <Expander.Header>
+                        <StackPanel Spacing="1" Padding="0,4">
+                            <TextBlock FontWeight="SemiBold" Text="Session &amp; detection overrides" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.SessionOverridesSummary, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="10">
+                        <CheckBox IsChecked="{x:Bind Vm.Toolkit.NoSessionDetection, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Skip user session detection (NoSessionDetection)" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                           Text="Prevents the toolkit from switching to NonInteractive when running outside an interactive desktop session." />
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{x:Bind Vm.Toolkit.NoOobeDetection, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Skip OOBE &amp; Autopilot ESP detection (NoOobeDetection)" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                           Text="Allows dialogs even while Windows setup or Autopilot Enrollment Status Page is active." />
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{x:Bind Vm.Toolkit.NoProcessDetection, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Keep dialogs visible without listed processes (NoProcessDetection)" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                           Text="Always forces NoProcessDetection = $true in $adtSession." />
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{x:Bind Vm.Toolkit.TerminalServerMode, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Default to Terminal Server install mode (RDS / Citrix)" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                           Text="Runs change user /install automatically for the entire session unless overridden on the command line." />
+                            </StackPanel>
+                        </CheckBox>
+                        <StackPanel Margin="0,4,0,0">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Custom log file name (LogName)" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.Toolkit.CustomLogName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="Optional, e.g. Contoso_Agent_Install.log"
+                                     AutomationProperties.Name="Custom log file name" />
+                        </StackPanel>
+                    </StackPanel>
+                </Expander>
+
+                <!-- 6. PSADT Extensions -->
+                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          IsExpanded="{x:Bind Vm.HasPackageExtensions, Mode=OneWay}">
+                    <Expander.Header>
+                        <StackPanel Spacing="1" Padding="0,4">
+                            <TextBlock FontWeight="SemiBold" Text="PSADT extensions" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.ExtensionsSummary, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Spacing="12">
+                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                   Text="Selected PSAppDeployToolkit.* folders are copied beside Invoke-AppDeployToolkit.ps1 on build and auto-imported when the package runs." />
+
+                        <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.HasCentralExtensions), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="From Settings library" />
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.CentralExtensions}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="4" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PackageExtensionOptionViewModel">
+                                        <CheckBox IsChecked="{x:Bind IsIncluded, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.HasCustomExtensions), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Attached to this package" />
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.CustomExtensions}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PackageCustomExtensionViewModel">
+                                        <Border Style="{StaticResource SunkenCardStyle}" Padding="10,8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" />
+                                                        <c:StatusBadge Text="Missing" Tone="Warning"
+                                                                       Visibility="{x:Bind local:Bind.Visible(IsMissing)}" />
+                                                    </StackPanel>
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind PathText}"
+                                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
+                                                        Tag="{x:Bind}" Click="OnRemoveCustomExtension"
+                                                        ToolTipService.ToolTip="Remove extension" AutomationProperties.Name="Remove extension">
+                                                    <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+
+                        <Button Command="{x:Bind Vm.AddExtensionFolderCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="folder-plus" GlyphSize="14" />
+                                <TextBlock Text="Attach extension folder…" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Expander>
             </StackPanel>
         </Grid>
     </ScrollViewer>

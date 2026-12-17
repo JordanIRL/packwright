@@ -95,16 +95,42 @@ public sealed partial class ScriptPageViewModel : PageViewModel
 
     private string SettingsText(PackageProject project)
     {
-        var config = Psd1Patcher.ConfigPatches(project.Toolkit, AssetNames(project, _main.Settings.DefaultLogoPath));
+        var (assets, optionalAssets) = AssetNames(
+            project,
+            _main.Settings.DefaultLogoPath,
+            _main.Settings.DefaultDarkLogoPath,
+            _main.Settings.DefaultTaskbarIconPath);
+        var config = Psd1Patcher.ConfigPatches(project.Toolkit, assets);
         if (_session.SupportsToolkit42)
         {
-            foreach (var (key, value) in Psd1Patcher.OptionalConfigPatches(project.Toolkit))
+            foreach (var (key, value) in Psd1Patcher.OptionalConfigPatches(project.Toolkit, optionalAssets))
             {
                 config.TryAdd(key, value);
             }
         }
 
-        var strings = Psd1Patcher.StringsPatches(project.Experience);
+        var strings = new Dictionary<string, string>(Psd1Patcher.StringsPatches(project.Experience), StringComparer.OrdinalIgnoreCase);
+        var wording = project.Experience.Wording;
+        if (!string.IsNullOrWhiteSpace(wording.WelcomeCloseMessage))
+        {
+            strings["CloseAppsPrompt.Fluent.DialogMessage.*"] = Ps.DataString(wording.WelcomeCloseMessage.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(wording.WelcomeNoProcessesMessage))
+        {
+            strings["CloseAppsPrompt.Fluent.DialogMessageNoProcesses.*"] = Ps.DataString(wording.WelcomeNoProcessesMessage.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(wording.RestartMessage))
+        {
+            strings["RestartPrompt.Message.*"] = Ps.DataString(wording.RestartMessage.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(wording.BlockExecutionMessage))
+        {
+            strings["BlockExecutionText.Message.*"] = Ps.DataString(wording.BlockExecutionMessage.Trim());
+        }
+
         var sb = new StringBuilder();
         sb.Append("# Config\\config.psd1\n");
         if (config.Count == 0)
@@ -128,13 +154,28 @@ public sealed partial class ScriptPageViewModel : PageViewModel
             sb.Append(key).Append(" = ").Append(value).Append('\n');
         }
 
+        if (project.Toolkit.Extensions.Count > 0)
+        {
+            sb.Append("\n# Bundled PSADT extensions\n");
+            foreach (var ext in project.Toolkit.Extensions)
+            {
+                sb.Append("# + ").Append(ext).Append('\n');
+            }
+        }
+
         return sb.ToString();
     }
 
-    private static Dictionary<string, string> AssetNames(PackageProject project, string? defaultLogoPath)
+    private static (Dictionary<string, string> Assets, Dictionary<string, string> OptionalAssets) AssetNames(
+        PackageProject project,
+        string? defaultLogoPath,
+        string? defaultDarkLogoPath,
+        string? defaultTaskbarIconPath)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var iconPath = !string.IsNullOrWhiteSpace(project.App.IconPath)
+        var optional = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hasOwnLight = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var iconPath = hasOwnLight
             ? project.App.IconPath.Trim()
             : (defaultLogoPath ?? string.Empty).Trim();
         if (AppIcon.IsSupportedPath(iconPath))
@@ -144,13 +185,29 @@ public sealed partial class ScriptPageViewModel : PageViewModel
             names["LogoDark"] = logo;
         }
 
+        var darkPath = !string.IsNullOrWhiteSpace(project.App.DarkIconPath)
+            ? project.App.DarkIconPath.Trim()
+            : (!hasOwnLight ? (defaultDarkLogoPath ?? string.Empty).Trim() : string.Empty);
+        if (AppIcon.IsSupportedPath(darkPath))
+        {
+            names["LogoDark"] = "LogoDark" + Path.GetExtension(darkPath).ToLowerInvariant();
+        }
+
         var bannerPath = project.Toolkit.BannerPath.Trim();
         if (!string.IsNullOrWhiteSpace(bannerPath))
         {
             names["Banner"] = "Banner" + Path.GetExtension(bannerPath).ToLowerInvariant();
         }
 
-        return names;
+        var taskbarPath = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath)
+            ? project.App.TaskbarIconPath.Trim()
+            : (defaultTaskbarIconPath ?? string.Empty).Trim();
+        if (AppIcon.IsSupportedTaskbarIconPath(taskbarPath))
+        {
+            optional["TaskbarIcon"] = "TaskbarIcon" + Path.GetExtension(taskbarPath).ToLowerInvariant();
+        }
+
+        return (names, optional);
     }
 
     [RelayCommand]

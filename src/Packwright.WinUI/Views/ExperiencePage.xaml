@@ -13,7 +13,16 @@
         </Grid.ColumnDefinitions>
 
         <ScrollViewer>
-            <StackPanel Margin="28,16,20,32" MaxWidth="780" HorizontalAlignment="Stretch" Spacing="16">
+            <StackPanel Margin="28,12,20,32" MaxWidth="780" HorizontalAlignment="Stretch" Spacing="16">
+
+                <!-- Sub-tab navigation: Prompts & restarts | Branding & wording -->
+                <SelectorBar x:Name="SectionBar" SelectionChanged="OnSectionSelected" Margin="-12,0,0,0">
+                    <SelectorBarItem Text="Prompts &amp; restarts" Tag="Prompts" />
+                    <SelectorBarItem Text="Branding &amp; wording" Tag="Branding" />
+                </SelectorBar>
+
+                <!-- TAB 1: Prompts & restarts -->
+                <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsPromptsTab), Mode=OneWay}">
 
                 <!-- 1. Apps to close (package-wide) -->
                 <Border Style="{StaticResource CardStyle}" Padding="20,18">
@@ -84,8 +93,7 @@
                                            Text="{x:Bind Vm.AppsToCloseHint, Mode=OneWay}" />
                             </StackPanel>
                             <SelectorBar x:Name="TypeBar" Grid.Column="1" SelectionChanged="OnTypeSelected"
-                                         VerticalAlignment="Center"
-                                         Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                                         VerticalAlignment="Center">
                                 <SelectorBarItem Text="Install" Tag="Install" />
                                 <SelectorBarItem Text="Uninstall" Tag="Uninstall" />
                                 <SelectorBarItem Text="Repair" Tag="Repair" />
@@ -400,7 +408,6 @@
                         </StackPanel>
 
                         <Expander Header="Window position &amp; behaviour" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                  IsExpanded="{x:Bind Vm.Ui.ShowAdvanced, Mode=OneWay}"
                                   Visibility="{x:Bind local:Bind.Visible(Vm.Progress.Enabled), Mode=OneWay}">
                             <StackPanel Spacing="12">
                                 <Grid ColumnSpacing="16">
@@ -538,15 +545,34 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
+                </StackPanel>
 
-                <!-- 4. Dialog look & branding (always visible) -->
+                <!-- TAB 2: Branding & wording -->
+                <StackPanel Spacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.IsBrandingTab), Mode=OneWay}">
+
+                <!-- 4. Dialog look & branding -->
                 <Border Style="{StaticResource CardStyle}" Padding="20,18">
                     <StackPanel Spacing="16">
-                        <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Dialog look &amp; branding" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Applies to every dialog in the package. Set central defaults in Settings." />
-                        </StackPanel>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="3">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Dialog look &amp; branding" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                           Text="Applies to every dialog in this package. Blank logos automatically fall back to Settings." />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                                    Command="{x:Bind Vm.ApplySettingsDefaultsCommand}"
+                                    ToolTipService.ToolTip="Copy your organisation name, dialog style, accent colours, language and toolkit defaults from Settings into this package">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
+                                    <TextBlock Text="Apply Settings defaults" FontSize="13" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
                         <StackPanel Spacing="6">
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dialog style" />
                             <SelectorBar x:Name="DialogStyleBar" SelectionChanged="OnDialogStyleSelected" HorizontalAlignment="Left" Margin="-12,0,0,0">
@@ -611,8 +637,9 @@
                             </StackPanel>
                         </StackPanel>
 
+                        <!-- Light logo (App icon) -->
                         <StackPanel Spacing="6">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="App icon" />
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="App icon (Light mode &amp; Company Portal)" />
                             <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -655,8 +682,89 @@
                             </Border>
                         </StackPanel>
 
+                        <!-- Separate Dark mode logo -->
+                        <StackPanel Spacing="6">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Dark mode logo (optional)" />
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8" Background="#202020"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <Grid>
+                                            <c:AppIconImage SourcePath="{x:Bind Vm.DarkLogoPreviewPath, Mode=OneWay}"
+                                                            Revision="{x:Bind Vm.DarkLogoPreviewStamp, Mode=OneWay}"
+                                                            Margin="3"
+                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDarkLogoPreview), Mode=OneWay}" />
+                                            <c:GlyphIcon IconKey="moon" GlyphSize="16" Tone="Muted"
+                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasDarkLogoPreview), Mode=OneWay}" />
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.DarkLogoTitle, Mode=OneWay}"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                                   Text="{x:Bind Vm.DarkLogoSummary, Mode=OneWay}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Command="{x:Bind Vm.BrowseDarkLogoCommand}" Content="Choose"
+                                                AutomationProperties.Name="Choose dark mode logo" />
+                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearDarkLogoCommand}"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasOwnDarkLogo), Mode=OneWay}"
+                                                ToolTipService.ToolTip="Clear dark mode logo" AutomationProperties.Name="Clear dark mode logo">
+                                            <c:GlyphIcon IconKey="x" GlyphSize="13" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Taskbar / tray icon (4.2+) -->
+                        <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.ShowTaskbarIcon), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Taskbar &amp; tray icon (optional)" />
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <Grid>
+                                            <c:AppIconImage SourcePath="{x:Bind Vm.TaskbarIconPreviewPath, Mode=OneWay}"
+                                                            Revision="{x:Bind Vm.TaskbarIconPreviewStamp, Mode=OneWay}"
+                                                            Margin="3"
+                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasTaskbarIconPreview), Mode=OneWay}" />
+                                            <c:GlyphIcon IconKey="app-window" GlyphSize="16" Tone="Muted"
+                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasTaskbarIconPreview), Mode=OneWay}" />
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.TaskbarIconTitle, Mode=OneWay}"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                                   Text="{x:Bind Vm.TaskbarIconSummary, Mode=OneWay}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Command="{x:Bind Vm.BrowseTaskbarIconCommand}" Content="Choose"
+                                                AutomationProperties.Name="Choose taskbar icon" />
+                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearTaskbarIconCommand}"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasOwnTaskbarIcon), Mode=OneWay}"
+                                                ToolTipService.ToolTip="Clear taskbar icon" AutomationProperties.Name="Clear taskbar icon">
+                                            <c:GlyphIcon IconKey="x" GlyphSize="13" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
                         <StackPanel Visibility="{x:Bind local:Bind.Collapsed(Vm.IsFluent), Mode=OneWay}">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Banner" />
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Banner (Classic style)" />
                             <Grid ColumnSpacing="4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -693,18 +801,74 @@
                                           HorizontalAlignment="Stretch" AutomationProperties.Name="Dialog language" />
                             </StackPanel>
                         </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 5. Custom dialog wording (strings.psd1) -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,18">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="3">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Dialog wording" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                           Text="Customise the user-facing text written to strings.psd1. Leave any field empty to use the default." />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
+                                    Command="{x:Bind Vm.ResetWordingCommand}"
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasCustomWording), Mode=OneWay}"
+                                    Content="Reset wording" />
+                        </Grid>
 
                         <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Extra message in the welcome dialog" />
-                            <TextBox Style="{StaticResource MultilineTextBoxStyle}"
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Welcome message (when listed apps must close)" />
+                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
+                                     Text="{x:Bind Vm.Wording.WelcomeCloseMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="{x:Bind Vm.DefaultWelcomeClosePlaceholder}"
+                                     AutomationProperties.Name="Welcome close apps message" />
+                        </StackPanel>
+
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Welcome message (when no apps need closing)" />
+                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
+                                     Text="{x:Bind Vm.Wording.WelcomeNoProcessesMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="{x:Bind Vm.DefaultWelcomeNoProcessesPlaceholder}"
+                                     AutomationProperties.Name="Welcome no processes message" />
+                        </StackPanel>
+
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Extra note in the welcome dialog" />
+                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
                                      Text="{x:Bind Vm.Experience.WelcomeCustomMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="For example, who to contact with questions."
+                                     PlaceholderText="Optional, e.g. Contact the IT Service Desk on ext. 1234 with questions."
                                      AutomationProperties.Name="Extra welcome message" />
                             <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Shown beneath the main welcome prompt — useful for IT support contacts or important reminders." />
+                                       Text="Shown beneath the welcome prompt — useful for IT support contacts or important reminders." />
+                        </StackPanel>
+
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart prompt message" />
+                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
+                                     Text="{x:Bind Vm.Wording.RestartMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="{x:Bind Vm.DefaultRestartPlaceholder}"
+                                     AutomationProperties.Name="Restart prompt message" />
+                        </StackPanel>
+
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Blocked app launch message" />
+                            <TextBox Style="{StaticResource MultilineTextBoxStyle}" MinHeight="56"
+                                     Text="{x:Bind Vm.Wording.BlockExecutionMessage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="{x:Bind Vm.DefaultBlockExecutionPlaceholder}"
+                                     AutomationProperties.Name="Blocked execution message" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}"
+                                       Text="Shown when a user tries to reopen an app blocked during installation." />
                         </StackPanel>
                     </StackPanel>
                 </Border>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
 
@@ -720,7 +884,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Preview" />
-                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Fluent dialog mockup" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.PreviewStyleSubtitle, Mode=OneWay}" />
                         </StackPanel>
                         <SelectorBar x:Name="PreviewThemeBar" Grid.Column="1" SelectionChanged="OnPreviewThemeSelected" VerticalAlignment="Center">
                             <SelectorBarItem Text="Light" Tag="Light" />
@@ -728,7 +892,7 @@
                         </SelectorBar>
                     </Grid>
 
-                    <!-- Theme-switched Fluent dialog mockups on an authentic Light/Dark preview stage -->
+                    <!-- Theme-switched Fluent/Classic dialog mockups -->
                     <Border x:Name="PreviewSurface" RequestedTheme="Light"
                             Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
@@ -738,6 +902,21 @@
                                     Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.Preview.IsVisible), Mode=OneWay}">
+                            <StackPanel>
+                                <!-- Classic WinForms banner strip -->
+                                <Border Height="54" CornerRadius="10,10,0,0"
+                                        Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
+                                        Visibility="{x:Bind local:Bind.Collapsed(Vm.IsFluent), Mode=OneWay}">
+                                    <Grid>
+                                        <c:AppIconImage SourcePath="{x:Bind Vm.PreviewBannerPath, Mode=OneWay}"
+                                                        Revision="{x:Bind Vm.PreviewBannerStamp, Mode=OneWay}"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewBanner), Mode=OneWay}" />
+                                        <TextBlock Text="{x:Bind Vm.ClassicBannerHeading, Mode=OneWay}"
+                                                   Foreground="#FFFFFF" FontSize="14" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" Margin="16,0"
+                                                   Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewBanner), Mode=OneWay}" />
+                                    </Grid>
+                                </Border>
                             <StackPanel Margin="18,16,18,16" Spacing="14">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -745,12 +924,12 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid Width="40" Height="40">
-                                        <c:AppIconImage SourcePath="{x:Bind Vm.AppIcon.PreviewPath, Mode=OneWay}"
-                                                        Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay}"
-                                                        Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay}" />
+                                        <c:AppIconImage SourcePath="{x:Bind Vm.PreviewIconPath, Mode=OneWay}"
+                                                        Revision="{x:Bind Vm.PreviewIconStamp, Mode=OneWay}"
+                                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewIcon), Mode=OneWay}" />
                                         <Border Width="40" Height="40" CornerRadius="8"
                                                 Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
-                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasPreview), Mode=OneWay}">
+                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewIcon), Mode=OneWay}">
                                             <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="OnAccent" />
                                         </Border>
                                     </Grid>
@@ -810,6 +989,7 @@
                                     </Border>
                                 </Grid>
                             </StackPanel>
+                            </StackPanel>
                         </Border>
 
                         <Border CornerRadius="8" Padding="14,12"
@@ -830,6 +1010,20 @@
                             <Border CornerRadius="10"
                                     Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <StackPanel>
+                                    <Border Height="44" CornerRadius="10,10,0,0"
+                                            Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
+                                            Visibility="{x:Bind local:Bind.Collapsed(Vm.IsFluent), Mode=OneWay}">
+                                        <Grid>
+                                            <c:AppIconImage SourcePath="{x:Bind Vm.PreviewBannerPath, Mode=OneWay}"
+                                                            Revision="{x:Bind Vm.PreviewBannerStamp, Mode=OneWay}"
+                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewBanner), Mode=OneWay}" />
+                                            <TextBlock Text="{x:Bind Vm.ClassicBannerHeading, Mode=OneWay}"
+                                                       Foreground="#FFFFFF" FontSize="13" FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" Margin="14,0"
+                                                       Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewBanner), Mode=OneWay}" />
+                                        </Grid>
+                                    </Border>
                                 <StackPanel Margin="18,16,18,16" Spacing="12">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
@@ -837,12 +1031,12 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <Grid Width="40" Height="40">
-                                            <c:AppIconImage SourcePath="{x:Bind Vm.AppIcon.PreviewPath, Mode=OneWay}"
-                                                            Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay}"
-                                                            Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay}" />
+                                            <c:AppIconImage SourcePath="{x:Bind Vm.PreviewIconPath, Mode=OneWay}"
+                                                            Revision="{x:Bind Vm.PreviewIconStamp, Mode=OneWay}"
+                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviewIcon), Mode=OneWay}" />
                                             <Border Width="40" Height="40" CornerRadius="8"
                                                     Background="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}"
-                                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasPreview), Mode=OneWay}">
+                                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.HasPreviewIcon), Mode=OneWay}">
                                                 <c:GlyphIcon IconKey="package" GlyphSize="22" Tone="OnAccent" />
                                             </Border>
                                         </Grid>
@@ -869,6 +1063,7 @@
                                                          Foreground="{x:Bind Vm.Preview.Accent, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
                                         </StackPanel>
                                     </Border>
+                                </StackPanel>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -899,7 +1094,7 @@
                                     Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel Margin="16,14" Spacing="10">
-                                    <TextBlock Text="Restart your computer to finish installing." FontSize="13" TextWrapping="Wrap"
+                                    <TextBlock Text="{x:Bind Vm.Preview.RestartMessage, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                     <TextBlock Text="{x:Bind Vm.Preview.RestartDetail, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -922,27 +1117,28 @@
                         </StackPanel>
                     </Border>
 
-                    <StackPanel Spacing="8" Margin="0,6,0,0"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Toolkit call" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyWelcomeCallCommand}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="copy" GlyphSize="14" />
-                                    <TextBlock Text="Copy" FontSize="13" />
-                                </StackPanel>
-                            </Button>
-                        </Grid>
-                        <Border Style="{StaticResource CodeBlockStyle}">
-                            <TextBlock Style="{StaticResource CodeTextBlockStyle}"
-                                       Text="{x:Bind Vm.WelcomeCall, Mode=OneWay}"
-                                       TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                        </Border>
-                    </StackPanel>
+                    <Expander Header="Toolkit call" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource CaptionStyle}" Text="Generated Show-ADTInstallationWelcome call" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyWelcomeCallCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                        <TextBlock Text="Copy" FontSize="13" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <Border Style="{StaticResource CodeBlockStyle}">
+                                <TextBlock Style="{StaticResource CodeTextBlockStyle}"
+                                           Text="{x:Bind Vm.WelcomeCall, Mode=OneWay}"
+                                           TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                            </Border>
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
             </ScrollViewer>
         </Border>

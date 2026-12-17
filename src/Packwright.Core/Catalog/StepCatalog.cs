@@ -65,8 +65,8 @@ public static class StepCatalog
     private static FieldDefinition Reg(string name, string label, string help = "", bool required = false, string placeholder = "HKLM:\\SOFTWARE\\Vendor\\App", string? parameter = "")
         => new() { Name = name, Label = label, Kind = FieldKind.RegistryPath, Help = help, Required = required, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
 
-    private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, string? parameter = "", string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, bool advanced = false, string? parameter = "", string? minToolkitVersion = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
     private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false, string? minToolkitVersion = null)
         => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty, MinToolkitVersion = minToolkitVersion };
@@ -252,6 +252,49 @@ public static class StepCatalog
                 .. ExitCodeFields(),
             ],
             Summarize = s => $"Apply patch {Name(s, "FilePath").DefaultIfEmpty("(choose an MSP)")}",
+        },
+        new()
+        {
+            Id = "msp-user",
+            Title = "Apply MSI patch (MSP) as user",
+            Category = StepCategories.Install,
+            Icon = "person",
+            Command = "Start-ADTMspProcessAsUser",
+            Description = "Apply a Windows Installer patch (.msp) in the signed-in user's context.",
+            Keywords = "patch msp update per-user user context as user",
+            Fields =
+            [
+                File("FilePath", "Patch file", [".msp"], required: true),
+                Text("AdditionalArgumentList", "Extra properties", placeholder: "PROPERTY=Value"),
+                Text("Username", "User (DOMAIN\\user)", advanced: true, help: "Defaults to the signed-in user."),
+                Switch("UseHighestAvailableToken", "Use highest available token", advanced: true),
+                Switch("ContinueWhenNoUserLoggedOn", "Skip silently if nobody is signed in", advanced: true, minToolkitVersion: "4.2"),
+                Text("LoggingOptions", "msiexec logging options", advanced: true, placeholder: "/L*V"),
+                Text("LogFileName", "Log file name", advanced: true),
+                Switch("NoWait", "Don't wait for msiexec to finish", advanced: true),
+                .. ExitCodeFields(),
+            ],
+            Summarize = s => $"Apply patch {Name(s, "FilePath").DefaultIfEmpty("(choose an MSP)")} as the user",
+        },
+        new()
+        {
+            Id = "new-mst",
+            Title = "Create MSI transform (.mst)",
+            Category = StepCategories.Install,
+            Icon = "package",
+            Command = "New-ADTMsiTransform",
+            Description = "Generate a new .mst transform file from an MSI and a list of MSI properties before installing.",
+            Keywords = "mst transform msi property generate create",
+            Fields =
+            [
+                File("MsiPath", "Source MSI file", [".msi"], required: true, help: "A file name is expanded from the package Files folder, or enter a full path."),
+                PathF("NewTransformPath", "Output .mst path", placeholder: "$($adtSession.DirFiles)\\custom.mst", help: "Leave empty to create the .mst next to the MSI."),
+                Multi("TransformProperties", "Properties (KEY=Value, one per line)", required: true, placeholder: "ALLUSERS=1\nREBOOT=ReallySuppress", help: "One KEY=Value pair per line."),
+                File("ApplyTransformPath", "Base transform to build on (.mst)", [".mst"], help: "Optional existing .mst to start from.", advanced: true),
+            ],
+            Summarize = s => $"Create transform for {Name(s, "MsiPath").DefaultIfEmpty("(MSI)")}",
+            BuildParameters = BuildNewMstParameters,
+            Emit = s => StepEmitter.FormatCall("New-ADTMsiTransform", BuildNewMstParameters(s), "mstParams"),
         },
         new()
         {
@@ -527,6 +570,26 @@ public static class StepCatalog
                 List("ExcludeNTAccount", "Skip these accounts", advanced: true),
             ],
             Summarize = s => $"Delete {string.Join(", ", Ps.SplitList(s.Get("Path"))).DefaultIfEmpty("(paths)")} from every profile",
+        },
+        new()
+        {
+            Id = "zip-files",
+            Title = "Create zip archive",
+            Category = StepCategories.Files,
+            Icon = "archive",
+            Command = "New-ADTZipFile",
+            Description = "Compress files or folders into a .zip archive, for example to back up logs or user data.",
+            Keywords = "zip archive compress backup",
+            Fields =
+            [
+                List("Path", "Files or folders to zip", required: true, placeholder: "$envProgramData\\Contoso\\Logs", help: "One per line. Wildcards are allowed."),
+                PathF("DestinationPath", "Output zip file", required: true, placeholder: "$envProgramData\\Contoso\\backup.zip"),
+                Choice("CompressionLevel", "Compression", ["", "Optimal", "Fastest", "NoCompression"]),
+                Switch("Force", "Overwrite existing zip file", defaultOn: true),
+                Switch("Update", "Add to an existing zip file", advanced: true),
+                Switch("RemoveSourceAfterArchiving", "Delete original files after zipping", advanced: true),
+            ],
+            Summarize = s => $"Zip to {Name(s, "DestinationPath").DefaultIfEmpty("(archive.zip)")}",
         },
         new()
         {
@@ -1009,6 +1072,43 @@ public static class StepCatalog
         },
         new()
         {
+            Id = "ini-set-section",
+            Title = "Set INI section",
+            Category = StepCategories.System,
+            Icon = "document",
+            Command = "Set-ADTIniSection",
+            Description = "Write multiple key=value pairs into a section of an INI file in one step.",
+            Keywords = "ini section config file",
+            Fields =
+            [
+                PathF("FilePath", "INI file", required: true, placeholder: "$envProgramData\\Contoso\\settings.ini"),
+                Text("Section", "Section", required: true, placeholder: "Settings"),
+                Multi("Content", "Entries (Key=Value, one per line)", required: true, placeholder: "Server=app.contoso.com\nPort=443", help: "One Key=Value pair per line."),
+                Switch("Overwrite", "Replace the entire section", advanced: true),
+                Switch("Force", "Create the file if it doesn't exist", advanced: true),
+            ],
+            Summarize = s => $"Set INI section [{s.Get("Section")}] in {Name(s, "FilePath")}",
+            BuildParameters = BuildIniSectionParameters,
+            Emit = s => StepEmitter.FormatCall("Set-ADTIniSection", BuildIniSectionParameters(s), "iniParams"),
+        },
+        new()
+        {
+            Id = "ini-remove-section",
+            Title = "Remove INI section",
+            Category = StepCategories.System,
+            Icon = "document",
+            Command = "Remove-ADTIniSection",
+            Description = "Delete an entire section and all of its keys from an INI file.",
+            Keywords = "ini section delete remove config file",
+            Fields =
+            [
+                PathF("FilePath", "INI file", required: true),
+                Text("Section", "Section", required: true),
+            ],
+            Summarize = s => $"Remove INI section [{s.Get("Section")}] from {Name(s, "FilePath")}",
+        },
+        new()
+        {
             Id = "edge-extension-add",
             Title = "Add Microsoft Edge extension",
             Category = StepCategories.System,
@@ -1098,6 +1198,39 @@ public static class StepCatalog
             ],
             Summarize = s => s.Has("Target") ? $"Update Group Policy ({s.Get("Target")})" : "Update Group Policy",
         },
+        new()
+        {
+            Id = "reset-defer",
+            Title = "Reset deferral history",
+            Category = StepCategories.System,
+            Icon = "refresh",
+            Command = "Reset-ADTDeferHistory",
+            Description = "Clear any saved deferral counter and deadline for this application from the registry.",
+            Keywords = "defer deferral history reset clear",
+            Summarize = _ => "Reset deferral history",
+        },
+        new()
+        {
+            Id = "ts-install-on",
+            Title = "Enable Terminal Server install mode",
+            Category = StepCategories.System,
+            Icon = "gear",
+            Command = "Enable-ADTTerminalServerInstallMode",
+            Description = "Switch an RDS or Citrix server into install mode (change user /install) before installing.",
+            Keywords = "rds citrix terminal server install mode change user",
+            Summarize = _ => "Enable Terminal Server install mode",
+        },
+        new()
+        {
+            Id = "ts-install-off",
+            Title = "Disable Terminal Server install mode",
+            Category = StepCategories.System,
+            Icon = "gear",
+            Command = "Disable-ADTTerminalServerInstallMode",
+            Description = "Return an RDS or Citrix server to execute mode (change user /execute) after installing.",
+            Keywords = "rds citrix terminal server execute mode change user",
+            Summarize = _ => "Disable Terminal Server install mode",
+        },
 
         // ============================================================ User interface
         new()
@@ -1115,6 +1248,7 @@ public static class StepCatalog
                 Text("ButtonRightText", "Right button", defaultValue: "OK"),
                 Text("ButtonMiddleText", "Middle button", advanced: true),
                 Text("ButtonLeftText", "Left button", advanced: true),
+                Choice("DefaultButton", "Default button", ["", "Right", "Middle", "Left"], advanced: true, minToolkitVersion: "4.2", help: "Button highlighted when the user presses Enter. Must match a button label above."),
                 Choice("MessageAlignment", "Text alignment", Alignments, advanced: true),
                 Choice("Icon", "Icon (Classic dialogs only)", ["", "Application", "Asterisk", "Error", "Exclamation", "Hand", "Information", "Question", "Shield", "Warning", "WinLogo"], advanced: true),
                 Choice("WindowLocation", "Position", DialogPositions, advanced: true),
@@ -1126,6 +1260,62 @@ public static class StepCatalog
                 Switch("AllowMove", "Let the user move the message", advanced: true),
             ],
             Summarize = s => $"Show message \"{Truncate(FirstLine(s.Get("Message")), 60)}\"",
+        },
+        new()
+        {
+            Id = "prompt-input",
+            Title = "Ask for text or password",
+            Category = StepCategories.UserInterface,
+            Icon = "chat",
+            Command = "Show-ADTInstallationPrompt",
+            Description = "Prompt the user to type a value (such as a server name, licence key or password). Read the answer from $promptResult in a Custom PowerShell step.",
+            Keywords = "input prompt text password ask licence key question",
+            Fields =
+            [
+                Multi("Message", "Message", required: true, placeholder: "Enter the server name to connect to:"),
+                Text("DefaultValue", "Default text", placeholder: "Optional pre-filled value", help: "Leave empty when using masked password input."),
+                Switch("SecureInput", "Mask input (password)", minToolkitVersion: "4.2", help: "Hides typed characters as dots. Cannot be combined with Default text."),
+                Text("ButtonRightText", "Right button", defaultValue: "OK"),
+                Text("ButtonLeftText", "Left button", defaultValue: "Cancel"),
+                Text("ButtonMiddleText", "Middle button", advanced: true),
+                Choice("DefaultButton", "Default button", ["", "Right", "Middle", "Left"], advanced: true, minToolkitVersion: "4.2"),
+                Choice("WindowLocation", "Position", DialogPositions, advanced: true),
+                Switch("PersistPrompt", "Keep the message centred on screen", advanced: true),
+                Switch("NoExitOnTimeout", "Don't fail the deployment if the message times out", advanced: true),
+                Switch("NotTopMost", "Not always on top", advanced: true),
+                Switch("AllowMove", "Let the user move the message", advanced: true),
+            ],
+            Summarize = s => (s.GetBool("SecureInput") ? "Ask for password: " : "Ask for input: ") + $"\"{Truncate(FirstLine(s.Get("Message")), 50)}\"",
+            BuildParameters = BuildPromptInputParameters,
+            Emit = s => FormatAssignment("$promptResult", "Show-ADTInstallationPrompt", BuildPromptInputParameters(s), "promptParams"),
+        },
+        new()
+        {
+            Id = "prompt-list",
+            Title = "Ask user to pick from a list",
+            Category = StepCategories.UserInterface,
+            Icon = "chat",
+            Command = "Show-ADTInstallationPrompt",
+            MinToolkitVersion = "4.2",
+            Description = "Show a dropdown list so the user can choose an option (such as region, role or edition). Read the chosen item from $promptResult in a Custom PowerShell step.",
+            Keywords = "dropdown list selection choose pick menu prompt",
+            Fields =
+            [
+                Multi("Message", "Message", required: true, placeholder: "Choose the configuration profile:"),
+                List("ListItems", "Choices (one per line)", required: true, placeholder: "Standard\nDeveloper\nKiosk"),
+                Int("DefaultIndex", "Pre-selected item (0 = first)", placeholder: "0", help: "Zero-based index of the item selected initially."),
+                Text("ButtonRightText", "Right button", defaultValue: "OK"),
+                Text("ButtonLeftText", "Left button", defaultValue: "Cancel"),
+                Text("ButtonMiddleText", "Middle button", advanced: true),
+                Choice("DefaultButton", "Default button", ["", "Right", "Middle", "Left"], advanced: true),
+                Choice("WindowLocation", "Position", DialogPositions, advanced: true),
+                Switch("PersistPrompt", "Keep the message centred on screen", advanced: true),
+                Switch("NoExitOnTimeout", "Don't fail the deployment if the message times out", advanced: true),
+                Switch("NotTopMost", "Not always on top", advanced: true),
+                Switch("AllowMove", "Let the user move the message", advanced: true),
+            ],
+            Summarize = s => $"Ask to pick from list: \"{Truncate(FirstLine(s.Get("Message")), 50)}\"",
+            Emit = s => FormatAssignment("$promptResult", "Show-ADTInstallationPrompt", DefaultParameters(Get("prompt-list"), s), "promptParams"),
         },
         new()
         {
@@ -1175,6 +1365,35 @@ public static class StepCatalog
                 Int("BalloonTipTime", "Show for (ms)", advanced: true, placeholder: "10000"),
             ],
             Summarize = s => $"Notify \"{Truncate(s.Get("BalloonTipText"), 60)}\"",
+        },
+        new()
+        {
+            Id = "show-notify-icon",
+            Title = "Show system tray icon",
+            Category = StepCategories.UserInterface,
+            Icon = "bell",
+            Command = "Show-ADTNotifyIcon",
+            MinToolkitVersion = "4.2",
+            Description = "Show a persistent icon in the notification area near the clock while the deployment runs.",
+            Keywords = "tray notify icon taskbar notification area",
+            Fields =
+            [
+                Text("ToolTipText", "Hover text", placeholder: "Installing Contoso App...", help: "Text shown when the user hovers over the tray icon."),
+                Switch("Force", "Show even in non-interactive mode", advanced: true),
+            ],
+            Summarize = s => s.Has("ToolTipText") ? $"Show tray icon \"{Truncate(s.Get("ToolTipText"), 50)}\"" : "Show system tray icon",
+        },
+        new()
+        {
+            Id = "close-notify-icon",
+            Title = "Close system tray icon",
+            Category = StepCategories.UserInterface,
+            Icon = "bell",
+            Command = "Close-ADTNotifyIcon",
+            MinToolkitVersion = "4.2",
+            Description = "Remove the persistent system tray icon shown earlier in the deployment.",
+            Keywords = "tray notify icon close hide taskbar",
+            Summarize = _ => "Close system tray icon",
         },
         new()
         {
@@ -1279,6 +1498,130 @@ public static class StepCatalog
     ];
 
     // ---------------------------------------------------------------- generation helpers
+
+    private static List<(string Name, string Value)> BuildPromptInputParameters(Step s)
+    {
+        var p = new List<(string, string)> { ("RequestInput", string.Empty) };
+        var secure = s.GetBool("SecureInput");
+        foreach (var item in DefaultParameters(Get("prompt-input"), s))
+        {
+            if (secure && item.Name.Equals("DefaultValue", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            p.Add(item);
+        }
+
+        return p;
+    }
+
+    private static List<(string Name, string Value)> BuildNewMstParameters(Step s)
+    {
+        var p = new List<(string, string)>();
+        if (s.Has("MsiPath"))
+        {
+            p.Add(("MsiPath", FilesPath(s.Get("MsiPath"))));
+        }
+
+        if (s.Has("ApplyTransformPath"))
+        {
+            p.Add(("ApplyTransformPath", FilesPath(s.Get("ApplyTransformPath"))));
+        }
+
+        if (s.Has("NewTransformPath"))
+        {
+            p.Add(("NewTransformPath", Ps.Quote(s.Get("NewTransformPath").Trim())));
+        }
+
+        if (s.Has("TransformProperties"))
+        {
+            p.Add(("TransformProperties", HashtableLiteral(s.Get("TransformProperties"))));
+        }
+
+        return p;
+    }
+
+    private static List<(string Name, string Value)> BuildIniSectionParameters(Step s)
+    {
+        var p = new List<(string, string)>();
+        if (s.Has("FilePath"))
+        {
+            p.Add(("FilePath", Ps.Quote(s.Get("FilePath").Trim())));
+        }
+
+        if (s.Has("Section"))
+        {
+            p.Add(("Section", Ps.Quote(s.Get("Section").Trim())));
+        }
+
+        if (s.Has("Content"))
+        {
+            p.Add(("Content", HashtableLiteral(s.Get("Content"))));
+        }
+
+        if (s.GetBool("Overwrite"))
+        {
+            p.Add(("Overwrite", string.Empty));
+        }
+
+        if (s.GetBool("Force"))
+        {
+            p.Add(("Force", string.Empty));
+        }
+
+        return p;
+    }
+
+    private static IReadOnlyList<string> FormatAssignment(string variable, string command, IReadOnlyList<(string Name, string Value)> parameters, string splatName = "params")
+    {
+        var lines = StepEmitter.FormatCall(command, parameters, splatName).ToList();
+        if (lines.Count > 0)
+        {
+            lines[^1] = $"{variable} = {lines[^1]}";
+        }
+
+        return lines;
+    }
+
+    /// <summary>Converts Key=Value lines into a PowerShell hashtable literal.</summary>
+    internal static string HashtableLiteral(string raw)
+    {
+        var pairs = new List<(string Key, string Value)>();
+        foreach (var rawLine in raw.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var eq = line.IndexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            var key = line[..eq].Trim();
+            var value = line[(eq + 1)..].Trim();
+            if (key.Length > 0)
+            {
+                pairs.Add((key, value));
+            }
+        }
+
+        if (pairs.Count == 0)
+        {
+            return "@{}";
+        }
+
+        if (pairs.Count <= 2)
+        {
+            return "@{ " + string.Join("; ", pairs.Select(kv => $"{Ps.SingleQuote(kv.Key)} = {Ps.Quote(kv.Value)}")) + " }";
+        }
+
+        return "@{\n" + string.Join("\n", pairs.Select(kv => $"    {Ps.SingleQuote(kv.Key)} = {Ps.Quote(kv.Value)}")) + "\n}";
+    }
 
     private static string DefaultIfEmpty(this string value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
 

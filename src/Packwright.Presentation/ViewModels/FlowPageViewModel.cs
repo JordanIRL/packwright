@@ -149,11 +149,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     public override void OnAdvancedChanged()
     {
-        var showAdvanced = Ui.ShowAdvanced;
-        foreach (var step in Phases.SelectMany(p => p.Steps))
-        {
-            step.ShowAdvanced = showAdvanced;
-        }
+        // Per-step "More options" is managed locally on each step.
     }
 
     public override void Dispose()

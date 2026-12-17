@@ -28,6 +28,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         AppIcon = appIcon;
         _installer = installer;
         Intune.PropertyChanged += OnIntunePropertyChanged;
+        Intune.ReturnCodes.CollectionChanged += OnReturnCodesCollectionChanged;
         Project.App.PropertyChanged += OnAppPropertyChanged;
         _session.PropertyChanged += OnSessionPropertyChanged;
         if (_installer is not null)
@@ -41,6 +42,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public override void Dispose()
     {
         Intune.PropertyChanged -= OnIntunePropertyChanged;
+        Intune.ReturnCodes.CollectionChanged -= OnReturnCodesCollectionChanged;
         Project.App.PropertyChanged -= OnAppPropertyChanged;
         _session.PropertyChanged -= OnSessionPropertyChanged;
         if (_installer is not null)
@@ -67,6 +69,11 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
+    private void OnReturnCodesCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(ReturnCodesSummary));
+    }
+
     private void OnIntunePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
@@ -76,6 +83,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
             case nameof(IntuneSettings.DeployMode):
                 OnPropertyChanged(nameof(InstallCommand));
                 OnPropertyChanged(nameof(UninstallCommand));
+                OnPropertyChanged(nameof(RuntimeOverridesSummary));
+                OnPropertyChanged(nameof(HasRuntimeOverrides));
                 if (e.PropertyName == nameof(IntuneSettings.DeployMode))
                 {
                     OnPropertyChanged(nameof(SelectedDeployMode));
@@ -89,9 +98,21 @@ public sealed partial class IntunePageViewModel : PageViewModel
                 break;
             case nameof(IntuneSettings.RestartBehavior):
                 OnPropertyChanged(nameof(SelectedRestartBehavior));
+                OnPropertyChanged(nameof(RuntimeOverridesSummary));
+                OnPropertyChanged(nameof(HasRuntimeOverrides));
                 break;
             case nameof(IntuneSettings.MaxRuntimeMinutes):
                 OnPropertyChanged(nameof(MaxRuntime));
+                break;
+            case nameof(IntuneSettings.Categories):
+            case nameof(IntuneSettings.InformationUrl):
+            case nameof(IntuneSettings.PrivacyUrl):
+            case nameof(IntuneSettings.Developer):
+            case nameof(IntuneSettings.Owner):
+            case nameof(IntuneSettings.ScopeTags):
+            case nameof(IntuneSettings.Notes):
+                OnPropertyChanged(nameof(CatalogueDetailsSummary));
+                OnPropertyChanged(nameof(HasCatalogueDetails));
                 break;
             case nameof(IntuneSettings.RemovalScope):
                 RefreshRemoval(readTest: false);
@@ -157,6 +178,57 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public string InstallCommand => IntuneArtifacts.InstallCommand(Project);
 
     public string UninstallCommand => IntuneArtifacts.UninstallCommand(Project);
+
+    public bool HasCatalogueDetails =>
+        !string.IsNullOrWhiteSpace(Intune.Categories)
+        || !string.IsNullOrWhiteSpace(Intune.InformationUrl)
+        || !string.IsNullOrWhiteSpace(Intune.PrivacyUrl)
+        || !string.IsNullOrWhiteSpace(Intune.Developer)
+        || !string.IsNullOrWhiteSpace(Intune.Owner)
+        || !string.IsNullOrWhiteSpace(Intune.ScopeTags)
+        || !string.IsNullOrWhiteSpace(Intune.Notes);
+
+    public string CatalogueDetailsSummary
+    {
+        get
+        {
+            var count = new[] { Intune.Categories, Intune.InformationUrl, Intune.PrivacyUrl, Intune.Developer, Intune.Owner, Intune.ScopeTags, Intune.Notes }
+                .Count(v => !string.IsNullOrWhiteSpace(v));
+            return count == 0 ? "Catalogue details · Optional" : count == 1 ? "Catalogue details · 1 field set" : $"Catalogue details · {count} fields set";
+        }
+    }
+
+    public bool HasRuntimeOverrides =>
+        !string.IsNullOrWhiteSpace(Intune.DeployMode)
+        || !string.Equals(Intune.RestartBehavior, "basedOnReturnCode", StringComparison.OrdinalIgnoreCase)
+        || !string.IsNullOrWhiteSpace(Intune.InstallCommandOverride)
+        || !string.IsNullOrWhiteSpace(Intune.UninstallCommandOverride);
+
+    public string RuntimeOverridesSummary
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(Intune.DeployMode))
+            {
+                parts.Add(Intune.DeployMode);
+            }
+
+            if (!string.Equals(Intune.RestartBehavior, "basedOnReturnCode", StringComparison.OrdinalIgnoreCase))
+            {
+                parts.Add($"Restart: {Intune.RestartBehavior}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(Intune.InstallCommandOverride) || !string.IsNullOrWhiteSpace(Intune.UninstallCommandOverride))
+            {
+                parts.Add("Custom command");
+            }
+
+            return parts.Count == 0 ? "Dialogs, restarts & command overrides · Defaults" : $"Dialogs, restarts & command overrides · {string.Join(", ", parts)}";
+        }
+    }
+
+    public string ReturnCodesSummary => ReturnCodes.Count == 1 ? "Return codes · 1 code" : $"Return codes · {ReturnCodes.Count} codes";
 
     public IReadOnlyList<ChoiceItem> InstallExperiences { get; } =
     [

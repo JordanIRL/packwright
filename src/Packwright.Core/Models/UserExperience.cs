@@ -23,6 +23,9 @@ public partial class UserExperience : ObservableObject
     /// <summary>Optional extra text shown under the welcome message (written to strings.psd1).</summary>
     [ObservableProperty] public partial string WelcomeCustomMessage { get; set; } = string.Empty;
 
+    /// <summary>Optional custom dialog messages written to Strings\strings.psd1. Empty keeps Packwright's defaults.</summary>
+    [ObservableProperty] public partial DialogWordingOptions Wording { get; set; } = new();
+
     public WelcomeOptions GetWelcome(DeploymentType type) => type switch
     {
         DeploymentType.Install => InstallWelcome,
@@ -144,4 +147,19 @@ public partial class RestartPromptOptions : ObservableObject
     [ObservableProperty] public partial bool NoForceCloseApps { get; set; }
     [ObservableProperty] public partial bool PersistPrompt { get; set; }
     [ObservableProperty] public partial string ShutdownReasonText { get; set; } = string.Empty;
+}
+
+/// <summary>Optional overrides for standard dialog text in Strings\strings.psd1.</summary>
+public partial class DialogWordingOptions : ObservableObject
+{
+    [ObservableProperty] public partial string WelcomeCloseMessage { get; set; } = string.Empty;
+    [ObservableProperty] public partial string WelcomeNoProcessesMessage { get; set; } = string.Empty;
+    [ObservableProperty] public partial string RestartMessage { get; set; } = string.Empty;
+    [ObservableProperty] public partial string BlockExecutionMessage { get; set; } = string.Empty;
+
+    public bool HasAnyOverride =>
+        !string.IsNullOrWhiteSpace(WelcomeCloseMessage)
+        || !string.IsNullOrWhiteSpace(WelcomeNoProcessesMessage)
+        || !string.IsNullOrWhiteSpace(RestartMessage)
+        || !string.IsNullOrWhiteSpace(BlockExecutionMessage);
 }

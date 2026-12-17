@@ -72,6 +72,8 @@ public sealed partial class FieldViewModel : ObservableObject
     /// <summary>The toolkit parameter this field sets, shown to help people who know the toolkit.</summary>
     public string ParameterHint => Definition.Parameter is null ? string.Empty : "-" + Definition.Parameter;
 
+    public bool HasParameterHint => ParameterHint.Length > 0;
+
     public string TemplateKey => Definition.Kind switch
     {
         FieldKind.Switch => "Switch",
@@ -240,6 +242,12 @@ public sealed record ConditionOption(ConditionKind Kind, string Display, string 
         new(ConditionKind.OnAcPower, "Device is plugged in (AC power)", "", "", "", ""),
         new(ConditionKind.NetworkConnected, "Device has a network connection", "", "", "", ""),
         new(ConditionKind.UserIsBusy, "User is busy (presenting or in Focus mode)", "", "", "", ""),
+        new(ConditionKind.AutopilotEspActive, "Autopilot Enrollment Status Page is active", "", "", "", ""),
+        new(ConditionKind.OobeCompleted, "Windows setup (OOBE) has completed", "", "", "", ""),
+        new(ConditionKind.PowerPointRunning, "PowerPoint slideshow is running", "", "", "", ""),
+        new(ConditionKind.MicrophoneInUse, "Microphone is currently in use", "", "", "", ""),
+        new(ConditionKind.UserInFocusMode, "User is in Focus / Do Not Disturb mode", "", "", "", ""),
+        new(ConditionKind.CallerIsAdmin, "Script is running as administrator", "", "", "", ""),
         new(ConditionKind.Expression, "A PowerShell condition is true", "Condition", "", "$envOSVersionMajor -ge 10", ""),
     ];
 }
@@ -257,7 +265,7 @@ public sealed partial class StepViewModel : ObservableObject
         Definition = StepCatalog.Find(step.Type);
         NeedsReview = session.StepsToReview.Contains(step.Id);
         Fields = new ObservableCollection<FieldViewModel>((Definition?.Fields ?? []).Select(f => new FieldViewModel(this, f)));
-        ShowAdvanced = UiPreferences.Current.ShowAdvanced;
+        ShowAdvanced = false;
         RefreshFields();
         step.Condition.PropertyChanged += OnConditionPropertyChanged;
     }
@@ -309,7 +317,22 @@ public sealed partial class StepViewModel : ObservableObject
 
     public string ConditionHeaderSummary => HasCondition ? ConditionSummary : "Always runs";
 
-    public string FailureHeaderSummary => ContinueOnError ? "Logs a warning and carries on" : "Stops deployment if this step fails";
+    public bool HasFailureCustomization => ContinueOnError || RetryEnabled;
+
+    public string FailureHeaderSummary
+    {
+        get
+        {
+            if (RetryEnabled)
+            {
+                var attempts = Step.RetryCount == 1 ? "1 time" : $"{Step.RetryCount} times";
+                var after = ContinueOnError ? "then carries on" : "then stops";
+                return $"Retries up to {attempts} ({Step.RetryDelaySeconds}s apart), {after}";
+            }
+
+            return ContinueOnError ? "Logs a warning and carries on" : "Stops deployment if this step fails";
+        }
+    }
 
     public bool IsCustom => Step.Type == "custom";
 
@@ -360,6 +383,81 @@ public sealed partial class StepViewModel : ObservableObject
 
             Step.ContinueOnError = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(HasFailureCustomization));
+            OnPropertyChanged(nameof(FailureHeaderSummary));
+            OnPropertyChanged(nameof(Preview));
+        }
+    }
+
+    public bool RetryEnabled
+    {
+        get => Step.RetryCount > 0;
+        set
+        {
+            var next = value ? (Step.RetryCount > 0 ? Step.RetryCount : 2) : 0;
+            if (Step.RetryCount == next)
+            {
+                return;
+            }
+
+            Step.RetryCount = next;
+            if (value && Step.RetryDelaySeconds <= 0)
+            {
+                Step.RetryDelaySeconds = 15;
+            }
+
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RetryCount));
+            OnPropertyChanged(nameof(RetryDelaySeconds));
+            OnPropertyChanged(nameof(HasFailureCustomization));
+            OnPropertyChanged(nameof(FailureHeaderSummary));
+            OnPropertyChanged(nameof(Preview));
+        }
+    }
+
+    public double RetryCount
+    {
+        get => Step.RetryCount > 0 ? Step.RetryCount : 2;
+        set
+        {
+            if (double.IsNaN(value))
+            {
+                return;
+            }
+
+            var clamped = Math.Clamp((int)Math.Round(value), 1, 20);
+            if (Step.RetryCount == clamped)
+            {
+                return;
+            }
+
+            Step.RetryCount = clamped;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RetryEnabled));
+            OnPropertyChanged(nameof(HasFailureCustomization));
+            OnPropertyChanged(nameof(FailureHeaderSummary));
+            OnPropertyChanged(nameof(Preview));
+        }
+    }
+
+    public double RetryDelaySeconds
+    {
+        get => Step.RetryDelaySeconds > 0 ? Step.RetryDelaySeconds : 15;
+        set
+        {
+            if (double.IsNaN(value))
+            {
+                return;
+            }
+
+            var clamped = Math.Clamp((int)Math.Round(value), 1, 3600);
+            if (Step.RetryDelaySeconds == clamped)
+            {
+                return;
+            }
+
+            Step.RetryDelaySeconds = clamped;
+            OnPropertyChanged();
             OnPropertyChanged(nameof(FailureHeaderSummary));
             OnPropertyChanged(nameof(Preview));
         }
@@ -382,7 +480,9 @@ public sealed partial class StepViewModel : ObservableObject
         }
     }
 
-    public IReadOnlyList<ConditionOption> ConditionOptions => ConditionOption.All;
+    public IReadOnlyList<ConditionOption> ConditionOptions => ConditionOption.All
+        .Where(o => Session.SupportsVersion(StepCondition.MinToolkitVersion(o.Kind)) || o.Kind == Step.Condition.Kind)
+        .ToList();
 
     public ConditionOption SelectedCondition
     {
@@ -428,6 +528,7 @@ public sealed partial class StepViewModel : ObservableObject
         }
 
         RefreshFields(source);
+        OnPropertyChanged(nameof(ConditionOptions));
         OnPropertyChanged(nameof(HasAdvancedFields));
         OnPropertyChanged(nameof(MoreOptionsLabel));
         OnPropertyChanged(nameof(Summary));

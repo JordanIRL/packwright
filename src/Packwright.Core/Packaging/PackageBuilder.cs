@@ -18,6 +18,15 @@ public sealed class BuildOptions
 
     /// <summary>Optional central PNG/JPG logo used when the project has no app-specific icon.</summary>
     public string? DefaultLogoPath { get; init; }
+
+    /// <summary>Optional central dark-mode PNG/JPG logo used when the project has no app-specific icons.</summary>
+    public string? DefaultDarkLogoPath { get; init; }
+
+    /// <summary>Optional central taskbar/tray icon (PNG/JPG/ICO) used when the project has none.</summary>
+    public string? DefaultTaskbarIconPath { get; init; }
+
+    /// <summary>Optional central PSADT extensions library root. Defaults to <see cref="ExtensionLibrary.DefaultRoot"/>.</summary>
+    public string? ExtensionLibraryRoot { get; init; }
 }
 
 public sealed class BuildResult
@@ -72,11 +81,37 @@ public static partial class PackageBuilder
 
         CheckSource(toolkit.Path, directory: true);
         CheckSource(project.FilePath);
-        var effectiveIcon = !string.IsNullOrWhiteSpace(project.App.IconPath)
+        var hasOwnLightIcon = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var effectiveIcon = hasOwnLightIcon
             ? project.ResolvePath(project.App.IconPath)
             : options.DefaultLogoPath;
+        var effectiveDarkIcon = !string.IsNullOrWhiteSpace(project.App.DarkIconPath)
+            ? project.ResolvePath(project.App.DarkIconPath)
+            : (!hasOwnLightIcon ? options.DefaultDarkLogoPath : null);
+        var effectiveTaskbarIcon = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath)
+            ? project.ResolvePath(project.App.TaskbarIconPath)
+            : options.DefaultTaskbarIconPath;
         CheckSource(effectiveIcon);
+        CheckSource(effectiveDarkIcon);
         CheckSource(project.ResolvePath(project.Toolkit.BannerPath));
+        CheckSource(effectiveTaskbarIcon);
+        var resolvedExtensions = new List<(string Entry, string SourcePath, string Name)>();
+        foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
+        {
+            var extPath = ExtensionLibrary.ResolvePath(entry, project.ProjectDirectory, options.ExtensionLibraryRoot);
+            if (extPath is null)
+            {
+                throw new DirectoryNotFoundException($"Can't find PSADT extension '{entry}'. Check Overview → App & toolkit details or Settings.");
+            }
+
+            if (ExtensionLibrary.ValidateFolder(extPath) is { } extError)
+            {
+                throw new InvalidOperationException($"PSADT extension '{entry}' isn't valid: {extError}");
+            }
+
+            CheckSource(extPath, directory: true);
+            resolvedExtensions.Add((entry, extPath, Path.GetFileName(extPath)));
+        }
         foreach (var rule in RegistryTarget.Markers(project, DeploymentType.Install))
         {
             if (RegistryTarget.CheckMarker(project, rule) is { } problem)
@@ -143,8 +178,11 @@ public static partial class PackageBuilder
             }
         }
 
-        // App icon (used for both light and dark toolkit dialogs and Company Portal) and optional Classic banner.
+        // App logos (light, optional dark, optional Classic banner, optional 4.2+ taskbar icon) and PSADT extensions.
+        // Slot order must match PackageSources.Capture exactly.
         var assetNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var optionalAssetNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         var stagedIcon = CopyAppIcon(project, options.DefaultLogoPath, packageDir, assetNames, result);
         staged.Add(new(stagedIcon));
         if (stagedIcon is not null)
@@ -154,12 +192,44 @@ public static partial class PackageBuilder
                 : "Added app icon for dialogs and Company Portal");
         }
 
+        var stagedDarkIcon = CopyDarkLogo(project, options.DefaultDarkLogoPath, packageDir, assetNames, result);
+        staged.Add(new(stagedDarkIcon));
+        if (stagedDarkIcon is not null)
+        {
+            Report(string.IsNullOrWhiteSpace(project.App.DarkIconPath)
+                ? "Added default dark mode logo from Settings"
+                : "Added dark mode logo");
+        }
+
         staged.Add(new(CopyAsset(project, project.Toolkit.BannerPath, "Banner", packageDir, assetNames, result)));
+
+        var stagedTaskbarIcon = CopyTaskbarIcon(project, options.DefaultTaskbarIconPath, packageDir, optionalAssetNames, result);
+        staged.Add(new(stagedTaskbarIcon));
+        if (stagedTaskbarIcon is not null)
+        {
+            Report(string.IsNullOrWhiteSpace(project.App.TaskbarIconPath)
+                ? "Added default taskbar icon from Settings"
+                : "Added taskbar icon");
+        }
+
+        foreach (var (_, extSource, extName) in resolvedExtensions)
+        {
+            ct.ThrowIfCancellationRequested();
+            var targetDir = Path.Combine(packageDir, extName);
+            if (Directory.Exists(targetDir))
+            {
+                Directory.Delete(targetDir, recursive: true);
+            }
+
+            ToolkitLibrary.CopyDirectory(extSource, targetDir, ct: ct);
+            staged.Add(new(targetDir, IsDirectory: true));
+            Report($"Added extension {extName}");
+        }
 
         // Configuration and strings.
         var configFile = FindFile(packageDir, "Config", "config.psd1");
         var configPatches = Psd1Patcher.ConfigPatches(project.Toolkit, assetNames);
-        var optionalConfigPatches = Psd1Patcher.OptionalConfigPatches(project.Toolkit);
+        var optionalConfigPatches = Psd1Patcher.OptionalConfigPatches(project.Toolkit, optionalAssetNames);
         if (configFile is not null && (configPatches.Count > 0 || optionalConfigPatches.Count > 0))
         {
             var combined = new Dictionary<string, string>(configPatches, StringComparer.OrdinalIgnoreCase);
@@ -435,13 +505,19 @@ public static partial class PackageBuilder
             {
                 result.Warnings.Add($"PSAppDeployToolkit {catalog.ToolkitVersion} ({type} / {phase}): \"{def.Title}\" requires PSAppDeployToolkit {def.MinToolkitVersion} or later.");
             }
-            else if (def?.Emit is null && StepEmitter.GetInvocation(step) is { } call)
+            else if ((def?.Emit is null || def.BuildParameters is not null) && StepEmitter.GetInvocation(step) is { } call)
             {
                 var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
                 if (!check.IsValid)
                 {
                     result.Warnings.Add($"PSAppDeployToolkit {catalog.ToolkitVersion} ({type} / {phase}): {check.Message}");
                 }
+            }
+
+            if (step.Condition.IsActive && StepCondition.MinToolkitVersion(step.Condition.Kind) is { } condMin
+                && !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, condMin))
+            {
+                result.Warnings.Add($"PSAppDeployToolkit {catalog.ToolkitVersion} ({type} / {phase}): condition \"{step.Condition.Describe()}\" requires PSAppDeployToolkit {condMin} or later.");
             }
         }
     }
@@ -479,6 +555,77 @@ public static partial class PackageBuilder
         File.Copy(source, destination, overwrite: true);
         names["Logo"] = name;
         names["LogoDark"] = name;
+        return destination;
+    }
+
+    private static string? CopyDarkLogo(PackageProject project, string? defaultDarkLogoPath, string packageDir, Dictionary<string, string> names, BuildResult result)
+    {
+        var hasOwnDark = !string.IsNullOrWhiteSpace(project.App.DarkIconPath);
+        var hasOwnLight = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var path = hasOwnDark ? project.App.DarkIconPath : (!hasOwnLight ? (defaultDarkLogoPath ?? string.Empty) : string.Empty);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var source = (hasOwnDark ? project.ResolvePath(path) : path).Trim();
+        if (!AppIcon.IsSupportedPath(source))
+        {
+            result.Warnings.Add(hasOwnDark
+                ? $"Dark mode logo {path.Trim()} must be a PNG or JPG image."
+                : $"Default dark mode logo {path.Trim()} in Settings must be a PNG or JPG image.");
+            return null;
+        }
+
+        if (!File.Exists(source))
+        {
+            result.Warnings.Add(hasOwnDark
+                ? $"Dark mode logo {path.Trim()} wasn't found."
+                : $"Default dark mode logo {path.Trim()} from Settings wasn't found.");
+            return null;
+        }
+
+        var assets = Path.Combine(packageDir, "Assets");
+        Directory.CreateDirectory(assets);
+        var name = "LogoDark" + Path.GetExtension(source).ToLowerInvariant();
+        var destination = Path.Combine(assets, name);
+        File.Copy(source, destination, overwrite: true);
+        names["LogoDark"] = name;
+        return destination;
+    }
+
+    private static string? CopyTaskbarIcon(PackageProject project, string? defaultTaskbarIconPath, string packageDir, Dictionary<string, string> optionalNames, BuildResult result)
+    {
+        var hasOwn = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath);
+        var path = hasOwn ? project.App.TaskbarIconPath : (defaultTaskbarIconPath ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var source = (hasOwn ? project.ResolvePath(path) : path).Trim();
+        if (!AppIcon.IsSupportedTaskbarIconPath(source))
+        {
+            result.Warnings.Add(hasOwn
+                ? $"Taskbar icon {path.Trim()} must be a PNG, JPG or ICO image."
+                : $"Default taskbar icon {path.Trim()} in Settings must be a PNG, JPG or ICO image.");
+            return null;
+        }
+
+        if (!File.Exists(source))
+        {
+            result.Warnings.Add(hasOwn
+                ? $"Taskbar icon {path.Trim()} wasn't found."
+                : $"Default taskbar icon {path.Trim()} from Settings wasn't found.");
+            return null;
+        }
+
+        var assets = Path.Combine(packageDir, "Assets");
+        Directory.CreateDirectory(assets);
+        var name = "TaskbarIcon" + Path.GetExtension(source).ToLowerInvariant();
+        var destination = Path.Combine(assets, name);
+        File.Copy(source, destination, overwrite: true);
+        optionalNames["TaskbarIcon"] = name;
         return destination;
     }
 

@@ -34,7 +34,7 @@ public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, str
 /// <summary>Checks a project for problems before it is built.</summary>
 public static class ProjectValidator
 {
-    public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true, PsadtCommandCatalog? catalog = null, string? toolkitVersion = null)
+    public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true, PsadtCommandCatalog? catalog = null, string? toolkitVersion = null, string? extensionLibraryRoot = null)
     {
         var activeCatalog = catalog ?? PsadtCommandCatalog.Default;
         if (project.RemediationOnly)
@@ -43,7 +43,7 @@ public static class ProjectValidator
         }
 
         var issues = new List<ValidationIssue>();
-        ValidateApp(project, issues, checkFilesOnDisk);
+        ValidateApp(project, issues, checkFilesOnDisk, extensionLibraryRoot);
         ValidateFiles(project, issues, checkFilesOnDisk);
         ValidateExperience(project, issues, checkFilesOnDisk, activeCatalog);
         ValidateSteps(project, issues, activeCatalog);
@@ -68,7 +68,7 @@ public static class ProjectValidator
             .ToList();
     }
 
-    private static void ValidateApp(PackageProject project, List<ValidationIssue> issues, bool onDisk)
+    private static void ValidateApp(PackageProject project, List<ValidationIssue> issues, bool onDisk, string? extensionLibraryRoot)
     {
         var app = project.App;
         if (string.IsNullOrWhiteSpace(app.Name))
@@ -99,11 +99,63 @@ public static class ProjectValidator
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(app.DarkIconPath))
+        {
+            var darkPath = project.ResolvePath(app.DarkIconPath);
+            if (!AppIcon.IsSupportedPath(darkPath))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, "Choose a PNG or JPG image for the dark mode logo."));
+            }
+            else if (onDisk && !File.Exists(darkPath))
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"Dark mode logo {Path.GetFileName(darkPath)} can't be found at {darkPath}."));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(app.TaskbarIconPath))
+        {
+            var taskbarPath = project.ResolvePath(app.TaskbarIconPath);
+            if (!AppIcon.IsSupportedTaskbarIconPath(taskbarPath))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, "Choose a PNG, JPG or ICO image for the taskbar icon."));
+            }
+            else if (onDisk && !File.Exists(taskbarPath))
+            {
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"Taskbar icon {Path.GetFileName(taskbarPath)} can't be found at {taskbarPath}."));
+            }
+        }
+
         foreach (var (label, value) in new[] { ("Success exit codes", app.SuccessExitCodes), ("Reboot exit codes", app.RebootExitCodes) })
         {
             if (Ps.SplitCsv(value).Any(v => !int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
             {
-                issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Under Advanced settings, enter {label.ToLowerInvariant()} as whole numbers separated by commas."));
+                issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"Enter {label.ToLowerInvariant()} as whole numbers separated by commas under App & toolkit details."));
+            }
+        }
+
+        if (onDisk)
+        {
+            var seenExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
+            {
+                var resolved = ExtensionLibrary.ResolvePath(entry, project.ProjectDirectory, extensionLibraryRoot);
+                if (resolved is null)
+                {
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"PSADT extension '{entry}' can't be found. Re-add it in Settings or under PSADT Extensions."));
+                    continue;
+                }
+
+                if (ExtensionLibrary.ValidateFolder(resolved) is { } extError)
+                {
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"PSADT extension '{entry}': {extError}"));
+                    continue;
+                }
+
+                var name = Path.GetFileName(resolved);
+                if (!seenExtensions.Add(name))
+                {
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Application, $"PSADT extension '{name}' is added more than once."));
+                }
             }
         }
     }
@@ -438,7 +490,7 @@ public static class ProjectValidator
                     }
                 }
 
-                if (!fieldVersionProblem && StepEmitter.GetInvocation(step) is { } call && def.Emit is null)
+                if (!fieldVersionProblem && StepEmitter.GetInvocation(step) is { } call && (def.Emit is null || def.BuildParameters is not null))
                 {
                     var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
                     if (!check.IsValid)
@@ -448,12 +500,40 @@ public static class ProjectValidator
                 }
             }
 
+            if (step.Type is "prompt" or "prompt-input" or "prompt-list" && step.Has("DefaultButton"))
+            {
+                var side = step.Get("DefaultButton").Trim();
+                var requiredButtonField = side switch
+                {
+                    "Left" => "ButtonLeftText",
+                    "Middle" => "ButtonMiddleText",
+                    "Right" => "ButtonRightText",
+                    _ => null,
+                };
+                if (requiredButtonField is not null && !step.Has(requiredButtonField))
+                {
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" sets Default button to {side}, but the {side.ToLowerInvariant()} button has no label.", step));
+                }
+            }
+
+            if (step.Type == "prompt-input" && step.GetBool("SecureInput") && step.Has("DefaultValue"))
+            {
+                issues.Add(new(IssueSeverity.Warning, area, $"{where}: \"{summary}\" uses masked password input, so Default text will be ignored.", step));
+            }
+
             foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
             {
                 foreach (var problem in ScriptAnalyzer.Analyze(step.Get(field.Name), catalog))
                 {
                     issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step));
                 }
+            }
+
+            if (step.Condition.IsActive && StepCondition.MinToolkitVersion(step.Condition.Kind) is { } condMin
+                && !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, condMin))
+            {
+                issues.Add(new(IssueSeverity.Error, area,
+                    $"{where}: \"{summary}\" uses the condition \"{step.Condition.Describe()}\", which requires PSAppDeployToolkit {condMin} or later (current toolkit is {catalog.ToolkitVersion}).", step));
             }
 
             if (step.Condition.IsActive && StepCondition.RequiresValue(step.Condition.Kind) && string.IsNullOrWhiteSpace(step.Condition.Value))
@@ -589,17 +669,17 @@ public static class ProjectValidator
         var dupes = i.ReturnCodes.GroupBy(r => r.Code).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
         if (dupes.Count > 0)
         {
-            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Return code {string.Join(", ", dupes)} is listed more than once. Remove duplicates under Advanced settings."));
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Return code {string.Join(", ", dupes)} is listed more than once. Remove duplicates under Return codes."));
         }
 
         if (!i.ReturnCodes.Any(r => r.Code == 0 && string.Equals(r.Type, "success", StringComparison.OrdinalIgnoreCase)))
         {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Return code 0 isn't listed as success, so Intune reports successful installs as failed. Select Reset under Return codes in Advanced settings."));
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Return code 0 isn't listed as success, so Intune reports successful installs as failed. Select Reset under Return codes."));
         }
 
         if (i.InstallExperience == "user" && project.App.RequireAdmin)
         {
-            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "The script requires admin rights for a user install. Turn off 'Needs administrator rights' in Application under Advanced settings."));
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "The script requires admin rights for a user install. Turn off 'Needs administrator rights' under App & toolkit details."));
         }
     }
 }

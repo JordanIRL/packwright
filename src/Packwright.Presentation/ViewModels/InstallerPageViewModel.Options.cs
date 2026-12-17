@@ -98,8 +98,8 @@ public sealed partial class InstallerPageViewModel
         RaiseOptionFilterProperties();
     }
 
-    /// <summary>The options card. Simple settings leave it out when the installer turned out to take no options.</summary>
-    public bool ShowsOptionsCard => NeedsSwitches && (UiPreferences.Current.ShowAdvanced || !OptionsFoundNothing);
+    /// <summary>The options card, shown when the installer has configurable options or is being scanned.</summary>
+    public bool ShowsOptionsCard => NeedsSwitches && !OptionsFoundNothing;
 
     public bool HasOptionFinding => Analysis?.Options is not null && !IsScanningOptions;
 

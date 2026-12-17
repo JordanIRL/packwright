@@ -30,11 +30,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _disposed;
     private bool _isOpeningProject;
 
-    public MainWindowViewModel(IDialogs dialogs, AppSettings settings, ToolkitLibrary toolkits)
+    public MainWindowViewModel(IDialogs dialogs, AppSettings settings, ToolkitLibrary toolkits, ExtensionLibrary? extensions = null)
     {
         Dialogs = dialogs;
         Settings = settings;
         Toolkits = toolkits;
+        Extensions = extensions ?? new ExtensionLibrary(Path.Combine(settings.StorageFolder, "Extensions"));
         UiPreferences.Current.Attach(settings);
         SettingsPage = new SettingsPageViewModel(this);
         Home = new HomeViewModel(this);
@@ -96,7 +97,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             UpdateBadges();
             RefreshWorkspaceHeader();
         }
-        else if (e.PropertyName == nameof(SettingsPage.DefaultLogoPath))
+        else if (e.PropertyName is nameof(SettingsPage.DefaultLogoPath)
+            or nameof(SettingsPage.DefaultDarkLogoPath)
+            or nameof(SettingsPage.DefaultTaskbarIconPath))
         {
             _appIcon?.Refresh();
             if (Session is not null)
@@ -104,6 +107,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 _deploymentHub?.Script.OnProjectChanged();
                 _experiencePage?.OnProjectChanged();
                 _overviewPage?.Refresh();
+                CheckSourcesInBackground(Session, full: true);
+            }
+        }
+        else if (e.PropertyName == nameof(SettingsPage.HasExtensions))
+        {
+            if (Session is not null)
+            {
+                _overviewPage?.Application.OnProjectChanged();
+                RefreshSession(force: true);
                 CheckSourcesInBackground(Session, full: true);
             }
         }
@@ -226,6 +238,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public AppSettings Settings { get; }
 
     public ToolkitLibrary Toolkits { get; }
+
+    public ExtensionLibrary Extensions { get; }
 
     public HomeViewModel Home { get; }
 
@@ -453,7 +467,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             else
             {
                 var appIcon = new AppIconViewModel(this, s);
-                var application = new ApplicationPageViewModel(s, appIcon);
+                var application = new ApplicationPageViewModel(s, appIcon, this);
                 var installerHub = new InstallerHubViewModel(this, s);
                 var deploymentHub = new DeploymentHubViewModel(this, s);
                 var experience = new ExperiencePageViewModel(this, s, appIcon);
@@ -1260,7 +1274,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Replaces the open project without asking.</summary>
     public void OpenSession(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
-        Session = new ProjectSession(project, path, () => SettingsPage.DefaultToolkit, () => Settings.DefaultLogoPath);
+        Session = new ProjectSession(
+            project,
+            path,
+            () => SettingsPage.DefaultToolkit,
+            () => Settings.DefaultLogoPath,
+            () => Settings.DefaultDarkLogoPath,
+            () => Settings.DefaultTaskbarIconPath,
+            () => Extensions.Root);
         foreach (var id in stepsToReview ?? [])
         {
             Session.StepsToReview.Add(id);
@@ -1274,6 +1295,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             Settings.AddRecentProject(path);
             Home.RefreshRecent();
         }
+    }
+
+    /// <summary>Pulls central branding, toolkit and extension defaults from Settings into the open package.</summary>
+    [RelayCommand]
+    public void ApplySettingsDefaults()
+    {
+        if (Session is not { } session)
+        {
+            return;
+        }
+
+        Settings.ApplyBrandingAndToolkitDefaults(session.Project);
+        session.MarkDirty();
+        RefreshSession(force: true);
+        _appIcon?.Refresh();
+        _overviewPage?.Application.OnProjectChanged();
+        _overviewPage?.Refresh();
+        _experiencePage?.OnProjectChanged();
+        _deploymentHub?.Script.OnProjectChanged();
+        CheckSourcesInBackground(session, full: true);
+        ShowToast("Applied Settings defaults to this package.");
     }
 
     public void ApplyInstallerUpdate(InstallerUpdate update)

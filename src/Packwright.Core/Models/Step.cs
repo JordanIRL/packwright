@@ -38,6 +38,14 @@ public partial class Step : ObservableObject
     /// <summary>When true, a failure is logged as a warning and the deployment continues.</summary>
     [ObservableProperty] public partial bool ContinueOnError { get; set; }
 
+    /// <summary>Optional automatic retry count when this step throws an error (0 = no retries).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [ObservableProperty] public partial int RetryCount { get; set; }
+
+    /// <summary>Seconds to wait between automatic retries when <see cref="RetryCount"/> is greater than zero.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [ObservableProperty] public partial int RetryDelaySeconds { get; set; } = 15;
+
     [ObservableProperty] public partial StepCondition Condition { get; set; } = new();
 
     private Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
@@ -85,6 +93,8 @@ public partial class Step : ObservableObject
             Enabled = Enabled,
             Note = Note,
             ContinueOnError = ContinueOnError,
+            RetryCount = RetryCount,
+            RetryDelaySeconds = RetryDelaySeconds,
             Condition = Condition.Clone(),
         };
         return copy;
@@ -136,6 +146,12 @@ public enum ConditionKind
     OnAcPower,
     NetworkConnected,
     UserIsBusy,
+    AutopilotEspActive,
+    OobeCompleted,
+    PowerPointRunning,
+    MicrophoneInUse,
+    UserInFocusMode,
+    CallerIsAdmin,
 }
 
 /// <summary>An optional guard that decides whether a step runs.</summary>
@@ -156,7 +172,16 @@ public partial class StepCondition : ObservableObject
         or ConditionKind.PendingRestart
         or ConditionKind.OnAcPower
         or ConditionKind.NetworkConnected
-        or ConditionKind.UserIsBusy);
+        or ConditionKind.UserIsBusy
+        or ConditionKind.AutopilotEspActive
+        or ConditionKind.OobeCompleted
+        or ConditionKind.PowerPointRunning
+        or ConditionKind.MicrophoneInUse
+        or ConditionKind.UserInFocusMode
+        or ConditionKind.CallerIsAdmin);
+
+    /// <summary>Minimum PSADT version required by this condition, or null if supported from 4.1.</summary>
+    public static string? MinToolkitVersion(ConditionKind kind) => kind == ConditionKind.UserInFocusMode ? "4.2" : null;
 
     partial void OnKindChanged(ConditionKind value) => OnPropertyChanged(nameof(IsActive));
 
@@ -182,6 +207,12 @@ public partial class StepCondition : ObservableObject
             ConditionKind.OnAcPower => "the device is plugged in",
             ConditionKind.NetworkConnected => "the device has a network connection",
             ConditionKind.UserIsBusy => "the user is busy",
+            ConditionKind.AutopilotEspActive => "Autopilot setup (ESP) is running",
+            ConditionKind.OobeCompleted => "Windows setup (OOBE) has finished",
+            ConditionKind.PowerPointRunning => "a PowerPoint presentation is running",
+            ConditionKind.MicrophoneInUse => "the microphone is in use",
+            ConditionKind.UserInFocusMode => "Focus mode / Do Not Disturb is on",
+            ConditionKind.CallerIsAdmin => "running as administrator",
             ConditionKind.Expression => Value,
             _ => $"{Value} exists",
         };

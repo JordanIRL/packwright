@@ -31,5 +31,6 @@ public static class FileTypes
     public static readonly FileType Zip = new("ZIP archives", "*.zip");
     public static readonly FileType ToolkitArchives = new("Toolkit archives", "*.zip", "*.7z");
     public static readonly FileType Images = new("Images", "*.png", "*.jpg", "*.jpeg");
+    public static readonly FileType TaskbarIcons = new("Icons & images", "*.png", "*.jpg", "*.jpeg", "*.ico");
     public static readonly FileType AllFiles = new("All files", "*");
 }

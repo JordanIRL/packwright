@@ -877,6 +877,11 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private void RefreshToolkits()
     {
         _main.SettingsPage.RefreshToolkits();
+        NotifyToolkitChanged();
+    }
+
+    internal void NotifyToolkitChanged()
+    {
         OnPropertyChanged(nameof(DefaultToolkit));
         BuildCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasToolkits));
@@ -1059,7 +1064,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
         catch (Exception ex)
         {
-            ToolkitMessage = $"The download didn't work ({ex.Message}). Add the toolkit from a downloaded zip in Settings instead.";
+            ToolkitMessage = $"The download didn't work ({ex.Message}). Add the toolkit from a downloaded archive (.zip or .7z) in Settings instead.";
         }
         finally
         {

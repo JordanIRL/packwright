@@ -3,7 +3,9 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Packwright.Core;
+using Packwright.Core.Catalog;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 using Packwright.Core.Workflow;
@@ -13,6 +15,7 @@ namespace Packwright.App.ViewModels;
 /// <summary>The open project, its file, unsaved changes and current problems.</summary>
 public sealed partial class ProjectSession : ObservableObject, IDisposable
 {
+    private readonly Func<ToolkitInfo?>? _getToolkit;
     private readonly Dictionary<string, string> _linkedBefore = [];
     private readonly HashSet<INotifyPropertyChanged> _trackedObjects = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<INotifyCollectionChanged> _trackedCollections = new(ReferenceEqualityComparer.Instance);
@@ -24,8 +27,9 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private bool _modelDirty = true;
     private bool _disposed;
 
-    public ProjectSession(PackageProject project, string? path)
+    public ProjectSession(PackageProject project, string? path, Func<ToolkitInfo?>? getToolkit = null)
     {
+        _getToolkit = getToolkit;
         Project = project;
         Project.FilePath = path;
         _savedSnapshot = path is null ? string.Empty : ProjectSerializer.Serialize(project);
@@ -206,7 +210,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     /// <summary>Rebind the editors to a reviewed copy, keeping the original on-disk baseline for Save and Discard.</summary>
     public ProjectSession WithChanges(PackageProject updated)
     {
-        var session = new ProjectSession(updated, FilePath) { _savedSnapshot = this._savedSnapshot };
+        var session = new ProjectSession(updated, FilePath, _getToolkit) { _savedSnapshot = this._savedSnapshot };
         session.StepsToReview.UnionWith(StepsToReview);
         return session;
     }
@@ -254,7 +258,9 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
         _lastSnapshot = snapshot;
         IsDirty = snapshot != _savedSnapshot;
-        var issues = ProjectValidator.Validate(Project);
+        var toolkit = _getToolkit?.Invoke();
+        var catalog = PsadtCommandCatalog.ForToolkit(toolkit?.Path);
+        var issues = ProjectValidator.Validate(Project, catalog: catalog, toolkitVersion: toolkit?.Version);
         Issues.Clear();
         foreach (var issue in issues.OrderByDescending(i => i.Severity))
         {

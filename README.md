@@ -105,12 +105,12 @@ Each build has its own ID. You can still read previous Sandbox reports on **Buil
 | Publish the removal remediation | The same module and account |
 | Build from source | Windows and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
-Packwright builds with PSAppDeployToolkit 4.1. Every build uses the default version in **Settings**. To change it, download another release or add a `PSAppDeployToolkit_Template_v4.zip` file or extracted template folder, then select **Make default**.
+Packwright builds with PSAppDeployToolkit 4 (including 4.1 stable, 4.2 release candidates and newer 4.x releases). Every build uses the default version in **Settings**, and Packwright reads commands and parameters directly from the installed toolkit when checking your steps. To switch versions, select **Download from GitHub** (turn on **Include release candidates and pre-releases** to see release candidates), or add a `.zip` or `.7z` template archive or extracted template folder, then select **Make default**.
 
 ## Getting started
 
 1. Choose or drop an installer on **Start**. Check the app details on **Overview** and follow any prompts to fix issues.
-2. If you need PSAppDeployToolkit, select **Download toolkit** on **Start** or **Overview** for the stable release, or **Use a local copy** to import a ZIP or folder.
+2. If you need PSAppDeployToolkit, select **Download toolkit** on **Start** or **Overview** for the latest stable release, or **Use a local copy** to import a `.zip`, `.7z` or folder (or enable pre-releases in **Settings**).
 3. Select **Save and build** in the top bar (or press `Ctrl+B`). Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
 4. When the build finishes, open the `.intunewin` folder or select **Test in Sandbox** to run a full lifecycle check on **Build & test → Sandbox test**. Review the results before publishing.
 5. Switch to **Build & test → Publish**, copy the command, run it from the Intune folder and sign in as an Intune administrator. Check the upload in Intune.

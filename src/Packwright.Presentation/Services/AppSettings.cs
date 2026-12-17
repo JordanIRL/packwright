@@ -17,6 +17,9 @@ public sealed class AppSettings
 
     public string DefaultToolkitVersion { get; set; } = string.Empty;
 
+    /// <summary>Lists release candidates and other pre-release toolkits when checking GitHub.</summary>
+    public bool IncludePrereleaseToolkits { get; set; }
+
     public List<string> RecentProjects { get; set; } = [];
 
     /// <summary>Shows every setting instead of the essentials.</summary>

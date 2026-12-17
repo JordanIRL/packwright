@@ -18,9 +18,18 @@ public static partial class ScriptImporter
 
     private static readonly string[] PlaceholderFiles = [".gitkeep", "Add-Setup-Files-Here.txt", "Add-Supporting-Files-Here.txt"];
 
-    // SHA-256 of the artwork that ships with the 4.1 template, so only custom branding is carried over.
-    private const string DefaultAppIconSha256 = "76188486017bcb8594d23ccc6309c655361941b603122d523975d9d44b3dbff8";
-    private const string DefaultBannerSha256 = "bcb556d5310a924083869bf79172f2d95a6a3efac6dd4c9dbeebc8c7e46b63f3";
+    // SHA-256 of the artwork that ships with PSADT v4 templates (4.1 and 4.2), so only custom branding is carried over.
+    private static readonly string[] DefaultAppIconSha256s =
+    [
+        "76188486017bcb8594d23ccc6309c655361941b603122d523975d9d44b3dbff8", // 4.1.x
+        "5e5191f4986aa0e72a03635680e78b5e035f04c23ca4a72f9dd3aaf29686a29b", // 4.2.x
+    ];
+
+    private static readonly string[] DefaultBannerSha256s =
+    [
+        "bcb556d5310a924083869bf79172f2d95a6a3efac6dd4c9dbeebc8c7e46b63f3", // 4.1.x
+        "7a74b0018868596ef40343b5dc5a56ba09b025693253a37e18ab7be6beebdd3b", // 4.2.x
+    ];
 
     /// <summary>Finds the deployment script in a package folder.</summary>
     public static string? FindScript(string folder)
@@ -188,7 +197,9 @@ public static partial class ScriptImporter
                 t.CompanyName = company;
             }
 
-            if (Str("Toolkit.LogPath") is { Length: > 0 } logPath && !logPath.Equals("$envWinDir\\Logs\\Software", StringComparison.OrdinalIgnoreCase))
+            if (Str("Toolkit.LogPath") is { Length: > 0 } logPath
+                && !logPath.Equals("$envWinDir\\Logs\\Software", StringComparison.OrdinalIgnoreCase)
+                && !logPath.Equals("$env:SystemRoot\\Logs\\Software", StringComparison.OrdinalIgnoreCase))
             {
                 t.LogPath = logPath;
             }
@@ -216,8 +227,8 @@ public static partial class ScriptImporter
                 t.DialogTimeoutSeconds = (int)timeout;
             }
 
-            var logo = CustomAsset(folder, Str("Assets.Logo"), DefaultAppIconSha256);
-            var logoDark = CustomAsset(folder, Str("Assets.LogoDark"), DefaultAppIconSha256);
+            var logo = CustomAsset(folder, Str("Assets.Logo"), DefaultAppIconSha256s);
+            var logoDark = CustomAsset(folder, Str("Assets.LogoDark"), DefaultAppIconSha256s);
             if (AppIcon.IsSupportedPath(logo))
             {
                 project.App.IconPath = logo;
@@ -232,7 +243,7 @@ public static partial class ScriptImporter
                 result.Add(IssueSeverity.Warning, $"Skipped custom logo {Path.GetFileName(unsupported)}: Packwright app icons must be PNG or JPG.");
             }
 
-            t.BannerPath = CustomAsset(folder, Str("Assets.Banner"), DefaultBannerSha256);
+            t.BannerPath = CustomAsset(folder, Str("Assets.Banner"), DefaultBannerSha256s);
         }
 
         var strings = Path.Combine(folder, "Strings", "strings.psd1");
@@ -257,7 +268,7 @@ public static partial class ScriptImporter
         }
     }
 
-    private static string CustomAsset(string folder, string? configured, string defaultHash)
+    private static string CustomAsset(string folder, string? configured, IReadOnlyList<string> defaultHashes)
     {
         if (string.IsNullOrWhiteSpace(configured))
         {
@@ -282,7 +293,7 @@ public static partial class ScriptImporter
 
         using var stream = File.OpenRead(path);
         var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
-        return hash == defaultHash ? string.Empty : path;
+        return defaultHashes.Contains(hash, StringComparer.OrdinalIgnoreCase) ? string.Empty : path;
     }
 
     /// <summary>Fills in empty details and detection from the main installer once the steps are known.</summary>

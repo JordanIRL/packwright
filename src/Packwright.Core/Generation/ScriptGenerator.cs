@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Generation;
 
@@ -16,7 +17,7 @@ public sealed class ScriptGeneratorOptions
 }
 
 /// <summary>
-/// Generates Invoke-AppDeployToolkit.ps1 for PSAppDeployToolkit 4.1, following the structure of the
+/// Generates Invoke-AppDeployToolkit.ps1 for PSAppDeployToolkit v4, following the structure of the
 /// toolkit's own v4 template so that packages stay familiar to anyone who knows PSADT.
 /// </summary>
 public static class ScriptGenerator
@@ -185,6 +186,11 @@ public static class ScriptGenerator
         w.Line($"    AppScriptDate = {Ps.Quote(app.ScriptDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
         w.Line($"    AppScriptAuthor = {Ps.Quote(app.ScriptAuthor)}");
         w.Line($"    RequireAdmin = {(app.RequireAdmin ? "$true" : "$false")}");
+        if (IsV42OrLater(options.ToolkitVersion) && NeedsNoProcessDetection(project))
+        {
+            w.Line("    NoProcessDetection = $true");
+        }
+
         w.Line();
         w.Line("    # Install Titles (Only set here to override defaults set by the toolkit).");
         w.Line($"    InstallName = {Ps.Quote(app.InstallName)}");
@@ -193,9 +199,35 @@ public static class ScriptGenerator
         w.Line("    # Script variables.");
         w.Line("    DeployAppScriptFriendlyName = $MyInvocation.MyCommand.Name");
         w.Line("    DeployAppScriptParameters = $PSBoundParameters");
-        w.Line($"    DeployAppScriptVersion = {Ps.SingleQuote(options.ToolkitVersion)}");
+        w.Line($"    DeployAppScriptVersion = {Ps.SingleQuote(ToolkitLibrary.CoreVersionText(options.ToolkitVersion))}");
         w.Line("}");
         w.Line();
+    }
+
+    private static bool IsV42OrLater(string toolkitVersion) =>
+        ToolkitLibrary.ParseCoreVersion(toolkitVersion) >= new Version(4, 2, 0, 0);
+
+    /// <summary>
+    /// From PSAppDeployToolkit 4.2, DeployMode = Auto switches to Silent when AppProcessesToClose is empty unless
+    /// NoProcessDetection is set. Enable it when the package configures interactive UI so progress and prompts still
+    /// show for logged-on users outside OOBE/Autopilot.
+    /// </summary>
+    private static bool NeedsNoProcessDetection(PackageProject project)
+    {
+        var ux = project.Experience;
+        if (Enum.GetValues<DeploymentType>().Select(ux.GetWelcome).Any(w => w.Mode == WelcomeMode.Always && !w.Silent))
+        {
+            return true;
+        }
+
+        if (ux.ProcessesToClose.Any(p => !string.IsNullOrWhiteSpace(p.Name)))
+        {
+            return false;
+        }
+
+        return Enum.GetValues<DeploymentType>().Any(t => ux.GetProgress(t).Enabled)
+            || (ux.CompletionPrompt.Enabled && !string.IsNullOrWhiteSpace(ux.CompletionPrompt.Message))
+            || (ux.RestartPrompt.Enabled && !ux.RestartPrompt.SilentRestart);
     }
 
     public static string ProcessesLiteral(IEnumerable<ProcessToClose> processes)
@@ -813,7 +845,7 @@ public static class ScriptGenerator
 
     private static void WriteInitialization(ScriptWriter w, ScriptGeneratorOptions options)
     {
-        var version = options.ToolkitVersion;
+        var version = ToolkitLibrary.CoreVersionText(options.ToolkitVersion);
         w.Line();
         w.Mark("Initialization", 0);
         w.Line();
@@ -829,7 +861,7 @@ public static class ScriptGenerator
         w.Line("    if (Test-Path -LiteralPath \"$PSScriptRoot\\PSAppDeployToolkit\\PSAppDeployToolkit.psd1\" -PathType Leaf)");
         w.Line("    {");
         w.Line("        Get-ChildItem -LiteralPath \"$PSScriptRoot\\PSAppDeployToolkit\" -Recurse -File | Unblock-File -ErrorAction Ignore");
-        w.Line($"        Import-Module -FullyQualifiedName @{{ ModuleName = \"$PSScriptRoot\\PSAppDeployToolkit\\PSAppDeployToolkit.psd1\"; Guid = '{ScriptGeneratorOptions.ModuleGuid}'; ModuleVersion = '{version}' }} -Force");
+        w.Line($"        Import-Module -FullyQualifiedName @{{ ModuleName = [System.Management.Automation.WildcardPattern]::Escape(\"$PSScriptRoot\\PSAppDeployToolkit\\PSAppDeployToolkit.psd1\"); Guid = '{ScriptGeneratorOptions.ModuleGuid}'; ModuleVersion = '{version}' }} -Force");
         w.Line("    }");
         w.Line("    else");
         w.Line("    {");

@@ -83,7 +83,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName is nameof(SettingsPage.HasToolkits) or nameof(SettingsPage.DefaultToolkit))
         {
+            _buildPage?.NotifyToolkitChanged();
+            if (Session is not null)
+            {
+                RefreshSession(force: true);
+                _deploymentHub?.Script.OnProjectChanged();
+                _overviewPage?.Refresh();
+            }
+
             UpdateBadges();
+            RefreshWorkspaceHeader();
         }
     }
 
@@ -1238,7 +1247,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Replaces the open project without asking.</summary>
     public void OpenSession(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
-        Session = new ProjectSession(project, path);
+        Session = new ProjectSession(project, path, () => SettingsPage.DefaultToolkit);
         foreach (var id in stepsToReview ?? [])
         {
             Session.StepsToReview.Add(id);

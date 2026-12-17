@@ -120,10 +120,7 @@ public static partial class Psd1Patcher
             p["UI.FluentAccentColor"] = accent;
         }
 
-        if (!string.IsNullOrWhiteSpace(t.LogPath))
-        {
-            p["Toolkit.LogPath"] = Ps.SingleQuote(t.LogPath.Trim());
-        }
+        p["Toolkit.LogPath"] = Ps.SingleQuote(t.EffectiveLogPath);
 
         if (!string.IsNullOrWhiteSpace(t.LogPathNoAdminRights))
         {

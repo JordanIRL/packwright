@@ -115,7 +115,7 @@ public static class SandboxConfig
             duplicateRepair,
             hasRepair = project.Repair.EnabledStepCount > 0 && !duplicateRepair,
             returnCodes = project.Intune.ReturnCodes.Select(r => new { code = r.Code, type = r.Type }).ToList(),
-            logPath = project.Toolkit.LogPath.Trim(),
+            logPath = project.Toolkit.EffectiveLogPath,
             sandboxCheck = new { msi = SandboxPrep.CheckMsiFileName, productCode = SandboxPrep.CheckProductCode },
             hostWindows = WindowsBuild.ThisPc()?.ToString() ?? string.Empty,
         };
@@ -465,6 +465,7 @@ public static class SandboxConfig
         function Get-ToolkitLogFolders
         {
             $folders = [System.Collections.Generic.List[System.String]]::new()
+            $folders.Add("$env:ProgramData\Microsoft\IntuneManagementExtension\Logs")
             $folders.Add("$env:WinDir\Logs\Software")
             $folders.Add("$env:ProgramData\Logs\Software")
             if ($config.logPath)
@@ -472,7 +473,7 @@ public static class SandboxConfig
                 try
                 {
                     $envWinDir = $env:WinDir; $envSystemRoot = $env:SystemRoot; $envSystemDrive = $env:SystemDrive; $envProgramData = $env:ProgramData
-                    $envAllUsersProfile = $env:ALLUSERSPROFILE; $envProgramFiles = $env:ProgramFiles; $envTemp = $env:TEMP
+                    $envAllUsersProfile = $env:ALLUSERSPROFILE; $envProgramFiles = $env:ProgramFiles; $envLocalAppData = $env:LOCALAPPDATA; $envTemp = $env:TEMP
                     $custom = [System.Environment]::ExpandEnvironmentVariables($ExecutionContext.InvokeCommand.ExpandString([System.String]$config.logPath)).TrimEnd('\')
                     if ($custom -and -not ($folders -contains $custom)) { $folders.Add($custom) }
                 }

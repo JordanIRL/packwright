@@ -129,6 +129,20 @@ public class LeftoverTests
     }
 
     [Fact]
+    public void IntuneDiagnosticsToolkitLogsAreIgnoredAsToolkitLogs()
+    {
+        var report = Report(
+            @"C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\",
+            @"C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\Contoso_Agent_2.4.1_EN_01_PSAppDeployToolkit_Install.log");
+
+        var analysis = LeftoverAnalysis.Analyze(report, "Contoso Agent", "Contoso Ltd");
+
+        Assert.Equal(0, analysis.LeftBehindCount);
+        Assert.Equal(2, analysis.Ignored.Items.Count);
+        Assert.All(analysis.Ignored.Items, i => Assert.Equal("PSAppDeployToolkit's logs", i.Detail));
+    }
+
+    [Fact]
     public void NothingLeftBehindPasses()
     {
         var report = Report(@"C:\ProgramData\Logs\", "Service: OneSyncSvc_4f2a1");

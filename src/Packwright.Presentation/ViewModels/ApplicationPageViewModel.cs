@@ -128,7 +128,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
     public IReadOnlyList<ChoiceItem> LogLayouts { get; } =
     [
-        new("Flat", "Single folder (toolkit default)"),
+        new("Flat", "Single folder (default)"),
         new("Subfolder", "Subfolder per app"),
         new("Hierarchy", "Publisher\\App\\Version folders"),
     ];
@@ -215,7 +215,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     // ------------------------------------------------------------------ Live section header summaries
 
     public bool HasCustomLogging =>
-        !string.IsNullOrWhiteSpace(Toolkit.LogPath)
+        !ToolkitOptions.IsDefaultLogPath(Toolkit.LogPath)
         || !string.IsNullOrWhiteSpace(Toolkit.LogPathNoAdminRights)
         || Toolkit.LogToSubfolder
         || Toolkit.LogToHierarchy
@@ -234,7 +234,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         get
         {
             var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(Toolkit.LogPath))
+            if (!ToolkitOptions.IsDefaultLogPath(Toolkit.LogPath))
             {
                 parts.Add("Custom folder");
             }
@@ -279,7 +279,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
                 parts.Add($"+{extras} more");
             }
 
-            return parts.Count == 0 ? "Using toolkit defaults" : string.Join(" · ", parts);
+            return parts.Count == 0 ? "Intune diagnostics folder" : string.Join(" · ", parts);
         }
     }
 
@@ -344,7 +344,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
                 parts.Add($"+{extras} timings");
             }
 
-            return parts.Count == 0 ? "Using toolkit defaults" : string.Join(" · ", parts);
+            return parts.Count == 0 ? "Intune diagnostics folder" : string.Join(" · ", parts);
         }
     }
 

@@ -430,8 +430,10 @@
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default log folder" />
                             <TextBox Style="{StaticResource CodeTextBoxStyle}"
                                      Text="{x:Bind Vm.DefaultLogPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="$envWinDir\Logs\Software (toolkit default)"
+                                     PlaceholderText="$env:ProgramData\Microsoft\IntuneManagementExtension\Logs"
                                      AutomationProperties.Name="Default log folder" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}"
+                                       Text="Leave blank to save deployment and MSI logs in Intune's diagnostics folder so Collect diagnostics includes them." />
                         </StackPanel>
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
@@ -443,6 +445,8 @@
                                 <ComboBox ItemsSource="{x:Bind Vm.DefaultLogLayouts}"
                                           SelectedItem="{x:Bind Vm.SelectedDefaultLogLayout, Mode=TwoWay}"
                                           HorizontalAlignment="Stretch" AutomationProperties.Name="Default log organisation" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}"
+                                           Text="Keep Single folder so Intune diagnostics collects the log files." />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log format" />

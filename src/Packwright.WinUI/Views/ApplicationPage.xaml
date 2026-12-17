@@ -240,24 +240,23 @@
                                                Text="Choose where deployment logs are written on target PCs and how files are copied." />
                                 </StackPanel>
 
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log folder" />
-                                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                 Text="{x:Bind Vm.Toolkit.LogPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                 PlaceholderText="$envWinDir\Logs\Software" AutomationProperties.Name="Log folder" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Standard-user log folder" />
-                                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                 Text="{x:Bind Vm.Toolkit.LogPathNoAdminRights, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                 PlaceholderText="$envProgramData\Logs\Software" AutomationProperties.Name="No-admin log folder" />
-                                    </StackPanel>
-                                </Grid>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log folder" />
+                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.Toolkit.LogPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="$env:ProgramData\Microsoft\IntuneManagementExtension\Logs" AutomationProperties.Name="Log folder" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Leave blank to save deployment and MSI logs in Intune's diagnostics folder so Collect diagnostics includes them." />
+                                </StackPanel>
+
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Standard-user log folder" />
+                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                             Text="{x:Bind Vm.Toolkit.LogPathNoAdminRights, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="$env:ProgramData\Logs\Software" AutomationProperties.Name="No-admin log folder" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Used when running without administrator rights, where standard users can't write to the Intune diagnostics folder." />
+                                </StackPanel>
 
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -269,6 +268,8 @@
                                         <ComboBox ItemsSource="{x:Bind Vm.LogLayouts}"
                                                   SelectedItem="{x:Bind Vm.SelectedLogLayout, Mode=TwoWay}"
                                                   HorizontalAlignment="Stretch" AutomationProperties.Name="Log organisation" />
+                                        <TextBlock Style="{StaticResource HelpTextStyle}"
+                                                   Text="Keep Single folder so Intune diagnostics collects the log files." />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log format" />

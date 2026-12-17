@@ -1264,7 +1264,7 @@ public sealed partial class LeftoverAnalysis
     [GeneratedRegex(@"^[A-Z]:\\(Packwright|Package)(\\|$)|Packwright-Sandbox-Check", RegexOptions.IgnoreCase)]
     private static partial Regex TestFiles();
 
-    [GeneratedRegex(@"^[A-Z]:\\(ProgramData\\Logs|Windows\\Logs\\Software)(\\|$)|\\PSAppDeployToolkit(\\|$)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^[A-Z]:\\(ProgramData\\Logs|ProgramData\\Microsoft\\IntuneManagementExtension\\Logs|Windows\\Logs\\Software)(\\|$)|\\PSAppDeployToolkit(\\|$)", RegexOptions.IgnoreCase)]
     private static partial Regex ToolkitFiles();
 
     [GeneratedRegex(@"^[A-Z]:\\Program Files( \(x86\))?\\Microsoft\\(Edge|EdgeCore|EdgeUpdate|EdgeWebView|Temp)(\\|$)|\\Microsoft Edge\.lnk$", RegexOptions.IgnoreCase)]

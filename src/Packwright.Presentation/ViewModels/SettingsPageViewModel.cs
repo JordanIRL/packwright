@@ -487,7 +487,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public IReadOnlyList<ChoiceItem> DefaultLogLayouts { get; } =
     [
-        new("Flat", "Single folder (toolkit default)"),
+        new("Flat", "Single folder (default)"),
         new("Subfolder", "Subfolder per app"),
         new("Hierarchy", "Publisher\\App\\Version folders"),
     ];

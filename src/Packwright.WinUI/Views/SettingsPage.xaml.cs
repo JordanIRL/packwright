@@ -12,14 +12,15 @@ namespace Packwright.WinUI.Views;
 /// <summary>Preferences and the library of toolkit versions used to build packages.</summary>
 public sealed partial class SettingsPage : UserControl, IStoppableView
 {
-    private bool _syncing;
+    private bool _syncingTheme;
+    private bool _syncingTab;
 
     public SettingsPage(SettingsPageViewModel vm)
     {
         Vm = vm;
         InitializeComponent();
 
-        _syncing = true;
+        _syncingTheme = true;
         try
         {
             foreach (var theme in vm.Themes)
@@ -33,15 +34,17 @@ public sealed partial class SettingsPage : UserControl, IStoppableView
         }
         finally
         {
-            _syncing = false;
+            _syncingTheme = false;
         }
 
+        SyncTabSelection();
         SyncThemeSelection();
 
         Loaded += (_, _) =>
         {
             Vm.PropertyChanged -= OnViewModelChanged;
             Vm.PropertyChanged += OnViewModelChanged;
+            SyncTabSelection();
             SyncThemeSelection();
         };
         Unloaded += (_, _) => Vm.PropertyChanged -= OnViewModelChanged;
@@ -61,14 +64,29 @@ public sealed partial class SettingsPage : UserControl, IStoppableView
         {
             SyncThemeSelection();
         }
+        else if (e.PropertyName == nameof(SettingsPageViewModel.SelectedTab))
+        {
+            SyncTabSelection();
+        }
     }
 
+    private void SyncTabSelection() =>
+        SelectorBarSync.SelectTag(SettingsBar, Vm.SelectedTab.ToString(), ref _syncingTab);
+
     private void SyncThemeSelection() =>
-        SelectorBarSync.SelectTag(ThemeBar, Vm.SelectedTheme.Value, ref _syncing);
+        SelectorBarSync.SelectTag(ThemeBar, Vm.SelectedTheme.Value, ref _syncingTheme);
+
+    private void OnTabSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (!_syncingTab && sender.SelectedItem?.Tag is string tag && Enum.TryParse<SettingsTab>(tag, out var tab))
+        {
+            Vm.SelectedTab = tab;
+        }
+    }
 
     private void OnThemeSelected(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (!_syncing && sender.SelectedItem?.Tag is string value
+        if (!_syncingTheme && sender.SelectedItem?.Tag is string value
             && Vm.Themes.FirstOrDefault(t => string.Equals(t.Value, value, StringComparison.OrdinalIgnoreCase)) is { } choice)
         {
             Vm.SelectedTheme = choice;

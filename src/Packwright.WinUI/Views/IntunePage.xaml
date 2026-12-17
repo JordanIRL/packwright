@@ -546,6 +546,15 @@
                                 </c:ToneBorder>
                             </StackPanel>
 
+                            <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                            <StackPanel Spacing="4">
+                                <CheckBox Content="Trigger Intune check-in after verified removal"
+                                          IsChecked="{x:Bind Vm.Intune.RestartIntuneAfterRemoval, Mode=TwoWay}" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="28,0,0,0"
+                                           Text="Schedules a one-time delayed restart of the Intune Management Extension after the script reports success (waiting for any active Intune work to finish first) so a Required assignment reinstalls the app in minutes instead of waiting for the next polling cycle. Cleans up its temporary task automatically." />
+                            </StackPanel>
+
                             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                                      Visibility="{x:Bind local:Bind.Visible(Vm.ShowConflictWarning), Mode=OneWay}"
                                      Message="{x:Bind Vm.ConflictWarningText, Mode=OneWay}" />

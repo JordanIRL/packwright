@@ -1250,7 +1250,6 @@ public static class StepCatalog
                 Text("ButtonLeftText", "Left button", advanced: true),
                 Choice("DefaultButton", "Default button", ["", "Right", "Middle", "Left"], advanced: true, minToolkitVersion: "4.2", help: "Button highlighted when the user presses Enter. Must match a button label above."),
                 Choice("MessageAlignment", "Text alignment", Alignments, advanced: true),
-                Choice("Icon", "Icon (Classic dialogs only)", ["", "Application", "Asterisk", "Error", "Exclamation", "Hand", "Information", "Question", "Shield", "Warning", "WinLogo"], advanced: true),
                 Choice("WindowLocation", "Position", DialogPositions, advanced: true),
                 Switch("NoWait", "Continue without waiting for the user", help: "The message stays on screen while the deployment carries on."),
                 Switch("PersistPrompt", "Keep the message centred on screen", advanced: true),

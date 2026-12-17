@@ -74,6 +74,9 @@ public sealed partial class RemovalPlan
 
     public RemovalScope Scope { get; private init; }
 
+    /// <summary>True when Remediate.ps1 schedules a delayed IME restart after verified removal.</summary>
+    public bool RestartIntuneAfterRemoval { get; private init; } = true;
+
     public List<RemovalNameRule> Names { get; } = [];
 
     public List<string> ProductCodes { get; } = [];
@@ -115,6 +118,7 @@ public sealed partial class RemovalPlan
             Vendor = ProjectFactory.CleanVendor(vendorName),
             BundleFile = installer is { Framework: InstallerFramework.WixBurn } ? Path.GetFileName(installer.FileName) : "",
             Scope = project.Intune.RemovalScope,
+            RestartIntuneAfterRemoval = project.Intune.RestartIntuneAfterRemoval,
             Test = test,
         };
         var vendor = PublisherPattern(vendorName);
@@ -304,6 +308,11 @@ public sealed partial class RemovalPlan
         else if (BundleFile.Length > 0)
         {
             lines.Add("Removes each PC-wide installer's Package Cache folder only if it is empty");
+        }
+
+        if (RestartIntuneAfterRemoval)
+        {
+            lines.Add("Schedules a delayed Intune check-in (IME service restart) after verified removal so required apps reinstall sooner");
         }
 
         return lines;

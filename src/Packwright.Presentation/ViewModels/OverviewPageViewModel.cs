@@ -13,6 +13,8 @@ public enum OverviewTab
 {
     Summary,
     Details,
+    Toolkit,
+    Extensions,
 }
 
 /// <summary>Review the package defaults, monitor readiness, and jump to any hub or app detail.</summary>
@@ -105,14 +107,15 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
     public bool IsSummaryTab => SelectedTab == OverviewTab.Summary;
 
-    public bool IsDetailsTab => SelectedTab == OverviewTab.Details;
+    public bool IsDetailsTab => SelectedTab != OverviewTab.Summary;
 
     partial void OnSelectedTabChanged(OverviewTab value)
     {
         OnPropertyChanged(nameof(IsSummaryTab));
         OnPropertyChanged(nameof(IsDetailsTab));
-        if (value == OverviewTab.Details)
+        if (value != OverviewTab.Summary)
         {
+            Application.ActiveSection = value;
             Application.OnShown();
         }
     }
@@ -120,6 +123,10 @@ public sealed partial class OverviewPageViewModel : PageViewModel
     public void SelectSummary() => SelectedTab = OverviewTab.Summary;
 
     public void SelectDetails() => SelectedTab = OverviewTab.Details;
+
+    public void SelectToolkit() => SelectedTab = OverviewTab.Toolkit;
+
+    public void SelectExtensions() => SelectedTab = OverviewTab.Extensions;
 
     /// <summary>Stable 6-tile readiness grid updated in-place to avoid visual tree churn.</summary>
     public IReadOnlyList<PackageRow> Rows { get; }

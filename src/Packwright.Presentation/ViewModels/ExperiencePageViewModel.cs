@@ -14,8 +14,10 @@ namespace Packwright.App.ViewModels;
 /// <summary>Sub-tabs inside the User experience page.</summary>
 public enum ExperienceTab
 {
-    Prompts,
+    Welcome,
+    Progress,
     Branding,
+    Messages,
 }
 
 /// <summary>Closing apps, welcome and deferral, progress, completion and restart, and dialog branding.</summary>
@@ -178,16 +180,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     private void OnToolkitPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
-        {
-            OnPropertyChanged(nameof(IsFluent));
-            OnPropertyChanged(nameof(PreviewStyleSubtitle));
-        }
-        else if (e.PropertyName == nameof(ToolkitOptions.BannerPath))
-        {
-            RefreshBrandingAssets();
-        }
-        else if (e.PropertyName is nameof(ToolkitOptions.CompanyName) or nameof(ToolkitOptions.FluentAccentColor) or nameof(ToolkitOptions.FluentAccentColorDark))
+        if (e.PropertyName is nameof(ToolkitOptions.CompanyName) or nameof(ToolkitOptions.FluentAccentColor) or nameof(ToolkitOptions.FluentAccentColorDark))
         {
             OnPropertyChanged(nameof(AccentColor));
             OnPropertyChanged(nameof(AccentSwatch));
@@ -233,17 +226,31 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public bool ExpandWelcomeDetails => IsCustomPreset;
 
-    [ObservableProperty] public partial ExperienceTab SelectedTab { get; set; } = ExperienceTab.Prompts;
+    [ObservableProperty] public partial ExperienceTab SelectedTab { get; set; } = ExperienceTab.Welcome;
 
     partial void OnSelectedTabChanged(ExperienceTab value)
     {
-        OnPropertyChanged(nameof(IsPromptsTab));
+        OnPropertyChanged(nameof(IsWelcomeTab));
+        OnPropertyChanged(nameof(IsProgressTab));
         OnPropertyChanged(nameof(IsBrandingTab));
+        OnPropertyChanged(nameof(IsMessagesTab));
     }
 
-    public bool IsPromptsTab => SelectedTab == ExperienceTab.Prompts;
+    public bool IsWelcomeTab => SelectedTab == ExperienceTab.Welcome;
+
+    public bool IsProgressTab => SelectedTab == ExperienceTab.Progress;
 
     public bool IsBrandingTab => SelectedTab == ExperienceTab.Branding;
+
+    public bool IsMessagesTab => SelectedTab == ExperienceTab.Messages;
+
+    public void SelectWelcome() => SelectedTab = ExperienceTab.Welcome;
+
+    public void SelectProgress() => SelectedTab = ExperienceTab.Progress;
+
+    public void SelectBranding() => SelectedTab = ExperienceTab.Branding;
+
+    public void SelectMessages() => SelectedTab = ExperienceTab.Messages;
 
     public DialogWordingOptions Wording => Experience.Wording;
 
@@ -257,11 +264,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public string DefaultBlockExecutionPlaceholder => Psd1Patcher.DefaultBlockExecutionMessage(DeploymentType.Install);
 
-    public string PreviewStyleSubtitle => IsFluent ? "Fluent dialog mockup" : "Classic dialog mockup";
-
-    public string ClassicBannerHeading => string.IsNullOrWhiteSpace(Toolkit.CompanyName)
-        ? (string.IsNullOrWhiteSpace(Project.App.DisplayTitle) ? "Application Deployment" : Project.App.DisplayTitle)
-        : Toolkit.CompanyName.Trim();
+    public string PreviewStyleSubtitle => "Live Fluent dialog preview";
 
     /// <summary>Concise one-line summary shown in the prompt customisation expander header.</summary>
     public string WelcomeDetailsSummary
@@ -403,12 +406,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public bool HasPreviewIcon => PreviewIconPath.Length > 0;
 
-    public string PreviewBannerPath { get; private set; } = string.Empty;
-
-    public long PreviewBannerStamp { get; private set; }
-
-    public bool HasPreviewBanner => PreviewBannerPath.Length > 0;
-
     public ProgressOptions Progress => Experience.GetProgress(SelectedType);
 
     public string LiveProgressHint
@@ -528,8 +525,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             }
         }
     }
-
-    public bool IsFluent => !string.Equals(Toolkit.DialogStyle, "Classic", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The accent colour as #RRGGBB, stored by the toolkit as 0xAARRGGBB.</summary>
     public string AccentColor
@@ -662,13 +657,10 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowDarkAccentColor));
         OnPropertyChanged(nameof(ShowTaskbarIcon));
         OnPropertyChanged(nameof(HasCustomWording));
-        OnPropertyChanged(nameof(PreviewStyleSubtitle));
-        OnPropertyChanged(nameof(ClassicBannerHeading));
         Preview.Update(Project, SelectedType, PreviewDarkMode);
         RefreshBrandingAssets();
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
-        OnPropertyChanged(nameof(IsFluent));
         OnPropertyChanged(nameof(AccentColor));
         OnPropertyChanged(nameof(AccentSwatch));
         OnPropertyChanged(nameof(DarkAccentColor));
@@ -737,12 +729,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             PreviewIconStamp = 0;
         }
 
-        // Classic banner preview
-        var bannerRaw = string.IsNullOrWhiteSpace(Toolkit.BannerPath) ? string.Empty : Project.ResolvePath(Toolkit.BannerPath.Trim());
-        var (bannerPath, bannerStamp) = InspectPreviewImage(bannerRaw, Core.Models.AppIcon.IsSupportedPath);
-        PreviewBannerPath = bannerPath;
-        PreviewBannerStamp = bannerStamp;
-
         OnPropertyChanged(nameof(HasOwnDarkLogo));
         OnPropertyChanged(nameof(DarkLogoTitle));
         OnPropertyChanged(nameof(DarkLogoSummary));
@@ -759,9 +745,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(PreviewIconPath));
         OnPropertyChanged(nameof(PreviewIconStamp));
         OnPropertyChanged(nameof(HasPreviewIcon));
-        OnPropertyChanged(nameof(PreviewBannerPath));
-        OnPropertyChanged(nameof(PreviewBannerStamp));
-        OnPropertyChanged(nameof(HasPreviewBanner));
     }
 
     private static (string Path, long Stamp) InspectPreviewImage(string fullPath, Func<string?, bool> isSupported)
@@ -807,26 +790,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     [RelayCommand]
     private void ClearDarkAccent() => DarkAccentColor = string.Empty;
-
-    [RelayCommand]
-    private async Task BrowseBanner()
-    {
-        var path = await _main.Dialogs.OpenFileAsync("Choose a banner image", FileTypes.Images);
-        if (path is null || _main.Session != _session)
-        {
-            return;
-        }
-
-        Toolkit.BannerPath = path;
-        RefreshPreview();
-    }
-
-    [RelayCommand]
-    private void ClearBanner()
-    {
-        Toolkit.BannerPath = string.Empty;
-        RefreshPreview();
-    }
 
     [RelayCommand]
     private async Task BrowseDarkLogo()

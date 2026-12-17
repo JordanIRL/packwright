@@ -497,7 +497,6 @@ public class PsadtFeatureTests
             sp.Author = "Packaging Team";
             sp.Company = "Contoso Ltd";
             sp.SelectedDefaultPreset = sp.DefaultPresets.First(p => p.Value == nameof(ExperiencePreset.AllowDefer));
-            sp.SelectedDefaultDialogStyle = sp.DefaultDialogStyles[0];
             sp.DefaultAccentColor = "#1E6B5A";
             sp.DefaultDarkAccentColor = "#4CC2FF";
             sp.SelectedDefaultLanguage = sp.DefaultLanguages.First(l => l.Value == "en");
@@ -514,6 +513,7 @@ public class PsadtFeatureTests
 
             Assert.Equal("Packaging Team", project.App.ScriptAuthor);
             Assert.Equal("Contoso Ltd", project.Toolkit.CompanyName);
+            Assert.Equal("Fluent", project.Toolkit.DialogStyle);
             Assert.Equal(ExperiencePreset.AllowDefer, ExperiencePresets.Match(project.Experience.InstallWelcome));
             Assert.Equal("0xFF1E6B5A", project.Toolkit.FluentAccentColor);
             Assert.Equal("0xFF4CC2FF", project.Toolkit.FluentAccentColorDark);
@@ -1047,6 +1047,71 @@ public class PsadtFeatureTests
             }
         };
         return PsadtCommandCatalog.ForToolkit(dir);
+    }
+
+    [Fact]
+    public void FocusedTabsAndFluentOnlyUiWorkAcrossOverviewExperienceAndSettings()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var work = Path.Combine(Path.GetTempPath(), "pw-tabs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var settings = new AppSettings { StorageFolder = work, PersistChanges = false };
+            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            main.OpenSession(ProjectFactory.CreateEmpty(), null);
+            main.GoToSection("overview");
+
+            var overview = Assert.IsType<OverviewPageViewModel>(main.CurrentPage);
+            Assert.Equal(OverviewTab.Summary, overview.SelectedTab);
+            Assert.True(overview.IsSummaryTab);
+            Assert.False(overview.IsDetailsTab);
+
+            main.GoToSection("toolkit-settings");
+            Assert.Equal(OverviewTab.Toolkit, overview.SelectedTab);
+            Assert.True(overview.IsDetailsTab);
+            Assert.True(overview.Application.IsToolkitSection);
+            Assert.False(overview.Application.IsDetailsSection);
+
+            main.GoToSection("extensions");
+            Assert.Equal(OverviewTab.Extensions, overview.SelectedTab);
+            Assert.True(overview.Application.IsExtensionsSection);
+
+            overview.Application.OpenSettingsExtensionsCommand.Execute(null);
+            Assert.Same(main.SettingsPage, main.CurrentPage);
+            Assert.Equal(SettingsTab.Extensions, main.SettingsPage.SelectedTab);
+            Assert.True(main.SettingsPage.IsExtensionsTab);
+
+            main.SettingsPage.SelectBranding();
+            Assert.True(main.SettingsPage.IsBrandingTab);
+            main.SettingsPage.SelectDefaults();
+            Assert.True(main.SettingsPage.IsDefaultsTab);
+            main.SettingsPage.SelectToolkits();
+            Assert.True(main.SettingsPage.IsToolkitsTab);
+
+            main.GoToSection("experience");
+            var exp = Assert.IsType<ExperiencePageViewModel>(main.CurrentPage);
+            Assert.Equal(ExperienceTab.Welcome, exp.SelectedTab);
+            Assert.True(exp.IsWelcomeTab);
+            Assert.Equal("Live Fluent dialog preview", exp.PreviewStyleSubtitle);
+
+            exp.SelectProgress();
+            Assert.True(exp.IsProgressTab);
+            exp.SelectBranding();
+            Assert.True(exp.IsBrandingTab);
+            exp.SelectMessages();
+            Assert.True(exp.IsMessagesTab);
+
+            // Classic-only prompt icon option is removed from the step catalog.
+            var promptStep = StepCatalog.Find("prompt")!;
+            Assert.DoesNotContain(promptStep.Fields, f => string.Equals(f.Name, "Icon", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            if (Directory.Exists(work))
+            {
+                Directory.Delete(work, recursive: true);
+            }
+        }
     }
 
     private sealed class StubUiPlatform : UiPlatform

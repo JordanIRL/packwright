@@ -890,6 +890,205 @@ public class RemovalRemediationTests
         Assert.Equal("Agent", reloaded.App.Name);
     }
 
+    [Fact]
+    public void DelayedIntuneSyncIsIncludedByDefaultAndCanBeDisabled()
+    {
+        var project = Exe();
+        Assert.True(project.Intune.RestartIntuneAfterRemoval);
+
+        var enabledPlan = RemovalPlan.For(project);
+        var enabledScript = RemovalRemediation.RemediationScript(project, enabledPlan);
+        var enabledReadme = RemovalRemediation.Readme(project, enabledPlan);
+
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(enabledScript));
+        Assert.All(enabledScript, c => Assert.True(c < 128));
+        Assert.Contains("param([string]$ProfileOwner, [switch]$CleanupOnly, [string]$SyncIntuneTask)", enabledScript);
+        Assert.Contains("function Register-IntuneSyncTask", enabledScript);
+        Assert.Contains("function Invoke-IntuneSyncTask", enabledScript);
+        Assert.Contains("function Get-IntuneBusyReason", enabledScript);
+        Assert.Contains("function Remove-IntuneSyncArtifact", enabledScript);
+        Assert.Contains("if (!$ProfileOwner -and $removed -gt 0)", enabledScript);
+        Assert.DoesNotContain(@"SOFTWARE\Microsoft\IntuneManagementExtension", enabledScript, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("IntuneManagementExtension", enabledReadme);
+        Assert.Contains(enabledPlan.Summary(), line => line.Contains("Intune check-in", StringComparison.OrdinalIgnoreCase));
+
+        // Register-IntuneSyncTask must only be called AFTER the verification gate exits on incomplete removal.
+        var gateIndex = enabledScript.IndexOf("exit 1", StringComparison.Ordinal);
+        var triggerIndex = enabledScript.IndexOf("Register-IntuneSyncTask\r\n}", StringComparison.Ordinal);
+        Assert.True(gateIndex > 0 && triggerIndex > gateIndex, "Sync trigger must run only after verification gate.");
+
+        var before = ProjectFingerprint.Compute(project);
+        project.Intune.RestartIntuneAfterRemoval = false;
+        Assert.NotEqual(before, ProjectFingerprint.Compute(project));
+
+        var disabledPlan = RemovalPlan.For(project);
+        var disabledScript = RemovalRemediation.RemediationScript(project, disabledPlan);
+        var disabledReadme = RemovalRemediation.Readme(project, disabledPlan);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(disabledScript));
+        Assert.DoesNotContain("Register-IntuneSyncTask", disabledScript);
+        Assert.DoesNotContain("Invoke-IntuneSyncTask", disabledScript);
+        Assert.DoesNotContain("SyncIntuneTask", disabledScript);
+        Assert.DoesNotContain("IntuneManagementExtension service", disabledReadme);
+        Assert.DoesNotContain(disabledPlan.Summary(), line => line.Contains("Intune check-in", StringComparison.OrdinalIgnoreCase));
+
+        // Round-trip & backward compatibility for projects saved before this option existed.
+        var roundTripped = ProjectSerializer.Deserialize(ProjectSerializer.Serialize(project));
+        Assert.False(roundTripped.Intune.RestartIntuneAfterRemoval);
+        var legacy = ProjectSerializer.Deserialize("""{"intune":{"removalScope":"everywhere"}}""");
+        Assert.True(legacy.Intune.RestartIntuneAfterRemoval);
+    }
+
+    [Fact]
+    public void DelayedIntuneSyncWaitsForActiveOperationsRecoversOnFailureAndAlwaysCleansUp()
+    {
+        var project = Exe();
+        var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+        using var ps = Shell(script);
+        const string validTask = "Packwright-ImeSync-0123456789abcdef0123456789abcdef";
+
+        var results = Run(ps, $$"""
+            $elevated = $true
+            $ProfileOwner = $null
+            $logs = [System.Collections.Generic.List[string]]::new()
+            function Write-Log([System.String]$Message) { $logs.Add($Message) }
+            function Start-Sleep { }
+
+            $restarts = 0
+            $recoveries = 0
+            $cleaned = [System.Collections.Generic.List[string]]::new()
+            $serviceStatus = 'Running'
+            $throwOnRestart = $false
+            $busyQueue = [System.Collections.Generic.Queue[object]]::new()
+
+            function Get-Service([string]$Name, $ErrorAction) {
+                if ($null -eq $serviceStatus) { return $null }
+                [pscustomobject]@{ Status = $serviceStatus }
+            }
+            function Restart-Service([string]$Name, [switch]$Force, $ErrorAction) {
+                $script:restarts++
+                if ($script:throwOnRestart) {
+                    $script:serviceStatus = 'Stopped'
+                    throw 'Service stop timed out'
+                }
+            }
+            function Start-Service([string]$Name, $ErrorAction) {
+                $script:recoveries++
+                $script:serviceStatus = 'Running'
+            }
+            function Get-IntuneBusyReason {
+                if ($script:busyQueue.Count -gt 0) { return $script:busyQueue.Dequeue() }
+                return $null
+            }
+            function Remove-IntuneSyncArtifact([string]$TaskName, $RootFolder) {
+                $script:cleaned.Add($TaskName)
+            }
+
+            # 1. Idle immediately -> restarts once and cleans up.
+            Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
+            "idle:$restarts,$($cleaned.Count)"
+
+            # 2. Busy twice then idle -> waits, then restarts and cleans up.
+            $restarts = 0; $cleaned.Clear()
+            $busyQueue.Enqueue('AgentExecutor is running')
+            $busyQueue.Enqueue('Windows Installer is busy')
+            Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
+            "busyThenIdle:$restarts,$($cleaned.Count)"
+
+            # 3. Stays busy past MaxWaitSeconds -> skips restart, still cleans up.
+            $restarts = 0; $cleaned.Clear()
+            function Get-IntuneBusyReason { return 'AgentExecutor is running' }
+            Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 0 -PollSeconds 0
+            "timeout:$restarts,$($cleaned.Count)"
+
+            # 4. Restart fails leaving service stopped -> recovers via Start-Service, still cleans up.
+            $restarts = 0; $recoveries = 0; $cleaned.Clear(); $throwOnRestart = $true
+            function Get-IntuneBusyReason { return $null }
+            Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
+            "recover:$restarts,$recoveries,$serviceStatus,$($cleaned.Count)"
+
+            # 5. Service absent -> skips restart, still cleans up.
+            $restarts = 0; $cleaned.Clear(); $throwOnRestart = $false; $serviceStatus = $null
+            Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
+            "missing:$restarts,$($cleaned.Count)"
+
+            # 6. Invalid task name -> ignored completely.
+            $restarts = 0; $cleaned.Clear(); $serviceStatus = 'Running'
+            Invoke-IntuneSyncTask -TaskName 'SomeOtherTask' -MaxWaitSeconds 5 -PollSeconds 0
+            "invalid:$restarts,$($cleaned.Count)"
+            """);
+
+        Assert.Equal(
+            [
+                "idle:1,1",
+                "busyThenIdle:1,1",
+                "timeout:0,1",
+                "recover:1,1,Running,1",
+                "missing:0,1",
+                "invalid:0,0",
+            ],
+            results);
+    }
+
+    [Fact]
+    public void GetIntuneBusyReasonDetectsActiveAgentExecutorAndAppDeployments()
+    {
+        var project = Exe();
+        using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
+
+        var results = Run(ps, """
+            $runningProcesses = @()
+            function Get-Process([string]$Name, $ErrorAction) {
+                if ($runningProcesses -contains $Name) { [pscustomobject]@{ Name = $Name } }
+            }
+            function Get-CimInstance { $null }
+            function Test-Path { $false }
+
+            $runningProcesses = @('AgentExecutor')
+            "agent:$(Get-IntuneBusyReason)"
+
+            $runningProcesses = @('Invoke-AppDeployToolkit')
+            "adt:$(Get-IntuneBusyReason)"
+
+            $runningProcesses = @()
+            "idle:$([string](Get-IntuneBusyReason))"
+            """);
+
+        Assert.Equal(
+            [
+                "agent:AgentExecutor is running",
+                "adt:an app deployment is running",
+                "idle:",
+            ],
+            results);
+    }
+
+    [Fact]
+    public void RegisterIntuneSyncTaskSkipsSafelyWhenServiceIsAbsentOrInProfileContext()
+    {
+        var project = Exe();
+        using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
+
+        var results = Run(ps, """
+            $elevated = $true
+            $ProfileOwner = $null
+            $logs = [System.Collections.Generic.List[string]]::new()
+            $serviceChecked = 0
+            function Write-Log([System.String]$Message) { $logs.Add($Message) }
+            function Get-Service([string]$Name, $ErrorAction) { $script:serviceChecked++; return $null }
+
+            Register-IntuneSyncTask
+            "noService:$serviceChecked,$($logs.Count)"
+
+            # Inside a per-user profile child run, Register-IntuneSyncTask must never run.
+            $serviceChecked = 0; $logs.Clear()
+            $ProfileOwner = 'S-1-5-21-1000'
+            Register-IntuneSyncTask
+            "profile:$serviceChecked,$($logs.Count)"
+            """);
+
+        Assert.Equal(["noService:1,1", "profile:0,0"], results);
+    }
+
     private static FakeKey Key(string parent, string id, string name, string publisher, bool msi = false, string uninstall = "", string version = "1.0") => new(parent, id, new Dictionary<string, object?>
     {
         ["DisplayName"] = name,

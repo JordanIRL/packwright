@@ -11,11 +11,13 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Sub-tab bar: Summary | App & toolkit details -->
+        <!-- Sub-tab bar: Summary | App details | Logging & toolkit | Extensions -->
         <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="20,2,20,0">
             <SelectorBar x:Name="OverviewBar" SelectionChanged="OnTabSelected">
                 <SelectorBarItem Text="Summary" Tag="Summary" />
-                <SelectorBarItem Text="App &amp; toolkit details" Tag="Details" />
+                <SelectorBarItem Text="App details" Tag="Details" />
+                <SelectorBarItem Text="Logging &amp; toolkit" Tag="Toolkit" />
+                <SelectorBarItem Text="Extensions" Tag="Extensions" />
             </SelectorBar>
         </Border>
 

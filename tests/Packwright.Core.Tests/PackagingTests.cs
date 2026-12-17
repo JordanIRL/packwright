@@ -177,10 +177,12 @@ public class PackagingTests
     [Fact]
     public void ScriptDetailsHaveDefaultsAndValidImportedValuesSurvive()
     {
+        var before = DateTime.Today;
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team");
+        var after = DateTime.Today;
         Assert.Equal("Packaging team", project.App.ScriptAuthor);
         Assert.Equal("1.0.0", project.App.ScriptVersion);
-        Assert.Equal(DateTime.Today, project.App.ScriptDate);
+        Assert.InRange(project.App.ScriptDate, before, after);
         project.App.ScriptVersion = "Version one";
         Assert.Contains("AppScriptVersion = '1.0.0'", Generation.ScriptGenerator.Generate(project));
         project.App.ScriptVersion = "2.3.4";

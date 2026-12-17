@@ -1033,7 +1033,12 @@ public class RemovalRemediationTests
     public void GetIntuneBusyReasonDetectsActiveAgentExecutorAndAppDeployments()
     {
         var project = Exe();
-        using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
+        var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+        Assert.Contains("'Global\\_MSIExecute'", script, StringComparison.Ordinal);
+
+        // Isolate the mutex check from any real Windows Installer activity on the host machine.
+        var testMutexName = $"Local\\PackwrightTestMsi_{Guid.NewGuid():N}";
+        using var ps = Shell(script.Replace("'Global\\_MSIExecute'", $"'{testMutexName}'", StringComparison.Ordinal));
 
         var results = Run(ps, """
             $runningProcesses = @()
@@ -1053,11 +1058,20 @@ public class RemovalRemediationTests
             "idle:$([string](Get-IntuneBusyReason))"
             """);
 
+        using (new Mutex(initiallyOwned: false, name: testMutexName))
+        {
+            results.AddRange(Run(ps, "\"msi:$([string](Get-IntuneBusyReason))\""));
+        }
+
+        results.AddRange(Run(ps, "\"afterMsi:$([string](Get-IntuneBusyReason))\""));
+
         Assert.Equal(
             [
                 "agent:AgentExecutor is running",
                 "adt:an app deployment is running",
                 "idle:",
+                "msi:Windows Installer is busy",
+                "afterMsi:",
             ],
             results);
     }

@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
 
@@ -23,13 +23,21 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Test
-        run: dotnet test --configuration Release
+        run: dotnet test --configuration Release --results-directory TestResults --logger "trx;LogFileName=test-results.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults/**/*.trx
+          if-no-files-found: ignore
 
       - name: Publish
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          dotnet publish src/Packwright.WinUI --configuration Release --runtime win-x64 --output publish/win-x64
+          dotnet publish src/Packwright.WinUI --configuration Release -p:Platform=x64 --runtime win-x64 --output publish/win-x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path "publish/win-x64/*" -DestinationPath "artifacts/Packwright-win-x64.zip" -Force
 
@@ -38,12 +46,26 @@ jobs:
           name: Packwright
           path: artifacts/*.zip
 
-      - name: Replace the latest release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Packwright
+          path: artifacts
+
+      - name: Update the latest release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | tr -d '\r')
           subject=$(git log -1 --format=%s)
           cat > release-notes.md <<EOF
@@ -55,5 +77,12 @@ jobs:
 
           This release is replaced each time \`main\` changes.
           EOF
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest artifacts/*.zip --target "$GITHUB_SHA" --title "Packwright $version (latest build)" --notes-file release-notes.md --latest
+
+          title="Packwright $version (latest build)"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest artifacts/*.zip --clobber
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit latest --title "$title" --notes-file release-notes.md --latest
+          else
+            gh release create latest artifacts/*.zip --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md --latest
+          fi

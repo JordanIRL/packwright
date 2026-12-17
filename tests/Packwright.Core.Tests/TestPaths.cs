@@ -1,7 +1,15 @@
+using System.Reflection;
+using Xunit.Abstractions;
+using Xunit.Sdk;
+
+[assembly: TestFramework("Packwright.Core.Tests.TestRunFramework", "Packwright.Core.Tests")]
+
 namespace Packwright.Core.Tests;
 
 internal static class TestPaths
 {
+    private static readonly Lazy<string> RunRoot = new(CreateRunRoot);
+
     public static string Fixtures => Path.Combine(AppContext.BaseDirectory, "Fixtures");
 
     public static string Msi => Path.Combine(Fixtures, "Installers", "ContosoAgent-2.4.1-x64.msi");
@@ -16,10 +24,13 @@ internal static class TestPaths
 
     public static string NewTempDirectory()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "packwright-tests", Guid.NewGuid().ToString("N")[..12]);
+        var dir = Path.Combine(RunRoot.Value, Guid.NewGuid().ToString("N")[..12]);
         Directory.CreateDirectory(dir);
         return dir;
     }
+
+    /// <summary>Creates a temporary directory that is deleted when disposed.</summary>
+    public static TempDirectory Temp() => new(NewTempDirectory());
 
     /// <summary>A toolkit folder that looks like the 4.1.8 template, with a placeholder launcher.</summary>
     public static string CreateToolkit()
@@ -30,5 +41,235 @@ internal static class TestPaths
         Directory.CreateDirectory(Path.Combine(dir, "Files"));
         Directory.CreateDirectory(Path.Combine(dir, "SupportFiles"));
         return dir;
+    }
+
+    internal static void CleanupRunRoot()
+    {
+        if (RunRoot.IsValueCreated)
+        {
+            TryDeleteRunRoot(RunRoot.Value);
+        }
+    }
+
+    private static string CreateRunRoot()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "packwright-tests");
+        var root = Path.Combine(
+            baseDir,
+            $"run-{Environment.ProcessId}-{Guid.NewGuid().ToString("N")[..8]}");
+        Directory.CreateDirectory(root);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => CleanupRunRoot();
+        _ = Task.Run(() => TryCleanupStaleRunRoots(baseDir, root));
+        return root;
+    }
+
+    private static void TryDeleteRunRoot(string root)
+    {
+        if (!Directory.Exists(root))
+        {
+            return;
+        }
+
+        try
+        {
+            var children = Directory.GetDirectories(root);
+            if (children.Length > 1)
+            {
+                Parallel.ForEach(children, TryDeleteDirectory);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        TryDeleteDirectory(root);
+    }
+
+    private static void TryCleanupStaleRunRoots(string baseDir, string currentRoot)
+    {
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(baseDir, "run-*"))
+            {
+                if (string.Equals(dir, currentRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var name = Path.GetFileName(dir);
+                var parts = name.Split('-');
+                if (parts.Length < 3 || !int.TryParse(parts[1], out var pid) || pid <= 0)
+                {
+                    continue;
+                }
+
+                if (IsProcessAliveForDirectory(pid, dir))
+                {
+                    continue;
+                }
+
+                TryDeleteRunRoot(dir);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static bool IsProcessAliveForDirectory(int pid, string dir)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            if (process.HasExited)
+            {
+                return false;
+            }
+
+            try
+            {
+                return process.StartTime <= Directory.GetCreationTime(dir).AddSeconds(5);
+            }
+            catch (Exception)
+            {
+                // Cannot inspect StartTime (for example an elevated process); assume alive.
+                return true;
+            }
+        }
+        catch (ArgumentException)
+        {
+            // No process with this PID is running.
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    internal static void TryDeleteDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.Delete(path, recursive: true);
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Fall back to best-effort per-entry cleanup so one locked or read-only file
+            // does not leave the rest of the test run's temp directories behind.
+        }
+
+        try
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var attrs = File.GetAttributes(entry);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            foreach (var file in Directory.EnumerateFiles(path))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(path))
+            {
+                try
+                {
+                    Directory.Delete(sub, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    public sealed class TempDirectory(string path) : IDisposable
+    {
+        public string Path { get; } = path;
+
+        public static implicit operator string(TempDirectory dir) => dir.Path;
+
+        public override string ToString() => Path;
+
+        public void Dispose() => TryDeleteDirectory(Path);
+    }
+}
+
+/// <summary>
+/// Cleans up the per-run temporary directory before the test assembly finishes so vstest
+/// waits for deletion instead of terminating testhost mid-cleanup during ProcessExit.
+/// </summary>
+public sealed class TestRunFramework(IMessageSink messageSink) : XunitTestFramework(messageSink)
+{
+    protected override ITestFrameworkExecutor CreateExecutor(AssemblyName assemblyName) =>
+        new Executor(assemblyName, SourceInformationProvider, DiagnosticMessageSink);
+
+    private sealed class Executor(
+        AssemblyName assemblyName,
+        ISourceInformationProvider sourceInformationProvider,
+        IMessageSink diagnosticMessageSink)
+        : XunitTestFrameworkExecutor(assemblyName, sourceInformationProvider, diagnosticMessageSink)
+    {
+        protected override async void RunTestCases(
+            IEnumerable<IXunitTestCase> testCases,
+            IMessageSink executionMessageSink,
+            ITestFrameworkExecutionOptions executionOptions)
+        {
+            using var assemblyRunner = new AssemblyRunner(
+                TestAssembly,
+                testCases,
+                DiagnosticMessageSink,
+                executionMessageSink,
+                executionOptions);
+            await assemblyRunner.RunAsync();
+        }
+    }
+
+    private sealed class AssemblyRunner(
+        ITestAssembly testAssembly,
+        IEnumerable<IXunitTestCase> testCases,
+        IMessageSink diagnosticMessageSink,
+        IMessageSink executionMessageSink,
+        ITestFrameworkExecutionOptions executionOptions)
+        : XunitTestAssemblyRunner(
+            testAssembly,
+            testCases,
+            diagnosticMessageSink,
+            executionMessageSink,
+            executionOptions)
+    {
+        protected override async Task BeforeTestAssemblyFinishedAsync()
+        {
+            await base.BeforeTestAssemblyFinishedAsync();
+            TestPaths.CleanupRunRoot();
+        }
     }
 }

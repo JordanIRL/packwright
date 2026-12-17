@@ -19,7 +19,7 @@
                                 <Run Text="{x:Bind Label}" /><Run Text="{x:Bind RequiredMark}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" FontWeight="SemiBold" />
                             </TextBlock>
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
-                                       Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
+                                       Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBox Text="{x:Bind Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  PlaceholderText="{x:Bind Placeholder}"
@@ -42,7 +42,7 @@
                                 <Run Text="{x:Bind Label}" /><Run Text="{x:Bind RequiredMark}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" FontWeight="SemiBold" />
                             </TextBlock>
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
-                                       Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
+                                       Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBox Style="{StaticResource CodeTextBoxStyle}"
                                  Text="{x:Bind Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -66,7 +66,7 @@
                                 <Run Text="{x:Bind Label}" /><Run Text="{x:Bind RequiredMark}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" FontWeight="SemiBold" />
                             </TextBlock>
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
-                                       Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
+                                       Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
@@ -96,7 +96,7 @@
                                 <Run Text="{x:Bind Label}" /><Run Text="{x:Bind RequiredMark}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" FontWeight="SemiBold" />
                             </TextBlock>
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
-                                       Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
+                                       Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBox Style="{StaticResource MultilineTextBoxStyle}"
                                  Text="{x:Bind Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -118,7 +118,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="{x:Bind Label}" TextWrapping="Wrap" />
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
-                                       Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
+                                       Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBox Style="{StaticResource CodeTextBoxStyle}" AcceptsReturn="True" TextWrapping="NoWrap"
                                  MinHeight="180" MaxHeight="420" ScrollViewer.HorizontalScrollBarVisibility="Auto"
@@ -162,7 +162,7 @@
                                 <Run Text="{x:Bind Label}" /><Run Text="{x:Bind RequiredMark}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" FontWeight="SemiBold" />
                             </TextBlock>
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
-                                       Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
+                                       Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
                         <ComboBox Tag="{x:Bind}" ItemsSource="{x:Bind Choices}" SelectedItem="{x:Bind SelectedChoice, Mode=OneWay}"
                                   SelectionChanged="OnChoiceChanged"
@@ -186,7 +186,7 @@
                                 <Run Text="{x:Bind Label}" /><Run Text="{x:Bind RequiredMark}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" FontWeight="SemiBold" />
                             </TextBlock>
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
-                                       Visibility="{x:Bind local:Bind.Visible(Ui.ShowAdvanced), Mode=OneWay}" VerticalAlignment="Center" />
+                                       Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
                         <AutoSuggestBox Tag="{x:Bind}" Text="{x:Bind Value, Mode=OneWay}"
                                         PlaceholderText="{x:Bind Placeholder}"
@@ -602,32 +602,72 @@
                                     </StackPanel>
                                 </Expander>
 
-                                <!-- Error handling disclosure (always accessible, with live status summary) -->
+                                <!-- Error handling & retries disclosure (always accessible, with live status summary) -->
                                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=OneWay, FallbackValue=False}">
+                                          IsExpanded="{x:Bind Vm.SelectedStep.HasFailureCustomization, Mode=OneWay, FallbackValue=False}">
                                     <Expander.Header>
                                         <StackPanel Spacing="1" Padding="0,4">
-                                            <TextBlock FontWeight="SemiBold" Text="Failure handling" />
+                                            <TextBlock FontWeight="SemiBold" Text="Failure handling &amp; retries" />
                                             <TextBlock Style="{StaticResource CaptionStyle}"
                                                        Text="{x:Bind Vm.SelectedStep.FailureHeaderSummary, Mode=OneWay, FallbackValue='Stops deployment if this step fails'}"
                                                        TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Expander.Header>
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Carry on if this step fails" />
-                                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
-                                                       Text="Log the error and continue instead of stopping the deployment." />
-                                        </StackPanel>
-                                        <ToggleSwitch Grid.Column="1"
-                                                      IsOn="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=TwoWay, FallbackValue=False}"
-                                                      OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
-                                                      AutomationProperties.Name="Carry on if this step fails" />
-                                    </Grid>
+                                    <StackPanel Spacing="14">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Retry if this step fails" />
+                                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
+                                                           Text="Useful for transient file locks, network shares or busy msiexec." />
+                                            </StackPanel>
+                                            <ToggleSwitch Grid.Column="1"
+                                                          IsOn="{x:Bind Vm.SelectedStep.RetryEnabled, Mode=TwoWay, FallbackValue=False}"
+                                                          OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                                          AutomationProperties.Name="Retry if this step fails" />
+                                        </Grid>
+
+                                        <Grid ColumnSpacing="14"
+                                              Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.RetryEnabled), Mode=OneWay, FallbackValue=Collapsed}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Maximum retries" />
+                                                <NumberBox Value="{x:Bind Vm.SelectedStep.RetryCount, Mode=TwoWay, FallbackValue=2}"
+                                                           Minimum="1" Maximum="20" SmallChange="1"
+                                                           SpinButtonPlacementMode="Inline" AutomationProperties.Name="Maximum retries" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Wait between retries (seconds)" />
+                                                <NumberBox Value="{x:Bind Vm.SelectedStep.RetryDelaySeconds, Mode=TwoWay, FallbackValue=15}"
+                                                           Minimum="1" Maximum="3600" SmallChange="5"
+                                                           SpinButtonPlacementMode="Inline" AutomationProperties.Name="Wait between retries seconds" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Carry on if this step fails" />
+                                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,3,0,0"
+                                                           Text="Log the error and continue instead of stopping the deployment." />
+                                            </StackPanel>
+                                            <ToggleSwitch Grid.Column="1"
+                                                          IsOn="{x:Bind Vm.SelectedStep.ContinueOnError, Mode=TwoWay, FallbackValue=False}"
+                                                          OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                                          AutomationProperties.Name="Carry on if this step fails" />
+                                        </Grid>
+                                    </StackPanel>
                                 </Expander>
 
                                 <StackPanel>

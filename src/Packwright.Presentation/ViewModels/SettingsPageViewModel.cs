@@ -20,6 +20,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     {
         _main = main;
         RefreshToolkits();
+        RefreshExtensions();
     }
 
     public override string Title => "Settings";
@@ -167,6 +168,153 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     [RelayCommand]
     private void ClearDefaultLogo() => DefaultLogoPath = string.Empty;
+
+    public string DefaultDarkLogoPath
+    {
+        get => _main.Settings.DefaultDarkLogoPath;
+        set
+        {
+            var normalized = (value ?? string.Empty).Trim();
+            if (_main.Settings.DefaultDarkLogoPath == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.DefaultDarkLogoPath = normalized;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasDefaultDarkLogo));
+            OnPropertyChanged(nameof(HasDefaultDarkLogoPreview));
+            OnPropertyChanged(nameof(HasDefaultDarkLogoProblem));
+            OnPropertyChanged(nameof(DefaultDarkLogoStamp));
+            OnPropertyChanged(nameof(DefaultDarkLogoTitle));
+            OnPropertyChanged(nameof(DefaultDarkLogoSubtitle));
+            OnPropertyChanged(nameof(DefaultDarkLogoBrowseLabel));
+        }
+    }
+
+    public bool HasDefaultDarkLogo => !string.IsNullOrWhiteSpace(DefaultDarkLogoPath);
+
+    public bool HasDefaultDarkLogoProblem => HasDefaultDarkLogo && (!AppIcon.IsSupportedPath(DefaultDarkLogoPath) || !File.Exists(DefaultDarkLogoPath));
+
+    public bool HasDefaultDarkLogoPreview => HasDefaultDarkLogo && !HasDefaultDarkLogoProblem;
+
+    public long DefaultDarkLogoStamp => FileStamp(DefaultDarkLogoPath, HasDefaultDarkLogoPreview);
+
+    public string DefaultDarkLogoTitle => HasDefaultDarkLogo ? Path.GetFileName(DefaultDarkLogoPath) : "Matches light default logo";
+
+    public string DefaultDarkLogoSubtitle => HasDefaultDarkLogoProblem
+        ? (!AppIcon.IsSupportedPath(DefaultDarkLogoPath) ? "Choose a PNG or JPG image." : $"File wasn't found at {DefaultDarkLogoPath}.")
+        : HasDefaultDarkLogo
+            ? "Shown in Dark mode dialogs for packages using the default logo."
+            : "Optional alternate PNG or JPG for Dark mode dialogs.";
+
+    public string DefaultDarkLogoBrowseLabel => HasDefaultDarkLogo ? "Change" : "Choose image";
+
+    [RelayCommand]
+    private async Task BrowseDefaultDarkLogoAsync()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose a default dark mode logo", FileTypes.Images);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        if (!AppIcon.IsSupportedPath(path) || !File.Exists(path))
+        {
+            _main.ShowToast("Choose an existing PNG or JPG image.");
+            return;
+        }
+
+        DefaultDarkLogoPath = path;
+    }
+
+    [RelayCommand]
+    private void ClearDefaultDarkLogo() => DefaultDarkLogoPath = string.Empty;
+
+    public string DefaultTaskbarIconPath
+    {
+        get => _main.Settings.DefaultTaskbarIconPath;
+        set
+        {
+            var normalized = (value ?? string.Empty).Trim();
+            if (_main.Settings.DefaultTaskbarIconPath == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.DefaultTaskbarIconPath = normalized;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasDefaultTaskbarIcon));
+            OnPropertyChanged(nameof(HasDefaultTaskbarIconPreview));
+            OnPropertyChanged(nameof(HasDefaultTaskbarIconProblem));
+            OnPropertyChanged(nameof(DefaultTaskbarIconStamp));
+            OnPropertyChanged(nameof(DefaultTaskbarIconTitle));
+            OnPropertyChanged(nameof(DefaultTaskbarIconSubtitle));
+            OnPropertyChanged(nameof(DefaultTaskbarIconBrowseLabel));
+            OnPropertyChanged(nameof(ShowDefaultTaskbarIcon));
+        }
+    }
+
+    public bool HasDefaultTaskbarIcon => !string.IsNullOrWhiteSpace(DefaultTaskbarIconPath);
+
+    public bool ShowDefaultTaskbarIcon => (DefaultToolkit?.IsAtLeast(4, 2) ?? false) || HasDefaultTaskbarIcon;
+
+    public bool HasDefaultTaskbarIconProblem => HasDefaultTaskbarIcon && (!AppIcon.IsSupportedTaskbarIconPath(DefaultTaskbarIconPath) || !File.Exists(DefaultTaskbarIconPath));
+
+    public bool HasDefaultTaskbarIconPreview => HasDefaultTaskbarIcon && !HasDefaultTaskbarIconProblem;
+
+    public long DefaultTaskbarIconStamp => FileStamp(DefaultTaskbarIconPath, HasDefaultTaskbarIconPreview);
+
+    public string DefaultTaskbarIconTitle => HasDefaultTaskbarIcon ? Path.GetFileName(DefaultTaskbarIconPath) : "Toolkit default";
+
+    public string DefaultTaskbarIconSubtitle => HasDefaultTaskbarIconProblem
+        ? (!AppIcon.IsSupportedTaskbarIconPath(DefaultTaskbarIconPath) ? "Choose a PNG, JPG or ICO image." : $"File wasn't found at {DefaultTaskbarIconPath}.")
+        : HasDefaultTaskbarIcon
+            ? "Used for the Windows taskbar & tray icon on PSADT 4.2+ packages."
+            : "Optional PNG, JPG or ICO for taskbar & system tray icons (PSADT 4.2+).";
+
+    public string DefaultTaskbarIconBrowseLabel => HasDefaultTaskbarIcon ? "Change" : "Choose icon";
+
+    [RelayCommand]
+    private async Task BrowseDefaultTaskbarIconAsync()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose a default taskbar icon", FileTypes.TaskbarIcons);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        if (!AppIcon.IsSupportedTaskbarIconPath(path) || !File.Exists(path))
+        {
+            _main.ShowToast("Choose an existing PNG, JPG or ICO image.");
+            return;
+        }
+
+        DefaultTaskbarIconPath = path;
+    }
+
+    [RelayCommand]
+    private void ClearDefaultTaskbarIcon() => DefaultTaskbarIconPath = string.Empty;
+
+    private static long FileStamp(string path, bool valid)
+    {
+        if (!valid)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            return unchecked((info.LastWriteTimeUtc.Ticks * 397L) ^ info.Length);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
 
     public IReadOnlyList<ChoiceItem> DefaultPresets { get; } = ExperiencePresets.All
         .Select(p => new ChoiceItem(p.ToString(), ExperiencePresets.Title(p)))
@@ -353,6 +501,30 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
     }
 
+    public IReadOnlyList<ChoiceItem> DefaultLogStyles { get; } =
+    [
+        new(string.Empty, "CMTrace (toolkit default)"),
+        new("Legacy", "Legacy plain text"),
+    ];
+
+    public ChoiceItem SelectedDefaultLogStyle
+    {
+        get => string.Equals(_main.Settings.DefaultLogStyle, "Legacy", StringComparison.OrdinalIgnoreCase)
+            ? DefaultLogStyles[1]
+            : DefaultLogStyles[0];
+        set
+        {
+            if (value is null || string.Equals(_main.Settings.DefaultLogStyle, value.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _main.Settings.DefaultLogStyle = value.Value;
+            _main.Settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
     public IReadOnlyList<ChoiceItem> DefaultFileCopyModes { get; } =
     [
         new(string.Empty, "Native (toolkit default)"),
@@ -531,7 +703,109 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public static void ApplyTheme(string theme) => UiPlatform.Current.ApplyTheme(theme);
 
-    public override void OnShown() => RefreshToolkits();
+    public override void OnShown()
+    {
+        RefreshToolkits();
+        RefreshExtensions();
+    }
+
+    // ------------------------------------------------------------------ PSADT Extensions library
+
+    public ObservableCollection<ExtensionRowViewModel> Extensions { get; } = [];
+
+    public bool HasExtensions => Extensions.Count > 0;
+
+    public string ExtensionsFolder => _main.Extensions.Root;
+
+    [ObservableProperty] public partial string ExtensionMessage { get; set; } = string.Empty;
+
+    public bool HasExtensionMessage => ExtensionMessage.Length > 0;
+
+    partial void OnExtensionMessageChanged(string value) => OnPropertyChanged(nameof(HasExtensionMessage));
+
+    public void RefreshExtensions()
+    {
+        Extensions.Clear();
+        var defaults = _main.Settings.DefaultExtensions;
+        foreach (var ext in _main.Extensions.List())
+        {
+            var include = defaults.Any(d => string.Equals(d, ext.Name, StringComparison.OrdinalIgnoreCase));
+            Extensions.Add(new ExtensionRowViewModel(ext, this, include));
+        }
+
+        OnPropertyChanged(nameof(HasExtensions));
+    }
+
+    internal void SetExtensionDefault(ExtensionRowViewModel row, bool includeByDefault)
+    {
+        var defaults = _main.Settings.DefaultExtensions;
+        defaults.RemoveAll(d => string.Equals(d, row.Name, StringComparison.OrdinalIgnoreCase));
+        if (includeByDefault)
+        {
+            defaults.Add(row.Name);
+        }
+
+        _main.Settings.Save();
+    }
+
+    internal async Task RemoveExtensionAsync(ExtensionRowViewModel row)
+    {
+        var answer = await _main.Dialogs.AskAsync($"Remove {row.Name}?", "Packages that already reference this extension will need it re-added or removed from their Toolkit settings.", "Remove", "Cancel");
+        if (answer != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _main.Extensions.Remove(row.Name);
+            _main.Settings.DefaultExtensions.RemoveAll(d => string.Equals(d, row.Name, StringComparison.OrdinalIgnoreCase));
+            _main.Settings.Save();
+            ExtensionMessage = string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ExtensionMessage = $"Couldn't remove {row.Name}: {ex.Message}";
+        }
+
+        RefreshExtensions();
+    }
+
+    [RelayCommand]
+    private async Task ImportExtensionFolder()
+    {
+        var path = await _main.Dialogs.PickFolderAsync("Choose a PSAppDeployToolkit.<Name> extension folder");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        ExtensionMessage = string.Empty;
+        try
+        {
+            var info = await Task.Run(() => _main.Extensions.ImportFolder(path));
+            RefreshExtensions();
+            _main.ShowToast($"Added extension {info.Name}.");
+        }
+        catch (Exception ex)
+        {
+            ExtensionMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenExtensionsFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(ExtensionsFolder);
+            Shell.OpenFolder(ExtensionsFolder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ExtensionMessage = $"Couldn't open the extensions folder: {ex.Message}";
+        }
+    }
 
     /// <summary>Downloads the newest stable toolkit release and adds it to the library.</summary>
     public async Task<ToolkitInfo> DownloadLatestAsync(IProgress<double>? progress = null)
@@ -560,6 +834,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasToolkits));
         OnPropertyChanged(nameof(DefaultToolkit));
         OnPropertyChanged(nameof(ShowDefaultDarkAccent));
+        OnPropertyChanged(nameof(ShowDefaultTaskbarIcon));
     }
 
     internal void MakeDefault(ToolkitRowViewModel row)
@@ -573,6 +848,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
         OnPropertyChanged(nameof(DefaultToolkit));
         OnPropertyChanged(nameof(ShowDefaultDarkAccent));
+        OnPropertyChanged(nameof(ShowDefaultTaskbarIcon));
     }
 
     internal async Task RemoveAsync(ToolkitRowViewModel row)
@@ -765,4 +1041,37 @@ public sealed partial class ToolkitRowViewModel(ToolkitInfo toolkit, SettingsPag
 
     [RelayCommand]
     private void Open() => Shell.OpenFolder(Toolkit.Path);
+}
+
+public sealed partial class ExtensionRowViewModel(ExtensionInfo extension, SettingsPageViewModel owner, bool includeByDefault) : ObservableObject
+{
+    private bool _includeByDefault = includeByDefault;
+
+    public ExtensionInfo Extension { get; } = extension;
+
+    public string Name => Extension.Name;
+
+    public string Description => string.IsNullOrWhiteSpace(Extension.Description) ? Extension.Path : Extension.Description;
+
+    public bool IncludeByDefault
+    {
+        get => _includeByDefault;
+        set
+        {
+            if (_includeByDefault == value)
+            {
+                return;
+            }
+
+            _includeByDefault = value;
+            OnPropertyChanged();
+            owner.SetExtensionDefault(this, value);
+        }
+    }
+
+    [RelayCommand]
+    private void Open() => Shell.OpenFolder(Extension.Path);
+
+    [RelayCommand]
+    private async Task Remove() => await owner.RemoveExtensionAsync(this);
 }

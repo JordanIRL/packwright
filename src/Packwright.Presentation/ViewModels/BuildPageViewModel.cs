@@ -942,6 +942,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 ToolkitPath = toolkit.Path,
                 OutputPath = output,
                 DefaultLogoPath = _main.Settings.DefaultLogoPath,
+                DefaultDarkLogoPath = _main.Settings.DefaultDarkLogoPath,
+                DefaultTaskbarIconPath = _main.Settings.DefaultTaskbarIconPath,
+                ExtensionLibraryRoot = _main.Extensions.Root,
             };
             var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, _cts.Token));
             if (_main.Session != _session)

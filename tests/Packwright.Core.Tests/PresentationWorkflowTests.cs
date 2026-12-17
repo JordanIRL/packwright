@@ -762,6 +762,8 @@ public sealed class PresentationWorkflowTests
             vm.GoToSection("install");
             var install = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage).Install;
             var step = Assert.IsType<StepViewModel>(install.SelectedStep);
+            Assert.False(step.ShowAdvanced);
+            install.ToggleAdvancedCommand.Execute(null);
             Assert.True(step.ShowAdvanced);
 
             // All Choice fields on Install (WindowStyle, PriorityClass) are visible and stay inside Choices.
@@ -853,11 +855,11 @@ public sealed class PresentationWorkflowTests
             Assert.DoesNotContain(", ,", flow.Phases[0].ToolkitBefore[0].Detail, StringComparison.Ordinal);
             Assert.Contains("Microsoft Word", flow.Phases[0].ToolkitBefore[0].Detail, StringComparison.Ordinal);
 
-            // Toggling global advanced settings syncs ShowAdvanced on flow steps.
+            // Per-step "More options" toggle operates locally without any global Advanced switch.
             Assert.False(flow.SelectedStep!.ShowAdvanced);
-            vm.Ui.ShowAdvanced = true;
+            flow.ToggleAdvancedCommand.Execute(null);
             Assert.True(flow.SelectedStep.ShowAdvanced);
-            vm.Ui.ShowAdvanced = false;
+            flow.ToggleAdvancedCommand.Execute(null);
             Assert.False(flow.SelectedStep.ShowAdvanced);
 
             // Moving a step across phases updates the destination phase's SelectedStep.

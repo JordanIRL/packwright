@@ -149,6 +149,8 @@ public partial class AppInfo : ObservableObject
     [ObservableProperty] public partial bool RequireAdmin { get; set; } = true;
     [ObservableProperty] public partial string Description { get; set; } = string.Empty;
     [ObservableProperty] public partial string IconPath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string DarkIconPath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string TaskbarIconPath { get; set; } = string.Empty;
 
     [JsonIgnore]
     public string DisplayTitle => string.Join(' ', new[] { Vendor, Name, Version }.Where(s => !string.IsNullOrWhiteSpace(s)));

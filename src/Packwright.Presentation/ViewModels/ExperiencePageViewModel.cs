@@ -11,6 +11,13 @@ using Packwright.Core.Packaging;
 
 namespace Packwright.App.ViewModels;
 
+/// <summary>Sub-tabs inside the User experience page.</summary>
+public enum ExperienceTab
+{
+    Prompts,
+    Branding,
+}
+
 /// <summary>Closing apps, welcome and deferral, progress, completion and restart, and dialog branding.</summary>
 public sealed partial class ExperiencePageViewModel : PageViewModel
 {
@@ -28,11 +35,13 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Processes.CollectionChanged += OnProcessesChanged;
         WatchProcesses();
         Experience.PropertyChanged += OnExperiencePropertyChanged;
+        Experience.Wording.PropertyChanged += OnWordingPropertyChanged;
         Experience.InstallWelcome.PropertyChanged += OnWelcomeModelPropertyChanged;
         Experience.UninstallWelcome.PropertyChanged += OnWelcomeModelPropertyChanged;
         Experience.RepairWelcome.PropertyChanged += OnWelcomeModelPropertyChanged;
         Toolkit.PropertyChanged += OnToolkitPropertyChanged;
         Project.App.PropertyChanged += OnAppPropertyChanged;
+        AppIcon.PropertyChanged += OnAppIconViewModelChanged;
         Experience.InstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged += OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged += OnProgressPropertyChanged;
@@ -47,11 +56,13 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Processes.CollectionChanged -= OnProcessesChanged;
         UnwatchProcesses();
         Experience.PropertyChanged -= OnExperiencePropertyChanged;
+        Experience.Wording.PropertyChanged -= OnWordingPropertyChanged;
         Experience.InstallWelcome.PropertyChanged -= OnWelcomeModelPropertyChanged;
         Experience.UninstallWelcome.PropertyChanged -= OnWelcomeModelPropertyChanged;
         Experience.RepairWelcome.PropertyChanged -= OnWelcomeModelPropertyChanged;
         Toolkit.PropertyChanged -= OnToolkitPropertyChanged;
         Project.App.PropertyChanged -= OnAppPropertyChanged;
+        AppIcon.PropertyChanged -= OnAppIconViewModelChanged;
         Experience.InstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.UninstallProgress.PropertyChanged -= OnProgressPropertyChanged;
         Experience.RepairProgress.PropertyChanged -= OnProgressPropertyChanged;
@@ -122,7 +133,22 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     {
         if (e.PropertyName == nameof(UserExperience.WelcomeCustomMessage))
         {
+            OnPropertyChanged(nameof(HasCustomWording));
             RefreshPreview();
+        }
+    }
+
+    private void OnWordingPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasCustomWording));
+        RefreshPreview();
+    }
+
+    private void OnAppIconViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AppIconViewModel.PreviewPath) or nameof(AppIconViewModel.PreviewStamp) or nameof(AppIconViewModel.HasPreview))
+        {
+            RefreshBrandingAssets();
         }
     }
 
@@ -133,6 +159,10 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         if (e.PropertyName is nameof(AppInfo.Name) or nameof(AppInfo.Vendor) or nameof(AppInfo.Version) or nameof(AppInfo.InstallTitle))
         {
             RefreshPreview();
+        }
+        else if (e.PropertyName is nameof(AppInfo.IconPath) or nameof(AppInfo.DarkIconPath) or nameof(AppInfo.TaskbarIconPath))
+        {
+            RefreshBrandingAssets();
         }
     }
 
@@ -151,14 +181,25 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         if (e.PropertyName == nameof(ToolkitOptions.DialogStyle))
         {
             OnPropertyChanged(nameof(IsFluent));
+            OnPropertyChanged(nameof(PreviewStyleSubtitle));
+        }
+        else if (e.PropertyName == nameof(ToolkitOptions.BannerPath))
+        {
+            RefreshBrandingAssets();
         }
         else if (e.PropertyName is nameof(ToolkitOptions.CompanyName) or nameof(ToolkitOptions.FluentAccentColor) or nameof(ToolkitOptions.FluentAccentColorDark))
         {
+            OnPropertyChanged(nameof(AccentColor));
+            OnPropertyChanged(nameof(AccentSwatch));
             OnPropertyChanged(nameof(DarkAccentColor));
             OnPropertyChanged(nameof(DarkAccentSwatch));
             OnPropertyChanged(nameof(HasDarkAccentColor));
             OnPropertyChanged(nameof(ShowDarkAccentColor));
             RefreshPreview();
+        }
+        else if (e.PropertyName == nameof(ToolkitOptions.LanguageOverride))
+        {
+            OnPropertyChanged(nameof(SelectedLanguage));
         }
     }
 
@@ -190,7 +231,37 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public bool IsCustomPreset => SelectedPreset is null;
 
-    public bool ExpandWelcomeDetails => Ui.ShowAdvanced || IsCustomPreset;
+    public bool ExpandWelcomeDetails => IsCustomPreset;
+
+    [ObservableProperty] public partial ExperienceTab SelectedTab { get; set; } = ExperienceTab.Prompts;
+
+    partial void OnSelectedTabChanged(ExperienceTab value)
+    {
+        OnPropertyChanged(nameof(IsPromptsTab));
+        OnPropertyChanged(nameof(IsBrandingTab));
+    }
+
+    public bool IsPromptsTab => SelectedTab == ExperienceTab.Prompts;
+
+    public bool IsBrandingTab => SelectedTab == ExperienceTab.Branding;
+
+    public DialogWordingOptions Wording => Experience.Wording;
+
+    public bool HasCustomWording => Wording.HasAnyOverride || !string.IsNullOrWhiteSpace(Experience.WelcomeCustomMessage);
+
+    public string DefaultWelcomeClosePlaceholder => Psd1Patcher.DefaultWelcomeCloseMessage;
+
+    public string DefaultWelcomeNoProcessesPlaceholder => Psd1Patcher.DefaultWelcomeNoProcessesMessage(DeploymentType.Install);
+
+    public string DefaultRestartPlaceholder => Psd1Patcher.DefaultRestartMessage(DeploymentType.Install);
+
+    public string DefaultBlockExecutionPlaceholder => Psd1Patcher.DefaultBlockExecutionMessage(DeploymentType.Install);
+
+    public string PreviewStyleSubtitle => IsFluent ? "Fluent dialog mockup" : "Classic dialog mockup";
+
+    public string ClassicBannerHeading => string.IsNullOrWhiteSpace(Toolkit.CompanyName)
+        ? (string.IsNullOrWhiteSpace(Project.App.DisplayTitle) ? "Application Deployment" : Project.App.DisplayTitle)
+        : Toolkit.CompanyName.Trim();
 
     /// <summary>Concise one-line summary shown in the prompt customisation expander header.</summary>
     public string WelcomeDetailsSummary
@@ -295,6 +366,48 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public bool ShowDarkAccentColor =>
         _session.SupportsToolkit42 || !string.IsNullOrWhiteSpace(Toolkit.FluentAccentColorDark);
+
+    public bool ShowTaskbarIcon =>
+        _session.SupportsToolkit42
+        || !string.IsNullOrWhiteSpace(Project.App.TaskbarIconPath)
+        || !string.IsNullOrWhiteSpace(_main.Settings.DefaultTaskbarIconPath);
+
+    // Separate Dark mode logo & Taskbar icon state (with central Settings fallbacks)
+    public bool HasOwnDarkLogo => !string.IsNullOrWhiteSpace(Project.App.DarkIconPath);
+
+    public bool HasOwnTaskbarIcon => !string.IsNullOrWhiteSpace(Project.App.TaskbarIconPath);
+
+    public string DarkLogoTitle { get; private set; } = "Matches light mode";
+
+    public string DarkLogoSummary { get; private set; } = "Optional alternate logo shown when Windows uses Dark mode.";
+
+    public string DarkLogoPreviewPath { get; private set; } = string.Empty;
+
+    public long DarkLogoPreviewStamp { get; private set; }
+
+    public bool HasDarkLogoPreview => DarkLogoPreviewPath.Length > 0;
+
+    public string TaskbarIconTitle { get; private set; } = "Toolkit default";
+
+    public string TaskbarIconSummary { get; private set; } = "Optional taskbar & notification area icon (PSADT 4.2+).";
+
+    public string TaskbarIconPreviewPath { get; private set; } = string.Empty;
+
+    public long TaskbarIconPreviewStamp { get; private set; }
+
+    public bool HasTaskbarIconPreview => TaskbarIconPreviewPath.Length > 0;
+
+    public string PreviewIconPath { get; private set; } = string.Empty;
+
+    public long PreviewIconStamp { get; private set; }
+
+    public bool HasPreviewIcon => PreviewIconPath.Length > 0;
+
+    public string PreviewBannerPath { get; private set; } = string.Empty;
+
+    public long PreviewBannerStamp { get; private set; }
+
+    public bool HasPreviewBanner => PreviewBannerPath.Length > 0;
 
     public ProgressOptions Progress => Experience.GetProgress(SelectedType);
 
@@ -518,18 +631,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     public override void OnShown()
     {
         AppIcon.Refresh();
-        OnAdvancedChanged();
         RefreshPreview();
-    }
-
-    public override void OnAdvancedChanged()
-    {
-        if (!_main.Ui.ShowAdvanced)
-        {
-            SelectedType = DeploymentType.Install;
-        }
-
-        OnPropertyChanged(nameof(ExpandWelcomeDetails));
     }
 
     public override void OnProjectChanged()
@@ -558,13 +660,127 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         OnPropertyChanged(nameof(ShowContinueOnProcessClosure));
         OnPropertyChanged(nameof(ShowToolkit42RestartOptions));
         OnPropertyChanged(nameof(ShowDarkAccentColor));
+        OnPropertyChanged(nameof(ShowTaskbarIcon));
+        OnPropertyChanged(nameof(HasCustomWording));
+        OnPropertyChanged(nameof(PreviewStyleSubtitle));
+        OnPropertyChanged(nameof(ClassicBannerHeading));
         Preview.Update(Project, SelectedType, PreviewDarkMode);
+        RefreshBrandingAssets();
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
         OnPropertyChanged(nameof(IsFluent));
+        OnPropertyChanged(nameof(AccentColor));
         OnPropertyChanged(nameof(AccentSwatch));
+        OnPropertyChanged(nameof(DarkAccentColor));
         OnPropertyChanged(nameof(DarkAccentSwatch));
         OnPropertyChanged(nameof(HasDarkAccentColor));
+        OnPropertyChanged(nameof(SelectedLanguage));
+    }
+
+    private void RefreshBrandingAssets()
+    {
+        // Dark logo: own DarkIconPath > central DefaultDarkLogoPath (when no own Light icon) > fallback to Light logo
+        var hasOwnLight = !string.IsNullOrWhiteSpace(Project.App.IconPath);
+        var ownDark = Project.App.DarkIconPath.Trim();
+        var defaultDark = (_main.Settings.DefaultDarkLogoPath ?? string.Empty).Trim();
+        var hasOwnDark = ownDark.Length > 0;
+        var usingDefaultDark = !hasOwnDark && !hasOwnLight && defaultDark.Length > 0;
+        var effectiveDarkRaw = hasOwnDark ? Project.ResolvePath(ownDark) : usingDefaultDark ? defaultDark : string.Empty;
+        var (darkPath, darkStamp) = InspectPreviewImage(effectiveDarkRaw, Core.Models.AppIcon.IsSupportedPath);
+        DarkLogoPreviewPath = darkPath;
+        DarkLogoPreviewStamp = darkStamp;
+        DarkLogoTitle = hasOwnDark
+            ? Path.GetFileName(ownDark)
+            : usingDefaultDark
+                ? $"{Path.GetFileName(defaultDark)} (default)"
+                : "Matches light mode";
+        DarkLogoSummary = hasOwnDark
+            ? "Shown in Dark mode dialogs instead of the light app icon."
+            : usingDefaultDark
+                ? "Using the central dark mode logo from Settings."
+                : "Optional alternate PNG or JPG for Dark mode dialogs.";
+
+        // Taskbar icon: own TaskbarIconPath > central DefaultTaskbarIconPath
+        var ownTaskbar = Project.App.TaskbarIconPath.Trim();
+        var defaultTaskbar = (_main.Settings.DefaultTaskbarIconPath ?? string.Empty).Trim();
+        var hasOwnTaskbar = ownTaskbar.Length > 0;
+        var usingDefaultTaskbar = !hasOwnTaskbar && defaultTaskbar.Length > 0;
+        var effectiveTaskbarRaw = hasOwnTaskbar ? Project.ResolvePath(ownTaskbar) : usingDefaultTaskbar ? defaultTaskbar : string.Empty;
+        var (taskbarPath, taskbarStamp) = InspectPreviewImage(effectiveTaskbarRaw, Core.Models.AppIcon.IsSupportedTaskbarIconPath);
+        TaskbarIconPreviewPath = taskbarPath;
+        TaskbarIconPreviewStamp = taskbarStamp;
+        TaskbarIconTitle = hasOwnTaskbar
+            ? Path.GetFileName(ownTaskbar)
+            : usingDefaultTaskbar
+                ? $"{Path.GetFileName(defaultTaskbar)} (default)"
+                : "Toolkit default";
+        TaskbarIconSummary = hasOwnTaskbar
+            ? "Shown on the Windows taskbar and notification area (PSADT 4.2+)."
+            : usingDefaultTaskbar
+                ? "Using the central taskbar icon from Settings."
+                : "Optional PNG, JPG or ICO for the taskbar & tray icon (PSADT 4.2+).";
+
+        // Effective mockup icon for Light vs Dark preview toggle
+        if (PreviewDarkMode && DarkLogoPreviewPath.Length > 0)
+        {
+            PreviewIconPath = DarkLogoPreviewPath;
+            PreviewIconStamp = DarkLogoPreviewStamp;
+        }
+        else if (AppIcon.HasPreview)
+        {
+            PreviewIconPath = AppIcon.PreviewPath;
+            PreviewIconStamp = AppIcon.PreviewStamp;
+        }
+        else
+        {
+            PreviewIconPath = string.Empty;
+            PreviewIconStamp = 0;
+        }
+
+        // Classic banner preview
+        var bannerRaw = string.IsNullOrWhiteSpace(Toolkit.BannerPath) ? string.Empty : Project.ResolvePath(Toolkit.BannerPath.Trim());
+        var (bannerPath, bannerStamp) = InspectPreviewImage(bannerRaw, Core.Models.AppIcon.IsSupportedPath);
+        PreviewBannerPath = bannerPath;
+        PreviewBannerStamp = bannerStamp;
+
+        OnPropertyChanged(nameof(HasOwnDarkLogo));
+        OnPropertyChanged(nameof(DarkLogoTitle));
+        OnPropertyChanged(nameof(DarkLogoSummary));
+        OnPropertyChanged(nameof(DarkLogoPreviewPath));
+        OnPropertyChanged(nameof(DarkLogoPreviewStamp));
+        OnPropertyChanged(nameof(HasDarkLogoPreview));
+        OnPropertyChanged(nameof(HasOwnTaskbarIcon));
+        OnPropertyChanged(nameof(TaskbarIconTitle));
+        OnPropertyChanged(nameof(TaskbarIconSummary));
+        OnPropertyChanged(nameof(TaskbarIconPreviewPath));
+        OnPropertyChanged(nameof(TaskbarIconPreviewStamp));
+        OnPropertyChanged(nameof(HasTaskbarIconPreview));
+        OnPropertyChanged(nameof(ShowTaskbarIcon));
+        OnPropertyChanged(nameof(PreviewIconPath));
+        OnPropertyChanged(nameof(PreviewIconStamp));
+        OnPropertyChanged(nameof(HasPreviewIcon));
+        OnPropertyChanged(nameof(PreviewBannerPath));
+        OnPropertyChanged(nameof(PreviewBannerStamp));
+        OnPropertyChanged(nameof(HasPreviewBanner));
+    }
+
+    private static (string Path, long Stamp) InspectPreviewImage(string fullPath, Func<string?, bool> isSupported)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || !isSupported(fullPath) || !File.Exists(fullPath))
+        {
+            return (string.Empty, 0);
+        }
+
+        try
+        {
+            var info = new FileInfo(fullPath);
+            var stamp = unchecked((info.LastWriteTimeUtc.Ticks * 397L) ^ info.Length);
+            return (fullPath, stamp);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return (string.Empty, 0);
+        }
     }
 
     [RelayCommand]
@@ -611,6 +827,73 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         Toolkit.BannerPath = string.Empty;
         RefreshPreview();
     }
+
+    [RelayCommand]
+    private async Task BrowseDarkLogo()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose a dark mode logo", FileTypes.Images);
+        if (path is null || _main.Session != _session)
+        {
+            return;
+        }
+
+        if (!Core.Models.AppIcon.IsSupportedPath(path) || !File.Exists(path))
+        {
+            _main.ShowToast("Choose a PNG or JPG image.");
+            return;
+        }
+
+        Project.App.DarkIconPath = path;
+        RefreshPreview();
+    }
+
+    [RelayCommand]
+    private void ClearDarkLogo()
+    {
+        Project.App.DarkIconPath = string.Empty;
+        RefreshPreview();
+    }
+
+    [RelayCommand]
+    private async Task BrowseTaskbarIcon()
+    {
+        var path = await _main.Dialogs.OpenFileAsync("Choose a taskbar icon", FileTypes.TaskbarIcons);
+        if (path is null || _main.Session != _session)
+        {
+            return;
+        }
+
+        if (!Core.Models.AppIcon.IsSupportedTaskbarIconPath(path) || !File.Exists(path))
+        {
+            _main.ShowToast("Choose a PNG, JPG or ICO image.");
+            return;
+        }
+
+        Project.App.TaskbarIconPath = path;
+        RefreshPreview();
+    }
+
+    [RelayCommand]
+    private void ClearTaskbarIcon()
+    {
+        Project.App.TaskbarIconPath = string.Empty;
+        RefreshPreview();
+    }
+
+    [RelayCommand]
+    private void ResetWording()
+    {
+        Wording.WelcomeCloseMessage = string.Empty;
+        Wording.WelcomeNoProcessesMessage = string.Empty;
+        Wording.RestartMessage = string.Empty;
+        Wording.BlockExecutionMessage = string.Empty;
+        Experience.WelcomeCustomMessage = string.Empty;
+        RefreshPreview();
+        _main.ShowToast("Reset dialog wording to defaults.");
+    }
+
+    [RelayCommand]
+    private void ApplySettingsDefaults() => _main.ApplySettingsDefaults();
 
     [RelayCommand]
     private void EditAppIcon() => _main.GoToSection("application");
@@ -836,6 +1119,8 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial string RestartHeading { get; set; } = string.Empty;
 
+    [ObservableProperty] public partial string RestartMessage { get; set; } = string.Empty;
+
     [ObservableProperty] public partial string RestartDetail { get; set; } = string.Empty;
 
     [ObservableProperty] public partial bool RestartAllowCancel { get; set; }
@@ -882,9 +1167,10 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
         AppTitle = string.IsNullOrWhiteSpace(title) ? "Application name" : title;
         Subtitle = Psd1Patcher.DialogSubtitle(project.Toolkit.CompanyName, project.App.Version, type, useConfigToken: false);
         Apps = processes.Select(p => string.IsNullOrWhiteSpace(p.Description) ? p.Name : p.Description).ToList();
+        var wording = ux.Wording;
         Message = processes.Count > 0
-            ? Psd1Patcher.DefaultWelcomeCloseMessage
-            : Psd1Patcher.DefaultWelcomeNoProcessesMessage(type);
+            ? (string.IsNullOrWhiteSpace(wording.WelcomeCloseMessage) ? Psd1Patcher.DefaultWelcomeCloseMessage : wording.WelcomeCloseMessage.Trim())
+            : (string.IsNullOrWhiteSpace(wording.WelcomeNoProcessesMessage) ? Psd1Patcher.DefaultWelcomeNoProcessesMessage(type) : wording.WelcomeNoProcessesMessage.Trim());
         CustomMessage = ux.WelcomeCustomMessage.Trim();
         PrimaryButton = processes.Count > 0 ? $"Close Apps & {verb}" : verb;
         var canDefer = welcome.AllowDefer || (welcome.AllowDeferOnlyWhenAppsOpen && processes.Count > 0);
@@ -972,6 +1258,9 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
         var restart = ux.RestartPrompt;
         ShowRestart = type == DeploymentType.Install && restart.Enabled;
+        RestartMessage = string.IsNullOrWhiteSpace(wording.RestartMessage)
+            ? Psd1Patcher.DefaultRestartMessage(type)
+            : wording.RestartMessage.Trim();
         RestartAllowCancel = restart.AllowCancel;
         var restartNotes = new List<string>();
         if (restart.NoCountdown)

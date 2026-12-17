@@ -125,6 +125,11 @@ public static partial class Psd1Patcher
             p["Toolkit.LogPath"] = Ps.SingleQuote(t.LogPath.Trim());
         }
 
+        if (!string.IsNullOrWhiteSpace(t.LogPathNoAdminRights))
+        {
+            p["Toolkit.LogPathNoAdminRights"] = Ps.SingleQuote(t.LogPathNoAdminRights.Trim());
+        }
+
         if (t.LogToHierarchy)
         {
             p["Toolkit.LogToHierarchy"] = "$true";
@@ -144,9 +149,89 @@ public static partial class Psd1Patcher
             p["Toolkit.LogDebugMessage"] = "$true";
         }
 
+        if (string.Equals(t.LogStyle, "Legacy", StringComparison.OrdinalIgnoreCase))
+        {
+            p["Toolkit.LogStyle"] = "'Legacy'";
+        }
+
+        if (t.LogAppend == false)
+        {
+            p["Toolkit.LogAppend"] = "$false";
+        }
+
+        if (t.LogMaxHistory is > 0)
+        {
+            p["Toolkit.LogMaxHistory"] = t.LogMaxHistory.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (t.LogMaxSizeMB is > 0)
+        {
+            p["Toolkit.LogMaxSize"] = t.LogMaxSizeMB.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
         if (string.Equals(t.FileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase))
         {
             p["Toolkit.FileCopyMode"] = "'Robocopy'";
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.MsiInstallParams))
+        {
+            p["MSI.InstallParams"] = Ps.SingleQuote(t.MsiInstallParams.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.MsiSilentParams))
+        {
+            p["MSI.SilentParams"] = Ps.SingleQuote(t.MsiSilentParams.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.MsiUninstallParams))
+        {
+            p["MSI.UninstallParams"] = Ps.SingleQuote(t.MsiUninstallParams.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.MsiLoggingOptions))
+        {
+            p["MSI.LoggingOptions"] = Ps.SingleQuote(t.MsiLoggingOptions.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.MsiLogPath))
+        {
+            p["MSI.LogPath"] = Ps.SingleQuote(t.MsiLogPath.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.MsiLogPathNoAdminRights))
+        {
+            p["MSI.LogPathNoAdminRights"] = Ps.SingleQuote(t.MsiLogPathNoAdminRights.Trim());
+        }
+
+        if (t.MsiMutexWaitTimeSeconds is > 0)
+        {
+            p["MSI.MutexWaitTime"] = t.MsiMutexWaitTimeSeconds.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.CachePath))
+        {
+            p["Toolkit.CachePath"] = Ps.SingleQuote(t.CachePath.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.TempPath))
+        {
+            p["Toolkit.TempPath"] = Ps.SingleQuote(t.TempPath.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.TempPathNoAdminRights))
+        {
+            p["Toolkit.TempPathNoAdminRights"] = Ps.SingleQuote(t.TempPathNoAdminRights.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.RegPath))
+        {
+            p["Toolkit.RegPath"] = Ps.SingleQuote(t.RegPath.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.RegPathNoAdminRights))
+        {
+            p["Toolkit.RegPathNoAdminRights"] = Ps.SingleQuote(t.RegPathNoAdminRights.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(t.LanguageOverride))
@@ -164,6 +249,31 @@ public static partial class Psd1Patcher
             p["UI.DefaultTimeout"] = t.DialogTimeoutSeconds.Value.ToString(CultureInfo.InvariantCulture);
         }
 
+        if (t.DefaultExitCode.HasValue)
+        {
+            p["UI.DefaultExitCode"] = t.DefaultExitCode.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (t.DeferExitCode.HasValue)
+        {
+            p["UI.DeferExitCode"] = t.DeferExitCode.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (t.PromptToSaveTimeoutSeconds is > 0)
+        {
+            p["UI.PromptToSaveTimeout"] = t.PromptToSaveTimeoutSeconds.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (t.PromptPersistIntervalSeconds is > 0)
+        {
+            p["UI.DefaultPromptPersistInterval"] = t.PromptPersistIntervalSeconds.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (t.RestartPromptPersistIntervalSeconds is > 0)
+        {
+            p["UI.RestartPromptPersistInterval"] = t.RestartPromptPersistIntervalSeconds.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
         if (assetNames is not null)
         {
             foreach (var (key, file) in assetNames)
@@ -175,8 +285,8 @@ public static partial class Psd1Patcher
         return p;
     }
 
-    /// <summary>Optional config.psd1 overrides present in newer toolkit versions (for example 4.2+ dark-mode accent colour).</summary>
-    public static Dictionary<string, string> OptionalConfigPatches(ToolkitOptions t)
+    /// <summary>Optional config.psd1 overrides present in newer toolkit versions (for example 4.2+ dark-mode accent colour, taskbar icon and hierarchy retention).</summary>
+    public static Dictionary<string, string> OptionalConfigPatches(ToolkitOptions t, IReadOnlyDictionary<string, string>? optionalAssetNames = null)
     {
         var p = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if ((NormalizeAccent(t.FluentAccentColorDark) ?? NormalizeAccent(t.FluentAccentColor)) is { } darkAccent)
@@ -187,6 +297,24 @@ public static partial class Psd1Patcher
         if (t.PathsBasedOnSystemContext)
         {
             p["Toolkit.PathsBasedOnSystemContext"] = "$true";
+        }
+
+        if (t.LogMaxHierarchy is > 0)
+        {
+            p["Toolkit.LogMaxHierarchy"] = t.LogMaxHierarchy.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (!string.IsNullOrWhiteSpace(t.CachePathNoAdminRights))
+        {
+            p["Toolkit.CachePathNoAdminRights"] = Ps.SingleQuote(t.CachePathNoAdminRights.Trim());
+        }
+
+        if (optionalAssetNames is not null)
+        {
+            foreach (var (key, file) in optionalAssetNames)
+            {
+                p[$"Assets.{key}"] = Ps.SingleQuote($"..\\Assets\\{file}");
+            }
         }
 
         return p;
@@ -268,6 +396,20 @@ public static partial class Psd1Patcher
         _ => "Select Uninstall to begin.",
     };
 
+    public static string DefaultRestartMessage(DeploymentType type) => type switch
+    {
+        DeploymentType.Install => "Restart your computer to finish installing.",
+        DeploymentType.Repair => "Restart your computer to finish the repair.",
+        _ => "Restart your computer to finish uninstalling.",
+    };
+
+    public static string DefaultBlockExecutionMessage(DeploymentType type) => type switch
+    {
+        DeploymentType.Install => "This app is temporarily unavailable while the installation finishes.",
+        DeploymentType.Repair => "This app is temporarily unavailable while the repair finishes.",
+        _ => "This app is temporarily unavailable while the uninstall finishes.",
+    };
+
     public static Dictionary<string, string> StringsPatches(UserExperience ux)
     {
         var p = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -283,6 +425,7 @@ public static partial class Psd1Patcher
     public static Dictionary<string, string> StringsPatches(PackageProject project)
     {
         var p = StringsPatches(project.Experience);
+        var wording = project.Experience.Wording;
 
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
@@ -295,20 +438,14 @@ public static partial class Psd1Patcher
 
             p[$"ProgressPrompt.Message.{key}"] = Ps.DataString(DefaultProgressMessage(type));
             p[$"ProgressPrompt.MessageDetail.{key}"] = Ps.DataString(DefaultProgressDetail);
-            p[$"CloseAppsPrompt.Fluent.DialogMessage.{key}"] = Ps.DataString(DefaultWelcomeCloseMessage);
-            p[$"CloseAppsPrompt.Fluent.DialogMessageNoProcesses.{key}"] = Ps.DataString(DefaultWelcomeNoProcessesMessage(type));
-            p[$"RestartPrompt.Message.{key}"] = Ps.DataString(type switch
-            {
-                DeploymentType.Install => "Restart your computer to finish installing.",
-                DeploymentType.Repair => "Restart your computer to finish the repair.",
-                _ => "Restart your computer to finish uninstalling.",
-            });
-            p[$"BlockExecutionText.Message.{key}"] = Ps.DataString(type switch
-            {
-                DeploymentType.Install => "This app is temporarily unavailable while the installation finishes.",
-                DeploymentType.Repair => "This app is temporarily unavailable while the repair finishes.",
-                _ => "This app is temporarily unavailable while the uninstall finishes.",
-            });
+            p[$"CloseAppsPrompt.Fluent.DialogMessage.{key}"] = Ps.DataString(
+                string.IsNullOrWhiteSpace(wording.WelcomeCloseMessage) ? DefaultWelcomeCloseMessage : wording.WelcomeCloseMessage.Trim());
+            p[$"CloseAppsPrompt.Fluent.DialogMessageNoProcesses.{key}"] = Ps.DataString(
+                string.IsNullOrWhiteSpace(wording.WelcomeNoProcessesMessage) ? DefaultWelcomeNoProcessesMessage(type) : wording.WelcomeNoProcessesMessage.Trim());
+            p[$"RestartPrompt.Message.{key}"] = Ps.DataString(
+                string.IsNullOrWhiteSpace(wording.RestartMessage) ? DefaultRestartMessage(type) : wording.RestartMessage.Trim());
+            p[$"BlockExecutionText.Message.{key}"] = Ps.DataString(
+                string.IsNullOrWhiteSpace(wording.BlockExecutionMessage) ? DefaultBlockExecutionMessage(type) : wording.BlockExecutionMessage.Trim());
         }
 
         return p;

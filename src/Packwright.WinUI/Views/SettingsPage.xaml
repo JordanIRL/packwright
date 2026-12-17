@@ -144,13 +144,83 @@
                 </StackPanel>
             </Border>
 
+            <!-- Shared PSADT Extensions library -->
+            <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                <StackPanel Spacing="14">
+                    <StackPanel Spacing="4">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="PSADT extensions library" />
+                        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                   Text="Shared PSAppDeployToolkit.* PowerShell modules copied into packages on build and auto-imported by Invoke-AppDeployToolkit.ps1." />
+                    </StackPanel>
+
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                             Visibility="{x:Bind local:Bind.Collapsed(Vm.HasExtensions), Mode=OneWay}"
+                             Message="No shared extensions yet. Add a folder named PSAppDeployToolkit.&lt;Name&gt; containing your custom .psm1/.psd1 functions." />
+
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Extensions}" Visibility="{x:Bind local:Bind.Visible(Vm.HasExtensions), Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="8" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ExtensionRowViewModel">
+                                <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <c:GlyphIcon IconKey="puzzle" GlyphSize="17" Tone="Accent" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}"
+                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                            <CheckBox IsChecked="{x:Bind IncludeByDefault, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                      Content="Include automatically in new packages" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
+                                                VerticalAlignment="Top" ToolTipService.ToolTip="Open folder" AutomationProperties.Name="Open extension folder">
+                                            <c:GlyphIcon IconKey="folder-open" />
+                                        </Button>
+                                        <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind RemoveCommand}"
+                                                VerticalAlignment="Top" ToolTipService.ToolTip="Remove" AutomationProperties.Name="Remove extension">
+                                            <c:GlyphIcon IconKey="trash" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+
+                    <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                        <Button Command="{x:Bind Vm.ImportExtensionFolderCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="folder-plus" />
+                                <TextBlock Text="Add extension folder" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenExtensionsFolderCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="external-link" />
+                                <TextBlock Text="Open extensions folder" />
+                            </StackPanel>
+                        </Button>
+                    </c:WrapPanel>
+
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                             Message="{x:Bind Vm.ExtensionMessage, Mode=OneWay}"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.HasExtensionMessage), Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
             <!-- Toolkit & logging defaults for new packages -->
             <Border Style="{StaticResource CardStyle}" Padding="22,20">
                 <StackPanel Spacing="14">
                     <StackPanel Spacing="3">
                         <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Default toolkit &amp; logging" />
                         <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                   Text="Applied automatically to new packages. Written to Config\config.psd1 on build." />
+                                   Text="Applied automatically to new packages, or pull into an open package with Apply Settings defaults." />
                     </StackPanel>
                     <StackPanel>
                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default log folder" />
@@ -171,12 +241,18 @@
                                       HorizontalAlignment="Stretch" AutomationProperties.Name="Default log organisation" />
                         </StackPanel>
                         <StackPanel Grid.Column="1">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
-                            <ComboBox ItemsSource="{x:Bind Vm.DefaultFileCopyModes}"
-                                      SelectedItem="{x:Bind Vm.SelectedDefaultFileCopyMode, Mode=TwoWay}"
-                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Default file copy engine" />
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log format" />
+                            <ComboBox ItemsSource="{x:Bind Vm.DefaultLogStyles}"
+                                      SelectedItem="{x:Bind Vm.SelectedDefaultLogStyle, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Default log format" />
                         </StackPanel>
                     </Grid>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
+                        <ComboBox ItemsSource="{x:Bind Vm.DefaultFileCopyModes}"
+                                  SelectedItem="{x:Bind Vm.SelectedDefaultFileCopyMode, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Default file copy engine" />
+                    </StackPanel>
                     <StackPanel Spacing="6">
                         <CheckBox IsChecked="{x:Bind Vm.DefaultCompressLogs, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                   Content="Compress logs into a zip when finished" />
@@ -215,9 +291,9 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Central default logo -->
+                        <!-- Central default logo (Light) -->
                         <StackPanel Spacing="6">
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default app logo" />
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default app logo (Light mode)" />
                             <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -254,6 +330,97 @@
                                         <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearDefaultLogoCommand}"
                                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultLogo), Mode=OneWay}"
                                                 ToolTipService.ToolTip="Remove default logo" AutomationProperties.Name="Remove default logo">
+                                            <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Central default Dark mode logo -->
+                        <StackPanel Spacing="6">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default dark mode logo (optional)" />
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="42" Height="42" CornerRadius="8" Background="#202020"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <Grid>
+                                            <c:AppIconImage SourcePath="{x:Bind Vm.DefaultDarkLogoPath, Mode=OneWay}"
+                                                            Revision="{x:Bind Vm.DefaultDarkLogoStamp, Mode=OneWay}"
+                                                            Margin="4"
+                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultDarkLogoPreview), Mode=OneWay}" />
+                                            <c:GlyphIcon IconKey="moon" GlyphSize="18" Tone="Muted"
+                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasDefaultDarkLogo), Mode=OneWay}" />
+                                            <c:ToneBorder CornerRadius="7" Tone="WarningSoft"
+                                                          Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultDarkLogoProblem), Mode=OneWay}">
+                                                <c:GlyphIcon IconKey="triangle-alert" GlyphSize="18" Tone="Warning" />
+                                            </c:ToneBorder>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.DefaultDarkLogoTitle, Mode=OneWay}"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.DefaultDarkLogoSubtitle, Mode=OneWay}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Command="{x:Bind Vm.BrowseDefaultDarkLogoCommand}"
+                                                Content="{x:Bind Vm.DefaultDarkLogoBrowseLabel, Mode=OneWay}"
+                                                AutomationProperties.Name="Choose default dark mode logo" />
+                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearDefaultDarkLogoCommand}"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultDarkLogo), Mode=OneWay}"
+                                                ToolTipService.ToolTip="Remove default dark mode logo" AutomationProperties.Name="Remove default dark mode logo">
+                                            <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Central default Taskbar icon (4.2+) -->
+                        <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(Vm.ShowDefaultTaskbarIcon), Mode=OneWay}">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default taskbar &amp; tray icon (optional)" />
+                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,10">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="42" Height="42" CornerRadius="8"
+                                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <Grid>
+                                            <c:AppIconImage SourcePath="{x:Bind Vm.DefaultTaskbarIconPath, Mode=OneWay}"
+                                                            Revision="{x:Bind Vm.DefaultTaskbarIconStamp, Mode=OneWay}"
+                                                            Margin="4"
+                                                            Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultTaskbarIconPreview), Mode=OneWay}" />
+                                            <c:GlyphIcon IconKey="app-window" GlyphSize="18" Tone="Muted"
+                                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasDefaultTaskbarIcon), Mode=OneWay}" />
+                                            <c:ToneBorder CornerRadius="7" Tone="WarningSoft"
+                                                          Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultTaskbarIconProblem), Mode=OneWay}">
+                                                <c:GlyphIcon IconKey="triangle-alert" GlyphSize="18" Tone="Warning" />
+                                            </c:ToneBorder>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind Vm.DefaultTaskbarIconTitle, Mode=OneWay}"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.DefaultTaskbarIconSubtitle, Mode=OneWay}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Command="{x:Bind Vm.BrowseDefaultTaskbarIconCommand}"
+                                                Content="{x:Bind Vm.DefaultTaskbarIconBrowseLabel, Mode=OneWay}"
+                                                AutomationProperties.Name="Choose default taskbar icon" />
+                                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ClearDefaultTaskbarIconCommand}"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasDefaultTaskbarIcon), Mode=OneWay}"
+                                                ToolTipService.ToolTip="Remove default taskbar icon" AutomationProperties.Name="Remove default taskbar icon">
                                             <c:GlyphIcon IconKey="x" GlyphSize="14" />
                                         </Button>
                                     </StackPanel>

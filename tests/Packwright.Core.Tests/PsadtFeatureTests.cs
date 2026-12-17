@@ -590,6 +590,366 @@ public class PsadtFeatureTests
         }
     }
 
+    [Fact]
+    public void StepRetriesEmitValidPowerShellLoopAndSummarizeClearly()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var step = StepCatalog.Create("exe", new Dictionary<string, string>
+        {
+            ["FilePath"] = "setup.exe",
+            ["ArgumentList"] = "/S",
+        });
+        step.RetryCount = 3;
+        step.RetryDelaySeconds = 10;
+        step.ContinueOnError = true;
+        step.Condition = new StepCondition { Kind = ConditionKind.NetworkConnected };
+
+        var script = string.Join("\n", StepEmitter.Emit(step));
+        Assert.Contains("$retryAttempt = 0", script);
+        Assert.Contains("if ($retryAttempt -gt 3)", script);
+        Assert.Contains("Start-Sleep -Seconds 10", script);
+        Assert.Contains("Test-ADTNetworkConnection", script);
+        Assert.Contains("failed and was skipped", script);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+
+        var project = ProjectFactory.CreateEmpty();
+        var session = new ProjectSession(project, null);
+        var vm = new StepViewModel(session, step, Phase.Main);
+        Assert.True(vm.RetryEnabled);
+        Assert.Equal("Retries up to 3 times (10s apart), then carries on", vm.FailureHeaderSummary);
+
+        vm.ContinueOnError = false;
+        Assert.Equal("Retries up to 3 times (10s apart), then stops", vm.FailureHeaderSummary);
+
+        vm.RetryEnabled = false;
+        Assert.Equal(0, step.RetryCount);
+        Assert.Equal("Stops deployment if this step fails", vm.FailureHeaderSummary);
+    }
+
+    [Fact]
+    public void NewConditionsGenerateRoundTripAndGateFocusModeToToolkit42()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "CondApp";
+        project.App.Vendor = "Contoso";
+
+        ConditionKind[] newKinds =
+        [
+            ConditionKind.AutopilotEspActive,
+            ConditionKind.OobeCompleted,
+            ConditionKind.PowerPointRunning,
+            ConditionKind.MicrophoneInUse,
+            ConditionKind.UserInFocusMode,
+            ConditionKind.CallerIsAdmin,
+        ];
+
+        foreach (var kind in newKinds)
+        {
+            var step = StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = $"Check {kind}" });
+            step.Condition = new StepCondition { Kind = kind };
+            project.Install.Main.Add(step);
+        }
+
+        var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = "4.2.0-rc2" });
+        Assert.Contains("Test-ADTEspActive", script);
+        Assert.Contains("Test-ADTOobeCompleted", script);
+        Assert.Contains("Test-ADTPowerPoint", script);
+        Assert.Contains("Test-ADTMicrophoneInUse", script);
+        Assert.Contains("Test-ADTUserInFocusMode", script);
+        Assert.Contains("Test-ADTCallerIsAdmin", script);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+
+        // Round-trip import recognises all 6 conditions.
+        var imported = ScriptImporter.ImportText(script);
+        Assert.True(imported.Success);
+        foreach (var kind in newKinds)
+        {
+            Assert.Contains(imported.Project.Install.Main, s => s.Condition.Kind == kind);
+        }
+
+        // Validation on 4.1.8 flags UserInFocusMode as requiring 4.2+.
+        var issues41 = ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false, catalog: PsadtCommandCatalog.Default);
+        Assert.Contains(issues41, i => i.Severity == IssueSeverity.Error && i.Message.Contains("4.2", StringComparison.Ordinal));
+
+        // UI hides Focus mode condition on 4.1.x unless already configured on the step.
+        var session41 = new ProjectSession(project, null, () => new ToolkitInfo("4.1.8", TestPaths.ToolkitTemplate, IsPrerelease: false));
+        var cleanStep = StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = "Hi" });
+        var vm41 = new StepViewModel(session41, cleanStep, Phase.Main);
+        Assert.DoesNotContain(vm41.ConditionOptions, c => c.Kind == ConditionKind.UserInFocusMode);
+        Assert.Contains(vm41.ConditionOptions, c => c.Kind == ConditionKind.AutopilotEspActive);
+
+        var session42 = new ProjectSession(project, null, () => new ToolkitInfo("4.2.0-rc2", TestPaths.ToolkitTemplate, IsPrerelease: true));
+        var vm42 = new StepViewModel(session42, cleanStep, Phase.Main);
+        Assert.Contains(vm42.ConditionOptions, c => c.Kind == ConditionKind.UserInFocusMode);
+    }
+
+    [Fact]
+    public void NewCuratedStepsGenerateValidPowerShellAndValidatePromptButtons()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "StepPack";
+        project.App.Vendor = "Contoso";
+
+        project.Install.Main.Add(StepCatalog.Create("zip-files", new Dictionary<string, string>
+        {
+            ["Path"] = "$envProgramData\\Contoso\\Logs",
+            ["DestinationPath"] = "$envProgramData\\Contoso\\logs.zip",
+            ["CompressionLevel"] = "Optimal",
+        }));
+        project.Install.Main.Add(StepCatalog.Create("prompt-input", new Dictionary<string, string>
+        {
+            ["Message"] = "Enter server address:",
+            ["DefaultValue"] = "app.contoso.com",
+            ["ButtonRightText"] = "OK",
+            ["ButtonLeftText"] = "Cancel",
+        }));
+        project.Install.Main.Add(StepCatalog.Create("prompt-input", new Dictionary<string, string>
+        {
+            ["Message"] = "Enter API secret:",
+            ["SecureInput"] = "true",
+            ["ButtonRightText"] = "OK",
+        }));
+        project.Install.Main.Add(StepCatalog.Create("prompt-list", new Dictionary<string, string>
+        {
+            ["Message"] = "Choose profile:",
+            ["ListItems"] = "Standard\nDeveloper",
+            ["DefaultIndex"] = "0",
+            ["ButtonRightText"] = "OK",
+        }));
+        project.Install.Main.Add(StepCatalog.Create("show-notify-icon", new Dictionary<string, string> { ["ToolTipText"] = "Installing..." }));
+        project.Install.Main.Add(StepCatalog.Create("close-notify-icon"));
+        project.Install.Main.Add(StepCatalog.Create("msp-user", new Dictionary<string, string> { ["FilePath"] = "patch.msp" }));
+        project.Install.Main.Add(StepCatalog.Create("new-mst", new Dictionary<string, string>
+        {
+            ["MsiPath"] = "app.msi",
+            ["NewTransformPath"] = "$($adtSession.DirFiles)\\custom.mst",
+            ["TransformProperties"] = "ALLUSERS=1\nREBOOT=ReallySuppress",
+        }));
+        project.Install.Main.Add(StepCatalog.Create("ini-set-section", new Dictionary<string, string>
+        {
+            ["FilePath"] = "$envProgramData\\Contoso\\app.ini",
+            ["Section"] = "Server",
+            ["Content"] = "Host=app.contoso.com\nPort=443",
+        }));
+        project.Install.Main.Add(StepCatalog.Create("ini-remove-section", new Dictionary<string, string>
+        {
+            ["FilePath"] = "$envProgramData\\Contoso\\app.ini",
+            ["Section"] = "Legacy",
+        }));
+        project.Install.Main.Add(StepCatalog.Create("reset-defer"));
+        project.Install.Main.Add(StepCatalog.Create("ts-install-on"));
+        project.Install.Main.Add(StepCatalog.Create("ts-install-off"));
+
+        var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = "4.2.0-rc2" });
+        Assert.Contains("New-ADTZipFile", script);
+        Assert.Contains("$promptResult = Show-ADTInstallationPrompt", script);
+        Assert.Contains("-RequestInput", script);
+        Assert.Contains("-SecureInput", script);
+        Assert.Contains("ListItems = @('Standard', 'Developer')", script);
+        Assert.Contains("Show-ADTNotifyIcon", script);
+        Assert.Contains("Close-ADTNotifyIcon", script);
+        Assert.Contains("Start-ADTMspProcessAsUser", script);
+        Assert.Contains("New-ADTMsiTransform", script);
+        Assert.Contains("'ALLUSERS' = '1'", script);
+        Assert.Contains("Set-ADTIniSection", script);
+        Assert.Contains("Remove-ADTIniSection", script);
+        Assert.Contains("Reset-ADTDeferHistory", script);
+        Assert.Contains("Enable-ADTTerminalServerInstallMode", script);
+        Assert.Contains("Disable-ADTTerminalServerInstallMode", script);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+
+        // Prompt DefaultButton without a matching button label is flagged by validation.
+        var badPrompt = StepCatalog.Create("prompt", new Dictionary<string, string>
+        {
+            ["Message"] = "Hello",
+            ["ButtonRightText"] = "OK",
+            ["DefaultButton"] = "Left",
+        });
+        var checkProject = ProjectFactory.CreateEmpty();
+        checkProject.App.Name = "Check";
+        checkProject.Install.Main.Add(badPrompt);
+        var issues = ProjectValidator.Validate(checkProject, checkFilesOnDisk: false, checkGeneratedScript: false);
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("left button has no label", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ConfigSessionOverridesAndWordingRoundTripCleanly()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "ConfigApp";
+        project.App.Vendor = "Contoso";
+        project.App.Version = "1.0.0";
+
+        var t = project.Toolkit;
+        t.MsiInstallParams = "ALLUSERS=1 /QN";
+        t.MsiSilentParams = "ALLUSERS=1 /QN";
+        t.MsiUninstallParams = "/QN";
+        t.MsiLoggingOptions = "/L*VX";
+        t.MsiLogPath = @"C:\Logs\MSI";
+        t.MsiLogPathNoAdminRights = @"C:\Temp\MSI";
+        t.MsiMutexWaitTimeSeconds = 900;
+        t.LogPathNoAdminRights = @"C:\Temp\Logs";
+        t.LogStyle = "Legacy";
+        t.LogAppend = false;
+        t.LogMaxHistory = 20;
+        t.LogMaxSizeMB = 25;
+        t.LogMaxHierarchy = 5;
+        t.CachePath = @"C:\Cache";
+        t.CachePathNoAdminRights = @"C:\Temp\Cache";
+        t.TempPath = @"C:\Temp\ADT";
+        t.TempPathNoAdminRights = @"C:\Temp\ADTUser";
+        t.RegPath = @"HKLM:\SOFTWARE\Contoso";
+        t.RegPathNoAdminRights = @"HKCU:\SOFTWARE\Contoso";
+        t.DefaultExitCode = 1619;
+        t.DeferExitCode = 1603;
+        t.PromptToSaveTimeoutSeconds = 180;
+        t.PromptPersistIntervalSeconds = 90;
+        t.RestartPromptPersistIntervalSeconds = 300;
+        t.NoSessionDetection = true;
+        t.NoOobeDetection = true;
+        t.NoProcessDetection = true;
+        t.TerminalServerMode = true;
+        t.CustomLogName = "Contoso_Custom.log";
+
+        project.Experience.Wording.WelcomeCloseMessage = "Close apps for Contoso upgrade.";
+        project.Experience.Wording.WelcomeNoProcessesMessage = "Click Install for Contoso.";
+        project.Experience.Wording.RestartMessage = "Please reboot for Contoso.";
+        project.Experience.Wording.BlockExecutionMessage = "Temporarily blocked by IT.";
+
+        var patches = Psd1Patcher.ConfigPatches(t);
+        Assert.Equal("'ALLUSERS=1 /QN'", patches["MSI.InstallParams"]);
+        Assert.Equal("'/L*VX'", patches["MSI.LoggingOptions"]);
+        Assert.Equal("900", patches["MSI.MutexWaitTime"]);
+        Assert.Equal("'Legacy'", patches["Toolkit.LogStyle"]);
+        Assert.Equal("$false", patches["Toolkit.LogAppend"]);
+        Assert.Equal("20", patches["Toolkit.LogMaxHistory"]);
+        Assert.Equal("25", patches["Toolkit.LogMaxSize"]);
+        Assert.Equal("'C:\\Cache'", patches["Toolkit.CachePath"]);
+        Assert.Equal("1619", patches["UI.DefaultExitCode"]);
+        Assert.Equal("1603", patches["UI.DeferExitCode"]);
+        Assert.Equal("180", patches["UI.PromptToSaveTimeout"]);
+        Assert.Equal("90", patches["UI.DefaultPromptPersistInterval"]);
+        Assert.Equal("300", patches["UI.RestartPromptPersistInterval"]);
+
+        var optPatches = Psd1Patcher.OptionalConfigPatches(t, new Dictionary<string, string> { ["TaskbarIcon"] = "TaskbarIcon.ico" });
+        Assert.Equal("5", optPatches["Toolkit.LogMaxHierarchy"]);
+        Assert.Equal("'C:\\Temp\\Cache'", optPatches["Toolkit.CachePathNoAdminRights"]);
+        Assert.Equal("'..\\Assets\\TaskbarIcon.ico'", optPatches["Assets.TaskbarIcon"]);
+
+        var stringPatches = Psd1Patcher.StringsPatches(project);
+        Assert.Equal("'Close apps for Contoso upgrade.'", stringPatches["CloseAppsPrompt.Fluent.DialogMessage.Install"]);
+        Assert.Equal("'Click Install for Contoso.'", stringPatches["CloseAppsPrompt.Fluent.DialogMessageNoProcesses.Install"]);
+        Assert.Equal("'Please reboot for Contoso.'", stringPatches["RestartPrompt.Message.Install"]);
+        Assert.Equal("'Temporarily blocked by IT.'", stringPatches["BlockExecutionText.Message.Install"]);
+
+        var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = "4.1.8" });
+        Assert.Contains("[System.Management.Automation.SwitchParameter]$TerminalServerMode = $true,", script);
+        Assert.Contains("NoSessionDetection = $true", script);
+        Assert.Contains("NoOobeDetection = $true", script);
+        Assert.Contains("NoProcessDetection = $true", script);
+        Assert.Contains("LogName = 'Contoso_Custom.log'", script);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+
+        var imported = ScriptImporter.ImportText(script);
+        Assert.True(imported.Success);
+        Assert.True(imported.Project.Toolkit.NoSessionDetection);
+        Assert.True(imported.Project.Toolkit.NoOobeDetection);
+        Assert.True(imported.Project.Toolkit.NoProcessDetection);
+        Assert.True(imported.Project.Toolkit.TerminalServerMode);
+        Assert.Equal("Contoso_Custom.log", imported.Project.Toolkit.CustomLogName);
+    }
+
+    [Fact]
+    public async Task ExtensionsAndSeparateDarkLogoBundleIntoPackageAndApplySettingsDefaultsWorks()
+    {
+        UiPlatform.Current = new StubUiPlatform();
+        var work = Path.Combine(Path.GetTempPath(), "pw-ext-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(work);
+            var extSource = Path.Combine(work, "PSAppDeployToolkit.Company");
+            Directory.CreateDirectory(extSource);
+            File.WriteAllText(Path.Combine(extSource, "PSAppDeployToolkit.Company.psm1"), "function Write-CompanyNote { Write-ADTLogEntry -Message 'Hi' }\n");
+            File.WriteAllText(Path.Combine(extSource, "PSAppDeployToolkit.Company.psd1"), "@{ ModuleVersion = '1.0.0'; RootModule = 'PSAppDeployToolkit.Company.psm1'; Description = 'Company helpers' }\n");
+
+            var extLib = new ExtensionLibrary(Path.Combine(work, "Extensions"));
+            var importedExt = extLib.ImportFolder(extSource);
+            Assert.Equal("PSAppDeployToolkit.Company", importedExt.Name);
+            Assert.Equal("Company helpers", importedExt.Description);
+
+            var lightLogo = Path.Combine(work, "light.png");
+            var darkLogo = Path.Combine(work, "dark.png");
+            File.WriteAllBytes(lightLogo, [0x89, 0x50, 0x4E, 0x47, 0x01]);
+            File.WriteAllBytes(darkLogo, [0x89, 0x50, 0x4E, 0x47, 0x02]);
+
+            var settings = new AppSettings
+            {
+                StorageFolder = work,
+                PersistChanges = false,
+                Company = "Fabrikam",
+                DefaultLogoPath = lightLogo,
+                DefaultDarkLogoPath = darkLogo,
+                DefaultLogStyle = "Legacy",
+                DefaultExtensions = ["PSAppDeployToolkit.Company"],
+            };
+
+            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")), extLib);
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            main.OpenSession(project, null);
+
+            // One-click Apply Settings defaults pulls Company, LogStyle, and DefaultExtensions into the open package.
+            main.ApplySettingsDefaultsCommand.Execute(null);
+            Assert.Equal("Fabrikam", project.Toolkit.CompanyName);
+            Assert.Equal("Legacy", project.Toolkit.LogStyle);
+            Assert.Contains("PSAppDeployToolkit.Company", project.Toolkit.Extensions);
+
+            // ExperiencePage dark preview switches to central dark logo when toggled.
+            main.GoToSection("experience");
+            var exp = Assert.IsType<ExperiencePageViewModel>(main.CurrentPage);
+            Assert.Equal(lightLogo, exp.PreviewIconPath);
+            exp.PreviewDarkMode = true;
+            Assert.Equal(darkLogo, exp.PreviewIconPath);
+
+            // PackageBuilder bundles separate LogoDark and copies PSAppDeployToolkit.Company into package root.
+            var tk = TestPaths.CreateToolkit();
+            var buildOutput = Path.Combine(work, "Out");
+            try
+            {
+                var result = await PackageBuilder.BuildAsync(project, new BuildOptions
+                {
+                    ToolkitPath = tk,
+                    OutputPath = buildOutput,
+                    DefaultLogoPath = lightLogo,
+                    DefaultDarkLogoPath = darkLogo,
+                    ExtensionLibraryRoot = extLib.Root,
+                });
+
+                Assert.True(File.Exists(Path.Combine(result.PackagePath, "Assets", "Logo.png")));
+                Assert.True(File.Exists(Path.Combine(result.PackagePath, "Assets", "LogoDark.png")));
+                Assert.True(File.Exists(Path.Combine(result.PackagePath, "PSAppDeployToolkit.Company", "PSAppDeployToolkit.Company.psm1")));
+                var cfg = File.ReadAllText(Path.Combine(result.PackagePath, "Config", "config.psd1"));
+                Assert.Contains(@"LogoDark = '..\Assets\LogoDark.png'", cfg);
+                Assert.Contains("LogStyle = 'Legacy'", cfg);
+                Assert.Empty(result.Warnings);
+            }
+            finally
+            {
+                if (Directory.Exists(tk))
+                {
+                    Directory.Delete(tk, recursive: true);
+                }
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(work))
+            {
+                Directory.Delete(work, recursive: true);
+            }
+        }
+    }
+
     private static PsadtCommandCatalog CreateCatalog42(out Action cleanup)
     {
         var dir = Path.Combine(Path.GetTempPath(), "packwright-cat42-" + Guid.NewGuid().ToString("N"));

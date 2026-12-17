@@ -3,6 +3,7 @@ using System.Management.Automation.Language;
 using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
 
 namespace Packwright.Core.Import;
@@ -191,6 +192,7 @@ public static partial class ScriptImporter
             var data = Psd1Reader.Read(File.ReadAllText(config));
             string? Str(string path) => Psd1Reader.GetString(data, path);
             bool? Bool(string path) => Psd1Reader.GetBool(data, path);
+            int? Int(string path) => Psd1Reader.Get(data, path) is long n && n is >= int.MinValue and <= int.MaxValue ? (int)n : null;
 
             if (Str("Toolkit.CompanyName") is { Length: > 0 } company && company != "PSAppDeployToolkit")
             {
@@ -204,16 +206,123 @@ public static partial class ScriptImporter
                 t.LogPath = logPath;
             }
 
+            if (Str("Toolkit.LogPathNoAdminRights") is { Length: > 0 } logPathNoAdmin
+                && !logPathNoAdmin.Equals("$envProgramData\\Logs\\Software", StringComparison.OrdinalIgnoreCase)
+                && !logPathNoAdmin.Equals("$env:ProgramData\\Logs\\Software", StringComparison.OrdinalIgnoreCase))
+            {
+                t.LogPathNoAdminRights = logPathNoAdmin;
+            }
+
             t.LogToHierarchy = Bool("Toolkit.LogToHierarchy") ?? false;
             t.LogToSubfolder = !t.LogToHierarchy && (Bool("Toolkit.LogToSubfolder") ?? false);
             t.CompressLogs = Bool("Toolkit.CompressLogs") ?? false;
             t.LogDebugMessage = Bool("Toolkit.LogDebugMessage") ?? false;
+            if (Str("Toolkit.LogStyle") is { Length: > 0 } logStyle && !logStyle.Equals("CMTrace", StringComparison.OrdinalIgnoreCase))
+            {
+                t.LogStyle = logStyle;
+            }
+
+            if (Bool("Toolkit.LogAppend") == false)
+            {
+                t.LogAppend = false;
+            }
+
+            if (Int("Toolkit.LogMaxHistory") is > 0 and not 10 and var maxHistory)
+            {
+                t.LogMaxHistory = maxHistory;
+            }
+
+            if (Int("Toolkit.LogMaxSize") is > 0 and not 10 and var maxSize)
+            {
+                t.LogMaxSizeMB = maxSize;
+            }
+
+            if (Int("Toolkit.LogMaxHierarchy") is > 0 and not 3 and var maxHierarchy)
+            {
+                t.LogMaxHierarchy = maxHierarchy;
+            }
+
             if (Str("Toolkit.FileCopyMode") is { Length: > 0 } copyMode && !copyMode.Equals("Native", StringComparison.OrdinalIgnoreCase))
             {
                 t.FileCopyMode = copyMode;
             }
 
             t.PathsBasedOnSystemContext = Bool("Toolkit.PathsBasedOnSystemContext") ?? false;
+
+            const string defaultMsiParams = "REBOOT=ReallySuppress /QN";
+            if (Str("MSI.InstallParams") is { Length: > 0 } msiInstall && !msiInstall.Equals(defaultMsiParams, StringComparison.OrdinalIgnoreCase))
+            {
+                t.MsiInstallParams = msiInstall;
+            }
+
+            if (Str("MSI.SilentParams") is { Length: > 0 } msiSilent && !msiSilent.Equals(defaultMsiParams, StringComparison.OrdinalIgnoreCase))
+            {
+                t.MsiSilentParams = msiSilent;
+            }
+
+            if (Str("MSI.UninstallParams") is { Length: > 0 } msiUninstall && !msiUninstall.Equals(defaultMsiParams, StringComparison.OrdinalIgnoreCase))
+            {
+                t.MsiUninstallParams = msiUninstall;
+            }
+
+            if (Str("MSI.LoggingOptions") is { Length: > 0 } msiLogOpts && !msiLogOpts.Equals("/L*V", StringComparison.OrdinalIgnoreCase))
+            {
+                t.MsiLoggingOptions = msiLogOpts;
+            }
+
+            if (Str("MSI.LogPath") is { Length: > 0 } msiLogPath)
+            {
+                t.MsiLogPath = msiLogPath;
+            }
+
+            if (Str("MSI.LogPathNoAdminRights") is { Length: > 0 } msiLogPathNoAdmin)
+            {
+                t.MsiLogPathNoAdminRights = msiLogPathNoAdmin;
+            }
+
+            if (Int("MSI.MutexWaitTime") is > 0 and not 600 and var mutexWait)
+            {
+                t.MsiMutexWaitTimeSeconds = mutexWait;
+            }
+
+            if (Str("Toolkit.CachePath") is { Length: > 0 } cachePath
+                && !cachePath.Equals("$envProgramData\\SoftwareCache", StringComparison.OrdinalIgnoreCase)
+                && !cachePath.Equals("$env:ProgramData\\SoftwareCache", StringComparison.OrdinalIgnoreCase))
+            {
+                t.CachePath = cachePath;
+            }
+
+            if (Str("Toolkit.CachePathNoAdminRights") is { Length: > 0 } cacheNoAdmin
+                && !cacheNoAdmin.Equals("$envLocalAppData\\SoftwareCache", StringComparison.OrdinalIgnoreCase)
+                && !cacheNoAdmin.Equals("$env:LocalAppData\\SoftwareCache", StringComparison.OrdinalIgnoreCase))
+            {
+                t.CachePathNoAdminRights = cacheNoAdmin;
+            }
+
+            if (Str("Toolkit.TempPath") is { Length: > 0 } tempPath
+                && !tempPath.Equals("$envTemp", StringComparison.OrdinalIgnoreCase)
+                && !tempPath.Equals("$env:Temp", StringComparison.OrdinalIgnoreCase))
+            {
+                t.TempPath = tempPath;
+            }
+
+            if (Str("Toolkit.TempPathNoAdminRights") is { Length: > 0 } tempNoAdmin
+                && !tempNoAdmin.Equals("$envTemp", StringComparison.OrdinalIgnoreCase)
+                && !tempNoAdmin.Equals("$env:Temp", StringComparison.OrdinalIgnoreCase))
+            {
+                t.TempPathNoAdminRights = tempNoAdmin;
+            }
+
+            if (Str("Toolkit.RegPath") is { Length: > 0 } regPath && !regPath.Equals("HKLM:\\SOFTWARE", StringComparison.OrdinalIgnoreCase))
+            {
+                t.RegPath = regPath;
+            }
+
+            if (Str("Toolkit.RegPathNoAdminRights") is { Length: > 0 } regNoAdmin && !regNoAdmin.Equals("HKCU:\\SOFTWARE", StringComparison.OrdinalIgnoreCase))
+            {
+                t.RegPathNoAdminRights = regNoAdmin;
+            }
+
             t.BalloonNotifications = Bool("UI.BalloonNotifications") ?? true;
             if (Str("UI.DialogStyle") is { Length: > 0 } style)
             {
@@ -239,9 +348,34 @@ public static partial class ScriptImporter
                 t.LanguageOverride = language;
             }
 
-            if (Psd1Reader.Get(data, "UI.DefaultTimeout") is long timeout && timeout != 3300 && timeout is > 0 and <= int.MaxValue)
+            if (Int("UI.DefaultTimeout") is > 0 and not 3300 and var timeout)
             {
-                t.DialogTimeoutSeconds = (int)timeout;
+                t.DialogTimeoutSeconds = timeout;
+            }
+
+            if (Int("UI.DefaultExitCode") is not null and not 1618 and var defaultExit)
+            {
+                t.DefaultExitCode = defaultExit;
+            }
+
+            if (Int("UI.DeferExitCode") is not null and not 1602 and var deferExit)
+            {
+                t.DeferExitCode = deferExit;
+            }
+
+            if (Int("UI.PromptToSaveTimeout") is > 0 and not 120 and var saveTimeout)
+            {
+                t.PromptToSaveTimeoutSeconds = saveTimeout;
+            }
+
+            if (Int("UI.DefaultPromptPersistInterval") is > 0 and not 60 and var promptPersist)
+            {
+                t.PromptPersistIntervalSeconds = promptPersist;
+            }
+
+            if (Int("UI.RestartPromptPersistInterval") is > 0 and not 600 and var restartPersist)
+            {
+                t.RestartPromptPersistIntervalSeconds = restartPersist;
             }
 
             var logo = CustomAsset(folder, Str("Assets.Logo"), DefaultAppIconSha256s);
@@ -249,6 +383,10 @@ public static partial class ScriptImporter
             if (AppIcon.IsSupportedPath(logo))
             {
                 project.App.IconPath = logo;
+                if (AppIcon.IsSupportedPath(logoDark) && !string.Equals(logoDark, logo, StringComparison.OrdinalIgnoreCase))
+                {
+                    project.App.DarkIconPath = logoDark;
+                }
             }
             else if (AppIcon.IsSupportedPath(logoDark))
             {
@@ -258,6 +396,12 @@ public static partial class ScriptImporter
             {
                 var unsupported = logo.Length > 0 ? logo : logoDark;
                 result.Add(IssueSeverity.Warning, $"Skipped custom logo {Path.GetFileName(unsupported)}: Packwright app icons must be PNG or JPG.");
+            }
+
+            var taskbarIcon = CustomAsset(folder, Str("Assets.TaskbarIcon"), DefaultAppIconSha256s);
+            if (AppIcon.IsSupportedTaskbarIconPath(taskbarIcon))
+            {
+                project.App.TaskbarIconPath = taskbarIcon;
             }
 
             t.BannerPath = CustomAsset(folder, Str("Assets.Banner"), DefaultBannerSha256s);
@@ -271,19 +415,61 @@ public static partial class ScriptImporter
             {
                 project.Experience.WelcomeCustomMessage = message;
             }
+
+            if (Psd1Reader.GetString(data, "CloseAppsPrompt.Fluent.DialogMessage.Install") is { Length: > 0 } closeMsg
+                && !IsDefaultWording(closeMsg, Psd1Patcher.DefaultWelcomeCloseMessage, "Please save your work before continuing as the following applications will be closed automatically."))
+            {
+                project.Experience.Wording.WelcomeCloseMessage = closeMsg;
+            }
+
+            if (Psd1Reader.GetString(data, "CloseAppsPrompt.Fluent.DialogMessageNoProcesses.Install") is { Length: > 0 } noProcMsg
+                && !IsDefaultWording(noProcMsg, Psd1Patcher.DefaultWelcomeNoProcessesMessage(DeploymentType.Install), "Please select Install to continue with the installation."))
+            {
+                project.Experience.Wording.WelcomeNoProcessesMessage = noProcMsg;
+            }
+
+            if (Psd1Reader.GetString(data, "RestartPrompt.Message.Install") is { Length: > 0 } restartMsg
+                && !IsDefaultWording(restartMsg, Psd1Patcher.DefaultRestartMessage(DeploymentType.Install), "In order for the installation to complete, you must restart your computer."))
+            {
+                project.Experience.Wording.RestartMessage = restartMsg;
+            }
+
+            if (Psd1Reader.GetString(data, "BlockExecutionText.Message.Install") is { Length: > 0 } blockMsg
+                && !IsDefaultWording(blockMsg, Psd1Patcher.DefaultBlockExecutionMessage(DeploymentType.Install), "Launching this application has been temporarily blocked so that an installation operation can complete."))
+            {
+                project.Experience.Wording.BlockExecutionMessage = blockMsg;
+            }
         }
 
-        if (Directory.Exists(Path.Combine(folder, "PSAppDeployToolkit.Extensions"))
-            && Directory.EnumerateFiles(Path.Combine(folder, "PSAppDeployToolkit.Extensions"), "*.psm1").Any(f =>
-            {
-                var text = File.ReadAllText(f);
-                return text.Contains("function ", StringComparison.OrdinalIgnoreCase)
-                    && Regex.Matches(text, @"^function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 2;
-            }))
+        foreach (var extDir in Directory.EnumerateDirectories(folder, "PSAppDeployToolkit.*", SearchOption.TopDirectoryOnly).Order(StringComparer.OrdinalIgnoreCase))
         {
-            result.Add(IssueSeverity.Warning, "The package has custom functions in PSAppDeployToolkit.Extensions. Copy that folder into your toolkit template if the script uses them.");
+            var name = Path.GetFileName(extDir);
+            if (!ExtensionLibrary.IsValidName(name) || ExtensionLibrary.ValidateFolder(extDir) is not null)
+            {
+                continue;
+            }
+
+            var isDefaultExtensions = string.Equals(name, "PSAppDeployToolkit.Extensions", StringComparison.OrdinalIgnoreCase);
+            if (isDefaultExtensions)
+            {
+                var hasCustomFunctions = Directory.EnumerateFiles(extDir, "*.psm1").Any(f =>
+                {
+                    var text = File.ReadAllText(f);
+                    return text.Contains("function ", StringComparison.OrdinalIgnoreCase)
+                        && Regex.Matches(text, @"^function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 2;
+                });
+                if (!hasCustomFunctions)
+                {
+                    continue;
+                }
+            }
+
+            t.Extensions.Add(extDir);
         }
     }
+
+    private static bool IsDefaultWording(string actual, params string[] defaults) =>
+        defaults.Any(d => string.Equals(actual.Trim(), d.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private static string CustomAsset(string folder, string? configured, IReadOnlyList<string> defaultHashes)
     {

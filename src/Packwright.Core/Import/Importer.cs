@@ -96,6 +96,15 @@ internal sealed partial class Importer
 
     private void ImportV4()
     {
+        if (_ast.ParamBlock?.Parameters is { } scriptParams)
+        {
+            var tsParam = scriptParams.FirstOrDefault(p => p.Name.VariablePath.UserPath.Equals("TerminalServerMode", StringComparison.OrdinalIgnoreCase));
+            if (tsParam?.DefaultValue is { } tsDefault && BoolValue(tsDefault) == true)
+            {
+                _project.Toolkit.TerminalServerMode = true;
+            }
+        }
+
         var session = ScriptImporter.FindSessionHashtable(_ast);
         if (session is null)
         {
@@ -238,7 +247,7 @@ internal sealed partial class Importer
         var app = _project.App;
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "DeployAppScriptFriendlyName", "DeployAppScriptParameters", "DeployAppScriptVersion", "NoProcessDetection",
+            "DeployAppScriptFriendlyName", "DeployAppScriptParameters", "DeployAppScriptVersion",
         };
 
         foreach (var (keyAst, valueAst) in table.KeyValuePairs)
@@ -260,6 +269,11 @@ internal sealed partial class Importer
                 case "installname": SetIfValue(text, v => app.InstallName = v); break;
                 case "installtitle": SetIfValue(text, v => app.InstallTitle = v); break;
                 case "requireadmin": app.RequireAdmin = value is null || (BoolValue(value) ?? true); break;
+                case "nosessiondetection": _project.Toolkit.NoSessionDetection = value is not null && BoolValue(value) == true; break;
+                case "nooobedetection": _project.Toolkit.NoOobeDetection = value is not null && BoolValue(value) == true; break;
+                case "noprocessdetection": _project.Toolkit.NoProcessDetection = value is not null && BoolValue(value) == true; break;
+                case "terminalservermode": _project.Toolkit.TerminalServerMode = value is not null && BoolValue(value) == true; break;
+                case "logname": SetIfValue(text, v => _project.Toolkit.CustomLogName = v); break;
                 case "appsuccessexitcodes": app.SuccessExitCodes = IntListText(value) ?? app.SuccessExitCodes; break;
                 case "apprebootexitcodes": app.RebootExitCodes = IntListText(value) ?? app.RebootExitCodes; break;
                 case "appprocessestoclose": ImportProcesses(value); break;
@@ -576,10 +590,15 @@ internal sealed partial class Importer
             case TryStatementAst tryStatement:
                 return ImportTry(type, phase, tryStatement);
             case AssignmentStatementAst assignment when AssignedVariable(assignment.Left) is { } variable
-                && variable.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
-                && assignment.Right is PipelineAst { PipelineElements.Count: 1 } p && p.PipelineElements[0] is CommandAst dialog:
-                var call = ParseCommand(dialog);
-                if (call?.Command.Equals(IsV3 ? "Show-DialogBox" : "Show-ADTDialogBox", StringComparison.OrdinalIgnoreCase) == true)
+                && (variable.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
+                    || variable.Equals("promptResult", StringComparison.OrdinalIgnoreCase))
+                && assignment.Right is PipelineAst { PipelineElements.Count: 1 } p && p.PipelineElements[0] is CommandAst assignedCmd:
+                var call = ParseCommand(assignedCmd);
+                if (call is not null
+                    && ((variable.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
+                            && call.Command.Equals(IsV3 ? "Show-DialogBox" : "Show-ADTDialogBox", StringComparison.OrdinalIgnoreCase))
+                        || (variable.Equals("promptResult", StringComparison.OrdinalIgnoreCase)
+                            && call.Command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase))))
                 {
                     return ImportCall(type, phase, call, remaining, whenAppsToClose: false);
                 }
@@ -843,12 +862,21 @@ internal sealed partial class Importer
                 continue;
             }
 
-            if (st is PipelineAst { PipelineElements.Count: 1 } pipeline && pipeline.PipelineElements[0] is CommandAst command
-                && command.CommandElements.OfType<VariableExpressionAst>().Count(v => v.Splatted) == 1
-                && command.CommandElements.OfType<VariableExpressionAst>().First(v => v.Splatted).VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase))
+            CommandAst? splatTarget = st switch
+            {
+                PipelineAst { PipelineElements: [CommandAst cmd] } => cmd,
+                AssignmentStatementAst { Left: VariableExpressionAst v, Right: PipelineAst { PipelineElements: [CommandAst cmd] } }
+                    when v.VariablePath.UserPath.Equals("dialogResult", StringComparison.OrdinalIgnoreCase)
+                         || v.VariablePath.UserPath.Equals("promptResult", StringComparison.OrdinalIgnoreCase) => cmd,
+                _ => null,
+            };
+
+            if (splatTarget is not null
+                && splatTarget.CommandElements.OfType<VariableExpressionAst>().Count(v => v.Splatted) == 1
+                && splatTarget.CommandElements.OfType<VariableExpressionAst>().First(v => v.Splatted).VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase))
             {
                 consumed = j - index + 1;
-                var parsed = ParseCommand(command);
+                var parsed = ParseCommand(splatTarget);
                 if (parsed is null || !representable)
                 {
                     return true;
@@ -1029,6 +1057,38 @@ internal sealed partial class Importer
             return ImportRemoveDesktopShortcut(call);
         }
 
+        if (command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase))
+        {
+            if (call.Has("RequestInput"))
+            {
+                call.Remove("RequestInput");
+                var inputStep = BuildStep(StepCatalog.Get("prompt-input"), call, catalogCommand);
+                if (inputStep is not null)
+                {
+                    inputStep.ContinueOnError = call.ContinueOnError;
+                    var outcome = new Outcome();
+                    outcome.Steps.Add(inputStep);
+                    return outcome;
+                }
+
+                return null;
+            }
+
+            if (call.Has("ListItems"))
+            {
+                var listStep = BuildStep(StepCatalog.Get("prompt-list"), call, catalogCommand);
+                if (listStep is not null)
+                {
+                    listStep.ContinueOnError = call.ContinueOnError;
+                    var outcome = new Outcome();
+                    outcome.Steps.Add(listStep);
+                    return outcome;
+                }
+
+                return null;
+            }
+        }
+
         if (!StepsByCommand.TryGetValue(command, out var definitions))
         {
             return null;
@@ -1100,7 +1160,11 @@ internal sealed partial class Importer
                 return null;
             }
 
-            var raw = definition.Id is "set-reg" && field.Name == "Value" ? RegistryValue(arg) : FieldValue(arg, field);
+            var raw = definition.Id is "set-reg" && field.Name == "Value"
+                ? RegistryValue(arg)
+                : (definition.Id is "new-mst" && field.Name == "TransformProperties") || (definition.Id is "ini-set-section" && field.Name == "Content")
+                    ? KeyValueLines(arg)
+                    : FieldValue(arg, field);
             if (raw is null)
             {
                 return null;
@@ -1599,6 +1663,18 @@ internal sealed partial class Importer
                 return new StepCondition { Kind = ConditionKind.NetworkConnected };
             case "test-adtuserisbusy" when names.Count == 0:
                 return new StepCondition { Kind = ConditionKind.UserIsBusy };
+            case "test-adtespactive" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.AutopilotEspActive };
+            case "test-adtoobecompleted" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.OobeCompleted };
+            case "test-adtpowerpoint" or "test-powerpoint" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.PowerPointRunning };
+            case "test-adtmicrophoneinuse" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.MicrophoneInUse };
+            case "test-adtuserinfocusmode" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.UserInFocusMode };
+            case "test-adtcallerisadmin" when names.Count == 0:
+                return new StepCondition { Kind = ConditionKind.CallerIsAdmin };
         }
 
         return new StepCondition { Kind = ConditionKind.Expression };
@@ -1885,6 +1961,34 @@ internal sealed partial class Importer
         return path;
     }
 
+    private string? KeyValueLines(ParsedArg arg)
+    {
+        if (arg.Raw is not null)
+        {
+            return arg.Raw;
+        }
+
+        if (Unwrap(arg.Value) is not HashtableAst table)
+        {
+            return null;
+        }
+
+        var lines = new List<string>();
+        foreach (var (k, v) in table.KeyValuePairs)
+        {
+            var key = k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text;
+            var val = ScriptImporter.PureExpression(v) is { } ve ? Scalar(ve) : null;
+            if (val is null)
+            {
+                return null;
+            }
+
+            lines.Add($"{key}={val}");
+        }
+
+        return string.Join('\n', lines);
+    }
+
     private string? RegistryValue(ParsedArg arg)
     {
         if (arg.Raw is not null)
@@ -2079,7 +2183,7 @@ internal sealed partial class Importer
         var map = new Dictionary<string, List<StepDefinition>>(StringComparer.OrdinalIgnoreCase);
         foreach (var definition in StepCatalog.All)
         {
-            if (definition.Command is null || (definition.Emit is not null && definition.Id is not ("set-reg" or "dialog-box" or "mount-wim")))
+            if (definition.Command is null || (definition.Emit is not null && definition.Id is not ("set-reg" or "dialog-box" or "mount-wim" or "new-mst" or "ini-set-section")))
             {
                 continue;
             }

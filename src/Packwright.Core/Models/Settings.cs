@@ -99,10 +99,21 @@ public partial class ToolkitOptions : ObservableObject
 
     [ObservableProperty] public partial string CompanyName { get; set; } = string.Empty;
     [ObservableProperty] public partial string LogPath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string LogPathNoAdminRights { get; set; } = string.Empty;
     [ObservableProperty] public partial bool LogToSubfolder { get; set; }
     [ObservableProperty] public partial bool LogToHierarchy { get; set; }
     [ObservableProperty] public partial bool CompressLogs { get; set; }
     [ObservableProperty] public partial bool LogDebugMessage { get; set; }
+
+    /// <summary>CMTrace or Legacy. Empty keeps toolkit default (CMTrace).</summary>
+    [ObservableProperty] public partial string LogStyle { get; set; } = string.Empty;
+
+    /// <summary>Null keeps toolkit default ($true).</summary>
+    [ObservableProperty] public partial bool? LogAppend { get; set; }
+
+    [ObservableProperty] public partial int? LogMaxHistory { get; set; }
+    [ObservableProperty] public partial int? LogMaxSizeMB { get; set; }
+    [ObservableProperty] public partial int? LogMaxHierarchy { get; set; }
 
     /// <summary>Native or Robocopy. Empty keeps the toolkit default (Native).</summary>
     [ObservableProperty] public partial string FileCopyMode { get; set; } = string.Empty;
@@ -110,14 +121,48 @@ public partial class ToolkitOptions : ObservableObject
     /// <summary>Use NoAdminRights paths whenever the caller isn't LocalSystem (PSADT 4.2+).</summary>
     [ObservableProperty] public partial bool PathsBasedOnSystemContext { get; set; }
 
+    // MSI defaults (config.psd1 MSI.*)
+    [ObservableProperty] public partial string MsiInstallParams { get; set; } = string.Empty;
+    [ObservableProperty] public partial string MsiSilentParams { get; set; } = string.Empty;
+    [ObservableProperty] public partial string MsiUninstallParams { get; set; } = string.Empty;
+    [ObservableProperty] public partial string MsiLoggingOptions { get; set; } = string.Empty;
+    [ObservableProperty] public partial string MsiLogPath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string MsiLogPathNoAdminRights { get; set; } = string.Empty;
+    [ObservableProperty] public partial int? MsiMutexWaitTimeSeconds { get; set; }
+
+    // Toolkit paths (config.psd1 Toolkit.*)
+    [ObservableProperty] public partial string CachePath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string CachePathNoAdminRights { get; set; } = string.Empty;
+    [ObservableProperty] public partial string TempPath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string TempPathNoAdminRights { get; set; } = string.Empty;
+    [ObservableProperty] public partial string RegPath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string RegPathNoAdminRights { get; set; } = string.Empty;
+
+    // UI timings & exit codes (config.psd1 UI.*)
     [ObservableProperty] public partial string LanguageOverride { get; set; } = string.Empty;
     [ObservableProperty] public partial bool BalloonNotifications { get; set; } = true;
     [ObservableProperty] public partial int? DialogTimeoutSeconds { get; set; }
+    [ObservableProperty] public partial int? DefaultExitCode { get; set; }
+    [ObservableProperty] public partial int? DeferExitCode { get; set; }
+    [ObservableProperty] public partial int? PromptToSaveTimeoutSeconds { get; set; }
+    [ObservableProperty] public partial int? PromptPersistIntervalSeconds { get; set; }
+    [ObservableProperty] public partial int? RestartPromptPersistIntervalSeconds { get; set; }
+
+    // Open-ADTSession overrides
+    [ObservableProperty] public partial bool NoSessionDetection { get; set; }
+    [ObservableProperty] public partial bool NoOobeDetection { get; set; }
+    [ObservableProperty] public partial bool NoProcessDetection { get; set; }
+    [ObservableProperty] public partial bool TerminalServerMode { get; set; }
+    [ObservableProperty] public partial string CustomLogName { get; set; } = string.Empty;
+
+    /// <summary>PSAppDeployToolkit.* extension module folders bundled alongside the toolkit.</summary>
+    [ObservableProperty] public partial ObservableCollection<string> Extensions { get; set; } = [];
 
     [ObservableProperty] public partial string BannerPath { get; set; } = string.Empty;
 
     public static readonly string[] DialogStyles = ["Fluent", "Classic"];
     public static readonly string[] FileCopyModes = ["", "Native", "Robocopy"];
+    public static readonly string[] LogStyles = ["", "CMTrace", "Legacy"];
 
     public static readonly string[] Languages =
     [

@@ -16,6 +16,15 @@ public sealed class AppSettings
     /// <summary>Central PNG/JPG fallback logo used when a package has no app-specific icon.</summary>
     public string DefaultLogoPath { get; set; } = string.Empty;
 
+    /// <summary>Central dark-mode PNG/JPG fallback logo used when a package has no app-specific icons.</summary>
+    public string DefaultDarkLogoPath { get; set; } = string.Empty;
+
+    /// <summary>Central taskbar/tray icon (PNG/JPG/ICO) fallback used for PSADT 4.2+ packages.</summary>
+    public string DefaultTaskbarIconPath { get; set; } = string.Empty;
+
+    /// <summary>Central PSADT extension names from the library automatically included in new packages.</summary>
+    public List<string> DefaultExtensions { get; set; } = [];
+
     /// <summary>Default dialog style for new packages: Fluent or Classic.</summary>
     public string DefaultDialogStyle { get; set; } = "Fluent";
 
@@ -37,6 +46,9 @@ public sealed class AppSettings
     /// <summary>Default log organisation for new packages: Flat, Subfolder or Hierarchy.</summary>
     public string DefaultLogLayout { get; set; } = "Flat";
 
+    /// <summary>Default log style: empty/CMTrace or Legacy.</summary>
+    public string DefaultLogStyle { get; set; } = string.Empty;
+
     /// <summary>Default file copy engine for new packages: empty/Native or Robocopy.</summary>
     public string DefaultFileCopyMode { get; set; } = string.Empty;
 
@@ -46,19 +58,6 @@ public sealed class AppSettings
 
     public bool DefaultBalloonNotifications { get; set; }
 
-    /// <summary>System, Light or Dark.</summary>
-    public string Theme { get; set; } = "System";
-
-    public string DefaultToolkitVersion { get; set; } = string.Empty;
-
-    /// <summary>Lists release candidates and other pre-release toolkits when checking GitHub.</summary>
-    public bool IncludePrereleaseToolkits { get; set; }
-
-    public List<string> RecentProjects { get; set; } = [];
-
-    /// <summary>Shows every setting instead of the essentials.</summary>
-    public bool ShowAdvanced { get; set; }
-
     /// <summary>Applies user defaults from Settings to a newly created package.</summary>
     public void ApplyToNewPackage(PackageProject project)
     {
@@ -67,19 +66,25 @@ public sealed class AppSettings
             project.App.ScriptAuthor = Author.Trim();
         }
 
+        if (Enum.TryParse<ExperiencePreset>(DefaultExperiencePreset, ignoreCase: true, out var preset))
+        {
+            ExperiencePresets.Apply(project.Experience.InstallWelcome, preset);
+        }
+
+        ApplyBrandingAndToolkitDefaults(project);
+    }
+
+    /// <summary>Applies central organisation, branding, logging, copy and extension defaults to any open package.</summary>
+    public void ApplyBrandingAndToolkitDefaults(PackageProject project)
+    {
         if (!string.IsNullOrWhiteSpace(Company))
         {
             project.Toolkit.CompanyName = Company.Trim();
         }
 
-        if (string.Equals(DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase))
-        {
-            project.Toolkit.DialogStyle = "Classic";
-        }
-        else
-        {
-            project.Toolkit.DialogStyle = "Fluent";
-        }
+        project.Toolkit.DialogStyle = string.Equals(DefaultDialogStyle, "Classic", StringComparison.OrdinalIgnoreCase)
+            ? "Classic"
+            : "Fluent";
 
         if (!string.IsNullOrWhiteSpace(DefaultAccentColor))
         {
@@ -94,11 +99,6 @@ public sealed class AppSettings
         if (!string.IsNullOrWhiteSpace(DefaultLanguage))
         {
             project.Toolkit.LanguageOverride = DefaultLanguage.Trim();
-        }
-
-        if (Enum.TryParse<ExperiencePreset>(DefaultExperiencePreset, ignoreCase: true, out var preset))
-        {
-            ExperiencePresets.Apply(project.Experience.InstallWelcome, preset);
         }
 
         if (!string.IsNullOrWhiteSpace(DefaultLogPath))
@@ -116,16 +116,45 @@ public sealed class AppSettings
             project.Toolkit.LogToSubfolder = true;
             project.Toolkit.LogToHierarchy = false;
         }
-
-        if (string.Equals(DefaultFileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase))
+        else
         {
-            project.Toolkit.FileCopyMode = "Robocopy";
+            project.Toolkit.LogToHierarchy = false;
+            project.Toolkit.LogToSubfolder = false;
         }
+
+        project.Toolkit.LogStyle = string.Equals(DefaultLogStyle, "Legacy", StringComparison.OrdinalIgnoreCase)
+            ? "Legacy"
+            : string.Empty;
+
+        project.Toolkit.FileCopyMode = string.Equals(DefaultFileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase)
+            ? "Robocopy"
+            : string.Empty;
 
         project.Toolkit.CompressLogs = DefaultCompressLogs;
         project.Toolkit.LogDebugMessage = DefaultLogDebugMessage;
         project.Toolkit.BalloonNotifications = DefaultBalloonNotifications;
+
+        foreach (var ext in DefaultExtensions.Where(e => !string.IsNullOrWhiteSpace(e)))
+        {
+            if (!project.Toolkit.Extensions.Any(existing => string.Equals(existing, ext, StringComparison.OrdinalIgnoreCase)))
+            {
+                project.Toolkit.Extensions.Add(ext);
+            }
+        }
     }
+
+    /// <summary>System, Light or Dark.</summary>
+    public string Theme { get; set; } = "System";
+
+    public string DefaultToolkitVersion { get; set; } = string.Empty;
+
+    /// <summary>Lists release candidates and other pre-release toolkits when checking GitHub.</summary>
+    public bool IncludePrereleaseToolkits { get; set; }
+
+    public List<string> RecentProjects { get; set; } = [];
+
+    /// <summary>Retained for compatibility with earlier settings files.</summary>
+    public bool ShowAdvanced { get; set; }
 
     [JsonIgnore]
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packwright");
@@ -151,6 +180,9 @@ public sealed class AppSettings
                 settings.Author ??= string.Empty;
                 settings.Company ??= string.Empty;
                 settings.DefaultLogoPath ??= string.Empty;
+                settings.DefaultDarkLogoPath ??= string.Empty;
+                settings.DefaultTaskbarIconPath ??= string.Empty;
+                settings.DefaultExtensions ??= [];
                 settings.DefaultDialogStyle ??= "Fluent";
                 settings.DefaultAccentColor ??= string.Empty;
                 settings.DefaultAccentColorDark ??= string.Empty;
@@ -158,6 +190,7 @@ public sealed class AppSettings
                 settings.DefaultExperiencePreset ??= string.Empty;
                 settings.DefaultLogPath ??= string.Empty;
                 settings.DefaultLogLayout ??= "Flat";
+                settings.DefaultLogStyle ??= string.Empty;
                 settings.DefaultFileCopyMode ??= string.Empty;
                 settings.Theme ??= "System";
                 settings.DefaultToolkitVersion ??= string.Empty;

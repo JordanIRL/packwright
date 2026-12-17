@@ -115,66 +115,68 @@
                                       Content="Let people uninstall it from the Company Portal" />
                         </StackPanel>
 
-                        <!-- Advanced catalogue metadata -->
-                        <StackPanel Spacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                            <Border Style="{StaticResource HorizontalDividerStyle}" />
-                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Catalogue details" />
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Categories" />
-                                <TextBox Text="{x:Bind Vm.Intune.Categories, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         PlaceholderText="Productivity, Business" AutomationProperties.Name="Categories" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}"
-                                           Text="Separate with commas. Categories must already exist in Intune." />
+                        <!-- Collapsible catalogue metadata -->
+                        <Expander Header="{x:Bind Vm.CatalogueDetailsSummary, Mode=OneWay}"
+                                  IsExpanded="{x:Bind Vm.HasCatalogueDetails, Mode=OneWay}"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="14">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Categories" />
+                                    <TextBox Text="{x:Bind Vm.Intune.Categories, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="Productivity, Business" AutomationProperties.Name="Categories" />
+                                    <TextBlock Style="{StaticResource HelpTextStyle}"
+                                               Text="Separate with commas. Categories must already exist in Intune." />
+                                </StackPanel>
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Information link" />
+                                        <TextBox Text="{x:Bind Vm.Intune.InformationUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="https://" AutomationProperties.Name="Information link" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Privacy link" />
+                                        <TextBox Text="{x:Bind Vm.Intune.PrivacyUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="https://" AutomationProperties.Name="Privacy link" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Developer" />
+                                        <TextBox Text="{x:Bind Vm.Intune.Developer, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Developer" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Owner" />
+                                        <TextBox Text="{x:Bind Vm.Intune.Owner, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Owner" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Scope tags" />
+                                        <TextBox Text="{x:Bind Vm.Intune.ScopeTags, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="Default" AutomationProperties.Name="Scope tags" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Notes for admins" />
+                                        <TextBox Text="{x:Bind Vm.Intune.Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Notes for admins" />
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
-                            <Grid ColumnSpacing="14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Information link" />
-                                    <TextBox Text="{x:Bind Vm.Intune.InformationUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="https://" AutomationProperties.Name="Information link" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Privacy link" />
-                                    <TextBox Text="{x:Bind Vm.Intune.PrivacyUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="https://" AutomationProperties.Name="Privacy link" />
-                                </StackPanel>
-                            </Grid>
-                            <Grid ColumnSpacing="14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Developer" />
-                                    <TextBox Text="{x:Bind Vm.Intune.Developer, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="Developer" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Owner" />
-                                    <TextBox Text="{x:Bind Vm.Intune.Owner, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="Owner" />
-                                </StackPanel>
-                            </Grid>
-                            <Grid ColumnSpacing="14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Scope tags" />
-                                    <TextBox Text="{x:Bind Vm.Intune.ScopeTags, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="Default" AutomationProperties.Name="Scope tags" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Notes for admins" />
-                                    <TextBox Text="{x:Bind Vm.Intune.Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             AutomationProperties.Name="Notes for admins" />
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Border>
 
@@ -214,80 +216,84 @@
                                 </StackPanel>
                             </Grid>
 
-                            <StackPanel Spacing="14" Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
-                                <Grid ColumnSpacing="14">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialogs" />
-                                        <ComboBox ItemsSource="{x:Bind Vm.DeployModes}"
-                                                  SelectedItem="{x:Bind Vm.SelectedDeployMode, Mode=TwoWay}"
-                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Dialogs" />
+                            <Expander Header="{x:Bind Vm.RuntimeOverridesSummary, Mode=OneWay}"
+                                      IsExpanded="{x:Bind Vm.HasRuntimeOverrides, Mode=OneWay}"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                <StackPanel Spacing="14">
+                                    <Grid ColumnSpacing="14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialogs" />
+                                            <ComboBox ItemsSource="{x:Bind Vm.DeployModes}"
+                                                      SelectedItem="{x:Bind Vm.SelectedDeployMode, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Dialogs" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restarts" />
+                                            <ComboBox ItemsSource="{x:Bind Vm.RestartBehaviors}"
+                                                      SelectedItem="{x:Bind Vm.SelectedRestartBehavior, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Restarts" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource HorizontalDividerStyle}" />
+
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Install command" />
+                                        <Border Style="{StaticResource CodeBlockStyle}" Padding="12,8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Style="{StaticResource CodeTextBlockStyle}"
+                                                           Text="{x:Bind Vm.InstallCommand, Mode=OneWay}"
+                                                           TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
+                                                        Command="{x:Bind Vm.CopyTextCommand}" CommandParameter="{x:Bind Vm.InstallCommand, Mode=OneWay}"
+                                                        ToolTipService.ToolTip="Copy" AutomationProperties.Name="Copy install command">
+                                                    <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                                 Text="{x:Bind Vm.Intune.InstallCommandOverride, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="Use a different install command" AutomationProperties.Name="Install command override" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restarts" />
-                                        <ComboBox ItemsSource="{x:Bind Vm.RestartBehaviors}"
-                                                  SelectedItem="{x:Bind Vm.SelectedRestartBehavior, Mode=TwoWay}"
-                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Restarts" />
+
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Uninstall command" />
+                                        <Border Style="{StaticResource CodeBlockStyle}" Padding="12,8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Style="{StaticResource CodeTextBlockStyle}"
+                                                           Text="{x:Bind Vm.UninstallCommand, Mode=OneWay}"
+                                                           TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
+                                                        Command="{x:Bind Vm.CopyTextCommand}" CommandParameter="{x:Bind Vm.UninstallCommand, Mode=OneWay}"
+                                                        ToolTipService.ToolTip="Copy" AutomationProperties.Name="Copy uninstall command">
+                                                    <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                        <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                                 Text="{x:Bind Vm.Intune.UninstallCommandOverride, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 PlaceholderText="Use a different uninstall command" AutomationProperties.Name="Uninstall command override" />
                                     </StackPanel>
-                                </Grid>
-
-                                <Border Style="{StaticResource HorizontalDividerStyle}" />
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Install command" />
-                                    <Border Style="{StaticResource CodeBlockStyle}" Padding="12,8">
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Style="{StaticResource CodeTextBlockStyle}"
-                                                       Text="{x:Bind Vm.InstallCommand, Mode=OneWay}"
-                                                       TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
-                                                    Command="{x:Bind Vm.CopyTextCommand}" CommandParameter="{x:Bind Vm.InstallCommand, Mode=OneWay}"
-                                                    ToolTipService.ToolTip="Copy" AutomationProperties.Name="Copy install command">
-                                                <c:GlyphIcon IconKey="copy" GlyphSize="14" />
-                                            </Button>
-                                        </Grid>
-                                    </Border>
-                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                             Text="{x:Bind Vm.Intune.InstallCommandOverride, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="Use a different install command" AutomationProperties.Name="Install command override" />
                                 </StackPanel>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Uninstall command" />
-                                    <Border Style="{StaticResource CodeBlockStyle}" Padding="12,8">
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Style="{StaticResource CodeTextBlockStyle}"
-                                                       Text="{x:Bind Vm.UninstallCommand, Mode=OneWay}"
-                                                       TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
-                                                    Command="{x:Bind Vm.CopyTextCommand}" CommandParameter="{x:Bind Vm.UninstallCommand, Mode=OneWay}"
-                                                    ToolTipService.ToolTip="Copy" AutomationProperties.Name="Copy uninstall command">
-                                                <c:GlyphIcon IconKey="copy" GlyphSize="14" />
-                                            </Button>
-                                        </Grid>
-                                    </Border>
-                                    <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                             Text="{x:Bind Vm.Intune.UninstallCommandOverride, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="Use a different uninstall command" AutomationProperties.Name="Uninstall command override" />
-                                </StackPanel>
-                            </StackPanel>
+                            </Expander>
                         </StackPanel>
                     </Border>
 
-                    <!-- Return codes (Advanced) -->
-                    <Border Style="{StaticResource CardStyle}" Padding="22,18"
-                            Visibility="{x:Bind local:Bind.Visible(Vm.Ui.ShowAdvanced), Mode=OneWay}">
+                    <!-- Return codes -->
+                    <Expander Header="{x:Bind Vm.ReturnCodesSummary, Mode=OneWay}"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="14">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -295,11 +301,8 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Return codes" />
-                                    <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                               Text="How Intune reads the exit code from the package." />
-                                </StackPanel>
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0" VerticalAlignment="Center"
+                                           Text="How Intune reads the exit code from the package." />
                                 <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
                                         Command="{x:Bind Vm.ResetReturnCodesCommand}" VerticalAlignment="Top" Content="Reset" />
                                 <Button Grid.Column="2" Command="{x:Bind Vm.AddReturnCodeCommand}" VerticalAlignment="Top">
@@ -362,7 +365,7 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
-                    </Border>
+                    </Expander>
                 </StackPanel>
             </Grid>
 

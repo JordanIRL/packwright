@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Models;
 
@@ -9,15 +10,36 @@ public readonly record struct PackageSource(string? Path, bool IsDirectory = fal
 public static class PackageSources
 {
     /// <summary>Capture paths on the caller's thread before reading files in the background.</summary>
-    public static PackageSource[] Capture(PackageProject project, string? defaultLogoPath = null)
+    public static PackageSource[] Capture(
+        PackageProject project,
+        string? defaultLogoPath = null,
+        string? defaultDarkLogoPath = null,
+        string? defaultTaskbarIconPath = null,
+        string? extensionLibraryRoot = null)
     {
-        PackageSource Image(string path, bool requireSupported = false) =>
-            new(string.IsNullOrWhiteSpace(path) || (requireSupported && !AppIcon.IsSupportedPath(path)) ? null : project.ResolvePath(path), Optional: true);
-        var effectiveIcon = !string.IsNullOrWhiteSpace(project.App.IconPath) ? project.App.IconPath : (defaultLogoPath ?? string.Empty);
+        PackageSource Image(string? path, Func<string?, bool>? validator = null) =>
+            new(string.IsNullOrWhiteSpace(path) || (validator is not null && !validator(path)) ? null : project.ResolvePath(path), Optional: true);
+
+        var hasOwnLightIcon = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var effectiveIcon = hasOwnLightIcon ? project.App.IconPath : (defaultLogoPath ?? string.Empty);
+        var effectiveDarkIcon = !string.IsNullOrWhiteSpace(project.App.DarkIconPath)
+            ? project.App.DarkIconPath
+            : (!hasOwnLightIcon ? (defaultDarkLogoPath ?? string.Empty) : string.Empty);
+        var effectiveTaskbarIcon = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath)
+            ? project.App.TaskbarIconPath
+            : (defaultTaskbarIconPath ?? string.Empty);
+
+        var extensions = project.Toolkit.Extensions
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => new PackageSource(ExtensionLibrary.ResolvePath(e, project.ProjectDirectory, extensionLibraryRoot), IsDirectory: true));
+
         return [
             .. project.Files.Select(f => new PackageSource(project.ResolvePath(f.SourcePath), f.IsDirectory)),
-            Image(effectiveIcon, requireSupported: true),
+            Image(effectiveIcon, AppIcon.IsSupportedPath),
+            Image(effectiveDarkIcon, AppIcon.IsSupportedPath),
             Image(project.Toolkit.BannerPath),
+            Image(effectiveTaskbarIcon, AppIcon.IsSupportedTaskbarIconPath),
+            .. extensions,
         ];
     }
 
@@ -76,7 +98,7 @@ public static class PackageSources
         foreach (var source in sources)
         {
             ct.ThrowIfCancellationRequested();
-            if (source.Path is null || (source.Optional && !File.Exists(source.Path)))
+            if (source.Path is null || (source.Optional && !(source.IsDirectory ? Directory.Exists(source.Path) : File.Exists(source.Path))))
             {
                 Append("none");
             }

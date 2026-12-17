@@ -17,6 +17,9 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 {
     private readonly Func<ToolkitInfo?>? _getToolkit;
     private readonly Func<string?>? _getDefaultLogo;
+    private readonly Func<string?>? _getDefaultDarkLogo;
+    private readonly Func<string?>? _getDefaultTaskbarIcon;
+    private readonly Func<string?>? _getExtensionLibraryRoot;
     private readonly Dictionary<string, string> _linkedBefore = [];
     private readonly HashSet<INotifyPropertyChanged> _trackedObjects = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<INotifyCollectionChanged> _trackedCollections = new(ReferenceEqualityComparer.Instance);
@@ -28,10 +31,20 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private bool _modelDirty = true;
     private bool _disposed;
 
-    public ProjectSession(PackageProject project, string? path, Func<ToolkitInfo?>? getToolkit = null, Func<string?>? getDefaultLogo = null)
+    public ProjectSession(
+        PackageProject project,
+        string? path,
+        Func<ToolkitInfo?>? getToolkit = null,
+        Func<string?>? getDefaultLogo = null,
+        Func<string?>? getDefaultDarkLogo = null,
+        Func<string?>? getDefaultTaskbarIcon = null,
+        Func<string?>? getExtensionLibraryRoot = null)
     {
         _getToolkit = getToolkit;
         _getDefaultLogo = getDefaultLogo;
+        _getDefaultDarkLogo = getDefaultDarkLogo;
+        _getDefaultTaskbarIcon = getDefaultTaskbarIcon;
+        _getExtensionLibraryRoot = getExtensionLibraryRoot;
         Project = project;
         Project.FilePath = path;
         _savedSnapshot = path is null ? string.Empty : ProjectSerializer.Serialize(project);
@@ -99,6 +112,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         TrackObject(project.Experience.RepairProgress);
         TrackObject(project.Experience.CompletionPrompt);
         TrackObject(project.Experience.RestartPrompt);
+        TrackObject(project.Experience.Wording);
         TrackFlow(project.Install);
         TrackFlow(project.Uninstall);
         TrackFlow(project.Repair);
@@ -108,6 +122,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         TrackObject(project.Intune);
         TrackCollection(project.Intune.ReturnCodes);
         TrackObject(project.Toolkit);
+        TrackNotifyCollection(project.Toolkit.Extensions);
         TrackObject(project.Status);
     }
 
@@ -160,6 +175,16 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         {
             TrackObject(item);
         }
+    }
+
+    private void TrackNotifyCollection(INotifyCollectionChanged? collection)
+    {
+        if (collection is null || !_trackedCollections.Add(collection))
+        {
+            return;
+        }
+
+        collection.CollectionChanged += OnModelCollectionChanged;
     }
 
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -223,7 +248,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     /// <summary>Rebind the editors to a reviewed copy, keeping the original on-disk baseline for Save and Discard.</summary>
     public ProjectSession WithChanges(PackageProject updated)
     {
-        var session = new ProjectSession(updated, FilePath, _getToolkit, _getDefaultLogo) { _savedSnapshot = this._savedSnapshot };
+        var session = new ProjectSession(updated, FilePath, _getToolkit, _getDefaultLogo, _getDefaultDarkLogo, _getDefaultTaskbarIcon, _getExtensionLibraryRoot) { _savedSnapshot = this._savedSnapshot };
         session.StepsToReview.UnionWith(StepsToReview);
         return session;
     }
@@ -273,7 +298,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         IsDirty = snapshot != _savedSnapshot;
         var toolkit = _getToolkit?.Invoke();
         var catalog = PsadtCommandCatalog.ForToolkit(toolkit?.Path);
-        var issues = ProjectValidator.Validate(Project, catalog: catalog, toolkitVersion: toolkit?.Version);
+        var issues = ProjectValidator.Validate(Project, catalog: catalog, toolkitVersion: toolkit?.Version, extensionLibraryRoot: _getExtensionLibraryRoot?.Invoke());
         Issues.Clear();
         foreach (var issue in issues.OrderByDescending(i => i.Severity))
         {
@@ -307,8 +332,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         CancelSourceCheck();
         using var check = new CancellationTokenSource();
         _sourceCheck = check;
-        var defaultLogo = _getDefaultLogo?.Invoke();
-        var sources = PackageSources.Capture(Project, defaultLogo);
+        var sources = CaptureSources();
         var previous = _sourceMetadata;
         IsCheckingSources = full;
         try
@@ -325,7 +349,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
             var digest = metadata.Length == 0 ? string.Empty
                 : await Task.Run(() => PackageSources.TryCompute(sources, ct: check.Token));
             if (check.IsCancellationRequested || build != Project.Status.LastBuildFingerprint
-                || !sources.SequenceEqual(PackageSources.Capture(Project, _getDefaultLogo?.Invoke())))
+                || !sources.SequenceEqual(CaptureSources()))
             {
                 return false;
             }
@@ -348,6 +372,13 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
             }
         }
     }
+
+    private PackageSource[] CaptureSources() => PackageSources.Capture(
+        Project,
+        _getDefaultLogo?.Invoke(),
+        _getDefaultDarkLogo?.Invoke(),
+        _getDefaultTaskbarIcon?.Invoke(),
+        _getExtensionLibraryRoot?.Invoke());
 
     /// <summary>True when the project file holds every change, so status updates can be saved without asking.</summary>
     public bool IsSavedAndClean => FilePath is not null && ProjectSerializer.Serialize(Project) == _savedSnapshot;

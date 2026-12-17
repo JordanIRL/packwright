@@ -28,7 +28,7 @@ public static class ScriptGenerator
         var w = new ScriptWriter();
 
         WriteHeader(w, project);
-        WriteParamBlock(w);
+        WriteParamBlock(w, project);
         WriteVariables(w, project, options);
 
         if (RegistryTarget.Markers(project, DeploymentType.Install).Any())
@@ -138,7 +138,7 @@ public static class ScriptGenerator
 
     private static string HelpText(string text) => text.Replace("#>", "# >").TrimEnd();
 
-    private static void WriteParamBlock(ScriptWriter w)
+    private static void WriteParamBlock(ScriptWriter w, PackageProject project)
     {
         w.Line("[CmdletBinding()]");
         w.Line("param");
@@ -157,7 +157,9 @@ public static class ScriptGenerator
         w.Line("    [System.Management.Automation.SwitchParameter]$SuppressRebootPassThru,");
         w.Line();
         w.Line("    [Parameter(Mandatory = $false)]");
-        w.Line("    [System.Management.Automation.SwitchParameter]$TerminalServerMode,");
+        w.Line(project.Toolkit.TerminalServerMode
+            ? "    [System.Management.Automation.SwitchParameter]$TerminalServerMode = $true,"
+            : "    [System.Management.Automation.SwitchParameter]$TerminalServerMode,");
         w.Line();
         w.Line("    [Parameter(Mandatory = $false)]");
         w.Line("    [System.Management.Automation.SwitchParameter]$DisableLogging");
@@ -186,9 +188,25 @@ public static class ScriptGenerator
         w.Line($"    AppScriptDate = {Ps.Quote(app.ScriptDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
         w.Line($"    AppScriptAuthor = {Ps.Quote(app.ScriptAuthor)}");
         w.Line($"    RequireAdmin = {(app.RequireAdmin ? "$true" : "$false")}");
-        if (IsV42OrLater(options.ToolkitVersion) && NeedsNoProcessDetection(project))
+        var tk = project.Toolkit;
+        if (tk.NoSessionDetection)
+        {
+            w.Line("    NoSessionDetection = $true");
+        }
+
+        if (tk.NoOobeDetection)
+        {
+            w.Line("    NoOobeDetection = $true");
+        }
+
+        if (tk.NoProcessDetection || (IsV42OrLater(options.ToolkitVersion) && NeedsNoProcessDetection(project)))
         {
             w.Line("    NoProcessDetection = $true");
+        }
+
+        if (!string.IsNullOrWhiteSpace(tk.CustomLogName))
+        {
+            w.Line($"    LogName = {Ps.Quote(tk.CustomLogName.Trim())}");
         }
 
         w.Line();
@@ -454,7 +472,7 @@ public static class ScriptGenerator
             extra.Add(("ProgressDetail", Ps.Quote(progress.StatusMessageDetail)));
         }
 
-        if (step.ContinueOnError)
+        if (step.ContinueOnError || step.RetryCount > 0)
         {
             extra.Add(("ThrowOnFailure", string.Empty));
         }

@@ -475,6 +475,35 @@
                     </StackPanel>
                 </Border>
 
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsDefaultsTab), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="3">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Removal remediations" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Every build or export keeps the app's removal remediation here, in a folder named after the app, and replaces the copy from before. Leave blank to keep none." />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Remediations folder" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.RemediationsFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="No folder: remediations stay with each package"
+                                     AutomationProperties.Name="Remediations folder" />
+                        </StackPanel>
+                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                            <Button Command="{x:Bind Vm.BrowseRemediationsFolderCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="folder-open" />
+                                    <TextBlock Text="Choose folder…" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{x:Bind Vm.OpenRemediationsFolderCommand}" Content="Open folder" />
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.UseDefaultRemediationsFolderCommand}"
+                                    Content="Use Documents\Packwright\Remediations" />
+                        </c:WrapPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- TAB 4: Extensions & app -->
                 <Grid ColumnSpacing="20" Visibility="{x:Bind local:Bind.Visible(Vm.IsExtensionsTab), Mode=OneWay}">
                     <Grid.ColumnDefinitions>

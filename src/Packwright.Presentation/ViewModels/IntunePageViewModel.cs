@@ -774,6 +774,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
             ExportedRemediationPath = exported.Folder;
             RefreshExportState();
             _main.ShowToast($"Exported removal remediation to {Path.GetFileName(exported.Folder)}.");
+            await AfterRemediationWrittenAsync(exported.Folder);
         }
         catch (Exception ex)
         {
@@ -824,6 +825,22 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool HasPreviousRemediation => Project.Publishing.PreviousRemediations().Count > 0;
 
+    /// <summary>After a build or export that changes the scripts, update the remediation published before.</summary>
+    public bool UpdateRemediationAfterBuild
+    {
+        get => Project.Publishing.UpdateRemediationAfterBuild;
+        set
+        {
+            if (Project.Publishing.UpdateRemediationAfterBuild != value)
+            {
+                Project.Publishing.UpdateRemediationAfterBuild = value;
+                RaiseRemediationPublishing();
+            }
+        }
+    }
+
+    public bool ShowUpdateAfterBuildOption => HasPreviousRemediation && UpdateRemediation;
+
     [ObservableProperty] public partial bool IsPublishingRemediation { get; set; }
 
     [ObservableProperty] public partial string? RemediationPublishError { get; set; }
@@ -866,6 +883,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
         // A run from PowerShell may have published these scripts already.
         ImportManualRemediationResult(folder);
+        var scriptsHash = RemediationLibrary.ScriptsHash(folder);
         IsPublishingRemediation = true;
         RemediationPublishError = null;
         RemediationPublishWarnings = string.Empty;
@@ -880,6 +898,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
             if (result.Succeeded && result.ScriptId.Length > 0)
             {
                 var record = result.ToPublishedRemediation();
+                record.ScriptsHash = scriptsHash;
                 _main.RecordRemediationPublication(_session, record);
                 RemediationPublishWarnings = string.Join(Environment.NewLine, result.Warnings);
                 _main.ShowToast(record.Updated ? $"Updated {record.DisplayName} in Intune." : $"Published {record.DisplayName} to Intune.");
@@ -905,8 +924,35 @@ public sealed partial class IntunePageViewModel : PageViewModel
     {
         if (!string.IsNullOrEmpty(folder) && Packwright.Core.Packaging.IntunePublisher.ReadManualResult(folder) is { Succeeded: true, ScriptId.Length: > 0 } result)
         {
-            _main.RecordRemediationPublication(_session, result.ToPublishedRemediation());
+            // Writing new scripts drops the result, so the scripts beside it are the ones it published.
+            var record = result.ToPublishedRemediation();
+            record.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
+            _main.RecordRemediationPublication(_session, record);
             RaiseRemediationPublishing();
+        }
+    }
+
+    /// <summary>
+    /// After a build or export wrote the remediation to <paramref name="folder"/>: keeps the copy in the remediations
+    /// folder and, when its scripts changed since the last publish, updates the remediation published before.
+    /// </summary>
+    internal async Task AfterRemediationWrittenAsync(string folder, bool updateIntune = true)
+    {
+        _main.KeepRemediationCopy(_session, folder);
+        var publishing = Project.Publishing;
+        if (updateIntune
+            && _main.Session == _session
+            && !IsPublishingRemediation
+            && publishing.UpdateRemediation
+            && publishing.UpdateRemediationAfterBuild
+            && publishing.PreviousRemediations().Count > 0
+            && publishing.Remediations.LastOrDefault() is { } last
+            && Packwright.Core.Packaging.IntunePublisher.CanReportResult(Path.Combine(folder, RemovalRemediation.PublishFile))
+            && RemediationLibrary.ScriptsHash(folder) is { Length: > 0 } hash
+            && hash != last.ScriptsHash)
+        {
+            _main.ShowToast("The remediation's scripts changed. Updating it in Intune.");
+            await PublishRemediationAsync(folder);
         }
     }
 
@@ -919,6 +965,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
     private void RaiseRemediationPublishing()
     {
         OnPropertyChanged(nameof(UpdateRemediation));
+        OnPropertyChanged(nameof(UpdateRemediationAfterBuild));
+        OnPropertyChanged(nameof(ShowUpdateAfterBuildOption));
         OnPropertyChanged(nameof(HasPreviousRemediation));
         OnPropertyChanged(nameof(RemediationPublishedText));
         OnPropertyChanged(nameof(HasRemediationPublished));

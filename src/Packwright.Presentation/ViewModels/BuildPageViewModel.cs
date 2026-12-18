@@ -317,6 +317,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private bool _publishScriptCurrent;
     private bool _remediationScriptCurrent;
 
+    // A rebuild before publishing the remediation leaves the publishing to that.
+    private bool _publishingRemediationAfterBuild;
+
     public bool HasPublishFiles => _archivePath is not null;
 
     public bool MissingSandboxFiles => CanUseBuild && !HasSandboxFiles;
@@ -689,7 +692,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
-        if (!usingExport && !_remediationScriptCurrent && !await BuildAgainFirstAsync(() => _remediationScriptCurrent))
+        if (!usingExport && !_remediationScriptCurrent && !await BuildAgainFirstAsync(() => _remediationScriptCurrent, publishingRemediation: true))
         {
             return;
         }
@@ -891,7 +894,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     /// Builds again when the last build's publish scripts came from an earlier version of Packwright.
     /// Returns true when the scripts can now report what they publish.
     /// </summary>
-    private async Task<bool> BuildAgainFirstAsync(Func<bool> scriptReady)
+    private async Task<bool> BuildAgainFirstAsync(Func<bool> scriptReady, bool publishingRemediation = false)
     {
         var answer = await _main.Dialogs.AskAsync("Build again first?",
             "This build was made by an earlier version of Packwright. Its publish scripts can't tell Packwright what they publish, or update the versions published before. Build again, then publish.",
@@ -901,7 +904,16 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return false;
         }
 
-        await BuildCommand.ExecuteAsync(null);
+        _publishingRemediationAfterBuild = publishingRemediation;
+        try
+        {
+            await BuildCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            _publishingRemediationAfterBuild = false;
+        }
+
         return _main.Session == _session && CanUseBuild && scriptReady();
     }
 
@@ -1280,6 +1292,12 @@ public sealed partial class BuildPageViewModel : PageViewModel
         if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion && _main.CurrentPage == this)
         {
             _main.ShowToast($"Built {IntuneWinName}.");
+        }
+
+        // Keep the copy in the remediations folder, and update the remediation published before if its scripts changed.
+        if (_main.Session == _session && Result is { RemediationPath.Length: > 0 } built && Directory.Exists(built.RemediationPath))
+        {
+            await Intune.AfterRemediationWrittenAsync(built.RemediationPath, updateIntune: !_publishingRemediationAfterBuild);
         }
     }
 

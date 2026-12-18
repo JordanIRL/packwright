@@ -496,6 +496,7 @@ public sealed class PresentationWorkflowTests
             var build = overview.Build;
             build.Project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-1", AppId = "aaaaaaaa-1111-4111-8111-111111111111", BuildId = Guid.NewGuid(), PublishedAt = DateTimeOffset.Now });
             build.Project.Publishing.Remediations.Add(new PublishedRemediation { TenantId = "tenant-1", ScriptId = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", PublishedAt = DateTimeOffset.Now });
+            build.Project.Publishing.UpdateRemediationAfterBuild = false;
 
             // Scripts written before Packwright published from the app take no parameters.
             var appScript = Path.Combine(build.IntuneFolder!, IntunePublisher.ScriptName);
@@ -539,6 +540,73 @@ public sealed class PresentationWorkflowTests
             Assert.True(IntunePublisher.CanReportResult(remediationScript));
             Assert.Contains("-UpdateScriptId '6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10'", launches[^1].Command);
             Assert.EndsWith(Core.Generation.RemovalRemediation.PublishFile, launches[^1].ScriptPath);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task EachBuildKeepsTheRemediationInTheCentralFolderAndUpdatesItInIntuneWhenItsScriptsChange()
+    {
+        const string published = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var (work, _, settings, dialogs, vm) = CreateHarness();
+        try
+        {
+            settings.RemediationsFolder = Path.Combine(work, "Remediations");
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+            var launches = new List<PublishLaunch>();
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, RemediationResultJson(published, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
+                return Task.FromResult(0);
+            };
+
+            await overview.ContinueCommand.ExecuteAsync(null);
+            var build = overview.Build;
+            var folder = Path.Combine(build.OutputPath!, Core.Generation.RemovalRemediation.FolderName);
+            var copy = Path.Combine(settings.RemediationsFolder, Core.Generation.RemovalPlan.For(build.Project).AppName);
+            Assert.Equal(RemediationLibrary.ScriptsHash(folder), RemediationLibrary.ScriptsHash(copy));
+            Assert.Empty(launches);
+
+            // Not published yet, so builds don't touch Intune. Publishing records which scripts it sent.
+            await build.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.Single(launches);
+            Assert.Equal(RemediationLibrary.ScriptsHash(folder), build.Project.Publishing.Remediations[^1].ScriptsHash);
+
+            // A rebuild that leaves the scripts as they were doesn't publish them again.
+            overview.App.Description = "Second release";
+            vm.RefreshSession(force: true);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.Single(launches);
+
+            // New scripts replace the central copy and the remediation in Intune, which keeps its assignments.
+            build.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoAgent" });
+            vm.RefreshSession(force: true);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.Equal(2, launches.Count);
+            Assert.Contains($"-UpdateScriptId '{published}'", launches[^1].Command);
+            Assert.True(build.Project.Publishing.Remediations[^1].Updated);
+            Assert.Equal(RemediationLibrary.ScriptsHash(folder), RemediationLibrary.ScriptsHash(copy));
+            Assert.Contains("'ContosoAgent'", File.ReadAllText(Path.Combine(copy, Core.Generation.RemovalRemediation.RemediationFile)));
+            Assert.True(build.Session.IsSavedAndClean);
+
+            // Turning it off leaves Intune alone; the central copy still follows the build.
+            build.Intune.UpdateRemediationAfterBuild = false;
+            build.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoHelper" });
+            vm.RefreshSession(force: true);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.Equal(2, launches.Count);
+            Assert.Contains("'ContosoHelper'", File.ReadAllText(Path.Combine(copy, Core.Generation.RemovalRemediation.RemediationFile)));
+            Assert.False(ProjectSerializer.Load(dialogs.SavePath).Publishing.UpdateRemediationAfterBuild);
         }
         finally
         {

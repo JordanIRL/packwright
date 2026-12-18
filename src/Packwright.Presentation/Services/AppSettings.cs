@@ -55,6 +55,19 @@ public sealed class AppSettings
 
     public bool DefaultBalloonNotifications { get; set; } = true;
 
+    /// <summary>
+    /// Keeps the latest removal remediation of every app here, one folder per app. Empty keeps none. The app's own
+    /// settings start with <see cref="DefaultRemediationsFolder"/>.
+    /// </summary>
+    public string? RemediationsFolder { get; set; }
+
+    public static string DefaultRemediationsFolder =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Packwright", "Remediations");
+
+    /// <summary>The remediations folder in use, or null when none is kept.</summary>
+    [JsonIgnore]
+    public string? RemediationsRoot => string.IsNullOrWhiteSpace(RemediationsFolder) ? null : RemediationsFolder.Trim();
+
     /// <summary>Applies user defaults from Settings to a newly created package.</summary>
     public void ApplyToNewPackage(PackageProject project)
     {
@@ -164,7 +177,19 @@ public sealed class AppSettings
 
     public static AppSettings Load(string? folder = null)
     {
-        var targetFolder = string.IsNullOrWhiteSpace(folder) ? Folder : folder;
+        var settings = LoadFrom(string.IsNullOrWhiteSpace(folder) ? Folder : folder);
+
+        // Only the app's own settings start with a remediations folder, so tests never write to Documents.
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            settings.RemediationsFolder ??= DefaultRemediationsFolder;
+        }
+
+        return settings;
+    }
+
+    private static AppSettings LoadFrom(string targetFolder)
+    {
         var path = Path.Combine(targetFolder, "settings.json");
         try
         {

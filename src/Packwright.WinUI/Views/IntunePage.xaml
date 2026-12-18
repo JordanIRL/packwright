@@ -717,6 +717,10 @@
                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviousRemediation), Mode=OneWay}">
                                     <TextBlock TextWrapping="Wrap" Text="Update the remediation published before. It keeps its assignments, so devices run the new scripts at their next check." />
                                 </CheckBox>
+                                <CheckBox Margin="28,0,0,0" IsChecked="{x:Bind Vm.UpdateRemediationAfterBuild, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                          Visibility="{x:Bind local:Bind.Visible(Vm.ShowUpdateAfterBuildOption), Mode=OneWay}">
+                                    <TextBlock TextWrapping="Wrap" Text="Update it in Intune after each build or export that changes its scripts" />
+                                </CheckBox>
 
                                 <StackPanel Orientation="Horizontal" Spacing="12">
                                     <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishRemediationCommand}">

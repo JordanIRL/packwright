@@ -902,13 +902,15 @@ public class RemovalRemediationTests
 
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(enabledScript));
         Assert.All(enabledScript, c => Assert.True(c < 128));
-        Assert.Contains("param([string]$ProfileOwner, [switch]$CleanupOnly, [string]$SyncIntuneTask)", enabledScript);
+        Assert.Contains("param([string]$ProfileOwner, [switch]$CleanupOnly, [string]$SyncIntuneTask, [string]$SyncPolicyId, [string]$SyncSinceUtc)", enabledScript);
         Assert.Contains("function Register-IntuneSyncTask", enabledScript);
         Assert.Contains("function Invoke-IntuneSyncTask", enabledScript);
+        Assert.Contains("function Get-RemediationReportWaitReason", enabledScript);
         Assert.Contains("function Get-IntuneBusyReason", enabledScript);
+        Assert.Contains("function Reset-IntuneWin32Reevaluation", enabledScript);
         Assert.Contains("function Remove-IntuneSyncArtifact", enabledScript);
         Assert.Contains("if (!$ProfileOwner -and $removed -gt 0)", enabledScript);
-        Assert.DoesNotContain(@"SOFTWARE\Microsoft\IntuneManagementExtension", enabledScript, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(@"SOFTWARE\Microsoft\IntuneManagementExtension\Win32Apps", enabledScript, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("IntuneManagementExtension", enabledReadme);
         Assert.Contains(enabledPlan.Summary(), line => line.Contains("Intune check-in", StringComparison.OrdinalIgnoreCase));
 
@@ -928,7 +930,7 @@ public class RemovalRemediationTests
         Assert.DoesNotContain("Register-IntuneSyncTask", disabledScript);
         Assert.DoesNotContain("Invoke-IntuneSyncTask", disabledScript);
         Assert.DoesNotContain("SyncIntuneTask", disabledScript);
-        Assert.DoesNotContain("IntuneManagementExtension service", disabledReadme);
+        Assert.DoesNotContain("stops IntuneManagementExtension", disabledReadme);
         Assert.DoesNotContain(disabledPlan.Summary(), line => line.Contains("Intune check-in", StringComparison.OrdinalIgnoreCase));
 
         // Round-trip & backward compatibility for projects saved before this option existed.
@@ -939,7 +941,7 @@ public class RemovalRemediationTests
     }
 
     [Fact]
-    public void DelayedIntuneSyncWaitsForActiveOperationsRecoversOnFailureAndAlwaysCleansUp()
+    public void DelayedIntuneSyncWaitsForActiveOperationsResetsWhileStoppedRecoversAndCleansUp()
     {
         var project = Exe();
         var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
@@ -953,28 +955,32 @@ public class RemovalRemediationTests
             function Write-Log([System.String]$Message) { $logs.Add($Message) }
             function Start-Sleep { }
 
-            $restarts = 0
-            $recoveries = 0
+            $events = [System.Collections.Generic.List[string]]::new()
             $cleaned = [System.Collections.Generic.List[string]]::new()
             $serviceStatus = 'Running'
-            $throwOnRestart = $false
+            $throwOnStop = $false
             $busyQueue = [System.Collections.Generic.Queue[object]]::new()
 
             function Get-Service([string]$Name, $ErrorAction) {
                 if ($null -eq $serviceStatus) { return $null }
                 [pscustomobject]@{ Status = $serviceStatus }
             }
-            function Restart-Service([string]$Name, [switch]$Force, $ErrorAction) {
-                $script:restarts++
-                if ($script:throwOnRestart) {
-                    $script:serviceStatus = 'Stopped'
+            function Stop-Service([string]$Name, [switch]$Force, $ErrorAction) {
+                $script:events.Add('stop')
+                $script:serviceStatus = 'Stopped'
+                if ($script:throwOnStop) {
                     throw 'Service stop timed out'
                 }
             }
+            function Reset-IntuneWin32Reevaluation {
+                $script:events.Add("reset:$script:serviceStatus")
+                return 1
+            }
             function Start-Service([string]$Name, $ErrorAction) {
-                $script:recoveries++
+                $script:events.Add('start')
                 $script:serviceStatus = 'Running'
             }
+            function Get-RemediationReportWaitReason { return $null }
             function Get-IntuneBusyReason {
                 if ($script:busyQueue.Count -gt 0) { return $script:busyQueue.Dequeue() }
                 return $null
@@ -983,50 +989,202 @@ public class RemovalRemediationTests
                 $script:cleaned.Add($TaskName)
             }
 
-            # 1. Idle immediately -> restarts once and cleans up.
+            # 1. Idle immediately -> stops, resets while stopped, starts, and cleans up.
             Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
-            "idle:$restarts,$($cleaned.Count)"
+            "idle:$($events -join '>')|$($cleaned.Count)"
 
-            # 2. Busy twice then idle -> waits, then restarts and cleans up.
-            $restarts = 0; $cleaned.Clear()
+            # 2. Busy twice then idle -> waits, then stops/resets/starts and cleans up.
+            $events.Clear(); $cleaned.Clear()
             $busyQueue.Enqueue('AgentExecutor is running')
             $busyQueue.Enqueue('Windows Installer is busy')
             Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
-            "busyThenIdle:$restarts,$($cleaned.Count)"
+            "busyThenIdle:$($events -join '>')|$($cleaned.Count)"
 
             # 3. Stays busy past MaxWaitSeconds -> skips restart, still cleans up.
-            $restarts = 0; $cleaned.Clear()
+            $events.Clear(); $cleaned.Clear()
             function Get-IntuneBusyReason { return 'AgentExecutor is running' }
             Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 0 -PollSeconds 0
-            "timeout:$restarts,$($cleaned.Count)"
+            "timeout:$($events -join '>')|$($cleaned.Count)"
 
-            # 4. Restart fails leaving service stopped -> recovers via Start-Service, still cleans up.
-            $restarts = 0; $recoveries = 0; $cleaned.Clear(); $throwOnRestart = $true
+            # 4. Stop fails leaving service stopped -> recovers via Start-Service, still cleans up.
+            $events.Clear(); $cleaned.Clear(); $throwOnStop = $true
             function Get-IntuneBusyReason { return $null }
             Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
-            "recover:$restarts,$recoveries,$serviceStatus,$($cleaned.Count)"
+            "recover:$($events -join '>')|$serviceStatus|$($cleaned.Count)"
 
             # 5. Service absent -> skips restart, still cleans up.
-            $restarts = 0; $cleaned.Clear(); $throwOnRestart = $false; $serviceStatus = $null
+            $events.Clear(); $cleaned.Clear(); $throwOnStop = $false; $serviceStatus = $null
             Invoke-IntuneSyncTask -TaskName '{{validTask}}' -MaxWaitSeconds 5 -PollSeconds 0
-            "missing:$restarts,$($cleaned.Count)"
+            "missing:$($events -join '>')|$($cleaned.Count)"
 
             # 6. Invalid task name -> ignored completely.
-            $restarts = 0; $cleaned.Clear(); $serviceStatus = 'Running'
+            $events.Clear(); $cleaned.Clear(); $serviceStatus = 'Running'
             Invoke-IntuneSyncTask -TaskName 'SomeOtherTask' -MaxWaitSeconds 5 -PollSeconds 0
-            "invalid:$restarts,$($cleaned.Count)"
+            "invalid:$($events -join '>')|$($cleaned.Count)"
             """);
 
         Assert.Equal(
             [
-                "idle:1,1",
-                "busyThenIdle:1,1",
-                "timeout:0,1",
-                "recover:1,1,Running,1",
-                "missing:0,1",
-                "invalid:0,0",
+                "idle:stop>reset:Stopped>start|1",
+                "busyThenIdle:stop>reset:Stopped>start|1",
+                "timeout:|1",
+                "recover:stop>start|Running|1",
+                "missing:|1",
+                "invalid:|0",
             ],
             results);
+    }
+
+    [Fact]
+    public void RemediationReportWaitRespectsImeDelayedPolicyResultUploadBeforeRestarting()
+    {
+        var work = TestPaths.NewTempDirectory();
+        var logPath = Path.Combine(work, "HealthScripts.log");
+        const string policyId = "a28891cb-f87b-4bb2-924d-8184a5a3d611";
+        const string otherPolicyId = "49a328d5-75a2-4a91-b0b3-d3f8dec4ed2b";
+        var project = Exe();
+        using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
+
+        var nowLocal = DateTime.Now;
+        var sinceUtc = nowLocal.AddSeconds(-60).ToUniversalTime();
+        string CmLine(DateTime localTime, string msg) =>
+            $"<![LOG[{msg}]LOG]!><time=\"{localTime:HH:mm:ss}.0000000\" date=\"{localTime.Month}-{localTime.Day}-{localTime.Year}\" component=\"HealthScripts\" context=\"\" type=\"1\" thread=\"9\" file=\"\">";
+
+        // 1. Empty / missing log within fallback window -> waits.
+        var noLog = Run(ps, $"[string](Get-RemediationReportWaitReason -PolicyId '{policyId}' -SinceUtc ([datetime]::Parse('{sinceUtc:o}').ToUniversalTime()) -MinFallbackSeconds 210 -SettleSeconds 0 -HealthLogPath {RemovalRemediation.Lit(logPath)})");
+        Assert.Contains("still be reporting", noLog.Single());
+
+        // 2. Post-detection finished and IME queued a 108s random report delay; another policy stopped in the meantime -> MUST keep waiting.
+        File.WriteAllLines(logPath,
+        [
+            CmLine(nowLocal.AddSeconds(-48), $"[HS] the post detection script result for {policyId} is True"),
+            CmLine(nowLocal.AddSeconds(-48), "[ODPR] starting to send report"),
+            CmLine(nowLocal.AddSeconds(-48), "Policy Result workload is delayed for 108 secs"),
+            CmLine(nowLocal.AddSeconds(-30), $"data in request = [{{\"PolicyId\":\"{otherPolicyId}\",\"Result\":3}}]"),
+            CmLine(nowLocal.AddSeconds(-30), "[HS] Runner----------------------------------------------------- policy poller stopped. ----------------------------------------------------- "),
+        ]);
+        var delayed = Run(ps, $"[string](Get-RemediationReportWaitReason -PolicyId '{policyId}' -SinceUtc ([datetime]::Parse('{sinceUtc:o}').ToUniversalTime()) -MinFallbackSeconds 210 -SettleSeconds 0 -HealthLogPath {RemovalRemediation.Lit(logPath)})");
+        Assert.Contains("delayed 108s", delayed.Single());
+
+        // 3. Our policy's report is sent and policy poller stops -> immediately ready (with SettleSeconds 0) and settles when SettleSeconds > 0.
+        File.AppendAllLines(logPath,
+        [
+            CmLine(nowLocal.AddSeconds(-2), "[HS] sending results to service.."),
+            CmLine(nowLocal.AddSeconds(-2), $"data in request = [{{\"PolicyId\":\"{policyId}\",\"Result\":4,\"RemediationStatus\":1}}]"),
+            CmLine(nowLocal.AddSeconds(-2), "[HS] Saving policy results for user: bf3cd73e-39e9-44d0-84ca-4555738ef4d7"),
+            CmLine(nowLocal.AddSeconds(-2), "[HS] Runner----------------------------------------------------- policy poller stopped. ----------------------------------------------------- "),
+        ]);
+        var settling = Run(ps, $"[string](Get-RemediationReportWaitReason -PolicyId '{policyId}' -SinceUtc ([datetime]::Parse('{sinceUtc:o}').ToUniversalTime()) -MinFallbackSeconds 210 -SettleSeconds 15 -HealthLogPath {RemovalRemediation.Lit(logPath)})");
+        Assert.Contains("finishing remediation reporting", settling.Single());
+
+        var ready = Run(ps, $"[string](Get-RemediationReportWaitReason -PolicyId '{policyId}' -SinceUtc ([datetime]::Parse('{sinceUtc:o}').ToUniversalTime()) -MinFallbackSeconds 210 -SettleSeconds 0 -HealthLogPath {RemovalRemediation.Lit(logPath)})");
+        Assert.Equal(string.Empty, ready.Single());
+    }
+
+    [Fact]
+    public void ResetIntuneWin32ReevaluationClearsMatchedSubgraphWithSlashHashAndPreservesFailedAppsInFallback()
+    {
+        var work = TestPaths.NewTempDirectory();
+        var testRegRoot = $@"Software\PackwrightTests\ImeSync_{Guid.NewGuid():N}";
+        const string userScope = "bf3cd73e-39e9-44d0-84ca-4555738ef4d7";
+        const string citrixId = "5aebf22d-5389-427e-b2a2-a47f3947287a";
+        const string edgeId = "1ce8262d-aa2f-41b3-85a5-b25c3780198f";
+        const string failedId = "9e36db01-0b4a-4b19-8865-fffd69c17009";
+        const string citrixHash = "gFP45+1KdsgVQt1/1snrKsW+5rz68DLYqN1VLEoU9j4=";
+        const string edgeHash = "7JyQ7RKBbZiOTbe9l9/lMldqnUpTOIdJKgysKawt2I8=";
+        const string failedHash = "fGSMejJi/zyTP1WmKmZzJPlkv9uRURrvHSYabNhCXG4=";
+
+        var project = new PackageProject();
+        project.App.Vendor = "Citrix Systems";
+        project.App.Name = "Citrix Workspace";
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.UninstallEntry, DisplayName = "Citrix Workspace*" });
+
+        var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+
+        using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64);
+        try
+        {
+            void SeedRegistry()
+            {
+                baseKey.DeleteSubKeyTree(testRegRoot, throwOnMissingSubKey: false);
+                using var root = baseKey.CreateSubKey(testRegRoot);
+                using (var grs = root.CreateSubKey($@"{userScope}\GRS"))
+                {
+                    using (var k = grs.CreateSubKey(citrixHash))
+                    {
+                        k.SetValue("SubgraphEvaluationTimeUTC", "12/18/2026 01:57:30");
+                        k.SetValue(citrixId, "12/18/2026 01:57:30");
+                    }
+
+                    using (var k = grs.CreateSubKey(edgeHash))
+                    {
+                        k.SetValue("SubgraphEvaluationTimeUTC", "12/18/2026 01:36:13");
+                    }
+
+                    using (var k = grs.CreateSubKey(failedHash))
+                    {
+                        k.SetValue("SubgraphEvaluationTimeUTC", "12/18/2026 02:01:46");
+                        k.SetValue(failedId, "12/18/2026 02:01:46");
+                    }
+                }
+
+                using (var rep = root.CreateSubKey($@"Reporting\{userScope}\{failedId}"))
+                {
+                    rep.SetValue("ReportingState", """{"EnforcementState":5000,"EnforcementErrorCode":-2147023293}""");
+                }
+            }
+
+            // 1. Targeted reset via AppWorkload.log -> clears ONLY Citrix's subgraph (handling '/' in the hash key), leaving Edge and failed app intact.
+            SeedRegistry();
+            File.WriteAllText(Path.Combine(work, "AppWorkload.log"),
+                $$"""
+                <![LOG[Get policies = [{"Id":"{{edgeId}}","Name":"Microsoft Edge for Windows 10 and later","Version":1},{"Id":"{{citrixId}}","Name":"Citrix Workspace 26.10.0.31","Version":1},{"Id":"{{failedId}}","Name":"Other Failing App","Version":1}]]LOG]!><time="02:16:21.0000000" date="12-18-2026" component="AppWorkload" context="" type="1" thread="10" file="">
+                <![LOG[[Win32App][GRSManager] App with id: {{citrixId}} has no recorded GRS value which will be treated as expired.
+                Hash = {{citrixHash}}]LOG]!><time="02:16:21.5596149" date="12-18-2026" component="AppWorkload" context="" type="1" thread="10" file="">
+                """);
+
+            using var ps = Shell(script);
+            var targetedCount = Run(ps, $"Reset-IntuneWin32Reevaluation -RegistryHive ([Microsoft.Win32.RegistryHive]::CurrentUser) -SubKeyPath {RemovalRemediation.Lit(testRegRoot)} -LogDirectory {RemovalRemediation.Lit(work)}");
+            Assert.Equal(["1"], targetedCount);
+
+            using (var grs = baseKey.OpenSubKey($@"{testRegRoot}\{userScope}\GRS")!)
+            {
+                using var citrixKey = grs.OpenSubKey(citrixHash)!;
+                Assert.Null(citrixKey.GetValue("SubgraphEvaluationTimeUTC"));
+                Assert.Null(citrixKey.GetValue(citrixId));
+
+                using var edgeKey = grs.OpenSubKey(edgeHash)!;
+                Assert.Equal("12/18/2026 01:36:13", edgeKey.GetValue("SubgraphEvaluationTimeUTC"));
+
+                using var failedKey = grs.OpenSubKey(failedHash)!;
+                Assert.Equal("12/18/2026 02:01:46", failedKey.GetValue("SubgraphEvaluationTimeUTC"));
+                Assert.Equal("12/18/2026 02:01:46", failedKey.GetValue(failedId));
+            }
+
+            // 2. Fallback reset (empty log dir) -> clears SubgraphEvaluationTimeUTC and compliant GRS, but preserves failed app's 24h GRS backoff.
+            SeedRegistry();
+            var emptyLogs = Directory.CreateDirectory(Path.Combine(work, "empty")).FullName;
+            var fallbackCount = Run(ps, $"Reset-IntuneWin32Reevaluation -RegistryHive ([Microsoft.Win32.RegistryHive]::CurrentUser) -SubKeyPath {RemovalRemediation.Lit(testRegRoot)} -LogDirectory {RemovalRemediation.Lit(emptyLogs)}");
+            Assert.Equal(["3"], fallbackCount);
+
+            using (var grs = baseKey.OpenSubKey($@"{testRegRoot}\{userScope}\GRS")!)
+            {
+                using var citrixKey = grs.OpenSubKey(citrixHash)!;
+                Assert.Null(citrixKey.GetValue("SubgraphEvaluationTimeUTC"));
+                Assert.Null(citrixKey.GetValue(citrixId));
+
+                using var edgeKey = grs.OpenSubKey(edgeHash)!;
+                Assert.Null(edgeKey.GetValue("SubgraphEvaluationTimeUTC"));
+
+                using var failedKey = grs.OpenSubKey(failedHash)!;
+                Assert.Null(failedKey.GetValue("SubgraphEvaluationTimeUTC"));
+                Assert.Equal("12/18/2026 02:01:46", failedKey.GetValue(failedId));
+            }
+        }
+        finally
+        {
+            baseKey.DeleteSubKeyTree(testRegRoot, throwOnMissingSubKey: false);
+        }
     }
 
     [Fact]

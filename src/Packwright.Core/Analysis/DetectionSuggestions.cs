@@ -371,10 +371,10 @@ public static partial class DetectionSuggestions
 
         // Like the other methods, the starting point finds this version or later.
         var version = Version.TryParse(entry.MinimumVersion.Trim(), out _) ? entry.MinimumVersion.Trim() : string.Empty;
-        var matchParts = new List<string> { $"$_.DisplayName -like {Ps.SingleQuote(name)}" };
+        var matchParts = new List<string> { $"$_.DisplayName -like {Ps.SingleQuote(Ps.LikePattern(name))}" };
         if (!string.IsNullOrWhiteSpace(entry.PublisherFilter))
         {
-            matchParts.Add($"$_.Publisher -like {Ps.SingleQuote(entry.PublisherFilter.Trim())}");
+            matchParts.Add($"$_.Publisher -like {Ps.SingleQuote(Ps.LikePattern(entry.PublisherFilter.Trim()))}");
         }
 
         if (version.Length > 0)

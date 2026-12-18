@@ -44,9 +44,9 @@ public static class DetectionScriptGenerator
         sb.AppendLine("#>");
         sb.AppendLine();
         sb.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
-        sb.AppendLine($"$displayName = {Ps.SingleQuote(name)}");
+        sb.AppendLine($"$displayName = {Ps.SingleQuote(Ps.LikePattern(name))}");
         sb.AppendLine($"$requiredVersion = {Ps.SingleQuote(rule.MinimumVersion.Trim())}");
-        sb.AppendLine($"$publisher = {Ps.SingleQuote(rule.PublisherFilter.Trim())}");
+        sb.AppendLine($"$publisher = {Ps.SingleQuote(Ps.LikePattern(rule.PublisherFilter.Trim()))}");
         sb.AppendLine();
         AppendConvertToDetectionVersion(sb);
         sb.AppendLine();

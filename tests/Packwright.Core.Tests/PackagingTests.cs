@@ -149,6 +149,49 @@ public class PackagingTests
     }
 
     [Fact]
+    public void PublishingChoicesAndHistoryKeepTheBuildCurrentAndOlderProjectsOpenWithTheDefaults()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT");
+        var fingerprint = ProjectFingerprint.Compute(project);
+        var current = Guid.NewGuid();
+        var earlier = Guid.NewGuid();
+        project.Status.LastBuildId = current;
+        project.Publishing.UninstallPrevious = true;
+        project.Publishing.CopyAssignments = true;
+        project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-1", AppId = "a-1", BuildId = earlier, PublishedAt = new DateTimeOffset(2026, 11, 1, 9, 0, 0, TimeSpan.Zero) });
+        project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-1", AppId = "a-2", BuildId = earlier, PublishedAt = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), DisplayName = "Contoso Agent", Version = "2.4.0" });
+        project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-2", AppId = "b-1", BuildId = earlier, PublishedAt = new DateTimeOffset(2026, 11, 15, 9, 0, 0, TimeSpan.Zero) });
+        project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-1", AppId = "a-3", BuildId = current, PublishedAt = new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero) });
+
+        Assert.Equal(fingerprint, ProjectFingerprint.Compute(project));
+        Assert.Equal(["a-2", "b-1"], project.Publishing.PreviousVersions(current).Select(p => p.AppId));
+        Assert.Equal("Contoso Agent 2.4.0", project.Publishing.PreviousVersions(current)[0].Title);
+        Assert.Equal(
+            [("SupersedeAppId", (string?)"a-2,b-1"), ("UninstallPreviousVersion", null), ("CopyAssignments", null)],
+            IntunePublisher.Parameters(project));
+
+        var loaded = ProjectSerializer.Deserialize(ProjectSerializer.Serialize(project));
+        Assert.True(loaded.Publishing.UninstallPrevious);
+        Assert.True(loaded.Publishing.CopyAssignments);
+        Assert.Equal(["a-1", "a-2", "b-1", "a-3"], loaded.Publishing.History.Select(p => p.AppId));
+        Assert.Equal(current, loaded.Publishing.History[3].BuildId);
+        Assert.DoesNotContain("\"title\"", ProjectSerializer.Serialize(loaded));
+
+        var node = System.Text.Json.Nodes.JsonNode.Parse(ProjectSerializer.Serialize(ProjectFactory.CreateFromInstaller(TestPaths.Msi)))!.AsObject();
+        node.Remove("publishing");
+        var older = ProjectSerializer.Deserialize(node.ToJsonString());
+        Assert.True(older.Publishing.SupersedePrevious);
+        Assert.False(older.Publishing.UninstallPrevious);
+        Assert.False(older.Publishing.CopyAssignments);
+        Assert.Empty(older.Publishing.History);
+        Assert.Empty(IntunePublisher.Parameters(older));
+
+        project.Publishing.SupersedePrevious = false;
+        Assert.Empty(IntunePublisher.Parameters(project));
+        Assert.Equal(".\\Publish-IntuneApp.ps1", IntunePublisher.CommandText(project));
+    }
+
+    [Fact]
     public void ProjectsSavedWith32BitSettingsOpenFor64BitWindows()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);

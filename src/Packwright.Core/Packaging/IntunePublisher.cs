@@ -1,0 +1,228 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Packwright.Core.Generation;
+using Packwright.Core.Models;
+
+namespace Packwright.Core.Packaging;
+
+/// <summary>What Publish-IntuneApp.ps1 reports when it finishes: the new app, what it superseded, or why it stopped.</summary>
+public sealed class PublishResult
+{
+    public Guid? BuildId { get; init; }
+    public string TenantId { get; init; } = string.Empty;
+    public string AppId { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public DateTimeOffset? Published { get; init; }
+    public string SupersededAppId { get; init; } = string.Empty;
+    public string SupersededDisplayName { get; init; } = string.Empty;
+    public string SupersededVersion { get; init; } = string.Empty;
+    public string SupersedenceType { get; init; } = string.Empty;
+    public int AssignmentsCopied { get; init; }
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+    public string? Error { get; init; }
+
+    public bool Succeeded => string.IsNullOrEmpty(Error) && AppId.Length > 0;
+
+    public PublishedApp ToPublishedApp() => new()
+    {
+        TenantId = TenantId,
+        AppId = AppId,
+        DisplayName = DisplayName,
+        Version = Version,
+        BuildId = BuildId,
+        PublishedAt = Published ?? DateTimeOffset.Now,
+        SupersededAppId = SupersededAppId,
+        SupersededDisplayName = SupersededDisplayName,
+        SupersededVersion = SupersededVersion,
+        SupersedenceType = SupersedenceType,
+        AssignmentsCopied = AssignmentsCopied,
+    };
+
+    /// <summary>Reads a result file, or returns null when there is none or it can't be read.</summary>
+    public static PublishResult? Read(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(path).TrimStart('\uFEFF'));
+            return doc.RootElement.ValueKind == JsonValueKind.Object ? From(doc.RootElement) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static PublishResult From(JsonElement root)
+    {
+        string Text(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : string.Empty;
+
+        var warnings = root.TryGetProperty("warnings", out var w) ? w.ValueKind switch
+        {
+            JsonValueKind.Array => w.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList(),
+            JsonValueKind.String => [w.GetString()!],
+            _ => [],
+        } : [];
+
+        return new PublishResult
+        {
+            BuildId = Guid.TryParse(Text("buildId"), out var build) ? build : null,
+            TenantId = Text("tenantId"),
+            AppId = Text("appId"),
+            DisplayName = Text("displayName"),
+            Version = Text("version"),
+            Published = DateTimeOffset.TryParse(Text("published"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when) ? when : null,
+            SupersededAppId = Text("supersededAppId"),
+            SupersededDisplayName = Text("supersededDisplayName"),
+            SupersededVersion = Text("supersededVersion"),
+            SupersedenceType = Text("supersedenceType"),
+            AssignmentsCopied = root.TryGetProperty("assignmentsCopied", out var copied) && copied.ValueKind == JsonValueKind.Number && copied.TryGetInt32(out var count) ? count : 0,
+            Warnings = warnings,
+            Error = Text("error") is { Length: > 0 } error ? error : null,
+        };
+    }
+}
+
+/// <summary>How Packwright starts Publish-IntuneApp.ps1, and where the script writes its result.</summary>
+public sealed record PublishLaunch(ProcessStartInfo Start, string ScriptPath, string ResultPath, string Command);
+
+/// <summary>Runs Publish-IntuneApp.ps1 for a project and reads what it published.</summary>
+public static class IntunePublisher
+{
+    public const string ScriptName = "Publish-IntuneApp.ps1";
+
+    /// <summary>Where the script writes its result when someone runs it from PowerShell.</summary>
+    public const string ResultName = "Publish-Result.json";
+
+    /// <summary>The script's parameters for the next publish of the project. A switch has no value.</summary>
+    public static IReadOnlyList<(string Name, string? Value)> Parameters(PackageProject project)
+    {
+        var parameters = new List<(string, string?)>();
+        var publishing = project.Publishing;
+        if (publishing.SupersedePrevious && publishing.PreviousVersions(project.Status.LastBuildId) is { Count: > 0 } previous)
+        {
+            parameters.Add(("SupersedeAppId", string.Join(",", previous.Select(p => p.AppId))));
+            if (publishing.UninstallPrevious)
+            {
+                parameters.Add(("UninstallPreviousVersion", null));
+            }
+
+            if (publishing.CopyAssignments)
+            {
+                parameters.Add(("CopyAssignments", null));
+            }
+        }
+
+        return parameters;
+    }
+
+    /// <summary>The command to run from the Intune folder, such as <c>.\Publish-IntuneApp.ps1 -SupersedeAppId '…'</c>.</summary>
+    public static string CommandText(PackageProject project) => ".\\" + ScriptName + Arguments(Parameters(project));
+
+    private static string Arguments(IEnumerable<(string Name, string? Value)> parameters) =>
+        string.Concat(parameters.Select(p => " -" + p.Name + (p.Value is null ? string.Empty : " " + Ps.SingleQuote(p.Value))));
+
+    /// <summary>
+    /// Starts Windows PowerShell in a window of its own, so the administrator signs in and follows the upload there.
+    /// If the script can't start, for example without the Microsoft.Graph.Authentication module, the error still
+    /// reaches <paramref name="resultPath"/>.
+    /// </summary>
+    public static PublishLaunch CreateLaunch(string intuneFolder, PackageProject project, string resultPath)
+    {
+        var script = Path.Combine(intuneFolder, ScriptName);
+        var title = $"Publishing {IntuneArtifacts.DisplayName(project)} {project.App.Version.Trim()} to Intune".Trim();
+        var command = WrapperScript(script, resultPath, Parameters(project), title);
+        var start = new ProcessStartInfo(WindowsPowerShell())
+        {
+            UseShellExecute = false,
+            CreateNoWindow = false,
+            WorkingDirectory = intuneFolder,
+        };
+        foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return new PublishLaunch(start, script, resultPath, command);
+    }
+
+    internal static string WrapperScript(string scriptPath, string resultPath, IEnumerable<(string Name, string? Value)> parameters, string title) => $$"""
+        $ErrorActionPreference = 'Stop'
+        $resultPath = {{Ps.SingleQuote(resultPath)}}
+        try { $Host.UI.RawUI.WindowTitle = {{Ps.SingleQuote(title)}} } catch { }
+        try
+        {
+            & {{Ps.SingleQuote(scriptPath)}} -ResultPath $resultPath{{Arguments(parameters)}}
+        }
+        catch
+        {
+            Write-Host ''
+            Write-Host $_.Exception.Message -ForegroundColor Red
+            if (!(Test-Path -LiteralPath $resultPath))
+            {
+                $failure = [ordered]@{ error = $_.Exception.Message }
+                [System.IO.File]::WriteAllText($resultPath, (ConvertTo-Json -InputObject $failure), [System.Text.UTF8Encoding]::new($false))
+            }
+
+            exit 1
+        }
+        """;
+
+    /// <summary>
+    /// Publishes the built package with <paramref name="run"/> starting PowerShell, and returns what it reported.
+    /// The script writes its result to the Intune folder, as when someone runs it themselves, so a publish that
+    /// outlives Packwright is still recorded the next time the project opens.
+    /// </summary>
+    public static async Task<PublishResult> RunAsync(string intuneFolder, PackageProject project, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default)
+    {
+        var resultPath = Path.Combine(intuneFolder, ResultName);
+        if (!TryDelete(resultPath))
+        {
+            resultPath = Path.Combine(Path.GetTempPath(), $"packwright-publish-{Guid.NewGuid():N}.json");
+        }
+
+        var exitCode = await run(CreateLaunch(intuneFolder, project, resultPath), ct).ConfigureAwait(false);
+        return PublishResult.Read(resultPath) ?? new PublishResult
+        {
+            Error = exitCode == 0
+                ? "Publishing finished without saying which app it created. Check Intune for the new app."
+                : "The PowerShell window closed before publishing finished. If Intune shows an unfinished app, delete it.",
+        };
+    }
+
+    private static bool TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Starts PowerShell in its own window and waits until it closes.</summary>
+    public static async Task<int> RunInWindowAsync(PublishLaunch launch, CancellationToken ct)
+    {
+        using var process = Process.Start(launch.Start) ?? throw new InvalidOperationException("Couldn't start Windows PowerShell.");
+        await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        return process.ExitCode;
+    }
+
+    /// <summary>The result someone's own run of the script left in the Intune folder, if any.</summary>
+    public static PublishResult? ReadManualResult(string intuneFolder) => PublishResult.Read(Path.Combine(intuneFolder, ResultName));
+
+    private static string WindowsPowerShell()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+        return File.Exists(path) ? path : "powershell.exe";
+    }
+}

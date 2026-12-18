@@ -334,7 +334,7 @@ public static partial class PackageBuilder
         var packageMac = Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archivePath).Encryption.Mac);
         Report($"Created {intunewinName} ({new FileInfo(archivePath).Length / 1024.0 / 1024.0:0.0} MB)");
 
-        await File.WriteAllTextAsync(Path.Combine(intuneDir, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, intunewinName, detectionFile, iconFile), new UTF8Encoding(true), ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(intuneDir, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, intunewinName, detectionFile, iconFile, result.BuildId), new UTF8Encoding(true), ct).ConfigureAwait(false);
         var definition = IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile, result.BuildId, packageMac, iconFile);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "IntuneApp.json"), definition, new UTF8Encoding(false), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "README.txt"), IntuneReadme(project, intunewinName, detectionFile), new UTF8Encoding(false), ct).ConfigureAwait(false);

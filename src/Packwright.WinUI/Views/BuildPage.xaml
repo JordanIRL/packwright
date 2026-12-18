@@ -770,9 +770,13 @@
                                 <c:GlyphIcon IconKey="cloud-upload" GlyphSize="20" Tone="Accent" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1" Style="{StaticResource SectionHeadingStyle}" Text="Publish Win32 app" VerticalAlignment="Center" />
                                 <c:StatusBadge Grid.Column="2" Text="Ready" Tone="Success"
-                                               Visibility="{x:Bind local:Bind.Visible(Vm.CanPublish), Mode=OneWay}" />
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.ShowPublishReadyBadge), Mode=OneWay}" />
+                                <c:StatusBadge Grid.Column="2" Text="Published" Tone="Success"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.ShowPublishedBadge), Mode=OneWay}" />
+                                <c:StatusBadge Grid.Column="2" Text="Publishing" Tone="Accent"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.IsPublishing), Mode=OneWay}" />
                                 <c:StatusBadge Grid.Column="2" Text="Build required" Tone="Warning"
-                                               Visibility="{x:Bind local:Bind.Collapsed(Vm.CanPublish), Mode=OneWay}" />
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.ShowBuildRequiredBadge), Mode=OneWay}" />
                             </Grid>
 
                             <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
@@ -785,8 +789,57 @@
                                 </StackPanel>
                             </Border>
 
+                            <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviousVersion), Mode=OneWay}">
+                                <TextBlock FontSize="13.5" TextWrapping="Wrap" Text="{x:Bind Vm.PreviousVersionText, Mode=OneWay}" />
+                                <CheckBox IsChecked="{x:Bind Vm.SupersedePrevious, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                    <TextBlock TextWrapping="Wrap" Text="Supersede it, so this version updates or replaces it on devices" />
+                                </CheckBox>
+                                <StackPanel Margin="28,0,0,0" Spacing="4" Visibility="{x:Bind local:Bind.Visible(Vm.SupersedePrevious), Mode=OneWay}">
+                                    <CheckBox IsChecked="{x:Bind Vm.UninstallPrevious, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                        <TextBlock TextWrapping="Wrap" Text="Uninstall it first. Leave this off when this installer updates it in place." />
+                                    </CheckBox>
+                                    <CheckBox IsChecked="{x:Bind Vm.CopyAssignments, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                                        <TextBlock TextWrapping="Wrap" Text="Copy its assignments. This version starts deploying to the same groups, and copies people installed from Company Portal update automatically." />
+                                    </CheckBox>
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.ShowAssignmentReminder), Mode=OneWay}"
+                                               Text="Intune only updates devices this version is assigned to. Assign it after publishing." />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:GlyphIcon IconKey="cloud-upload" />
+                                        <TextBlock Text="{x:Bind Vm.PublishButtonLabel, Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                                <ProgressRing Width="18" Height="18" VerticalAlignment="Center"
+                                              IsActive="{x:Bind Vm.IsPublishing, Mode=OneWay}"
+                                              Visibility="{x:Bind local:Bind.Visible(Vm.IsPublishing), Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.IsPublishing), Mode=OneWay}"
+                                           Text="Sign in as an Intune administrator and follow the upload in the PowerShell window." />
+                            </StackPanel>
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Success"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.IsPublished), Mode=OneWay}"
+                                     Message="{x:Bind Vm.PublishedText, Mode=OneWay}">
+                                <InfoBar.ActionButton>
+                                    <Button Content="Copy app ID" Command="{x:Bind Vm.CopyPublishedAppIdCommand}" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasPublishWarnings), Mode=OneWay}"
+                                     Message="{x:Bind Vm.PublishWarnings, Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasPublishError), Mode=OneWay}"
+                                     Message="{x:Bind Vm.PublishError, Mode=OneWay}" />
+
                             <TextBlock FontSize="13.5" TextWrapping="Wrap"
-                                       Text="Open PowerShell in the Intune folder, run Publish-IntuneApp.ps1 and sign in as an Intune administrator. It uploads the .intunewin file with its name, commands, return codes and detection rule." />
+                                       Text="Packwright runs Publish-IntuneApp.ps1 from the Intune folder. It uploads the .intunewin file with its name, commands, return codes and detection rule. To run it yourself, open PowerShell in the Intune folder and run this command. Packwright records what it published when you next open this page." />
 
                             <Border Style="{StaticResource CodeBlockStyle}">
                                 <Grid ColumnSpacing="10">
@@ -794,7 +847,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.PublishCommandText}"
+                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.PublishCommandText, Mode=OneWay}"
                                                TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
                                     <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
                                             Command="{x:Bind Vm.CopyPublishCommandCommand}">

@@ -203,7 +203,7 @@ public static class IntuneArtifacts
     /// A script that publishes the package as a Win32 app through Microsoft Graph. The administrator who runs it signs in
     /// through the Windows sign-in window, so it needs no app registration or tenant ID.
     /// </summary>
-    public static string PublishScript(PackageProject project, string intunewinFileName, string? detectionScriptFileName, string? iconFileName)
+    public static string PublishScript(PackageProject project, string intunewinFileName, string? detectionScriptFileName, string? iconFileName, Guid? buildId = null)
     {
         var i = project.Intune;
         var sb = new StringBuilder();
@@ -229,23 +229,65 @@ public static class IntuneArtifacts
         L();
         L(".DESCRIPTION");
         L("Creates the Win32 app, uploads the .intunewin package and sets its detection rules, requirements and return codes.");
-        L("It isn't assigned to anyone: assign it in the Intune admin center under Apps > Windows.");
+        L("With -SupersedeAppId it updates or replaces an earlier version of the app. Intune applies that only on devices this");
+        L("version is assigned to. It isn't assigned to anyone unless -CopyAssignments gives it the earlier version's");
+        L("assignments: otherwise assign it in the Intune admin center under Apps > Windows.");
         foreach (var line in GraphSignIn.Help(permissions))
         {
             L(line);
         }
 
         L();
+        L(".PARAMETER SupersedeAppId");
+        L("The Intune app ID of the earlier version this one supersedes. Packwright passes the last app it published from");
+        L("this project. Separate several IDs with commas: only the one in the tenant you sign in to is used.");
+        L();
+        L(".PARAMETER UninstallPreviousVersion");
+        L("Intune uninstalls the earlier version before installing this one, instead of letting this installer update it.");
+        L();
+        L(".PARAMETER CopyAssignments");
+        L("Gives this version the earlier version's assignments. Available assignments also update copies people installed");
+        L("from Company Portal.");
+        L();
+        L(".PARAMETER ResultPath");
+        L($"Where to write what was published, for Packwright. By default {IntunePublisherResultName} next to this script.");
+        L();
         L(".EXAMPLE");
         L(".\\Publish-IntuneApp.ps1");
+        L();
+        L(".EXAMPLE");
+        L(".\\Publish-IntuneApp.ps1 -SupersedeAppId '00000000-0000-0000-0000-000000000000' -CopyAssignments");
         L("#>");
         L();
         L("[CmdletBinding()]");
-        L("param ()");
+        L("param (");
+        L("    [System.String]$SupersedeAppId,");
+        L("    [switch]$UninstallPreviousVersion,");
+        L("    [switch]$CopyAssignments,");
+        L($"    [System.String]$ResultPath = (Join-Path -Path $PSScriptRoot -ChildPath '{IntunePublisherResultName}')");
+        L(")");
         L();
         L("$ErrorActionPreference = 'Stop'");
         L("$graph = 'https://graph.microsoft.com/beta'");
         L($"$packageFile = {Ps.SingleQuote(intunewinFileName)}");
+        L();
+        L("# What was published, for Packwright.");
+        L("$warnings = [System.Collections.Generic.List[System.String]]::new()");
+        L("$result = [ordered]@{");
+        L($"    buildId = {(buildId is { } id ? Ps.SingleQuote(id.ToString()) : "$null")}");
+        L("    tenantId = $null");
+        L("    appId = $null");
+        L($"    displayName = {Ps.SingleQuote(name)}");
+        L($"    version = {Ps.SingleQuote(project.App.Version.Trim())}");
+        L("    published = $null");
+        L("    supersededAppId = $null");
+        L("    supersededDisplayName = $null");
+        L("    supersededVersion = $null");
+        L("    supersedenceType = $null");
+        L("    assignmentsCopied = 0");
+        L("    warnings = $warnings");
+        L("    error = $null");
+        L("}");
         Raw("""
 
             function Invoke-Graph([System.String]$Method, [System.String]$Path, $Body)
@@ -289,6 +331,83 @@ public static class IntuneArtifacts
         }
 
         Raw("""
+
+            # Writes what was published, or why publishing stopped, to the result file.
+            function Write-PublishResult
+            {
+                if (!$ResultPath)
+                {
+                    return
+                }
+
+                $result.published = [System.DateTime]::UtcNow.ToString('o')
+                $result.warnings = [System.String[]]$warnings.ToArray()
+                try
+                {
+                    [System.IO.File]::WriteAllText($ResultPath, (ConvertTo-Json -InputObject $result -Depth 5), [System.Text.UTF8Encoding]::new($false))
+                }
+                catch
+                {
+                    Write-Warning "Couldn't write the result to ${ResultPath}: $($_.Exception.Message)"
+                }
+            }
+
+            function Add-PublishWarning([System.String]$Message)
+            {
+                Write-Warning $Message
+                $warnings.Add($Message)
+            }
+
+            # A copy of an assignment of the earlier version. Available assignments can update copies people installed
+            # from Company Portal.
+            function ConvertTo-AssignmentCopy($Assignment, [switch]$AutoUpdate)
+            {
+                $copy = [ordered]@{
+                    '@odata.type' = '#microsoft.graph.mobileAppAssignment'
+                    intent = $Assignment.intent
+                    target = $Assignment.target
+                }
+
+                # Copy the settings, so turning on auto-update leaves the earlier version's unchanged.
+                $settings = $null
+                if ($Assignment.settings -is [System.Collections.IDictionary])
+                {
+                    $settings = @{}
+                    foreach ($key in $Assignment.settings.Keys)
+                    {
+                        $settings[$key] = $Assignment.settings[$key]
+                    }
+                }
+                elseif ($Assignment.settings)
+                {
+                    $settings = $Assignment.settings
+                }
+
+                if ($AutoUpdate -and $Assignment.intent -eq 'available' -and $Assignment.target.'@odata.type' -ne '#microsoft.graph.exclusionGroupAssignmentTarget')
+                {
+                    if (!$settings)
+                    {
+                        $settings = @{ '@odata.type' = '#microsoft.graph.win32LobAppAssignmentSettings' }
+                    }
+
+                    $settings['autoUpdateSettings'] = @{ '@odata.type' = '#microsoft.graph.win32LobAppAutoUpdateSettings'; autoUpdateSupersededApps = 'enabled' }
+                }
+
+                if ($settings)
+                {
+                    $copy.settings = $settings
+                }
+
+                $copy
+            }
+
+            # An error that stops publishing still reaches the result file.
+            trap
+            {
+                $result.error = $_.Exception.Message
+                Write-PublishResult
+                break
+            }
 
             # Waits until Intune has finished a step of the upload, such as azureStorageUriRequest or commitFile.
             function Wait-Upload([System.String]$Path, [System.String]$Stage)
@@ -342,6 +461,8 @@ public static class IntuneArtifacts
         {
             L(line);
         }
+
+        L("$result.tenantId = [System.String](Get-MgContext).TenantId");
 
         if (scopeTags.Count > 0)
         {
@@ -620,10 +741,118 @@ public static class IntuneArtifacts
                 $archive.Dispose()
             }
 
-            Write-Host "Created '$($created.displayName)' with ID $($created.id). Assign it under Apps > Windows."
+            $result.appId = $created.id
+
+            # Link this version to the earlier one. Intune then updates or replaces it on devices this version is assigned to.
+            $previous = $null
+            foreach ($candidate in @($SupersedeAppId -split '[,;\s]+' | Where-Object { $_ }))
+            {
+                if ($candidate -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+                {
+                    continue
+                }
+
+                try
+                {
+                    $found = Invoke-Graph -Method GET -Path "deviceAppManagement/mobileApps/$candidate"
+                }
+                catch
+                {
+                    # Not in this tenant, or deleted.
+                    continue
+                }
+
+                if ($found.'@odata.type' -eq '#microsoft.graph.win32LobApp')
+                {
+                    $previous = $found
+                    break
+                }
+            }
+
+            if ($SupersedeAppId -and !$previous)
+            {
+                Add-PublishWarning "The earlier version isn't in this tenant any more, so this version doesn't supersede it."
+            }
+
+            if ($previous)
+            {
+                $type = if ($UninstallPreviousVersion) { 'replace' } else { 'update' }
+                try
+                {
+                    $null = Invoke-Graph -Method POST -Path "$appPath/updateRelationships" -Body @{
+                        relationships = @(
+                            [ordered]@{
+                                '@odata.type' = '#microsoft.graph.mobileAppSupersedence'
+                                targetId = $previous.id
+                                supersedenceType = $type
+                            }
+                        )
+                    }
+                    $result.supersededAppId = $previous.id
+                    $result.supersededDisplayName = $previous.displayName
+                    $result.supersededVersion = $previous.displayVersion
+                    $result.supersedenceType = $type
+                    if ($type -eq 'replace')
+                    {
+                        Write-Host "It replaces '$($previous.displayName)' $($previous.displayVersion): Intune uninstalls that first."
+                    }
+                    else
+                    {
+                        Write-Host "It updates '$($previous.displayName)' $($previous.displayVersion)."
+                    }
+                }
+                catch
+                {
+                    Add-PublishWarning "Couldn't link it to '$($previous.displayName)': $($_.Exception.Message)"
+                    $previous = $null
+                }
+            }
+
+            if ($previous -and $CopyAssignments)
+            {
+                try
+                {
+                    $assignments = @((Invoke-Graph -Method GET -Path "deviceAppManagement/mobileApps/$($previous.id)/assignments").value | Where-Object { $_ })
+                    if ($assignments.Count -eq 0)
+                    {
+                        Add-PublishWarning "'$($previous.displayName)' has no assignments to copy."
+                    }
+                    else
+                    {
+                        try
+                        {
+                            $null = Invoke-Graph -Method POST -Path "$appPath/assign" -Body @{ mobileAppAssignments = @($assignments | ForEach-Object { ConvertTo-AssignmentCopy -Assignment $_ -AutoUpdate }) }
+                        }
+                        catch
+                        {
+                            # Copy them unchanged if Intune doesn't take auto-update on one of them.
+                            $null = Invoke-Graph -Method POST -Path "$appPath/assign" -Body @{ mobileAppAssignments = @($assignments | ForEach-Object { ConvertTo-AssignmentCopy -Assignment $_ }) }
+                            Add-PublishWarning "Copied the assignments without updating copies people installed from Company Portal: $($_.Exception.Message)"
+                        }
+
+                        $result.assignmentsCopied = $assignments.Count
+                    }
+                }
+                catch
+                {
+                    Add-PublishWarning "Couldn't copy the assignments of '$($previous.displayName)': $($_.Exception.Message)"
+                }
+            }
+
+            Write-PublishResult
+            if ($result.assignmentsCopied -gt 0)
+            {
+                Write-Host "Created '$($created.displayName)' with ID $($created.id) and $($result.assignmentsCopied) assignment(s) of the earlier version."
+            }
+            else
+            {
+                Write-Host "Created '$($created.displayName)' with ID $($created.id). Assign it under Apps > Windows."
+            }
             """);
         return sb.ToString();
     }
+
+    private const string IntunePublisherResultName = Packaging.IntunePublisher.ResultName;
 
     /// <summary>The delegated Microsoft Graph permission Publish-IntuneApp.ps1 asks for.</summary>
     public const string AppPermission = "DeviceManagementApps.ReadWrite.All";

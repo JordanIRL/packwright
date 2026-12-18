@@ -53,6 +53,10 @@ public partial class PackageProject : ObservableObject
     [ObservableProperty]
     public partial ProjectStatus Status { get; set; } = new();
 
+    /// <summary>How new versions are published to Intune, and the apps already published from this project.</summary>
+    [ObservableProperty]
+    public partial PublishingSettings Publishing { get; set; } = new();
+
     /// <summary>Full path of the project file on disk. Not serialized.</summary>
     [JsonIgnore]
     public string? FilePath { get; set; }

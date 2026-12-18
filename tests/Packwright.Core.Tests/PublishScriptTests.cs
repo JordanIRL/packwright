@@ -95,6 +95,12 @@ public class PublishScriptTests
         Assert.Contains("commitFileFailed", error.Message);
         Assert.True(graph.Deleted);
         Assert.Null(graph.CommittedVersion);
+
+        var result = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.False(result.Succeeded);
+        Assert.Contains("commitFileFailed", result.Error);
+        Assert.Equal(string.Empty, result.AppId);
+        Assert.Equal("tenant-1", result.TenantId);
     }
 
     [Fact]
@@ -156,11 +162,14 @@ public class PublishScriptTests
         {
             Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
             Assert.StartsWith("#Requires -Modules @{ ModuleName = 'Microsoft.Graph.Authentication'; ModuleVersion = '2.34.0' }", script);
-            Assert.Contains("param ()", script);
-            Assert.DoesNotContain("TenantId", script, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("-TenantId", script, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("$TenantId", script, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("ClientId", script, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("DeviceCode", script, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(script.Split("\r\n"), line => line.StartsWith("Connect-MgGraph -Scopes ", StringComparison.Ordinal) && line.EndsWith(" -NoWelcome", StringComparison.Ordinal));
         }
+
+        Assert.Contains("param ()", scripts[1]);
     }
 
     [Fact]
@@ -230,12 +239,164 @@ public class PublishScriptTests
         Assert.Equal("Get-FileContent 'Detection.ps1'", fields["scriptContent"]);
     }
 
+    [Fact]
+    public async Task ANewVersionSupersedesTheEarlierOneInThisTenantAndTakesItsAssignments()
+    {
+        const string earlier = "5aebf22d-5389-427e-b2a2-a47f3947287a";
+        const string otherTenant = "9e36db01-0b4a-4b19-8865-fffd69c17009";
+        var folder = await IntuneFolder(GeneratorTests.RichProject(), buildId: Guid.Parse("11111111-2222-3333-4444-555555555555"));
+        var graph = new FakeGraph();
+        graph.Existing[earlier] = ("Contoso Agent", "2.4.0",
+        [
+            new Hashtable
+            {
+                ["id"] = "a1",
+                ["intent"] = "required",
+                ["source"] = "direct",
+                ["target"] = new Hashtable { ["@odata.type"] = "#microsoft.graph.groupAssignmentTarget", ["groupId"] = "g-required" },
+                ["settings"] = new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobAppAssignmentSettings", ["notifications"] = "hideAll" },
+            },
+            new Hashtable
+            {
+                ["id"] = "a2",
+                ["intent"] = "available",
+                ["target"] = new Hashtable
+                {
+                    ["@odata.type"] = "#microsoft.graph.groupAssignmentTarget",
+                    ["groupId"] = "g-available",
+                    ["deviceAndAppManagementAssignmentFilterId"] = "f-1",
+                    ["deviceAndAppManagementAssignmentFilterType"] = "include",
+                },
+            },
+            new Hashtable
+            {
+                ["id"] = "a3",
+                ["intent"] = "available",
+                ["target"] = new Hashtable { ["@odata.type"] = "#microsoft.graph.exclusionGroupAssignmentTarget", ["groupId"] = "g-excluded" },
+            },
+        ]);
+
+        Run(graph, Path.Combine(folder, "Publish-IntuneApp.ps1"), $"-SupersedeAppId '{otherTenant},{earlier}' -CopyAssignments");
+
+        Assert.Equal("1", graph.CommittedVersion);
+        var relationship = Assert.Single(graph.Relationships!.Value.GetProperty("relationships").EnumerateArray());
+        Assert.Equal("#microsoft.graph.mobileAppSupersedence", relationship.GetProperty("@odata.type").GetString());
+        Assert.Equal(earlier, relationship.GetProperty("targetId").GetString());
+        Assert.Equal("update", relationship.GetProperty("supersedenceType").GetString());
+
+        var copies = Assert.Single(graph.AssignCalls).GetProperty("mobileAppAssignments").EnumerateArray().ToList();
+        Assert.Equal(3, copies.Count);
+        Assert.All(copies, c => Assert.False(c.TryGetProperty("id", out _) || c.TryGetProperty("source", out _)));
+        Assert.Equal("required", copies[0].GetProperty("intent").GetString());
+        Assert.Equal("g-required", copies[0].GetProperty("target").GetProperty("groupId").GetString());
+        Assert.Equal("hideAll", copies[0].GetProperty("settings").GetProperty("notifications").GetString());
+        Assert.False(copies[0].GetProperty("settings").TryGetProperty("autoUpdateSettings", out _));
+        Assert.Equal("f-1", copies[1].GetProperty("target").GetProperty("deviceAndAppManagementAssignmentFilterId").GetString());
+        Assert.Equal("enabled", copies[1].GetProperty("settings").GetProperty("autoUpdateSettings").GetProperty("autoUpdateSupersededApps").GetString());
+        Assert.False(copies[2].TryGetProperty("settings", out _));
+
+        var result = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.True(result.Succeeded);
+        Assert.Equal(Guid.Parse("11111111-2222-3333-4444-555555555555"), result.BuildId);
+        Assert.Equal("tenant-1", result.TenantId);
+        Assert.Equal("app-1", result.AppId);
+        Assert.Equal(IntuneArtifacts.DisplayName(GeneratorTests.RichProject()), result.DisplayName);
+        Assert.Equal(earlier, result.SupersededAppId);
+        Assert.Equal("Contoso Agent", result.SupersededDisplayName);
+        Assert.Equal("2.4.0", result.SupersededVersion);
+        Assert.Equal("update", result.SupersedenceType);
+        Assert.Equal(3, result.AssignmentsCopied);
+        Assert.Empty(result.Warnings);
+        Assert.NotNull(result.Published);
+    }
+
+    [Fact]
+    public async Task ReplacingAskedForAnUninstallFirstAndAMissingEarlierVersionOnlyWarns()
+    {
+        const string earlier = "5aebf22d-5389-427e-b2a2-a47f3947287a";
+        var folder = await IntuneFolder(GeneratorTests.RichProject());
+        var graph = new FakeGraph();
+        graph.Existing[earlier] = ("Contoso Agent", "2.4.0", []);
+
+        Run(graph, Path.Combine(folder, "Publish-IntuneApp.ps1"), $"-SupersedeAppId '{earlier}' -UninstallPreviousVersion -CopyAssignments");
+
+        Assert.Equal("replace", Assert.Single(graph.Relationships!.Value.GetProperty("relationships").EnumerateArray()).GetProperty("supersedenceType").GetString());
+        Assert.Empty(graph.AssignCalls);
+        var replaced = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.Equal("replace", replaced.SupersedenceType);
+        Assert.Equal(["'Contoso Agent' has no assignments to copy."], replaced.Warnings);
+
+        var gone = new FakeGraph();
+        Run(gone, Path.Combine(folder, "Publish-IntuneApp.ps1"), $"-SupersedeAppId '{earlier}' -CopyAssignments");
+
+        Assert.Equal("1", gone.CommittedVersion);
+        Assert.False(gone.Deleted);
+        Assert.Null(gone.Relationships);
+        Assert.Empty(gone.AssignCalls);
+        var result = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.True(result.Succeeded);
+        Assert.Equal(string.Empty, result.SupersededAppId);
+        Assert.Contains("isn't in this tenant", Assert.Single(result.Warnings));
+    }
+
+    [Fact]
+    public async Task AssignmentsAreCopiedUnchangedWhenIntuneRefusesAutoUpdate()
+    {
+        const string earlier = "5aebf22d-5389-427e-b2a2-a47f3947287a";
+        var folder = await IntuneFolder(GeneratorTests.RichProject());
+        var graph = new FakeGraph { RejectAutoUpdate = true };
+        graph.Existing[earlier] = ("Contoso Agent", "2.4.0",
+        [
+            new Hashtable { ["intent"] = "available", ["target"] = new Hashtable { ["@odata.type"] = "#microsoft.graph.allLicensedUsersAssignmentTarget" } },
+        ]);
+
+        Run(graph, Path.Combine(folder, "Publish-IntuneApp.ps1"), $"-SupersedeAppId '{earlier}' -CopyAssignments");
+
+        var copy = Assert.Single(Assert.Single(graph.AssignCalls).GetProperty("mobileAppAssignments").EnumerateArray());
+        Assert.False(copy.TryGetProperty("settings", out _));
+        var result = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.Equal(1, result.AssignmentsCopied);
+        Assert.Contains("without updating copies people installed from Company Portal", Assert.Single(result.Warnings));
+    }
+
+    [Fact]
+    public void ThePublishWindowRecordsWhyTheScriptCouldNotRun()
+    {
+        var folder = TestPaths.NewTempDirectory();
+        File.WriteAllText(Path.Combine(folder, IntunePublisher.ScriptName), """
+            param([string]$SupersedeAppId, [switch]$UninstallPreviousVersion, [switch]$CopyAssignments, [string]$ResultPath)
+            throw "The script needs the Microsoft.Graph.Authentication module. Packwright passed: $SupersedeAppId $CopyAssignments"
+            """);
+        var project = GeneratorTests.RichProject();
+        project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-1", AppId = "5aebf22d-5389-427e-b2a2-a47f3947287a", BuildId = Guid.NewGuid(), PublishedAt = DateTimeOffset.Now });
+        project.Publishing.CopyAssignments = true;
+        var resultPath = Path.Combine(folder, "Result's.json");
+
+        var launch = IntunePublisher.CreateLaunch(folder, project, resultPath);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(launch.Command));
+        var state = InitialSessionState.CreateDefault2();
+        if (OperatingSystem.IsWindows())
+        {
+            state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        }
+
+        using (var ps = PowerShell.Create(state))
+        {
+            ps.AddScript(launch.Command);
+            ps.Invoke();
+        }
+
+        var result = PublishResult.Read(resultPath)!;
+        Assert.False(result.Succeeded);
+        Assert.Equal("The script needs the Microsoft.Graph.Authentication module. Packwright passed: 5aebf22d-5389-427e-b2a2-a47f3947287a True", result.Error);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static readonly byte[] FakeIcon = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
 
     /// <summary>An Intune folder as a build writes it, with a package of about <paramref name="contentBytes"/> of random data.</summary>
-    private static async Task<string> IntuneFolder(PackageProject project, int contentBytes = 1024, bool icon = false)
+    private static async Task<string> IntuneFolder(PackageProject project, int contentBytes = 1024, bool icon = false, Guid? buildId = null)
     {
         var source = TestPaths.NewTempDirectory();
         File.WriteAllBytes(Path.Combine(source, IntuneArtifacts.SetupFile), [0x4D, 0x5A]);
@@ -248,7 +409,7 @@ public class PublishScriptTests
             File.WriteAllBytes(Path.Combine(folder, "Icon.png"), FakeIcon);
         }
 
-        File.WriteAllText(Path.Combine(folder, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, PackageFile, null, icon ? "Icon.png" : null), new UTF8Encoding(true));
+        File.WriteAllText(Path.Combine(folder, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, PackageFile, null, icon ? "Icon.png" : null, buildId), new UTF8Encoding(true));
         return folder;
     }
 
@@ -262,7 +423,7 @@ public class PublishScriptTests
         return copy.ToArray();
     }
 
-    private static void Run(FakeGraph graph, string script)
+    private static void Run(FakeGraph graph, string script, string arguments = "")
     {
         var module = Path.Combine(TestPaths.NewTempDirectory(), "Microsoft.Graph.Authentication");
         Directory.CreateDirectory(module);
@@ -275,7 +436,7 @@ public class PublishScriptTests
                 $global:graph.SignIn($Scopes, [string[]]$PSBoundParameters.Keys)
             }
 
-            function Get-MgContext { [pscustomobject]@{ Account = 'admin@contoso.onmicrosoft.com' } }
+            function Get-MgContext { [pscustomobject]@{ Account = 'admin@contoso.onmicrosoft.com'; TenantId = 'tenant-1' } }
 
             function Invoke-MgGraphRequest([string]$Method, [string]$Uri, $Body, [string]$ContentType)
             {
@@ -284,7 +445,10 @@ public class PublishScriptTests
             """);
 
         var state = InitialSessionState.CreateDefault2();
-        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        if (OperatingSystem.IsWindows())
+        {
+            state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        }
 
         using var ps = PowerShell.Create(state);
         ps.Runspace.SessionStateProxy.SetVariable("graph", graph);
@@ -296,7 +460,7 @@ public class PublishScriptTests
             }
 
             function global:Start-Sleep([int]$Seconds) {}
-            & '{{script}}'
+            & '{{script}}' {{arguments}}
             """);
         ps.Invoke();
         Assert.Empty(ps.Streams.Error.Select(e => e.ToString()));
@@ -325,6 +489,15 @@ public class PublishScriptTests
         public byte[] Uploaded { get; private set; } = [];
         public string? CommittedVersion { get; private set; }
         public bool Deleted { get; private set; }
+
+        /// <summary>Apps already in the tenant, by ID, with their assignments.</summary>
+        public Dictionary<string, (string Name, string Version, Hashtable[] Assignments)> Existing { get; } = [];
+
+        /// <summary>Refuses assignments that turn on auto-update, as an older service might.</summary>
+        public bool RejectAutoUpdate { get; init; }
+
+        public JsonElement? Relationships { get; private set; }
+        public List<JsonElement> AssignCalls { get; } = [];
 
         public void SignIn(string[] scopes, string[] parameters)
         {
@@ -375,6 +548,27 @@ public class PublishScriptTests
                 case ("DELETE", AppPath):
                     Deleted = true;
                     return null;
+                case ("POST", AppPath + "/updateRelationships"):
+                    Relationships = Json();
+                    return null;
+                case ("POST", AppPath + "/assign"):
+                    if (RejectAutoUpdate && body!.Contains("autoUpdateSettings", StringComparison.Ordinal))
+                    {
+                        throw new InvalidOperationException("BadRequest: autoUpdateSettings isn't supported.");
+                    }
+
+                    AssignCalls.Add(Json());
+                    return null;
+                case ("GET", var other) when other.StartsWith("deviceAppManagement/mobileApps/", StringComparison.Ordinal):
+                    var parts = other["deviceAppManagement/mobileApps/".Length..].Split('/');
+                    if (!Existing.TryGetValue(parts[0], out var existing))
+                    {
+                        throw new InvalidOperationException("NotFound: Resource not found.");
+                    }
+
+                    return parts.Length == 2 && parts[1] == "assignments"
+                        ? new Hashtable { ["value"] = existing.Assignments }
+                        : new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobApp", ["id"] = parts[0], ["displayName"] = existing.Name, ["displayVersion"] = existing.Version };
                 case ("POST", "deviceManagement/deviceHealthScripts"):
                     HealthScript = Json();
                     return new Hashtable { ["id"] = "script-1", ["displayName"] = HealthScript.Value.GetProperty("displayName").GetString() };

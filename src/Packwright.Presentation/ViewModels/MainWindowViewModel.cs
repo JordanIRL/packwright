@@ -227,6 +227,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Persistent worker that renders real PSAppDeployToolkit dialogs for User experience.</summary>
     internal PsadtDialogPreviewRenderer DialogPreviewRenderer { get; } = new();
 
+    /// <summary>Starts Publish-IntuneApp.ps1 in a PowerShell window and waits for it to close. Tests replace it.</summary>
+    internal Func<PublishLaunch, CancellationToken, Task<int>> PublishRunner { get; set; } = IntunePublisher.RunInWindowAsync;
+
     public HomeViewModel Home { get; }
 
     public SettingsPageViewModel SettingsPage { get; }
@@ -661,6 +664,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (TrySave(s, path) is { } error)
             {
                 _ = AskSafeAsync("Couldn't save the package status", error);
+            }
+        }
+        else
+        {
+            s.Refresh(force: true);
+        }
+
+        UpdateBadges();
+        CurrentPage?.OnProjectChanged();
+    }
+
+    /// <summary>
+    /// Adds an app the project published. It's saved with the publishing choices straight away, unless the project
+    /// has other unsaved changes: then it's saved with them.
+    /// </summary>
+    public void RecordPublication(ProjectSession s, PublishedApp app)
+    {
+        if (Session != s || s.Project.Publishing.History.Any(p => string.Equals(p.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var clean = s.IsSavedApartFromPublishing;
+        s.Project.Publishing.History.Add(app);
+        if (clean && s.FilePath is { } path)
+        {
+            if (TrySave(s, path) is { } error)
+            {
+                _ = AskSafeAsync("Couldn't save the publish record", error);
             }
         }
         else

@@ -309,7 +309,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool MissingSandboxFiles => CanUseBuild && !HasSandboxFiles;
 
-    public bool CanPublish => CanUseBuild && HasPublishFiles && !_session.IsCheckingSources;
+    public bool CanPublish => CanUseBuild && HasPublishFiles && !_session.IsCheckingSources && !IsPublishing;
 
     public bool CanPublishRemediation => (CanUseBuild && _hasBuiltRemediationFiles && !_session.IsCheckingSources) || Intune.ExportedMatchesCurrent;
 
@@ -358,6 +358,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(IntuneWinName));
         OnPropertyChanged(nameof(IntuneWinSize));
+        ImportManualPublishResult();
         RaiseWorkflow();
     }
 
@@ -648,7 +649,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     // ------------------------------------------------------------------ publish
 
-    public string PublishCommandText => ".\\Publish-IntuneApp.ps1";
+    public string PublishCommandText => IntunePublisher.CommandText(Project);
 
     public string RemediationPublishCommandText => ".\\Publish-Remediation.ps1";
 
@@ -673,6 +674,212 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
         await _main.Dialogs.CopyTextAsync(PublishCommandText);
         _main.ShowToast("Copied the publish command.");
+    }
+
+    /// <summary>Links the new version to the last one published from this project.</summary>
+    public bool SupersedePrevious
+    {
+        get => Project.Publishing.SupersedePrevious;
+        set
+        {
+            if (Project.Publishing.SupersedePrevious != value)
+            {
+                Project.Publishing.SupersedePrevious = value;
+                RaisePublishing();
+            }
+        }
+    }
+
+    public bool UninstallPrevious
+    {
+        get => Project.Publishing.UninstallPrevious;
+        set
+        {
+            if (Project.Publishing.UninstallPrevious != value)
+            {
+                Project.Publishing.UninstallPrevious = value;
+                RaisePublishing();
+            }
+        }
+    }
+
+    public bool CopyAssignments
+    {
+        get => Project.Publishing.CopyAssignments;
+        set
+        {
+            if (Project.Publishing.CopyAssignments != value)
+            {
+                Project.Publishing.CopyAssignments = value;
+                RaisePublishing();
+            }
+        }
+    }
+
+    private PublishedApp? PreviousVersion => Project.Publishing.PreviousVersions(Project.Status.LastBuildId).FirstOrDefault();
+
+    public bool HasPreviousVersion => PreviousVersion is not null;
+
+    public string PreviousVersionText => PreviousVersion is { } previous
+        ? $"Last published from this project: {previous.Title}, on {previous.PublishedAt.ToLocalTime():d MMM yyyy}."
+        : string.Empty;
+
+    /// <summary>Supersedence does nothing on a device until the new version is assigned to it.</summary>
+    public bool ShowAssignmentReminder => HasPreviousVersion && SupersedePrevious && !CopyAssignments;
+
+    [ObservableProperty] public partial bool IsPublishing { get; set; }
+
+    [ObservableProperty] public partial string? PublishError { get; set; }
+
+    [ObservableProperty] public partial string PublishWarnings { get; set; } = string.Empty;
+
+    public bool HasPublishError => !string.IsNullOrEmpty(PublishError);
+
+    public bool HasPublishWarnings => PublishWarnings.Length > 0;
+
+    /// <summary>The app the current build was published as, if it was.</summary>
+    private PublishedApp? CurrentPublication => Project.Status.LastBuildId is { } build
+        ? Project.Publishing.History.LastOrDefault(p => p.BuildId == build)
+        : null;
+
+    public bool IsPublished => CurrentPublication is not null;
+
+    public string PublishedAppId => CurrentPublication?.AppId ?? string.Empty;
+
+    public string PublishedText => CurrentPublication is { } app ? Describe(app) : string.Empty;
+
+    public string PublishButtonLabel => IsPublished ? "Publish again" : "Publish to Intune";
+
+    public bool ShowPublishReadyBadge => CanPublish && !IsPublished;
+
+    public bool ShowPublishedBadge => CanPublish && IsPublished;
+
+    public bool ShowBuildRequiredBadge => !CanPublish && !IsPublishing;
+
+    private static string Describe(PublishedApp app)
+    {
+        var text = $"Published {app.Title} on {app.PublishedAt.ToLocalTime():d MMM yyyy 'at' HH:mm}.";
+        var previous = $"{app.SupersededDisplayName} {app.SupersededVersion}".Trim();
+        if (app.SupersededAppId.Length > 0)
+        {
+            text += app.SupersedenceType == "replace"
+                ? $" It replaces {previous}: Intune uninstalls that first."
+                : $" It updates {previous}.";
+        }
+
+        text += app.AssignmentsCopied switch
+        {
+            0 => " Assign it in the Intune admin center under Apps > Windows.",
+            1 => " It has the earlier version's assignment.",
+            var n => $" It has the earlier version's {n} assignments.",
+        };
+        return text;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanPublish))]
+    private async Task Publish()
+    {
+        if (!await VerifyBuildAsync() || !CanPublish || IntuneFolder is not { } folder || _main.Session != _session)
+        {
+            return;
+        }
+
+        // A run from PowerShell may have published this build already.
+        ImportManualPublishResult();
+        if (CurrentPublication is { } earlier)
+        {
+            var answer = await _main.Dialogs.AskAsync("Publish this build again?",
+                $"This build was published on {earlier.PublishedAt.ToLocalTime():d MMM yyyy} as {earlier.Title}. Publishing it again creates another app in Intune.",
+                "Publish again", "Cancel");
+            if (answer != 0 || _main.Session != _session || !CanPublish)
+            {
+                return;
+            }
+        }
+
+        IsPublishing = true;
+        PublishError = null;
+        PublishWarnings = string.Empty;
+        try
+        {
+            var result = await IntunePublisher.RunAsync(folder, Project, _main.PublishRunner);
+            if (_main.Session != _session)
+            {
+                return;
+            }
+
+            if (result.Succeeded)
+            {
+                _main.RecordPublication(_session, result.ToPublishedApp());
+                PublishWarnings = string.Join(Environment.NewLine, result.Warnings);
+                _main.ShowToast($"Published {result.ToPublishedApp().Title} to Intune.");
+            }
+            else
+            {
+                PublishError = result.Error;
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            PublishError = $"Couldn't start Windows PowerShell: {ex.Message}";
+        }
+        finally
+        {
+            IsPublishing = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyPublishedAppId()
+    {
+        if (PublishedAppId.Length > 0)
+        {
+            await _main.Dialogs.CopyTextAsync(PublishedAppId);
+            _main.ShowToast("Copied the Intune app ID.");
+        }
+    }
+
+    /// <summary>Records what someone's own run of Publish-IntuneApp.ps1 published from the current build.</summary>
+    private void ImportManualPublishResult()
+    {
+        if (IntuneFolder is { } folder
+            && Project.Status.LastBuildId is { } build
+            && IntunePublisher.ReadManualResult(folder) is { Succeeded: true } result
+            && result.BuildId == build)
+        {
+            _main.RecordPublication(_session, result.ToPublishedApp());
+        }
+    }
+
+    partial void OnIsPublishingChanged(bool value)
+    {
+        BuildCommand.NotifyCanExecuteChanged();
+        RaisePublishing();
+    }
+
+    partial void OnPublishErrorChanged(string? value) => OnPropertyChanged(nameof(HasPublishError));
+
+    partial void OnPublishWarningsChanged(string value) => OnPropertyChanged(nameof(HasPublishWarnings));
+
+    private void RaisePublishing()
+    {
+        OnPropertyChanged(nameof(CanPublish));
+        OnPropertyChanged(nameof(PublishCommandText));
+        OnPropertyChanged(nameof(SupersedePrevious));
+        OnPropertyChanged(nameof(UninstallPrevious));
+        OnPropertyChanged(nameof(CopyAssignments));
+        OnPropertyChanged(nameof(HasPreviousVersion));
+        OnPropertyChanged(nameof(PreviousVersionText));
+        OnPropertyChanged(nameof(ShowAssignmentReminder));
+        OnPropertyChanged(nameof(IsPublished));
+        OnPropertyChanged(nameof(PublishedAppId));
+        OnPropertyChanged(nameof(PublishedText));
+        OnPropertyChanged(nameof(PublishButtonLabel));
+        OnPropertyChanged(nameof(ShowPublishReadyBadge));
+        OnPropertyChanged(nameof(ShowPublishedBadge));
+        OnPropertyChanged(nameof(ShowBuildRequiredBadge));
+        PublishCommand.NotifyCanExecuteChanged();
+        CopyPublishCommandCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(CanPublishRemediation))]
@@ -707,6 +914,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         RunTestCommand.NotifyCanExecuteChanged();
         CopyPublishCommandCommand.NotifyCanExecuteChanged();
         CopyRemediationPublishCommand.NotifyCanExecuteChanged();
+        RaisePublishing();
         OnPropertyChanged(nameof(HasSandboxFiles));
         OnPropertyChanged(nameof(SandboxPath));
         OnPropertyChanged(nameof(IntuneFolder));
@@ -888,7 +1096,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CheckHeadline));
     }
 
-    private bool CanBuild() => !IsBuilding && !Installer.IsCheckingInstaller && DefaultToolkit is not null && !HasErrors;
+    private bool CanBuild() => !IsBuilding && !IsPublishing && !Installer.IsCheckingInstaller && DefaultToolkit is not null && !HasErrors;
 
     [RelayCommand(CanExecute = nameof(CanBuild))]
     private async Task Build()
@@ -899,6 +1107,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
+        ImportManualPublishResult();
         if (Session.IsDirty && !await _main.SaveAsync())
         {
             return;

@@ -201,6 +201,168 @@ public sealed class PresentationWorkflowTests
     }
 
     [Fact]
+    public async Task PublishingRecordsTheAppAndTheNextVersionSupersedesItWithTheChosenOptions()
+    {
+        const string first = "aaaaaaaa-1111-4111-8111-111111111111";
+        const string second = "bbbbbbbb-2222-4222-8222-222222222222";
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+            await overview.ContinueCommand.ExecuteAsync(null);
+            var build = overview.Build;
+            Assert.True(build.CanPublish);
+            Assert.False(build.HasPreviousVersion);
+            Assert.False(build.IsPublished);
+            Assert.Equal("Publish to Intune", build.PublishButtonLabel);
+            Assert.Equal(".\\Publish-IntuneApp.ps1", build.PublishCommandText);
+
+            // PowerShell runs the script in its own window and the script reports the app it created.
+            var launches = new List<PublishLaunch>();
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, PublishResultJson(build.Project.Status.LastBuildId, first));
+                return Task.FromResult(0);
+            };
+            await build.PublishCommand.ExecuteAsync(null);
+
+            var launch = Assert.Single(launches);
+            Assert.Equal(Path.Combine(build.IntuneFolder!, IntunePublisher.ScriptName), launch.ScriptPath);
+            Assert.Equal(Path.Combine(build.IntuneFolder!, IntunePublisher.ResultName), launch.ResultPath);
+            Assert.False(launch.Start.CreateNoWindow);
+            Assert.Equal(["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand"], launch.Start.ArgumentList.Take(4));
+            Assert.Equal(launch.Command, System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(launch.Start.ArgumentList[4])));
+            Assert.Empty(ScriptAnalyzer.SyntaxErrors(launch.Command));
+            Assert.DoesNotContain("-SupersedeAppId", launch.Command);
+            Assert.True(build.IsPublished);
+            Assert.Equal(first, build.PublishedAppId);
+            Assert.StartsWith("Published Contoso Agent 2.4.1 on ", build.PublishedText);
+            Assert.EndsWith("Assign it in the Intune admin center under Apps > Windows.", build.PublishedText);
+            Assert.Equal("Publish again", build.PublishButtonLabel);
+            Assert.True(build.Session.IsSavedAndClean);
+            Assert.Equal(first, Assert.Single(ProjectSerializer.Load(dialogs.SavePath).Publishing.History).AppId);
+
+            // Publishing changes nothing in the package, and the same build is never its own earlier version.
+            Assert.True(build.IsBuiltForCurrentVersion);
+            Assert.False(build.HasPreviousVersion);
+
+            // Publishing the same build again asks first.
+            dialogs.AskResult = 1;
+            await build.PublishCommand.ExecuteAsync(null);
+            Assert.Single(launches);
+            Assert.Equal("Publish this build again?", dialogs.Asked[^1].Title);
+
+            // The next version supersedes the app this project published, with the options chosen on the tab.
+            overview.App.Description = "Second release";
+            vm.RefreshSession(force: true);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.True(build.HasPreviousVersion);
+            Assert.StartsWith("Last published from this project: Contoso Agent 2.4.1, on ", build.PreviousVersionText);
+            Assert.True(build.ShowAssignmentReminder);
+            build.UninstallPrevious = true;
+            build.CopyAssignments = true;
+            Assert.False(build.ShowAssignmentReminder);
+            Assert.True(build.CanPublish);
+            Assert.False(build.Session.IsSavedAndClean);
+            Assert.Equal($".\\Publish-IntuneApp.ps1 -SupersedeAppId '{first}' -UninstallPreviousVersion -CopyAssignments", build.PublishCommandText);
+
+            vm.PublishRunner = (next, _) =>
+            {
+                launches.Add(next);
+                File.WriteAllText(next.ResultPath, PublishResultJson(build.Project.Status.LastBuildId, second, first, "replace", 3, "Copied the assignments without updating copies people installed from Company Portal."));
+                return Task.FromResult(0);
+            };
+            await build.PublishCommand.ExecuteAsync(null);
+
+            Assert.Contains($" -ResultPath $resultPath -SupersedeAppId '{first}' -UninstallPreviousVersion -CopyAssignments", launches[^1].Command);
+            Assert.Contains("It replaces Contoso Agent 2.4.1: Intune uninstalls that first.", build.PublishedText);
+            Assert.EndsWith("It has the earlier version's 3 assignments.", build.PublishedText);
+            Assert.True(build.HasPublishWarnings);
+            Assert.True(build.Session.IsSavedAndClean);
+            var saved = ProjectSerializer.Load(dialogs.SavePath).Publishing;
+            Assert.True(saved.UninstallPrevious);
+            Assert.True(saved.CopyAssignments);
+            Assert.Equal([first, second], saved.History.Select(p => p.AppId));
+            Assert.Equal("replace", saved.History[1].SupersedenceType);
+
+            // A window closed before the script finished reports it and records nothing.
+            vm.PublishRunner = (_, _) => Task.FromResult(1);
+            dialogs.AskResult = 0;
+            await build.PublishCommand.ExecuteAsync(null);
+            Assert.True(build.HasPublishError);
+            Assert.Contains("closed before publishing finished", build.PublishError);
+            Assert.Equal(2, build.Project.Publishing.History.Count);
+            Assert.False(build.IsPublishing);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task ARunFromPowerShellIsRecordedOnlyForTheCurrentBuild()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+            await overview.ContinueCommand.ExecuteAsync(null);
+            var build = overview.Build;
+            var result = Path.Combine(build.IntuneFolder!, IntunePublisher.ResultName);
+
+            File.WriteAllText(result, PublishResultJson(Guid.NewGuid(), "cccccccc-3333-4333-8333-333333333333"));
+            vm.Navigate<BuildPageViewModel>();
+            Assert.Empty(build.Project.Publishing.History);
+
+            File.WriteAllText(result, PublishResultJson(build.Project.Status.LastBuildId, "dddddddd-4444-4444-8444-444444444444"));
+            build.OnShown();
+            Assert.Equal("dddddddd-4444-4444-8444-444444444444", Assert.Single(build.Project.Publishing.History).AppId);
+            Assert.True(build.IsPublished);
+            Assert.True(build.Session.IsSavedAndClean);
+
+            File.WriteAllText(result, """{ "error": "Intune stopped the upload: commitFileFailed." }""");
+            build.OnShown();
+            Assert.Single(build.Project.Publishing.History);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    private static string PublishResultJson(Guid? build, string appId, string superseded = "", string type = "", int copied = 0, params string[] warnings) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            buildId = build?.ToString(),
+            tenantId = "tenant-1",
+            appId,
+            displayName = "Contoso Agent",
+            version = "2.4.1",
+            published = DateTime.UtcNow.ToString("o"),
+            supersededAppId = superseded,
+            supersededDisplayName = superseded.Length > 0 ? "Contoso Agent" : null,
+            supersededVersion = superseded.Length > 0 ? "2.4.1" : null,
+            supersedenceType = type,
+            assignmentsCopied = copied,
+            warnings,
+            error = (string?)null,
+        });
+
+    [Fact]
     public async Task FirstBuildSaveCancelRebuildVerificationAndRemediationLifecycleWorkEndToEnd()
     {
         var (work, _, _, dialogs, vm) = CreateHarness();

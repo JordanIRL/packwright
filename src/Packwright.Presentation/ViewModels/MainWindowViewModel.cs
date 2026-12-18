@@ -697,6 +697,28 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Replaces the app's copy in the remediations folder set in Settings with the scripts in <paramref name="folder"/>.
+    /// Scripts that can't identify the app, which only stop with a warning, aren't kept.
+    /// </summary>
+    public void KeepRemediationCopy(ProjectSession s, string folder)
+    {
+        if (Settings.RemediationsRoot is not { } root || Session != s
+            || !IntunePublisher.CanReportResult(Path.Combine(folder, Core.Generation.RemovalRemediation.PublishFile)))
+        {
+            return;
+        }
+
+        try
+        {
+            RemediationLibrary.Save(root, folder, Core.Generation.RemovalPlan.For(s.Project));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            ShowToast($"Couldn't keep a copy in the remediations folder: {ex.Message}");
+        }
+    }
+
     private void SavePublishing(ProjectSession s, Action add)
     {
         var clean = s.IsSavedApartFromPublishing;

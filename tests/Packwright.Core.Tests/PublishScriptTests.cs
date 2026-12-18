@@ -189,6 +189,44 @@ public class PublishScriptTests
     }
 
     [Fact]
+    public void TheRemediationsFolderKeepsTheLatestCopyOfEachAppsRemediationInOneFolder()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var plan = RemovalPlan.For(project);
+        var built = TestPaths.NewTempDirectory();
+        RemovalRemediation.WriteTo(built, project, plan);
+        var root = TestPaths.NewTempDirectory();
+
+        var copy = RemediationLibrary.Save(root, built, plan)!;
+        Assert.Equal(Path.Combine(root, plan.AppName), copy);
+        Assert.All(RemovalRemediation.OutputFiles, name => Assert.Equal(File.ReadAllBytes(Path.Combine(built, name)), File.ReadAllBytes(Path.Combine(copy, name))));
+        var hash = RemediationLibrary.ScriptsHash(built);
+        Assert.Equal(64, hash.Length);
+        Assert.Equal(hash, RemediationLibrary.ScriptsHash(copy));
+
+        // A rebuild with new scripts replaces the copy and the result of publishing the old one.
+        File.WriteAllText(Path.Combine(copy, IntunePublisher.ResultName), "{}");
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "FabrikamNotes" });
+        RemovalRemediation.WriteTo(built, project, RemovalPlan.For(project));
+        Assert.NotEqual(hash, RemediationLibrary.ScriptsHash(built));
+        Assert.Equal(copy, RemediationLibrary.Save(root, built, RemovalPlan.For(project)));
+        Assert.Equal(RemediationLibrary.ScriptsHash(built), RemediationLibrary.ScriptsHash(copy));
+        Assert.False(File.Exists(Path.Combine(copy, IntunePublisher.ResultName)));
+
+        // Removing fewer copies renames the remediation but keeps the app's folder.
+        project.Intune.RemovalScope = RemovalScope.InstalledByUsers;
+        var userOnly = RemovalPlan.For(project);
+        Assert.NotEqual(plan.DisplayName, userOnly.DisplayName);
+        RemovalRemediation.WriteTo(built, project, userOnly);
+        Assert.Equal(copy, RemediationLibrary.Save(root, built, userOnly));
+        Assert.Equal([copy], Directory.GetDirectories(root));
+
+        // The library's own folder is already up to date.
+        Assert.Null(RemediationLibrary.Save(root, copy, userOnly));
+        Assert.Equal(string.Empty, RemediationLibrary.ScriptsHash(TestPaths.NewTempDirectory()));
+    }
+
+    [Fact]
     public void NeitherPublishScriptAsksForATenantOrAppId()
     {
         var project = GeneratorTests.RichProject();

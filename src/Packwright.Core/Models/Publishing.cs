@@ -24,6 +24,9 @@ public partial class PublishingSettings : ObservableObject
     /// <summary>Publish a new removal remediation over the one published before, which keeps its assignments.</summary>
     [ObservableProperty] public partial bool UpdateRemediation { get; set; } = true;
 
+    /// <summary>After a build or export that changes the remediation's scripts, update the one published before.</summary>
+    [ObservableProperty] public partial bool UpdateRemediationAfterBuild { get; set; } = true;
+
     /// <summary>Each time the removal remediation was published from this project, oldest first.</summary>
     public ObservableCollection<PublishedRemediation> Remediations { get; set; } = [];
 
@@ -60,6 +63,9 @@ public sealed class PublishedRemediation
 
     /// <summary>True when it replaced the scripts of the remediation published before, rather than adding one.</summary>
     public bool Updated { get; set; }
+
+    /// <summary>A hash of the Detect.ps1 and Remediate.ps1 it published.</summary>
+    public string ScriptsHash { get; set; } = string.Empty;
 }
 
 /// <summary>An app in Intune that this project published.</summary>

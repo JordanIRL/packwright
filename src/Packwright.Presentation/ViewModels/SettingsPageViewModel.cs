@@ -830,6 +830,62 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         }
     }
 
+    // ------------------------------------------------------------------ remediations folder
+
+    /// <summary>Keeps the latest removal remediation of every app here, one folder per app. Empty keeps none.</summary>
+    public string RemediationsFolder
+    {
+        get => _main.Settings.RemediationsFolder ?? string.Empty;
+        set
+        {
+            var normalized = (value ?? string.Empty).Trim();
+            if ((_main.Settings.RemediationsFolder ?? string.Empty) == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.RemediationsFolder = normalized;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(KeepsRemediationCopies));
+            OpenRemediationsFolderCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    public bool KeepsRemediationCopies => _main.Settings.RemediationsRoot is not null;
+
+    [RelayCommand]
+    private async Task BrowseRemediationsFolder()
+    {
+        var folder = await _main.Dialogs.PickFolderAsync("Choose where to keep the removal remediations");
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            RemediationsFolder = folder;
+        }
+    }
+
+    [RelayCommand]
+    private void UseDefaultRemediationsFolder() => RemediationsFolder = AppSettings.DefaultRemediationsFolder;
+
+    [RelayCommand(CanExecute = nameof(KeepsRemediationCopies))]
+    private void OpenRemediationsFolder()
+    {
+        if (_main.Settings.RemediationsRoot is not { } root)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(root);
+            Shell.OpenFolder(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            _main.ShowToast($"Couldn't open the remediations folder: {ex.Message}");
+        }
+    }
+
     [RelayCommand]
     private void OpenExtensionsFolder()
     {

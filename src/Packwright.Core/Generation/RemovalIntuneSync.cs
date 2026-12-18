@@ -1,13 +1,136 @@
 namespace Packwright.Core.Generation;
 
 /// <summary>
-/// Schedules a delayed, self-cleaning Intune Management Extension restart after verified removal
-/// so Intune re-evaluates active Required Win32 app assignments promptly without interrupting
-/// remediation reporting or other active Intune workloads.
+/// Schedules a delayed, self-cleaning Intune Management Extension check-in after verified removal:
+/// waits for Intune's delayed HealthScripts report upload and any active Intune workloads to finish,
+/// then stops IME, clears stale Win32 app re-evaluation/GRS timers for the removed app, and starts
+/// IME so active Required Win32 app assignments reinstall promptly.
 /// </summary>
 internal static class RemovalIntuneSync
 {
     public const string Script = """
+        function Read-LogTailText([string]$Path, [int]$MaxBytes = 262144)
+        {
+            if ([string]::IsNullOrWhiteSpace($Path) -or ![System.IO.File]::Exists($Path))
+            {
+                return ''
+            }
+
+            $stream = $null
+            $reader = $null
+            try
+            {
+                $stream = [System.IO.FileStream]::new($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                if ($stream.Length -gt $MaxBytes)
+                {
+                    $null = $stream.Seek($stream.Length - $MaxBytes, [System.IO.SeekOrigin]::Begin)
+                }
+                $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8, $true)
+                return $reader.ReadToEnd()
+            }
+            catch { return '' }
+            finally
+            {
+                if ($reader) { $reader.Dispose() }
+                if ($stream) { $stream.Dispose() }
+            }
+        }
+
+        function ConvertFrom-CmTraceTimestamp([string]$TimeText, [string]$DateText)
+        {
+            if ([string]::IsNullOrWhiteSpace($TimeText) -or [string]::IsNullOrWhiteSpace($DateText)) { return $null }
+            $shortTime = ($TimeText -split '\.')[0]
+            $parsed = [datetime]::MinValue
+            if ([datetime]::TryParseExact("$DateText $shortTime", 'M-d-yyyy H:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed))
+            {
+                return [datetime]::SpecifyKind($parsed, [System.DateTimeKind]::Local).ToUniversalTime()
+            }
+            return $null
+        }
+
+        function Get-RemediationReportWaitReason(
+            [string]$PolicyId,
+            $SinceUtc = $null,
+            [int]$MinFallbackSeconds = 210,
+            [int]$SettleSeconds = 15,
+            [string]$HealthLogPath = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\IntuneManagementExtension\Logs\HealthScripts.log'))
+        {
+            if ($SinceUtc -isnot [datetime]) { return $null }
+
+            $nowUtc = (Get-Date).ToUniversalTime()
+            $windowStartUtc = $SinceUtc.AddSeconds(-10)
+            $hasPolicy = $PolicyId -match '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
+            $escapedPolicy = if ($hasPolicy) { [regex]::Escape($PolicyId) } else { '' }
+
+            $sawPostDetect = $false
+            $sawDelayAtUtc = $null
+            $delaySecs = 0
+            $sawPolicySent = $false
+            $completedAtUtc = $null
+
+            $text = Read-LogTailText -Path $HealthLogPath -MaxBytes 262144
+            if ($text)
+            {
+                $entryPattern = '(?s)<!\[LOG\[(.*?)\]LOG\]!><time="([^"]+)"\s+date="([^"]+)"'
+                foreach ($m in [regex]::Matches($text, $entryPattern))
+                {
+                    $entryUtc = ConvertFrom-CmTraceTimestamp -TimeText $m.Groups[2].Value -DateText $m.Groups[3].Value
+                    if ($null -eq $entryUtc -or $entryUtc -lt $windowStartUtc) { continue }
+                    $msg = $m.Groups[1].Value
+
+                    if ($hasPolicy -and $msg -match "post detection script result for $escapedPolicy\b")
+                    {
+                        $sawPostDetect = $true
+                    }
+                    if ($msg -match 'Policy Result workload is delayed for (\d+) secs')
+                    {
+                        $sawDelayAtUtc = $entryUtc
+                        $delaySecs = [int]$Matches[1]
+                        $completedAtUtc = $null
+                    }
+                    if ($hasPolicy -and $msg -match 'data in request\s*=' -and $msg -match ('"PolicyId"\s*:\s*"' + $escapedPolicy + '"'))
+                    {
+                        $sawPolicySent = $true
+                    }
+                    if ($msg -match '\[HS\]\s+(?:Saving policy results|Runner-+.*policy poller stopped\.)')
+                    {
+                        $afterDelay = ($null -eq $sawDelayAtUtc) -or ($entryUtc -ge $sawDelayAtUtc)
+                        $matchesPolicy = (!$hasPolicy) -or $sawPolicySent
+                        if ($afterDelay -and $matchesPolicy)
+                        {
+                            $completedAtUtc = $entryUtc
+                        }
+                    }
+                }
+            }
+
+            if ($null -ne $completedAtUtc)
+            {
+                if ($SettleSeconds -gt 0 -and $nowUtc -lt $completedAtUtc.AddSeconds($SettleSeconds))
+                {
+                    return 'Intune Management Extension is finishing remediation reporting'
+                }
+                return $null
+            }
+
+            if ($null -ne $sawDelayAtUtc)
+            {
+                $dueUtc = $sawDelayAtUtc.AddSeconds($delaySecs + 45)
+                if ($nowUtc -lt $dueUtc)
+                {
+                    return "Intune Management Extension is waiting to upload remediation results (delayed ${delaySecs}s)"
+                }
+                return $null
+            }
+
+            if ($MinFallbackSeconds -gt 0 -and $nowUtc -lt $SinceUtc.AddSeconds($MinFallbackSeconds))
+            {
+                return 'Intune Management Extension may still be reporting remediation results'
+            }
+
+            return $null
+        }
+
         function Get-IntuneBusyReason
         {
             # Check for active Intune scripts, remediations, Win32 detections, app deployments, MSI transactions or content staging.
@@ -51,7 +174,7 @@ internal static class RemovalIntuneSync
                 if ($imeService -and $imeService.ProcessId -gt 0)
                 {
                     $children = @(Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId=$($imeService.ProcessId)" -ErrorAction SilentlyContinue |
-                        Where-Object { $_.ProcessId -ne $PID })
+                        Where-Object { $_.ProcessId -ne $PID -and $_.Name -ne 'conhost.exe' })
                     if ($children.Count -gt 0)
                     {
                         $names = ($children | Select-Object -ExpandProperty Name -Unique) -join ', '
@@ -80,6 +203,277 @@ internal static class RemovalIntuneSync
             catch { }
 
             return $null
+        }
+
+        function Test-RemovedAppTitleMatch([string]$Title)
+        {
+            if ([string]::IsNullOrWhiteSpace($Title)) { return $false }
+            foreach ($rule in $nameRules)
+            {
+                if ($rule.Pattern -and $Title -match $rule.Pattern) { return $true }
+            }
+            if ($appName -and ([regex]::Matches($appName, '[A-Za-z0-9]').Count -ge 3) -and $appName -ne 'the app')
+            {
+                if ($Title -match "(?i)(?:^|\b)$([regex]::Escape($appName))(?:\b|$)") { return $true }
+            }
+            return $false
+        }
+
+        function Get-MatchingIntuneWin32AppInfo([string]$LogDirectory = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\IntuneManagementExtension\Logs'))
+        {
+            $appIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $hashes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            $appHashes = @{}
+
+            if ([string]::IsNullOrWhiteSpace($LogDirectory) -or ![System.IO.Directory]::Exists($LogDirectory))
+            {
+                return [pscustomobject]@{ AppIds = $appIds; Hashes = $hashes }
+            }
+
+            $files = [System.Collections.Generic.List[string]]::new()
+            $current = [System.IO.Path]::Combine($LogDirectory, 'AppWorkload.log')
+            if ([System.IO.File]::Exists($current)) { $files.Add($current) }
+            try
+            {
+                $dirInfo = [System.IO.DirectoryInfo]::new($LogDirectory)
+                foreach ($rotated in @($dirInfo.GetFiles('AppWorkload-*.log') | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 2))
+                {
+                    $files.Add($rotated.FullName)
+                }
+            }
+            catch { }
+
+            foreach ($file in $files)
+            {
+                $text = Read-LogTailText -Path $file -MaxBytes 3145728
+                if (!$text) { continue }
+
+                foreach ($m in [regex]::Matches($text, '"Id":"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})","Name":"((?:\\.|[^"\\])+)"'))
+                {
+                    $id = $m.Groups[1].Value
+                    $name = $m.Groups[2].Value
+                    try { $name = [regex]::Unescape($name) } catch { }
+                    if (Test-RemovedAppTitleMatch -Title $name)
+                    {
+                        $null = $appIds.Add($id)
+                    }
+                }
+
+                foreach ($m in [regex]::Matches($text, 'App with id:\s*([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})[^\r\n]*\r?\nHash\s*=\s*([A-Za-z0-9+/=]+)'))
+                {
+                    $id = $m.Groups[1].Value.ToLowerInvariant()
+                    $hash = $m.Groups[2].Value
+                    if (!$appHashes.ContainsKey($id)) { $appHashes[$id] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal) }
+                    $null = $appHashes[$id].Add($hash)
+                }
+
+                foreach ($m in [regex]::Matches($text, '\\GRS\\([A-Za-z0-9+/=]+)\\([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})'))
+                {
+                    $hash = $m.Groups[1].Value
+                    $id = $m.Groups[2].Value.ToLowerInvariant()
+                    if (!$appHashes.ContainsKey($id)) { $appHashes[$id] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal) }
+                    $null = $appHashes[$id].Add($hash)
+                }
+            }
+
+            foreach ($id in $appIds)
+            {
+                $key = $id.ToLowerInvariant()
+                if ($appHashes.ContainsKey($key))
+                {
+                    foreach ($h in $appHashes[$key]) { $null = $hashes.Add($h) }
+                }
+            }
+
+            return [pscustomobject]@{ AppIds = $appIds; Hashes = $hashes }
+        }
+
+        function Test-IntuneAppFailed($Win32Key, [string]$ScopeName, [string]$AppId)
+        {
+            # Check IME Reporting and per-app EnforcementStateMessage so fallback resets preserve failed-app GRS backoff.
+            $scopes = [System.Collections.Generic.List[string]]::new()
+            $scopes.Add($ScopeName)
+            if ($ScopeName -ne '00000000-0000-0000-0000-000000000000') { $scopes.Add('00000000-0000-0000-0000-000000000000') }
+
+            foreach ($scope in $scopes)
+            {
+                $reportKey = $null
+                try
+                {
+                    $reportKey = $Win32Key.OpenSubKey("Reporting\$scope\$AppId", $false)
+                    if ($reportKey)
+                    {
+                        $json = [string]$reportKey.GetValue('ReportingState')
+                        if ($json)
+                        {
+                            if ($json -match '"EnforcementState"\s*:\s*5\d{3}\b') { return $true }
+                            if ($json -match '"EnforcementErrorCode"\s*:\s*(-?[1-9]\d*)') { return $true }
+                        }
+                    }
+                }
+                catch { }
+                finally { if ($reportKey) { $reportKey.Dispose() } }
+
+                $scopeKey = $null
+                try
+                {
+                    $scopeKey = $Win32Key.OpenSubKey($scope, $false)
+                    if ($scopeKey)
+                    {
+                        $prefix = $AppId + '_'
+                        foreach ($subName in @($scopeKey.GetSubKeyNames()))
+                        {
+                            if (!$subName.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                            $enfKey = $null
+                            try
+                            {
+                                $enfKey = $scopeKey.OpenSubKey("$subName\EnforcementStateMessage", $false)
+                                if ($enfKey)
+                                {
+                                    $json = [string]$enfKey.GetValue('EnforcementStateMessage')
+                                    if ($json)
+                                    {
+                                        if ($json -match '"EnforcementState"\s*:\s*5\d{3}\b') { return $true }
+                                        if ($json -match '"ErrorCode"\s*:\s*(-?[1-9]\d*)') { return $true }
+                                    }
+                                }
+                            }
+                            catch { }
+                            finally { if ($enfKey) { $enfKey.Dispose() } }
+                        }
+                    }
+                }
+                catch { }
+                finally { if ($scopeKey) { $scopeKey.Dispose() } }
+            }
+
+            return $false
+        }
+
+        function Reset-IntuneWin32Reevaluation(
+            [Microsoft.Win32.RegistryHive]$RegistryHive = [Microsoft.Win32.RegistryHive]::LocalMachine,
+            [string]$SubKeyPath = 'SOFTWARE\Microsoft\IntuneManagementExtension\Win32Apps',
+            [string]$LogDirectory = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\IntuneManagementExtension\Logs'))
+        {
+            # Clear stale V3 subgraph re-evaluation (8h SubgraphEvaluationTimeUTC) and GRS (24h) timers while IME is stopped.
+            # Use Microsoft.Win32.RegistryKey directly because Base64 subgraph hashes contain '/'.
+            $guidPattern = '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
+            $matched = Get-MatchingIntuneWin32AppInfo -LogDirectory $LogDirectory
+            $hasMatchedTarget = ($matched.AppIds.Count -gt 0) -or ($matched.Hashes.Count -gt 0)
+
+            $baseKey = $null
+            $win32Key = $null
+            try
+            {
+                $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey($RegistryHive, [Microsoft.Win32.RegistryView]::Registry64)
+                $win32Key = $baseKey.OpenSubKey($SubKeyPath, $true)
+                if (!$win32Key) { return 0 }
+
+                $scopeNames = @($win32Key.GetSubKeyNames() | Where-Object { $_ -match $guidPattern })
+                $resetCount = 0
+
+                if ($hasMatchedTarget)
+                {
+                    foreach ($scopeName in $scopeNames)
+                    {
+                        $grsKey = $null
+                        try
+                        {
+                            $grsKey = $win32Key.OpenSubKey("$scopeName\GRS", $true)
+                            if (!$grsKey) { continue }
+                            foreach ($hashName in @($grsKey.GetSubKeyNames()))
+                            {
+                                $hashKey = $null
+                                try
+                                {
+                                    $hashKey = $grsKey.OpenSubKey($hashName, $true)
+                                    if (!$hashKey) { continue }
+                                    $valueNames = @($hashKey.GetValueNames())
+                                    $matchedValues = @($valueNames | Where-Object { $matched.AppIds.Contains($_) })
+                                    $isTarget = $matched.Hashes.Contains($hashName) -or ($matchedValues.Count -gt 0)
+                                    if (!$isTarget) { continue }
+
+                                    $changed = $false
+                                    if ($valueNames -contains 'SubgraphEvaluationTimeUTC')
+                                    {
+                                        $hashKey.DeleteValue('SubgraphEvaluationTimeUTC', $false)
+                                        $changed = $true
+                                    }
+                                    foreach ($val in $matchedValues)
+                                    {
+                                        $hashKey.DeleteValue($val, $false)
+                                        $changed = $true
+                                    }
+                                    if ($changed) { $resetCount++ }
+                                }
+                                finally { if ($hashKey) { $hashKey.Dispose() } }
+                            }
+                        }
+                        finally { if ($grsKey) { $grsKey.Dispose() } }
+                    }
+
+                    if ($resetCount -gt 0)
+                    {
+                        Write-Log "Reset Intune Win32 re-evaluation schedule for $resetCount matched app subgraph(s)."
+                        return $resetCount
+                    }
+                }
+
+                # Fallback: clear SubgraphEvaluationTimeUTC (8h detection interval) and non-failing app GRS timers,
+                # preserving failed apps' 24-hour GRS backoff.
+                foreach ($scopeName in $scopeNames)
+                {
+                    $grsKey = $null
+                    try
+                    {
+                        $grsKey = $win32Key.OpenSubKey("$scopeName\GRS", $true)
+                        if (!$grsKey) { continue }
+                        foreach ($hashName in @($grsKey.GetSubKeyNames()))
+                        {
+                            $hashKey = $null
+                            try
+                            {
+                                $hashKey = $grsKey.OpenSubKey($hashName, $true)
+                                if (!$hashKey) { continue }
+                                $valueNames = @($hashKey.GetValueNames())
+                                $changed = $false
+                                if ($valueNames -contains 'SubgraphEvaluationTimeUTC')
+                                {
+                                    $hashKey.DeleteValue('SubgraphEvaluationTimeUTC', $false)
+                                    $changed = $true
+                                }
+                                foreach ($val in @($valueNames | Where-Object { $_ -match $guidPattern }))
+                                {
+                                    if (!(Test-IntuneAppFailed -Win32Key $win32Key -ScopeName $scopeName -AppId $val))
+                                    {
+                                        $hashKey.DeleteValue($val, $false)
+                                        $changed = $true
+                                    }
+                                }
+                                if ($changed) { $resetCount++ }
+                            }
+                            finally { if ($hashKey) { $hashKey.Dispose() } }
+                        }
+                    }
+                    finally { if ($grsKey) { $grsKey.Dispose() } }
+                }
+
+                if ($resetCount -gt 0)
+                {
+                    Write-Log "Reset Intune Win32 re-evaluation schedule for $resetCount subgraph(s) (preserving failed app backoff)."
+                }
+                return $resetCount
+            }
+            catch
+            {
+                Write-Log "Could not reset Intune Win32 re-evaluation state: $($_.Exception.Message)"
+                return 0
+            }
+            finally
+            {
+                if ($win32Key) { $win32Key.Dispose() }
+                if ($baseKey) { $baseKey.Dispose() }
+            }
         }
 
         function Remove-IntuneSyncArtifact([string]$TaskName, $RootFolder = $null)
@@ -154,7 +548,7 @@ internal static class RemovalIntuneSync
             return $runningExisting
         }
 
-        function Register-IntuneSyncTask([int]$DelaySeconds = 90)
+        function Register-IntuneSyncTask([int]$DelaySeconds = 45)
         {
             if ($ProfileOwner -or !$elevated) { return }
 
@@ -193,8 +587,9 @@ internal static class RemovalIntuneSync
                 $helper = Join-Path $stage.FullName 'Remediate.ps1'
                 [System.IO.File]::WriteAllBytes($helper, [System.IO.File]::ReadAllBytes($PSCommandPath))
 
-                $startUtc = (Get-Date).ToUniversalTime().AddSeconds($DelaySeconds)
-                $endUtc = $startUtc.AddMinutes(20)
+                $nowUtc = (Get-Date).ToUniversalTime()
+                $startUtc = $nowUtc.AddSeconds($DelaySeconds)
+                $endUtc = $startUtc.AddMinutes(25)
                 $definition = $scheduler.NewTask(0)
                 $definition.RegistrationInfo.Description = "Packwright delayed Intune Management Extension check-in after removing $appName."
                 $definition.Principal.UserId = 'NT AUTHORITY\SYSTEM'
@@ -203,7 +598,7 @@ internal static class RemovalIntuneSync
                 $definition.Settings.DisallowStartIfOnBatteries = $false
                 $definition.Settings.StopIfGoingOnBatteries = $false
                 $definition.Settings.StartWhenAvailable = $false
-                $definition.Settings.ExecutionTimeLimit = 'PT15M'
+                $definition.Settings.ExecutionTimeLimit = 'PT20M'
                 $definition.Settings.MultipleInstances = 2  # TASK_INSTANCES_IGNORE_NEW
                 $definition.Settings.DeleteExpiredTaskAfter = 'PT1M'
 
@@ -211,11 +606,18 @@ internal static class RemovalIntuneSync
                 $trigger.StartBoundary = $startUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
                 $trigger.EndBoundary = $endUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
 
+                $policyArg = ''
+                if ($PSCommandPath -match '\\HealthScripts\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_\d+\\')
+                {
+                    $policyArg = ' -SyncPolicyId ' + $Matches[1]
+                }
+                $sinceArg = ' -SyncSinceUtc ' + $nowUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+
                 $action = $definition.Actions.Create(0)  # TASK_ACTION_EXEC
                 $action.Path = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-                $action.Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -SyncIntuneTask {1}' -f $helper, $taskId
+                $action.Arguments = ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -SyncIntuneTask {1}{2}{3}' -f $helper, $taskId, $policyArg, $sinceArg)
 
-                # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. Only System and admins can change or run the task.
+                # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. Only System and admins can change the task.
                 $null = $root.RegisterTaskDefinition($taskId, $definition, 18, 'NT AUTHORITY\SYSTEM', $null, 5, 'D:P(A;;GA;;;SY)(A;;GA;;;BA)')
                 Write-Log "Scheduled delayed Intune check-in task $taskId for $($startUtc.ToLocalTime().ToString('HH:mm:ss'))."
             }
@@ -233,9 +635,24 @@ internal static class RemovalIntuneSync
             }
         }
 
-        function Invoke-IntuneSyncTask([string]$TaskName, [int]$MaxWaitSeconds = 600, [int]$PollSeconds = 20)
+        function Invoke-IntuneSyncTask(
+            [string]$TaskName,
+            [string]$PolicyId = $null,
+            [string]$SinceUtc = $null,
+            [int]$MaxWaitSeconds = 900,
+            [int]$PollSeconds = 15)
         {
             if ($ProfileOwner -or !$elevated -or $TaskName -notmatch '\APackwright-ImeSync-[0-9a-f]{32}\z') { return }
+
+            $sinceParsed = $null
+            if ($SinceUtc)
+            {
+                $dt = [datetime]::MinValue
+                if ([datetime]::TryParseExact($SinceUtc, 'yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dt))
+                {
+                    $sinceParsed = $dt
+                }
+            }
 
             try
             {
@@ -247,17 +664,20 @@ internal static class RemovalIntuneSync
                 }
 
                 $waitedForBusy = $false
+                $lastReason = ''
                 $timer = [System.Diagnostics.Stopwatch]::StartNew()
                 while ($true)
                 {
-                    $busy = Get-IntuneBusyReason
+                    $busy = Get-RemediationReportWaitReason -PolicyId $PolicyId -SinceUtc $sinceParsed
+                    if (!$busy) { $busy = Get-IntuneBusyReason }
                     if (!$busy)
                     {
                         if ($waitedForBusy -and $PollSeconds -gt 0)
                         {
                             # Allow IME a brief settle window after active work finishes to report its results.
                             Start-Sleep -Seconds $PollSeconds
-                            $busy = Get-IntuneBusyReason
+                            $busy = Get-RemediationReportWaitReason -PolicyId $PolicyId -SinceUtc $sinceParsed
+                            if (!$busy) { $busy = Get-IntuneBusyReason }
                             if (!$busy) { break }
                         }
                         else
@@ -273,7 +693,11 @@ internal static class RemovalIntuneSync
                         return
                     }
 
-                    Write-Log "Waiting for Intune activity to finish before restarting IME ($busy)."
+                    if ($busy -ne $lastReason)
+                    {
+                        Write-Log "Waiting for Intune activity to finish before restarting IME ($busy)."
+                        $lastReason = $busy
+                    }
                     if ($PollSeconds -gt 0) { Start-Sleep -Seconds $PollSeconds }
                     else { Start-Sleep -Milliseconds 50 }
                 }
@@ -288,7 +712,14 @@ internal static class RemovalIntuneSync
                 Write-Log 'Restarting IntuneManagementExtension service to trigger an Intune check-in.'
                 try
                 {
-                    Restart-Service -Name 'IntuneManagementExtension' -Force -ErrorAction Stop
+                    Stop-Service -Name 'IntuneManagementExtension' -Force -ErrorAction Stop
+                    $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
+                    if ($ime.PSObject.Methods['WaitForStatus'])
+                    {
+                        $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(60))
+                    }
+                    $null = Reset-IntuneWin32Reevaluation
+                    Start-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
                     $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
                     if ($ime.PSObject.Methods['WaitForStatus'])
                     {

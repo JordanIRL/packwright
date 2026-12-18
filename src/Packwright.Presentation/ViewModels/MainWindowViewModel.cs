@@ -38,6 +38,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Extensions = extensions ?? new ExtensionLibrary(Path.Combine(settings.StorageFolder, "Extensions"));
         SettingsPage = new SettingsPageViewModel(this);
         Home = new HomeViewModel(this);
+        RemediationsPage = new RemediationsPageViewModel(this);
         SettingsPage.PropertyChanged += OnSettingsPagePropertyChanged;
         RebuildNavigation();
         SelectedNav = NavItems[0];
@@ -76,6 +77,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Session?.Dispose();
         Home.Dispose();
         SettingsPage.Dispose();
+        RemediationsPage.Dispose();
     }
 
     private void OnSettingsPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -233,6 +235,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public HomeViewModel Home { get; }
 
     public SettingsPageViewModel SettingsPage { get; }
+
+    /// <summary>Every app's removal remediation, kept in the remediations folder set in Settings.</summary>
+    public RemediationsPageViewModel RemediationsPage { get; }
 
     public AppIconViewModel? AppIcon => _appIcon;
 
@@ -449,6 +454,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 NavItems.Add(new NavItem(remediation, NavGroup.Package, IssueArea.Intune, IssueArea.Detection, IssueArea.Application, IssueArea.Experience));
                 NavItems.Add(new NavItem(uninstall, NavGroup.Package, IssueArea.Uninstall));
                 NavItems.Add(new NavItem(Home, NavGroup.Tools));
+                NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
                 NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
             }
             else
@@ -482,12 +488,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 NavItems.Add(new NavItem(intuneHub, NavGroup.Package, IssueArea.Detection, IssueArea.Intune));
                 NavItems.Add(new NavItem(build, NavGroup.Output));
                 NavItems.Add(new NavItem(Home, NavGroup.Tools));
+                NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
                 NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
             }
         }
         else
         {
             NavItems.Add(new NavItem(Home, NavGroup.Start));
+            NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
             NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
         }
 
@@ -526,6 +534,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             case "settings-extensions":
                 SettingsPage.SelectExtensions();
                 Navigate(SettingsPage);
+                break;
+            case "settings-defaults":
+                SettingsPage.SelectedTab = SettingsTab.Defaults;
+                Navigate(SettingsPage);
+                break;
+            case "remediations":
+                Navigate(RemediationsPage);
                 break;
             case "overview":
                 if (_overviewPage is not null)
@@ -690,10 +705,38 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Adds a publish of the removal remediation, saved like <see cref="RecordPublication"/>.</summary>
     public void RecordRemediationPublication(ProjectSession s, PublishedRemediation remediation)
     {
-        if (Session == s && !s.Project.Publishing.Remediations.Any(r =>
-            string.Equals(r.ScriptId, remediation.ScriptId, StringComparison.OrdinalIgnoreCase) && r.PublishedAt == remediation.PublishedAt))
+        if (Session == s && !s.Project.Publishing.Remediations.Any(r => RemediationLibrary.Same(r, remediation)))
         {
             SavePublishing(s, () => s.Project.Publishing.Remediations.Add(remediation));
+            if (LibraryFolderFor(s) is { } folder)
+            {
+                try
+                {
+                    RemediationLibrary.AddPublication(folder, remediation);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
+
+    /// <summary>The project's folder in the remediations folder, when it has a copy there.</summary>
+    internal string? LibraryFolderFor(ProjectSession s)
+    {
+        if (Settings.RemediationsRoot is not { } root)
+        {
+            return null;
+        }
+
+        try
+        {
+            var folder = RemediationLibrary.FolderFor(root, Core.Generation.RemovalPlan.For(s.Project));
+            return Directory.Exists(folder) ? folder : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return null;
         }
     }
 
@@ -711,7 +754,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         try
         {
-            RemediationLibrary.Save(root, folder, Core.Generation.RemovalPlan.For(s.Project));
+            // Publishes made from the remediations folder belong to this app's remediation too.
+            if (LibraryFolderFor(s) is { } existing)
+            {
+                foreach (var publication in RemediationLibrary.ReadRecord(existing).Published)
+                {
+                    RecordRemediationPublication(s, publication);
+                }
+            }
+
+            RemediationLibrary.Save(root, folder, Core.Generation.RemovalPlan.For(s.Project), s.FilePath, s.Project.Publishing.Remediations);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

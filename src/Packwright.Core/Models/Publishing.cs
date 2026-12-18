@@ -31,7 +31,10 @@ public partial class PublishingSettings : ObservableObject
     public ObservableCollection<PublishedRemediation> Remediations { get; set; } = [];
 
     /// <summary>The latest removal remediation published to each tenant, newest first.</summary>
-    public IReadOnlyList<PublishedRemediation> PreviousRemediations() => Remediations
+    public IReadOnlyList<PublishedRemediation> PreviousRemediations() => LatestPerTenant(Remediations);
+
+    /// <summary>The latest of <paramref name="published"/> in each tenant, newest first.</summary>
+    public static IReadOnlyList<PublishedRemediation> LatestPerTenant(IEnumerable<PublishedRemediation> published) => published
         .Where(r => r.ScriptId.Length > 0)
         .GroupBy(r => r.TenantId, StringComparer.OrdinalIgnoreCase)
         .Select(g => g.OrderBy(r => r.PublishedAt).Last())

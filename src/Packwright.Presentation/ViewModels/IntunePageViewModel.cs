@@ -852,7 +852,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public bool HasRemediationPublishWarnings => RemediationPublishWarnings.Length > 0;
 
     /// <summary>What the latest publish of the removal remediation did.</summary>
-    public string RemediationPublishedText => Project.Publishing.Remediations.LastOrDefault() is { } last ? Describe(last) : string.Empty;
+    public string RemediationPublishedText => Project.Publishing.Remediations.OrderBy(r => r.PublishedAt).LastOrDefault() is { } last ? Describe(last) : string.Empty;
 
     public bool HasRemediationPublished => RemediationPublishedText.Length > 0;
 
@@ -946,7 +946,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
             && publishing.UpdateRemediation
             && publishing.UpdateRemediationAfterBuild
             && publishing.PreviousRemediations().Count > 0
-            && publishing.Remediations.LastOrDefault() is { } last
+            && publishing.Remediations.OrderBy(r => r.PublishedAt).LastOrDefault() is { } last
             && Packwright.Core.Packaging.IntunePublisher.CanReportResult(Path.Combine(folder, RemovalRemediation.PublishFile))
             && RemediationLibrary.ScriptsHash(folder) is { Length: > 0 } hash
             && hash != last.ScriptsHash)

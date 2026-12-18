@@ -159,7 +159,7 @@ public sealed class PresentationWorkflowTests
             var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
             Assert.Equal(5, vm.PackageItems.Count());
             Assert.Single(vm.OutputItems);
-            Assert.Equal(2, vm.ToolItems.Count());
+            Assert.Equal(3, vm.ToolItems.Count());
             Assert.Equal("build", overview.Next.Key);
             Assert.Null(overview.Build.OutputPath);
 
@@ -607,6 +607,99 @@ public sealed class PresentationWorkflowTests
             Assert.Equal(2, launches.Count);
             Assert.Contains("'ContosoHelper'", File.ReadAllText(Path.Combine(copy, Core.Generation.RemovalRemediation.RemediationFile)));
             Assert.False(ProjectSerializer.Load(dialogs.SavePath).Publishing.UpdateRemediationAfterBuild);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task TheRemediationsPageListsEveryKeptRemediationAndPublishesItWithTheProjectsRecord()
+    {
+        const string published = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var (work, _, settings, dialogs, vm) = CreateHarness();
+        try
+        {
+            var page = vm.RemediationsPage;
+            vm.GoToSection("remediations");
+            Assert.Same(page, vm.CurrentPage);
+            Assert.False(page.HasFolder);
+            page.ChooseFolderCommand.Execute(null);
+            Assert.Same(vm.SettingsPage, vm.CurrentPage);
+            Assert.True(vm.SettingsPage.IsDefaultsTab);
+
+            settings.RemediationsFolder = Path.Combine(work, "Remediations");
+            vm.GoToSection("remediations");
+            Assert.True(page.ShowEmpty);
+            Assert.Equal("No remediations yet", page.CountText);
+
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+            await overview.ContinueCommand.ExecuteAsync(null);
+            var project = overview.Build.Project;
+
+            vm.GoToSection("remediations");
+            var entry = Assert.Single(page.Entries);
+            Assert.Equal("1 remediation", page.CountText);
+            Assert.Equal("Remove Agent", entry.DisplayName);
+            Assert.StartsWith("Removes every copy  ·  Updated ", entry.Details);
+            Assert.Equal("Not published to Intune", entry.PublishedText);
+            Assert.Equal("Publish to Intune", entry.PublishLabel);
+            Assert.True(entry.HasProject);
+            Assert.Equal(dialogs.SavePath, entry.ProjectPath);
+            Assert.Equal(".\\Publish-Remediation.ps1", entry.CommandText);
+
+            // Publishing from the page records it beside the scripts and in the open project.
+            var launches = new List<PublishLaunch>();
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, RemediationResultJson(published, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
+                return Task.FromResult(0);
+            };
+            await page.PublishCommand.ExecuteAsync(entry);
+            Assert.Equal(Path.Combine(entry.Folder, Core.Generation.RemovalRemediation.PublishFile), Assert.Single(launches).ScriptPath);
+            Assert.StartsWith("Published in Intune on ", entry.PublishedText);
+            Assert.Equal("Update in Intune", entry.PublishLabel);
+            Assert.Equal($".\\Publish-Remediation.ps1 -UpdateScriptId '{published}'", entry.CommandText);
+            Assert.Equal(published, Assert.Single(project.Publishing.Remediations).ScriptId);
+            Assert.True(overview.Build.Session.IsSavedAndClean);
+            Assert.False(entry.HasUnpublishedChanges);
+
+            // A publish made from the page while the project was closed joins the project at its next build.
+            RemediationLibrary.AddPublication(entry.Folder, new PublishedRemediation { TenantId = "tenant-2", ScriptId = "7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", PublishedAt = DateTimeOffset.UtcNow, Updated = true, ScriptsHash = RemediationLibrary.ScriptsHash(entry.Folder) });
+            overview.App.Description = "Second release";
+            vm.RefreshSession(force: true);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.Equal(2, project.Publishing.Remediations.Count);
+            Assert.Single(launches);
+
+            // Searching, then deleting the copy; the next build adds it again with its record.
+            vm.GoToSection("remediations");
+            page.Filter = "Fabrikam";
+            Assert.Empty(page.Entries);
+            page.Filter = "agent";
+            entry = Assert.Single(page.Entries);
+            dialogs.AskResult = 0;
+            await page.DeleteCommand.ExecuteAsync(entry);
+            Assert.Empty(page.Entries);
+            Assert.False(Directory.Exists(entry.Folder));
+
+            vm.Navigate<OverviewPageViewModel>();
+            overview.App.Description = "Third release";
+            vm.RefreshSession(force: true);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            vm.GoToSection("remediations");
+            page.Filter = string.Empty;
+            entry = Assert.Single(page.Entries);
+            Assert.Equal(2, entry.Record.Published.Count);
+            Assert.Equal("Update in Intune", entry.PublishLabel);
         }
         finally
         {
@@ -1817,7 +1910,7 @@ public sealed class PresentationWorkflowTests
             Assert.Equal(["Overview", "Installer & files", "Deployment", "User experience", "Intune & detection"],
                 vm.PackageItems.Select(i => i.Title).ToArray());
             Assert.Equal(["Build & test"], vm.OutputItems.Select(i => i.Title).ToArray());
-            Assert.Equal(["Start", "Settings"], vm.ToolItems.Select(i => i.Title).ToArray());
+            Assert.Equal(["Start", "Remediations", "Settings"], vm.ToolItems.Select(i => i.Title).ToArray());
 
             // Overview keeps stable PackageRow instances updated in-place across refreshes.
             var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);

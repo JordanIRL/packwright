@@ -21,6 +21,37 @@ public sealed class PsadtDialogPreviewTests
     }
 
     [Fact]
+    public async Task WorkerAnswersSkipNoiseTheReadyMessageAndAnswersToEarlierRequests()
+    {
+        const string prefix = PsadtDialogPreviewWorker.ResponsePrefix;
+        var output = string.Join('\n',
+            "WARNING: noise from Windows PowerShell",
+            prefix + """{"ready":true,"layout":"V42"}""",
+            prefix + """{"id":1,"progress":"old"}""",
+            prefix + """{"id":2,"progress":"new"}""",
+            prefix + """{"error":"Invalid JSON: unexpected end"}""");
+
+        using var reader = new StringReader(output);
+        using (var answer = await PsadtDialogPreviewRenderer.ReadResponseAsync(reader, expectedId: 2, CancellationToken.None))
+        {
+            Assert.Equal("new", answer!.RootElement.GetProperty("progress").GetString());
+        }
+
+        using (var error = await PsadtDialogPreviewRenderer.ReadResponseAsync(reader, expectedId: 3, CancellationToken.None))
+        {
+            Assert.StartsWith("Invalid JSON", error!.RootElement.GetProperty("error").GetString());
+        }
+
+        Assert.Null(await PsadtDialogPreviewRenderer.ReadResponseAsync(reader, expectedId: 4, CancellationToken.None));
+
+        using var startup = new StringReader(string.Join('\n',
+            prefix + """{"id":7,"progress":"stale"}""",
+            prefix + """{"ready":false,"error":"Could not load PSADT.UserInterface.dll"}"""));
+        using var ready = await PsadtDialogPreviewRenderer.ReadResponseAsync(startup, expectedId: null, CancellationToken.None);
+        Assert.False(ready!.RootElement.GetProperty("ready").GetBoolean());
+    }
+
+    [Fact]
     public void DetectLayoutRecognisesToolkit41Toolkit42AndUnsupportedFolders()
     {
         using var temp = TestPaths.Temp();

@@ -63,6 +63,8 @@ public sealed partial class DialogPreviewImage : UserControl
         var bytes = ImageBytes;
         if (ReferenceEquals(bytes, _loadedBytes))
         {
+            // Already showing these bytes: drop any load still decoding an image that was replaced since.
+            _loadGeneration++;
             return;
         }
 

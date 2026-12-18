@@ -1036,6 +1036,49 @@ public class RemovalRemediationTests
     }
 
     [Fact]
+    public void DelayedIntuneSyncTimesKeepColonsWhateverTheDevicesTimeSeparator()
+    {
+        var project = Exe();
+        using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
+        const string validTask = "Packwright-ImeSync-0123456789abcdef0123456789abcdef";
+
+        var results = Run(ps, $$"""
+            $previous = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            $culture = [System.Globalization.CultureInfo]::InvariantCulture.Clone()
+            $culture.DateTimeFormat.TimeSeparator = '.'
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = $culture
+            try
+            {
+                $utc = [datetime]::SpecifyKind([datetime]::new(2026, 12, 18, 10, 15, 30), [System.DateTimeKind]::Utc)
+                "device:$($utc.ToString('HH:mm'))"
+                $text = ConvertTo-IntuneSyncTimeText -Utc $utc
+                "text:$text"
+
+                $elevated = $true
+                $ProfileOwner = $null
+                function Write-Log([System.String]$Message) { }
+                function Start-Sleep { }
+                function Get-Service([string]$Name, $ErrorAction) { [pscustomobject]@{ Status = 'Running' } }
+                function Stop-Service([string]$Name, [switch]$Force, $ErrorAction) { }
+                function Start-Service([string]$Name, $ErrorAction) { }
+                function Reset-IntuneWin32Reevaluation { 0 }
+                function Get-IntuneBusyReason { $null }
+                function Remove-IntuneSyncArtifact([string]$TaskName, $RootFolder) { }
+                function Get-RemediationReportWaitReason([string]$PolicyId, $SinceUtc) { $script:seenSince = $SinceUtc; $null }
+
+                Invoke-IntuneSyncTask -TaskName '{{validTask}}' -SinceUtc $text -MaxWaitSeconds 5 -PollSeconds 0
+                "since:$(($script:seenSince -is [datetime]) -and $script:seenSince -eq $utc -and $script:seenSince.Kind -eq 'Utc')"
+            }
+            finally
+            {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = $previous
+            }
+            """);
+
+        Assert.Equal(["device:10.15", "text:2026-12-18T10:15:30Z", "since:True"], results);
+    }
+
+    [Fact]
     public void RemediationReportWaitRespectsImeDelayedPolicyResultUploadBeforeRestarting()
     {
         var work = TestPaths.NewTempDirectory();

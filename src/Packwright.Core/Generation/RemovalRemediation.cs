@@ -484,12 +484,13 @@ public static class RemovalRemediation
         sb.AppendLine("  cleanup and reports incomplete removal if a copy remains or a check fails.");
         if (plan.RestartIntuneAfterRemoval)
         {
-            sb.AppendLine("  After verified removal, it registers a one-time SYSTEM task that waits for Intune to finish");
-            sb.AppendLine("  post-remediation detection and IME's delayed HealthScripts report upload (which can be delayed by up to");
-            sb.AppendLine("  two minutes) as well as any active AgentExecutor, Windows Installer, app deployment or IME content");
-            sb.AppendLine("  staging work (up to 15 minutes). It then stops IntuneManagementExtension, clears stale Win32 app");
-            sb.AppendLine("  re-evaluation/GRS timers for the removed app (preserving failed-app backoff on unrelated apps), starts");
-            sb.AppendLine("  the service again so Required assignments reinstall promptly, and deletes its temporary task and file.");
+            sb.AppendLine("  After verified removal, it registers a one-time SYSTEM task that waits up to 15 minutes for Intune to");
+            sb.AppendLine("  finish post-remediation detection, IME's delayed HealthScripts report upload (up to two minutes) and");
+            sb.AppendLine("  any active AgentExecutor, Windows Installer, app deployment or IME content staging work. If Intune is");
+            sb.AppendLine("  still busy, it leaves the service running. Otherwise it stops IntuneManagementExtension, clears stale");
+            sb.AppendLine("  Win32 app re-evaluation/GRS timers for the removed app (preserving failed-app backoff on unrelated");
+            sb.AppendLine("  apps), starts the service again so Required assignments reinstall promptly, and deletes its temporary");
+            sb.AppendLine("  task and file.");
         }
         sb.AppendLine();
         sb.AppendLine("Settings for manual upload in the Intune admin center");

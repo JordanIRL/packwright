@@ -681,13 +681,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// </summary>
     public void RecordPublication(ProjectSession s, PublishedApp app)
     {
-        if (Session != s || s.Project.Publishing.History.Any(p => string.Equals(p.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)))
+        if (Session == s && !s.Project.Publishing.History.Any(p => string.Equals(p.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)))
         {
-            return;
+            SavePublishing(s, () => s.Project.Publishing.History.Add(app));
         }
+    }
 
+    /// <summary>Adds a publish of the removal remediation, saved like <see cref="RecordPublication"/>.</summary>
+    public void RecordRemediationPublication(ProjectSession s, PublishedRemediation remediation)
+    {
+        if (Session == s && !s.Project.Publishing.Remediations.Any(r =>
+            string.Equals(r.ScriptId, remediation.ScriptId, StringComparison.OrdinalIgnoreCase) && r.PublishedAt == remediation.PublishedAt))
+        {
+            SavePublishing(s, () => s.Project.Publishing.Remediations.Add(remediation));
+        }
+    }
+
+    private void SavePublishing(ProjectSession s, Action add)
+    {
         var clean = s.IsSavedApartFromPublishing;
-        s.Project.Publishing.History.Add(app);
+        add();
         if (clean && s.FilePath is { } path)
         {
             if (TrySave(s, path) is { } error)

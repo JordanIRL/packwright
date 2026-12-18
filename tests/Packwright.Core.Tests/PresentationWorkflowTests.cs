@@ -344,6 +344,154 @@ public sealed class PresentationWorkflowTests
         }
     }
 
+    [Fact]
+    public async Task TheRemovalRemediationPublishesFromTheAppAndLaterPublishesUpdateIt()
+    {
+        const string first = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var (work, _, _, dialogs, vm) = CreateHarness(withToolkit: false);
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.GoToSection("remediation");
+            var intune = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Intune;
+            Assert.False(intune.CanPublishExportedRemediation);
+
+            var folder = Path.Combine(work, "Remediation");
+            dialogs.FolderPath = folder;
+            await intune.ExportRemediationCommand.ExecuteAsync(null);
+            Assert.True(intune.CanPublishExportedRemediation);
+            Assert.False(intune.HasPreviousRemediation);
+            Assert.Equal("Publish to Intune", intune.PublishRemediationLabel);
+            Assert.Equal(".\\Publish-Remediation.ps1", intune.RemediationPublishCommandText);
+
+            var launches = new List<PublishLaunch>();
+            var (id, updated) = (first, false);
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, RemediationResultJson(id, updated));
+                return Task.FromResult(0);
+            };
+            await intune.PublishRemediationCommand.ExecuteAsync(null);
+
+            var launch = Assert.Single(launches);
+            Assert.Equal(Path.Combine(folder, Core.Generation.RemovalRemediation.PublishFile), launch.ScriptPath);
+            Assert.Equal(Path.Combine(folder, IntunePublisher.ResultName), launch.ResultPath);
+            Assert.False(launch.Start.CreateNoWindow);
+            Assert.Empty(ScriptAnalyzer.SyntaxErrors(launch.Command));
+            Assert.DoesNotContain("-UpdateScriptId", launch.Command);
+            Assert.Equal(first, Assert.Single(intune.Project.Publishing.Remediations).ScriptId);
+            Assert.StartsWith("Published Remove Contoso Agent on ", intune.RemediationPublishedText);
+            Assert.EndsWith("Assign it in the Intune admin center under Devices > Scripts and remediations.", intune.RemediationPublishedText);
+
+            // The next publish updates the same remediation, which keeps its assignments.
+            Assert.Equal("Update in Intune", intune.PublishRemediationLabel);
+            Assert.Equal($".\\Publish-Remediation.ps1 -UpdateScriptId '{first}'", intune.RemediationPublishCommandText);
+            updated = true;
+            await intune.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.Contains($" -ResultPath $resultPath -UpdateScriptId '{first}'", launches[^1].Command);
+            Assert.StartsWith("Updated Remove Contoso Agent on ", intune.RemediationPublishedText);
+            Assert.Equal(2, intune.Project.Publishing.Remediations.Count);
+
+            // Without updating, the next publish adds a new remediation.
+            intune.UpdateRemediation = false;
+            Assert.Equal(".\\Publish-Remediation.ps1", intune.RemediationPublishCommandText);
+            Assert.Equal("Publish to Intune", intune.PublishRemediationLabel);
+            intune.UpdateRemediation = true;
+
+            // A run from PowerShell is recorded when the page opens. Exporting again records it before replacing the scripts.
+            File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), RemediationResultJson("7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", false));
+            intune.OnShown();
+            Assert.Equal(3, intune.Project.Publishing.Remediations.Count);
+            await intune.ExportRemediationCommand.ExecuteAsync(null);
+            Assert.Null(IntunePublisher.ReadManualResult(folder));
+            Assert.Equal(3, intune.Project.Publishing.Remediations.Count);
+
+            // The Publish tab publishes the same export.
+            vm.GoToSection("publish");
+            var build = Assert.IsType<BuildPageViewModel>(vm.CurrentPage);
+            Assert.True(build.PublishRemediationCommand.CanExecute(null));
+            await build.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.Equal(Path.Combine(folder, Core.Generation.RemovalRemediation.PublishFile), launches[^1].ScriptPath);
+            Assert.Equal(4, intune.Project.Publishing.Remediations.Count);
+
+            // A window closed early reports it and records nothing.
+            vm.PublishRunner = (_, _) => Task.FromResult(1);
+            await intune.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.True(intune.HasRemediationPublishError);
+            Assert.Equal(4, intune.Project.Publishing.Remediations.Count);
+            Assert.False(intune.IsPublishingRemediation);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task TheBuildsRemovalRemediationPublishesFromThePublishTabAndARebuildRecordsAnyRunFirst()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+            await overview.ContinueCommand.ExecuteAsync(null);
+            var build = overview.Build;
+            var folder = Path.Combine(build.OutputPath!, Core.Generation.RemovalRemediation.FolderName);
+            Assert.True(build.PublishRemediationCommand.CanExecute(null));
+
+            var launches = new List<PublishLaunch>();
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, RemediationResultJson("6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", false));
+                return Task.FromResult(0);
+            };
+            await build.PublishRemediationCommand.ExecuteAsync(null);
+
+            Assert.Equal(Path.Combine(folder, Core.Generation.RemovalRemediation.PublishFile), Assert.Single(launches).ScriptPath);
+            Assert.Single(build.Project.Publishing.Remediations);
+            Assert.True(build.Session.IsSavedAndClean);
+            Assert.True(build.IsBuiltForCurrentVersion);
+            Assert.Contains("-UpdateScriptId '6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10'", build.RemediationPublishCommandText);
+
+            // Someone's own run is recorded before a rebuild replaces the scripts and drops its result.
+            File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), RemediationResultJson("7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", true));
+            overview.App.Description = "Second release";
+            vm.RefreshSession(force: true);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.Equal(2, build.Project.Publishing.Remediations.Count);
+            Assert.True(build.Project.Publishing.Remediations[1].Updated);
+            Assert.Null(IntunePublisher.ReadManualResult(folder));
+            Assert.Equal(2, ProjectSerializer.Load(dialogs.SavePath).Publishing.Remediations.Count);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    private static string RemediationResultJson(string scriptId, bool updated) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            tenantId = "tenant-1",
+            scriptId,
+            displayName = "Remove Contoso Agent",
+            updated,
+            published = DateTime.UtcNow.ToString("o"),
+            warnings = Array.Empty<string>(),
+            error = (string?)null,
+        });
+
     private static string PublishResultJson(Guid? build, string appId, string superseded = "", string type = "", int copied = 0, params string[] warnings) =>
         System.Text.Json.JsonSerializer.Serialize(new
         {

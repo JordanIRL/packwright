@@ -21,6 +21,20 @@ public partial class PublishingSettings : ObservableObject
     /// <summary>The apps published from this project, oldest first.</summary>
     public ObservableCollection<PublishedApp> History { get; set; } = [];
 
+    /// <summary>Publish a new removal remediation over the one published before, which keeps its assignments.</summary>
+    [ObservableProperty] public partial bool UpdateRemediation { get; set; } = true;
+
+    /// <summary>Each time the removal remediation was published from this project, oldest first.</summary>
+    public ObservableCollection<PublishedRemediation> Remediations { get; set; } = [];
+
+    /// <summary>The latest removal remediation published to each tenant, newest first.</summary>
+    public IReadOnlyList<PublishedRemediation> PreviousRemediations() => Remediations
+        .Where(r => r.ScriptId.Length > 0)
+        .GroupBy(r => r.TenantId, StringComparer.OrdinalIgnoreCase)
+        .Select(g => g.OrderBy(r => r.PublishedAt).Last())
+        .OrderByDescending(r => r.PublishedAt)
+        .ToList();
+
     /// <summary>
     /// The latest app published to each tenant from another build. The publish script checks which of them is in
     /// the tenant it signs in to.
@@ -31,6 +45,21 @@ public partial class PublishingSettings : ObservableObject
         .Select(g => g.OrderBy(p => p.PublishedAt).Last())
         .OrderByDescending(p => p.PublishedAt)
         .ToList();
+}
+
+/// <summary>A removal remediation that this project published to Intune.</summary>
+public sealed class PublishedRemediation
+{
+    public string TenantId { get; set; } = string.Empty;
+
+    public string ScriptId { get; set; } = string.Empty;
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public DateTimeOffset PublishedAt { get; set; }
+
+    /// <summary>True when it replaced the scripts of the remediation published before, rather than adding one.</summary>
+    public bool Updated { get; set; }
 }
 
 /// <summary>An app in Intune that this project published.</summary>

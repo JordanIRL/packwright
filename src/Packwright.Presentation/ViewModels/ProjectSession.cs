@@ -126,6 +126,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         TrackObject(project.Status);
         TrackObject(project.Publishing);
         TrackNotifyCollection(project.Publishing.History);
+        TrackNotifyCollection(project.Publishing.Remediations);
     }
 
     private void TrackFlow(DeploymentFlow flow)

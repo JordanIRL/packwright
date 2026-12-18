@@ -63,6 +63,9 @@ public static class RemovalRemediation
             {
                 File.Move(Path.Combine(stage, name), Path.Combine(target, name), overwrite: true);
             }
+
+            // A result from publishing the scripts that were here before doesn't belong to these.
+            File.Delete(Path.Combine(target, Packaging.IntunePublisher.ResultName));
         }
         finally
         {
@@ -382,27 +385,57 @@ public static class RemovalRemediation
         s.Line($"Adds the remediation \"{Ascii(plan.DisplayName)}\" to Microsoft Intune.");
         s.Line();
         s.Line(".DESCRIPTION");
-        s.Line($"Uploads {DetectionFile} and {RemediationFile} as a script package that runs as System in 64-bit PowerShell. It isn't");
-        s.Line("assigned to anyone: assign it in the Intune admin center under Devices > Scripts and remediations.");
+        s.Line($"Uploads {DetectionFile} and {RemediationFile} as a script package that runs as System in 64-bit PowerShell. With");
+        s.Line("-UpdateScriptId it replaces the scripts of that remediation instead, which keeps its assignments. A new remediation");
+        s.Line("isn't assigned to anyone: assign it in the Intune admin center under Devices > Scripts and remediations.");
         foreach (var line in GraphSignIn.Help(Permission))
         {
             s.Line(line);
         }
 
         s.Line();
+        s.Line(".PARAMETER UpdateScriptId");
+        s.Line("The ID of the remediation published before. Packwright passes the last one it published from this project.");
+        s.Line("Separate several IDs with commas: only the one in the tenant you sign in to is updated.");
+        s.Line();
+        s.Line(".PARAMETER ResultPath");
+        s.Line($"Where to write what was published, for Packwright. By default {Packaging.IntunePublisher.ResultName} next to this script.");
+        s.Line();
         s.Line(".EXAMPLE");
         s.Line($".\\{PublishFile}");
+        s.Line();
+        s.Line(".EXAMPLE");
+        s.Line($".\\{PublishFile} -UpdateScriptId '00000000-0000-0000-0000-000000000000'");
         s.Line("#>");
         s.Line();
         s.Line("[CmdletBinding()]");
-        s.Line("param ()");
+        s.Line("param (");
+        s.Line("    [System.String]$UpdateScriptId,");
+        s.Line($"    [System.String]$ResultPath = (Join-Path -Path $PSScriptRoot -ChildPath '{Packaging.IntunePublisher.ResultName}')");
+        s.Line(")");
         s.Line();
         s.Line("$ErrorActionPreference = 'Stop'");
+        s.Line();
+        s.Line("# What was published, for Packwright.");
+        s.Line("$warnings = [System.Collections.Generic.List[System.String]]::new()");
+        s.Line("$result = [ordered]@{");
+        s.Line("    tenantId = $null");
+        s.Line("    scriptId = $null");
+        s.Line($"    displayName = {Lit(plan.DisplayName)}");
+        s.Line("    updated = $false");
+        s.Line("    published = $null");
+        s.Line("    warnings = $warnings");
+        s.Line("    error = $null");
+        s.Line("}");
+        s.Line();
+        s.Raw(PublishResultScript.Functions);
+        s.Line();
         foreach (var line in GraphSignIn.Connect(Permission))
         {
             s.Line(line);
         }
 
+        s.Line("$result.tenantId = [System.String](Get-MgContext).TenantId");
         s.Raw("""
 
             function Get-ScriptContent([System.String]$FileName)
@@ -424,8 +457,49 @@ public static class RemovalRemediation
         s.Line("}");
         s.Raw("""
 
-            $created = Invoke-MgGraphRequest -Method POST -Uri 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts' -Body ($scriptPackage | ConvertTo-Json) -ContentType 'application/json'
-            Write-Host "Created '$($created.displayName)' with ID $($created.id). Assign it under Devices > Scripts and remediations."
+            $scripts = 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts'
+
+            # The remediation published before, if it's in this tenant.
+            $existing = $null
+            foreach ($candidate in @($UpdateScriptId -split '[,;\s]+' | Where-Object { $_ }))
+            {
+                if ($candidate -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+                {
+                    continue
+                }
+
+                try
+                {
+                    $existing = Invoke-MgGraphRequest -Method GET -Uri "$scripts/$candidate"
+                    break
+                }
+                catch
+                {
+                    # Not in this tenant, or deleted.
+                    $existing = $null
+                }
+            }
+
+            if ($UpdateScriptId -and !$existing)
+            {
+                Add-PublishWarning "The remediation published before isn't in this tenant any more, so a new one is added."
+            }
+
+            if ($existing)
+            {
+                $null = Invoke-MgGraphRequest -Method PATCH -Uri "$scripts/$($existing.id)" -Body ($scriptPackage | ConvertTo-Json) -ContentType 'application/json'
+                $result.scriptId = $existing.id
+                $result.updated = $true
+                Write-PublishResult
+                Write-Host "Updated '$($scriptPackage.displayName)' with ID $($existing.id). It keeps its assignments, so devices run the new scripts at their next check."
+            }
+            else
+            {
+                $created = Invoke-MgGraphRequest -Method POST -Uri $scripts -Body ($scriptPackage | ConvertTo-Json) -ContentType 'application/json'
+                $result.scriptId = $created.id
+                Write-PublishResult
+                Write-Host "Created '$($created.displayName)' with ID $($created.id). Assign it under Devices > Scripts and remediations."
+            }
 
             """);
         return s.ToString();

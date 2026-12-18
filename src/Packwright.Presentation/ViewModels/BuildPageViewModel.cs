@@ -73,6 +73,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
             OnPropertyChanged(nameof(CanPublishRemediation));
             OnPropertyChanged(nameof(CanExportRemediation));
             CopyRemediationPublishCommand.NotifyCanExecuteChanged();
+            PublishRemediationCommand.NotifyCanExecuteChanged();
+        }
+        else if (e.PropertyName is nameof(IntunePageViewModel.IsPublishingRemediation)
+            or nameof(IntunePageViewModel.RemediationPublishCommandText))
+        {
+            OnPropertyChanged(nameof(RemediationPublishCommandText));
+            BuildCommand.NotifyCanExecuteChanged();
+            PublishRemediationCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -359,6 +367,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IntuneWinName));
         OnPropertyChanged(nameof(IntuneWinSize));
         ImportManualPublishResult();
+        Intune.ImportManualRemediationResult(BuiltRemediationFolder);
         RaiseWorkflow();
     }
 
@@ -651,7 +660,31 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string PublishCommandText => IntunePublisher.CommandText(Project);
 
-    public string RemediationPublishCommandText => ".\\Publish-Remediation.ps1";
+    public string RemediationPublishCommandText => IntunePublisher.RemediationCommandText(Project);
+
+    /// <summary>The Remediation folder of the last build, when it holds the scripts.</summary>
+    private string? BuiltRemediationFolder => _hasBuiltRemediationFiles && !string.IsNullOrWhiteSpace(Project.Status.LastBuildOutput)
+        ? Path.Combine(Project.Status.LastBuildOutput, RemovalRemediation.FolderName)
+        : null;
+
+    private bool CanPublishRemediationNow() => CanPublishRemediation && !Intune.IsPublishingRemediation;
+
+    /// <summary>Publishes the current build's remediation, or the scripts exported for the current version.</summary>
+    [RelayCommand(CanExecute = nameof(CanPublishRemediationNow))]
+    private async Task PublishRemediation()
+    {
+        var usingExport = Intune.ExportedMatchesCurrent && !(CanUseBuild && _hasBuiltRemediationFiles);
+        if (!usingExport && (!await VerifyBuildAsync() || !CanPublishRemediation))
+        {
+            return;
+        }
+
+        var folder = usingExport ? Intune.ExportedRemediationPath : BuiltRemediationFolder;
+        if (folder is not null && _main.Session == _session)
+        {
+            await Intune.PublishRemediationAsync(folder);
+        }
+    }
 
     public string? IntuneFolder => Result?.IntunePath ?? (string.IsNullOrWhiteSpace(Project.Status.LastBuildOutput) ? null : Path.Combine(Project.Status.LastBuildOutput, "Intune"));
 
@@ -914,6 +947,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         RunTestCommand.NotifyCanExecuteChanged();
         CopyPublishCommandCommand.NotifyCanExecuteChanged();
         CopyRemediationPublishCommand.NotifyCanExecuteChanged();
+        PublishRemediationCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(RemediationPublishCommandText));
         RaisePublishing();
         OnPropertyChanged(nameof(HasSandboxFiles));
         OnPropertyChanged(nameof(SandboxPath));
@@ -1096,7 +1131,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CheckHeadline));
     }
 
-    private bool CanBuild() => !IsBuilding && !IsPublishing && !Installer.IsCheckingInstaller && DefaultToolkit is not null && !HasErrors;
+    private bool CanBuild() => !IsBuilding && !IsPublishing && !Intune.IsPublishingRemediation && !Installer.IsCheckingInstaller && DefaultToolkit is not null && !HasErrors;
 
     [RelayCommand(CanExecute = nameof(CanBuild))]
     private async Task Build()
@@ -1108,6 +1143,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         ImportManualPublishResult();
+        Intune.ImportManualRemediationResult(BuiltRemediationFolder);
         if (Session.IsDirty && !await _main.SaveAsync())
         {
             return;

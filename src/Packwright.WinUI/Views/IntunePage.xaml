@@ -694,6 +694,18 @@
                                      Message="{x:Bind Vm.ExportError, Mode=OneWay}"
                                      Visibility="{x:Bind local:Bind.Visible(Vm.HasExportError), Mode=OneWay}" />
 
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Success"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasRemediationPublished), Mode=OneWay}"
+                                     Message="{x:Bind Vm.RemediationPublishedText, Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasRemediationPublishWarnings), Mode=OneWay}"
+                                     Message="{x:Bind Vm.RemediationPublishWarnings, Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasRemediationPublishError), Mode=OneWay}"
+                                     Message="{x:Bind Vm.RemediationPublishError, Mode=OneWay}" />
+
                             <StackPanel Spacing="10" Visibility="{x:Bind local:Bind.Visible(Vm.HasExportedRemediation), Mode=OneWay}">
                                 <Border Style="{StaticResource SunkenCardStyle}" Padding="12,8">
                                     <TextBlock Style="{StaticResource CaptionStyle}" TextTrimming="CharacterEllipsis"
@@ -701,13 +713,36 @@
                                                ToolTipService.ToolTip="{x:Bind Vm.ExportedRemediationPath, Mode=OneWay}" />
                                 </Border>
 
+                                <CheckBox IsChecked="{x:Bind Vm.UpdateRemediation, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                          Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviousRemediation), Mode=OneWay}">
+                                    <TextBlock TextWrapping="Wrap" Text="Update the remediation published before. It keeps its assignments, so devices run the new scripts at their next check." />
+                                </CheckBox>
+
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishRemediationCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <c:GlyphIcon IconKey="cloud-upload" />
+                                            <TextBlock Text="{x:Bind Vm.PublishRemediationLabel, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <ProgressRing Width="18" Height="18" VerticalAlignment="Center"
+                                                  IsActive="{x:Bind Vm.IsPublishingRemediation, Mode=OneWay}"
+                                                  Visibility="{x:Bind local:Bind.Visible(Vm.IsPublishingRemediation), Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.IsPublishingRemediation), Mode=OneWay}"
+                                               Text="Sign in as an Intune administrator in the PowerShell window." />
+                                </StackPanel>
+
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                           Text="To run it yourself, open PowerShell in this folder and run:" />
+
                                 <Border Style="{StaticResource CodeBlockStyle}">
                                     <Grid ColumnSpacing="10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.RemediationPublishCommandText}"
+                                        <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.RemediationPublishCommandText, Mode=OneWay}"
                                                    TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
                                         <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
                                                 Command="{x:Bind Vm.CopyRemediationPublishCommand}">

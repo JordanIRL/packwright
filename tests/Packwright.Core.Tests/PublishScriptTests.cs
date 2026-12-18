@@ -149,6 +149,46 @@ public class PublishScriptTests
     }
 
     [Fact]
+    public void ARemediationPublishedBeforeGetsTheNewScriptsAndANewOneIsAddedWhenItsGone()
+    {
+        const string earlier = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var folder = TestPaths.NewTempDirectory();
+        var plan = RemovalPlan.For(project);
+        RemovalRemediation.WriteTo(folder, project, plan);
+        var script = Path.Combine(folder, RemovalRemediation.PublishFile);
+
+        var graph = new FakeGraph();
+        graph.ExistingScripts.Add(earlier);
+        Run(graph, script, $"-UpdateScriptId '{earlier}'");
+
+        Assert.Equal(earlier, graph.PatchedScript);
+        Assert.Equal(Convert.ToBase64String(File.ReadAllBytes(Path.Combine(folder, RemovalRemediation.RemediationFile))), graph.HealthScript!.Value.GetProperty("remediationScriptContent").GetString());
+        var updated = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.True(updated.Succeeded);
+        Assert.True(updated.Updated);
+        Assert.Equal(earlier, updated.ScriptId);
+        Assert.Equal("tenant-1", updated.TenantId);
+        Assert.Equal(plan.DisplayName, updated.DisplayName);
+        Assert.Empty(updated.Warnings);
+
+        var gone = new FakeGraph();
+        Run(gone, script, $"-UpdateScriptId '{earlier}'");
+
+        Assert.Null(gone.PatchedScript);
+        Assert.Equal(plan.DisplayName, gone.HealthScript!.Value.GetProperty("displayName").GetString());
+        var added = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.True(added.Succeeded);
+        Assert.False(added.Updated);
+        Assert.Equal("script-1", added.ScriptId);
+        Assert.Contains("isn't in this tenant any more", Assert.Single(added.Warnings));
+
+        // Exporting new scripts over these drops the result that belonged to them.
+        RemovalRemediation.Export(folder, project);
+        Assert.Null(IntunePublisher.ReadManualResult(folder));
+    }
+
+    [Fact]
     public void NeitherPublishScriptAsksForATenantOrAppId()
     {
         var project = GeneratorTests.RichProject();
@@ -169,7 +209,6 @@ public class PublishScriptTests
             Assert.Contains(script.Split("\r\n"), line => line.StartsWith("Connect-MgGraph -Scopes ", StringComparison.Ordinal) && line.EndsWith(" -NoWelcome", StringComparison.Ordinal));
         }
 
-        Assert.Contains("param ()", scripts[1]);
     }
 
     [Fact]
@@ -484,6 +523,11 @@ public class PublishScriptTests
         public JsonElement? ContentFile { get; private set; }
         public JsonElement? Commit { get; private set; }
         public JsonElement? HealthScript { get; private set; }
+
+        /// <summary>Remediations already in the tenant, by ID.</summary>
+        public HashSet<string> ExistingScripts { get; } = [];
+
+        public string? PatchedScript { get; private set; }
         public List<string> CategoryLinks { get; } = [];
         public int BlocksSent { get; private set; }
         public byte[] Uploaded { get; private set; } = [];
@@ -569,6 +613,15 @@ public class PublishScriptTests
                     return parts.Length == 2 && parts[1] == "assignments"
                         ? new Hashtable { ["value"] = existing.Assignments }
                         : new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobApp", ["id"] = parts[0], ["displayName"] = existing.Name, ["displayVersion"] = existing.Version };
+                case ("GET", var scriptPath) when scriptPath.StartsWith("deviceManagement/deviceHealthScripts/", StringComparison.Ordinal):
+                    var scriptId = scriptPath["deviceManagement/deviceHealthScripts/".Length..];
+                    return ExistingScripts.Contains(scriptId)
+                        ? new Hashtable { ["id"] = scriptId, ["displayName"] = "Remove Notes" }
+                        : throw new InvalidOperationException("NotFound: Resource not found.");
+                case ("PATCH", var scriptPath) when scriptPath.StartsWith("deviceManagement/deviceHealthScripts/", StringComparison.Ordinal):
+                    HealthScript = Json();
+                    PatchedScript = scriptPath["deviceManagement/deviceHealthScripts/".Length..];
+                    return null;
                 case ("POST", "deviceManagement/deviceHealthScripts"):
                     HealthScript = Json();
                     return new Hashtable { ["id"] = "script-1", ["displayName"] = HealthScript.Value.GetProperty("displayName").GetString() };

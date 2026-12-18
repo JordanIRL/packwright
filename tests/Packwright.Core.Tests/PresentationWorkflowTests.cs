@@ -480,6 +480,73 @@ public sealed class PresentationWorkflowTests
         }
     }
 
+    [Fact]
+    public async Task ABuildFromAnEarlierPackwrightIsBuiltAgainBeforeItsScriptsArePublished()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+            await overview.ContinueCommand.ExecuteAsync(null);
+            var build = overview.Build;
+            build.Project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-1", AppId = "aaaaaaaa-1111-4111-8111-111111111111", BuildId = Guid.NewGuid(), PublishedAt = DateTimeOffset.Now });
+            build.Project.Publishing.Remediations.Add(new PublishedRemediation { TenantId = "tenant-1", ScriptId = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", PublishedAt = DateTimeOffset.Now });
+
+            // Scripts written before Packwright published from the app take no parameters.
+            var appScript = Path.Combine(build.IntuneFolder!, IntunePublisher.ScriptName);
+            var remediationScript = Path.Combine(build.OutputPath!, Core.Generation.RemovalRemediation.FolderName, Core.Generation.RemovalRemediation.PublishFile);
+            File.WriteAllText(appScript, "[CmdletBinding()]\r\nparam ()\r\n");
+            File.WriteAllText(remediationScript, "[CmdletBinding()]\r\nparam ()\r\n");
+            vm.Navigate<BuildPageViewModel>();
+            Assert.True(build.CanPublish);
+            Assert.Equal(".\\Publish-IntuneApp.ps1", build.PublishCommandText);
+            Assert.Equal(".\\Publish-Remediation.ps1", build.RemediationPublishCommandText);
+
+            var launches = new List<PublishLaunch>();
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, launch.ScriptPath.EndsWith(IntunePublisher.ScriptName, StringComparison.Ordinal)
+                    ? PublishResultJson(build.Project.Status.LastBuildId, "bbbbbbbb-2222-4222-8222-222222222222")
+                    : RemediationResultJson("6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", true));
+                return Task.FromResult(0);
+            };
+
+            dialogs.AskResult = 1;
+            await build.PublishCommand.ExecuteAsync(null);
+            Assert.Equal("Build again first?", dialogs.Asked[^1].Title);
+            Assert.Empty(launches);
+
+            dialogs.AskResult = 0;
+            var before = build.Project.Status.LastBuildId;
+            await build.PublishCommand.ExecuteAsync(null);
+            Assert.NotEqual(before, build.Project.Status.LastBuildId);
+            Assert.True(IntunePublisher.CanReportResult(appScript));
+            Assert.Contains("-SupersedeAppId 'aaaaaaaa-1111-4111-8111-111111111111'", Assert.Single(launches).Command);
+            Assert.True(build.IsPublished);
+
+            File.WriteAllText(remediationScript, "[CmdletBinding()]\r\nparam ()\r\n");
+            vm.Navigate<OverviewPageViewModel>();
+            vm.Navigate<BuildPageViewModel>();
+            Assert.Equal(".\\Publish-Remediation.ps1", build.RemediationPublishCommandText);
+            await build.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.Equal("Build again first?", dialogs.Asked[^1].Title);
+            Assert.True(IntunePublisher.CanReportResult(remediationScript));
+            Assert.Contains("-UpdateScriptId '6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10'", launches[^1].Command);
+            Assert.EndsWith(Core.Generation.RemovalRemediation.PublishFile, launches[^1].ScriptPath);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
     private static string RemediationResultJson(string scriptId, bool updated) =>
         System.Text.Json.JsonSerializer.Serialize(new
         {

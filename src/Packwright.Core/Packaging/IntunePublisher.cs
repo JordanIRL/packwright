@@ -117,6 +117,25 @@ public static class IntunePublisher
     /// <summary>Where the script writes its result when someone runs it from PowerShell.</summary>
     public const string ResultName = "Publish-Result.json";
 
+    /// <summary>
+    /// How both publish scripts declare their result file. Scripts built by Packwright before it published from the
+    /// app don't have it, or the parameters that supersede or update earlier versions.
+    /// </summary>
+    internal const string ResultPathParameter = "[System.String]$ResultPath = ";
+
+    /// <summary>True when the script at <paramref name="scriptPath"/> can report what it publishes to Packwright.</summary>
+    public static bool CanReportResult(string scriptPath)
+    {
+        try
+        {
+            return File.Exists(scriptPath) && File.ReadAllText(scriptPath).Contains(ResultPathParameter, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The script's parameters for the next publish of the project. A switch has no value.</summary>
     public static IReadOnlyList<(string Name, string? Value)> Parameters(PackageProject project)
     {

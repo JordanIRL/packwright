@@ -858,6 +858,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
             return;
         }
 
+        if (!Packwright.Core.Packaging.IntunePublisher.CanReportResult(Path.Combine(folder, RemovalRemediation.PublishFile)))
+        {
+            RemediationPublishError = "These scripts were made by an earlier version of Packwright. Build or export them again, then publish.";
+            return;
+        }
+
         // A run from PowerShell may have published these scripts already.
         ImportManualRemediationResult(folder);
         IsPublishingRemediation = true;

@@ -108,6 +108,7 @@ public static class ProjectFingerprint
         var node = JsonNode.Parse(ProjectSerializer.Serialize(project))!.AsObject();
         node.Remove("status");
         node.Remove("notes");
+        node.Remove("publishing");
 
         // Match existing build hashes when the retired Company Portal overrides were empty.
         // A project with custom overrides will need to rebuild using its application details.

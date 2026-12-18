@@ -20,6 +20,8 @@ Packwright updates matching file paths, linked versions and MSI product codes in
 
 **Apply update** leaves the changes unsaved. Select **Save and build** to update the open project, or **Save as…** to keep a separate project for the previous release. A copy gets its own default output folder, even when the original used the older shared `Output` folder. If you set a custom destination, check it on **Build & test** before building the copy.
 
+When you publish the new build, it can supersede the version this project published before. See **Publishes to Intune** below.
+
 **Starts from your installer.** Drop an MSI, EXE, MSIX or MSP. Packwright reads the product name, version and product code, recognises how the installer was built (Windows Installer, Inno Setup, NSIS, InstallShield, WiX bundles, Advanced Installer, Squirrel, InstallAware, Setup Factory, Wise, Qt Installer Framework, install4j, InstallAnywhere, InstallBuilder, Smart Install Maker, Actual Installer, Clickteam, Citrix's setup engine, IExpress and self-extracting archives) and fills in the silent switches, the uninstall steps and detection.
 
 **Finds silent switches.** For EXE installers, Packwright checks the file and the winget catalogue in the background. **Skip checks** keeps the current settings and lets you build offline. Late results from skipped checks are ignored. **Installer & files** shows the switches in use alongside the sources Packwright checked, where you can review details or try other checks.
@@ -61,7 +63,7 @@ Suggestions are ordered by how much their source can be trusted, and switches se
 
 The package records ownership in a separate `Packwright.<id>` value. It refuses to overwrite an existing entry it doesn't own. Uninstall removes its own unchanged entry and deletes a key it created only if the key is empty. Keep the same rule when updating the package version so upgrades retain that ownership.
 
-**Prepares the Intune app.** The Company Portal icon, name, publisher and description come from **Overview** and **App details**. The app's name in Intune is its name alone, such as Citrix Workspace, since the publisher has a field of its own. Open **Intune & detection** and switch to **Company Portal & runtime** to preview how Intune lists the app and set the install experience, restart behaviour, return codes and maximum run time. Every build includes an `.intunewin` file, an app definition and a publish script. By default, packages save deployment and MSI logs directly to `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs` so Intune's **Collect diagnostics** action collects them automatically; override the log folder per package under **Overview → Logging & toolkit** or globally in **Settings**.
+**Prepares the Intune app.** The Company Portal icon, name, publisher and description come from **Overview** and **App details**. The app's name in Intune is its name alone, such as Citrix Workspace, since the publisher has a field of its own. Open **Intune & detection** and switch to **Company Portal & runtime** to preview how Intune lists the app and set the install experience, restart behaviour, return codes and maximum run time. Every build includes an `.intunewin` file, an app definition and a publish script, which **Build & test → Publish** runs for you. By default, packages save deployment and MSI logs directly to `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs` so Intune's **Collect diagnostics** action collects them automatically; override the log folder per package under **Overview → Logging & toolkit** or globally in **Settings**.
 
 **Creates removal scripts for all matching versions.** Every build writes `Detect.ps1` and `Remediate.ps1` to the `Remediation` folder. Open it from **Build & test**. New projects default to **Every copy**, including user profiles, PC-wide installs and copies installed by Intune. To keep PC-wide installs, choose **User profiles only** on **Intune & detection → Removal remediation**. Projects that already generated removal scripts keep their previous scope.
 
@@ -83,15 +85,21 @@ If you only need the remediation, choose or drop an installer on **Removal remed
 
 New EXE packages leave **Repair** empty. Add a vendor's repair command under **Deployment → Repair** if available. For Citrix Workspace, Sandbox skips an older duplicate repair command and reports reinstall code `40032` as “already up to date” only when detection passes. This leaves Intune return codes unchanged.
 
-**Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test or copy the publish command. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
+**Knows when to rebuild.** Packwright records SHA-256 hashes of the installer, package folders and branding images as it builds. It watches for changes in file names, sizes and write times, then checks the contents again before you run a test or publish. Replacing an installer at the same path triggers a rebuild warning even if its size and timestamp are unchanged. Rebuild older projects once to enable these checks.
 
-Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a successful test of the current build moves the package to **Tested**. Packwright checks the app definition, archive metadata, publish script and any referenced detection script or icon before offering the publish command.
+Each build has its own ID. You can still read previous Sandbox reports on **Build & test**, but only a successful test of the current build moves the package to **Tested**. Packwright checks the app definition, archive metadata, publish script and any referenced detection script or icon before it publishes.
 
 **Keeps the previous build during a rebuild.** Packwright prepares the new files in a temporary folder alongside the old build, so leave space for both. You can stop the build while it prepares the files. If replacing them fails, Packwright tries to restore the previous files. Once the new build is in place, Packwright removes the app's earlier `.intunewin` archives and its Sandbox results that are no longer needed. It keeps the results of the current build, a test still running, the newest test of each kind and the test the removal remediation uses. Files of other apps in the same folder, and files Packwright didn't write, stay.
 
 **Cleans up what the uninstall leaves behind.** Packwright separates the app's files, settings and extra installed apps from shared runtimes and changes Windows made. When a full lifecycle test finishes, the files, folders, registry keys, services and tasks the app left behind are added to the **Clean up leftovers** step in Post-Uninstall, and the package is built again. A later test adds only what's new. Other apps the install added, such as VDI plugins, stay a choice: add their uninstall from the results if you want it. The cleanup skips anything already gone and only removes a shared vendor folder or key once it's empty. Turn the step off to stop Packwright adding to it. Test the new build to check the result.
 
 ![A full lifecycle test in Windows Sandbox, with what the app left behind added to the uninstall and the package built again](docs/images/test-results.png)
+
+**Publishes to Intune.** On **Build & test → Publish**, select **Publish to Intune**. Packwright opens a PowerShell window that runs `Publish-IntuneApp.ps1` from the `Intune` folder: sign in as an Intune administrator there and follow the upload. When it finishes, Packwright records the app it created, with its app ID, in the project. Publishing doesn't change the package, so the build stays current. Publishing the same build again asks first, because it creates another app.
+
+Once this project has published a version, the next build can supersede it. **Supersede it** is on by default: Intune then updates the earlier version on devices this version is assigned to, and Company Portal only offers this version. Turn on **Uninstall it first** when this installer doesn't update the earlier version in place. Intune ignores supersedence on devices the new version isn't assigned to. Turn on **Copy its assignments** to give it the earlier version's groups, filters and settings straight away. Available assignments then also update copies people installed from Company Portal. Packwright looks for the earlier version in the tenant you sign in to. If it isn't there any more, the new version is published on its own, with a warning.
+
+You can still run the script yourself: the **Publish** tab shows the command with the same options. Packwright records what it published the next time you open the tab, as long as you haven't rebuilt in between.
 
 **Gets Windows Sandbox ready before each test.** On current Windows 11 builds, Smart App Control's check makes every Windows Installer package wait several minutes in Windows Sandbox while nothing happens ([microsoft/Windows-Sandbox#68](https://github.com/microsoft/Windows-Sandbox/issues/68)). Each Sandbox run turns that check off inside the sandbox, turns off Microsoft Defender's scanning of each file installers write, turns on Windows Installer logging, and installs and removes a small test package first. It then copies the package into the sandbox, as Intune copies it to a device, so the runs don't read every file from your PC again. If the test package doesn't install, the run stops and says the problem is the sandbox rather than the package. Afterwards the logs every installer wrote, Windows Installer's events and a transcript of the run are in the results' `Logs` folder. Nothing outside the sandbox is changed.
 
@@ -113,7 +121,7 @@ Packwright builds with PSAppDeployToolkit 4 (including 4.1 stable, 4.2 release c
 2. If you need PSAppDeployToolkit, select **Download toolkit** on **Start** or **Overview** for the latest stable release, or **Use a local copy** to import a `.zip`, `.7z` or folder (or enable pre-releases in **Settings**).
 3. Select **Save and build** in the top bar (or press `Ctrl+B`). Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
 4. When the build finishes, open the `.intunewin` folder or select **Test in Sandbox** to run a full lifecycle check on **Build & test → Sandbox test**. Review the results before publishing.
-5. Switch to **Build & test → Publish**, copy the command, run it from the Intune folder and sign in as an Intune administrator. Check the upload in Intune.
+5. Switch to **Build & test → Publish** and select **Publish to Intune**. Sign in as an Intune administrator in the PowerShell window that opens and follow the upload. Check the new app in Intune.
 
 For a direct MSI with a valid version, detection checks the product code and requires that version or newer. Clear **Also check the version** on **Intune & detection** to use the product code alone. New packages run as System by default, except for Squirrel installers, which run as the signed-in user. Changing **Install as** on **Overview** or **Intune & detection** also updates **Needs administrator rights** in **App details**. Packwright flags a signed-in user install if the MSI step still specifies `ALLUSERS=1`.
 
@@ -128,19 +136,25 @@ If a source moves, open **Installer & files → Package files**, select the miss
 | Folder | Contents |
 | --- | --- |
 | `Package` | The toolkit with your `Invoke-AppDeployToolkit.ps1`, your files in `Files` and `SupportFiles`, and your toolkit settings. Run `Invoke-AppDeployToolkit.exe` to deploy. |
-| `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. |
+| `Intune` | The `.intunewin` file, the detection script, `IntuneApp.json`, `Publish-IntuneApp.ps1` and a summary of the app's Intune settings. After publishing, `Publish-Result.json` names the app it created. |
 | `Sandbox` | `Test-Lifecycle.wsb`, `Test-Interactive.wsb`, the scripts they run, the detection test and the small package that checks the sandbox can install apps. Each test writes its results and logs to `Sandbox\Results`. |
 | `Remediation` | Every build includes `Detect.ps1`, `Remediate.ps1`, `Publish-Remediation.ps1` and `README.txt` with the matching rules and Intune settings. |
 
-To publish, run the script from the `Intune` folder:
+To publish without Packwright, run the script from the `Intune` folder:
 
 ```powershell
 .\Publish-IntuneApp.ps1
 ```
 
+To supersede an earlier version, add its Intune app ID. Add `-UninstallPreviousVersion` to have Intune uninstall it first, and `-CopyAssignments` to copy its assignments:
+
+```powershell
+.\Publish-IntuneApp.ps1 -SupersedeAppId '5aebf22d-5389-427e-b2a2-a47f3947287a' -CopyAssignments
+```
+
 The publish scripts open the Windows sign-in window. Sign in as an Intune administrator. They use Microsoft Graph Command Line Tools, so you don't need an app registration or tenant ID. `Publish-IntuneApp.ps1` asks for the `DeviceManagementApps.ReadWrite.All` delegated permission, plus `DeviceManagementRBAC.Read.All` when the app has scope tags. `Publish-Remediation.ps1` asks for `DeviceManagementScripts.ReadWrite.All`. If the tenant hasn't allowed these yet, an administrator who can grant consent approves them at the first sign-in.
 
-The script adds the app unassigned with the requirements set on **Intune & detection**, including the `WindowsBuild.ps1` requirement script that checks for Windows 11 24H2 or later, and the return codes listed under **Company Portal & runtime**. If the upload fails, it removes the unfinished app again.
+The script adds the app with the requirements set on **Intune & detection**, including the `WindowsBuild.ps1` requirement script that checks for Windows 11 24H2 or later, and the return codes listed under **Company Portal & runtime**. It's unassigned unless `-CopyAssignments` copies the earlier version's assignments. If the upload fails, it removes the unfinished app again. If only the supersedence or the copied assignments fail, it keeps the app and says what to finish in the Intune admin center.
 
 ## Building from source
 

@@ -124,6 +124,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         TrackObject(project.Toolkit);
         TrackNotifyCollection(project.Toolkit.Extensions);
         TrackObject(project.Status);
+        TrackObject(project.Publishing);
+        TrackNotifyCollection(project.Publishing.History);
     }
 
     private void TrackFlow(DeploymentFlow flow)
@@ -382,6 +384,24 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
     /// <summary>True when the project file holds every change, so status updates can be saved without asking.</summary>
     public bool IsSavedAndClean => FilePath is not null && ProjectSerializer.Serialize(Project) == _savedSnapshot;
+
+    /// <summary>
+    /// True when the only unsaved changes are publishing choices, so a publish can save them with its record.
+    /// </summary>
+    public bool IsSavedApartFromPublishing => FilePath is not null
+        && WithoutPublishing(ProjectSerializer.Serialize(Project)) == WithoutPublishing(_savedSnapshot);
+
+    private static string WithoutPublishing(string json)
+    {
+        if (json.Length == 0)
+        {
+            return json;
+        }
+
+        var node = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        node.Remove("publishing");
+        return node.ToJsonString();
+    }
 
     // Two projects saved side by side must not replace each other's Package folders.
     // Keep a legacy "Output" destination on ordinary saves. A copy gets its own folder.

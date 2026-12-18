@@ -411,7 +411,7 @@ public static class RemovalRemediation
         s.Line("[CmdletBinding()]");
         s.Line("param (");
         s.Line("    [System.String]$UpdateScriptId,");
-        s.Line($"    [System.String]$ResultPath = (Join-Path -Path $PSScriptRoot -ChildPath '{Packaging.IntunePublisher.ResultName}')");
+        s.Line($"    {Packaging.IntunePublisher.ResultPathParameter}(Join-Path -Path $PSScriptRoot -ChildPath '{Packaging.IntunePublisher.ResultName}')");
         s.Line(")");
         s.Line();
         s.Line("$ErrorActionPreference = 'Stop'");

@@ -313,6 +313,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     private string? _archivePath;
 
+    // Builds made before Packwright published from the app have scripts that can't report what they publish.
+    private bool _publishScriptCurrent;
+    private bool _remediationScriptCurrent;
+
     public bool HasPublishFiles => _archivePath is not null;
 
     public bool MissingSandboxFiles => CanUseBuild && !HasSandboxFiles;
@@ -362,6 +366,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
             && File.Exists(Path.Combine(output, RemovalRemediation.FolderName, RemovalRemediation.RemediationFile));
         OnPropertyChanged(nameof(HasRemediationFiles));
         _archivePath = IntuneFolder is { } folder ? PackageBuilder.FindPublishArchive(folder, Project.Status.LastBuildId) : null;
+        _publishScriptCurrent = IntuneFolder is { } intune && IntunePublisher.CanReportResult(Path.Combine(intune, IntunePublisher.ScriptName));
+        _remediationScriptCurrent = BuiltRemediationFolder is { } built && IntunePublisher.CanReportResult(Path.Combine(built, RemovalRemediation.PublishFile));
         OnPropertyChanged(nameof(HasPublishFiles));
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(IntuneWinName));
@@ -658,9 +664,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     // ------------------------------------------------------------------ publish
 
-    public string PublishCommandText => IntunePublisher.CommandText(Project);
+    public string PublishCommandText => _publishScriptCurrent ? IntunePublisher.CommandText(Project) : ".\\" + IntunePublisher.ScriptName;
 
-    public string RemediationPublishCommandText => IntunePublisher.RemediationCommandText(Project);
+    public string RemediationPublishCommandText => UsesExportedRemediation || _remediationScriptCurrent
+        ? IntunePublisher.RemediationCommandText(Project)
+        : ".\\" + RemovalRemediation.PublishFile;
+
+    private bool UsesExportedRemediation => Intune.ExportedMatchesCurrent && !(CanUseBuild && _hasBuiltRemediationFiles);
 
     /// <summary>The Remediation folder of the last build, when it holds the scripts.</summary>
     private string? BuiltRemediationFolder => _hasBuiltRemediationFiles && !string.IsNullOrWhiteSpace(Project.Status.LastBuildOutput)
@@ -673,8 +683,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanPublishRemediationNow))]
     private async Task PublishRemediation()
     {
-        var usingExport = Intune.ExportedMatchesCurrent && !(CanUseBuild && _hasBuiltRemediationFiles);
+        var usingExport = UsesExportedRemediation;
         if (!usingExport && (!await VerifyBuildAsync() || !CanPublishRemediation))
+        {
+            return;
+        }
+
+        if (!usingExport && !_remediationScriptCurrent && !await BuildAgainFirstAsync(() => _remediationScriptCurrent))
         {
             return;
         }
@@ -812,7 +827,17 @@ public sealed partial class BuildPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanPublish))]
     private async Task Publish()
     {
-        if (!await VerifyBuildAsync() || !CanPublish || IntuneFolder is not { } folder || _main.Session != _session)
+        if (!await VerifyBuildAsync() || !CanPublish || _main.Session != _session)
+        {
+            return;
+        }
+
+        if (!_publishScriptCurrent && !await BuildAgainFirstAsync(() => _publishScriptCurrent))
+        {
+            return;
+        }
+
+        if (!CanPublish || IntuneFolder is not { } folder)
         {
             return;
         }
@@ -860,6 +885,24 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             IsPublishing = false;
         }
+    }
+
+    /// <summary>
+    /// Builds again when the last build's publish scripts came from an earlier version of Packwright.
+    /// Returns true when the scripts can now report what they publish.
+    /// </summary>
+    private async Task<bool> BuildAgainFirstAsync(Func<bool> scriptReady)
+    {
+        var answer = await _main.Dialogs.AskAsync("Build again first?",
+            "This build was made by an earlier version of Packwright. Its publish scripts can't tell Packwright what they publish, or update the versions published before. Build again, then publish.",
+            "Build and publish", "Cancel");
+        if (answer != 0 || _main.Session != _session || !BuildCommand.CanExecute(null))
+        {
+            return false;
+        }
+
+        await BuildCommand.ExecuteAsync(null);
+        return _main.Session == _session && CanUseBuild && scriptReady();
     }
 
     [RelayCommand]

@@ -264,7 +264,7 @@ public static class IntuneArtifacts
         L("    [System.String]$SupersedeAppId,");
         L("    [switch]$UninstallPreviousVersion,");
         L("    [switch]$CopyAssignments,");
-        L($"    [System.String]$ResultPath = (Join-Path -Path $PSScriptRoot -ChildPath '{IntunePublisherResultName}')");
+        L($"    {Packaging.IntunePublisher.ResultPathParameter}(Join-Path -Path $PSScriptRoot -ChildPath '{IntunePublisherResultName}')");
         L(")");
         L();
         L("$ErrorActionPreference = 'Stop'");

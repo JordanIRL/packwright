@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
 using System.Text;
 using System.Text.Json.Nodes;
 using Packwright.Core.Analysis;
@@ -367,6 +369,45 @@ public class DetectionTests
         Assert.Equal("5.2.0", fill.Rule.ProductVersion);
         Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
         Assert.Contains("winget catalogue", fill.Caution);
+    }
+
+    [Fact]
+    public void InstalledAppsScriptsTreatBracketsInNamesAndPublishersLiterally()
+    {
+        var rule = new DetectionRule
+        {
+            Kind = DetectionKind.UninstallEntry,
+            DisplayName = "Contoso Agent [x64]*",
+            PublisherFilter = "Contoso [EU]",
+            MinimumVersion = "2.4",
+            Operator = ComparisonOperator.GreaterThanOrEqual,
+        };
+        var project = new PackageProject();
+        project.App.Vendor = "Contoso";
+        project.App.Name = "Agent [x64]";
+        project.App.Version = "2.4";
+        var starter = DetectionSuggestions.Create(project, DetectionKind.Script).Rule!.Script;
+        Assert.Contains("'Contoso Agent `[x64`]*'", starter);
+
+        foreach (var script in new[] { DetectionScriptGenerator.UninstallEntryScript(rule), starter })
+        {
+            Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+            Assert.NotEmpty(RunWithInstalledApp(script, "Contoso Agent [x64] 2.4.1", "Contoso [EU]"));
+
+            // As a wildcard character class, [x64] would match this name too.
+            Assert.Empty(RunWithInstalledApp(script, "Contoso Agent x 2.4.1", "Contoso [EU]"));
+        }
+    }
+
+    private static List<string> RunWithInstalledApp(string script, string displayName, string publisher)
+    {
+        using var ps = PowerShell.Create(InitialSessionState.CreateDefault2());
+        ps.AddScript($$"""
+            function Get-ItemProperty { [pscustomobject]@{ DisplayName = {{Ps.SingleQuote(displayName)}}; Publisher = {{Ps.SingleQuote(publisher)}}; DisplayVersion = '2.4.1' } }
+            """).Invoke();
+        ps.Commands.Clear();
+        ps.AddScript(script);
+        return ps.Invoke().Where(o => o is not null).Select(o => o.ToString()).ToList();
     }
 
     [Fact]

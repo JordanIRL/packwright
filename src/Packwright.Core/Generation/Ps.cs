@@ -404,6 +404,15 @@ public static class Ps
         }
     }
 
+    /// <summary>
+    /// A -like pattern in which only * and ? are wildcards, as Packwright describes name patterns.
+    /// Brackets and backticks match themselves, so a name such as "Contoso Agent [x64]*" still matches.
+    /// </summary>
+    public static string LikePattern(string pattern) =>
+        pattern.Replace("`", "``", StringComparison.Ordinal)
+            .Replace("[", "`[", StringComparison.Ordinal)
+            .Replace("]", "`]", StringComparison.Ordinal);
+
     /// <summary>Text that is safe to put in a single-line # comment.</summary>
     public static string Comment(string text) => text.Replace("\r", string.Empty).Replace("\n", " ").Replace("#>", "# >").Trim();
 }

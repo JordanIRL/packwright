@@ -163,7 +163,11 @@ public static class IntunePublisher
 
     /// <summary>The parameters of Publish-Remediation.ps1 for the next publish of the project's removal remediation.</summary>
     public static IReadOnlyList<(string Name, string? Value)> RemediationParameters(PackageProject project) =>
-        project.Publishing.UpdateRemediation && project.Publishing.PreviousRemediations() is { Count: > 0 } previous
+        project.Publishing.UpdateRemediation ? RemediationParameters(project.Publishing.Remediations) : [];
+
+    /// <summary>The parameters that update the latest remediation in each tenant of <paramref name="published"/>.</summary>
+    public static IReadOnlyList<(string Name, string? Value)> RemediationParameters(IEnumerable<PublishedRemediation> published) =>
+        PublishingSettings.LatestPerTenant(published) is { Count: > 0 } previous
             ? [("UpdateScriptId", string.Join(",", previous.Select(r => r.ScriptId)))]
             : [];
 
@@ -184,7 +188,10 @@ public static class IntunePublisher
 
     /// <summary>Like <see cref="CreateLaunch(string, PackageProject, string)"/>, for the script in a remediation's folder.</summary>
     public static PublishLaunch CreateRemediationLaunch(string remediationFolder, PackageProject project, string resultPath) =>
-        CreateLaunch(remediationFolder, RemovalRemediation.PublishFile, RemediationParameters(project), RemediationTitle, resultPath);
+        CreateRemediationLaunch(remediationFolder, RemediationParameters(project), resultPath);
+
+    private static PublishLaunch CreateRemediationLaunch(string remediationFolder, IReadOnlyList<(string Name, string? Value)> parameters, string resultPath) =>
+        CreateLaunch(remediationFolder, RemovalRemediation.PublishFile, parameters, RemediationTitle, resultPath);
 
     private static string AppTitle(PackageProject project) =>
         $"Publishing {IntuneArtifacts.DisplayName(project)} {project.App.Version.Trim()} to Intune".Trim();
@@ -242,6 +249,17 @@ public static class IntunePublisher
     /// <summary>Publishes the removal remediation in <paramref name="remediationFolder"/>, as <see cref="RunAsync(string, PackageProject, Func{PublishLaunch, CancellationToken, Task{int}}, CancellationToken)"/> does the app.</summary>
     public static Task<PublishResult> RunRemediationAsync(string remediationFolder, PackageProject project, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default) =>
         RunAsync(remediationFolder, path => CreateRemediationLaunch(remediationFolder, project, path), run, ct);
+
+    /// <summary>Publishes a remediation in the library, updating the latest one in each tenant of <paramref name="published"/>.</summary>
+    public static Task<PublishResult> RunRemediationAsync(string remediationFolder, IEnumerable<PublishedRemediation> published, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default)
+    {
+        var parameters = RemediationParameters(published);
+        return RunAsync(remediationFolder, path => CreateRemediationLaunch(remediationFolder, parameters, path), run, ct);
+    }
+
+    /// <summary>The command to run from a remediation's folder in the library.</summary>
+    public static string RemediationCommandText(IEnumerable<PublishedRemediation> published) =>
+        ".\\" + RemovalRemediation.PublishFile + Arguments(RemediationParameters(published));
 
     private static async Task<PublishResult> RunAsync(string folder, Func<string, PublishLaunch> launch, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct)
     {

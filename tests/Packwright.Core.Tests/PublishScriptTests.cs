@@ -227,6 +227,48 @@ public class PublishScriptTests
     }
 
     [Fact]
+    public void TheRemediationsFolderListsEachAppWithItsRecordAndOnlyDeletesItsOwnFolders()
+    {
+        var root = TestPaths.NewTempDirectory();
+        Assert.Empty(RemediationLibrary.List(Path.Combine(root, "missing")));
+
+        var notes = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var agent = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        foreach (var project in new[] { notes, agent })
+        {
+            var built = TestPaths.NewTempDirectory();
+            RemovalRemediation.WriteTo(built, project, RemovalPlan.For(project));
+            var earlier = new PublishedRemediation { TenantId = "tenant-1", ScriptId = Guid.NewGuid().ToString(), PublishedAt = DateTimeOffset.UtcNow.AddDays(-1) };
+            RemediationLibrary.Save(root, built, RemovalPlan.For(project), @"C:\Projects\App.pwproj", [earlier]);
+        }
+
+        Directory.CreateDirectory(Path.Combine(root, "Not a remediation"));
+        var entries = RemediationLibrary.List(root);
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(RemovalPlan.For(agent).AppName, entries[0].Record.AppName);
+        Assert.Equal("Removes every copy", entries[0].Record.Scope);
+        Assert.Equal(@"C:\Projects\App.pwproj", entries[0].Record.ProjectPath);
+
+        var publication = new PublishedRemediation { TenantId = "tenant-1", ScriptId = Guid.NewGuid().ToString(), PublishedAt = DateTimeOffset.UtcNow, Updated = true };
+        RemediationLibrary.AddPublication(entries[0].Folder, publication);
+        RemediationLibrary.AddPublication(entries[0].Folder, publication);
+        Assert.Equal(2, RemediationLibrary.ReadRecord(entries[0].Folder).Published.Count);
+
+        // A folder made by hand still lists, named after itself.
+        var manual = Path.Combine(root, "Hand Made");
+        Directory.CreateDirectory(manual);
+        File.WriteAllText(Path.Combine(manual, RemovalRemediation.DetectionFile), "exit 0");
+        File.WriteAllText(Path.Combine(manual, RemovalRemediation.RemediationFile), "exit 0");
+        Assert.Contains(RemediationLibrary.List(root), e => e.Record.AppName == "Hand Made" && e.Record.Published.Count == 0);
+
+        Assert.Throws<InvalidOperationException>(() => RemediationLibrary.Delete(root, root));
+        Assert.Throws<InvalidOperationException>(() => RemediationLibrary.Delete(Path.Combine(root, "Hand Made"), Path.Combine(root, "Hand Made")));
+        RemediationLibrary.Delete(root, manual);
+        Assert.False(Directory.Exists(manual));
+        Assert.Equal(2, RemediationLibrary.List(root).Count);
+    }
+
+    [Fact]
     public void NeitherPublishScriptAsksForATenantOrAppId()
     {
         var project = GeneratorTests.RichProject();

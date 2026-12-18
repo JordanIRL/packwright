@@ -94,7 +94,7 @@ internal sealed class BuildStaging(string output) : IDisposable
             }
 
             Move(Package, package, directory: true);
-            PublishFiles(Intune, intune, Generation.DetectionTestGenerator.DetectionScriptFileName, "Icon.png", "Icon.jpg", "Icon.jpeg");
+            PublishFiles(Intune, intune, Generation.DetectionTestGenerator.DetectionScriptFileName, "Icon.png", "Icon.jpg", "Icon.jpeg", IntunePublisher.ResultName);
             PublishFiles(Sandbox, sandbox, Generation.DetectionTestGenerator.DetectionScriptFileName);
             var results = Path.Combine(sandbox, "Results");
             if (!Directory.Exists(results))
@@ -107,7 +107,7 @@ internal sealed class BuildStaging(string output) : IDisposable
                 Backup(path);
             }
 
-            PublishFiles(Remediation, remediation);
+            PublishFiles(Remediation, remediation, IntunePublisher.ResultName);
         }
         catch (Exception failure)
         {

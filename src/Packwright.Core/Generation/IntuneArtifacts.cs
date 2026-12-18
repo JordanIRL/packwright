@@ -330,33 +330,9 @@ public static class IntuneArtifacts
                 """);
         }
 
+        L();
+        Raw(PublishResultScript.Functions);
         Raw("""
-
-            # Writes what was published, or why publishing stopped, to the result file.
-            function Write-PublishResult
-            {
-                if (!$ResultPath)
-                {
-                    return
-                }
-
-                $result.published = [System.DateTime]::UtcNow.ToString('o')
-                $result.warnings = [System.String[]]$warnings.ToArray()
-                try
-                {
-                    [System.IO.File]::WriteAllText($ResultPath, (ConvertTo-Json -InputObject $result -Depth 5), [System.Text.UTF8Encoding]::new($false))
-                }
-                catch
-                {
-                    Write-Warning "Couldn't write the result to ${ResultPath}: $($_.Exception.Message)"
-                }
-            }
-
-            function Add-PublishWarning([System.String]$Message)
-            {
-                Write-Warning $Message
-                $warnings.Add($Message)
-            }
 
             # A copy of an assignment of the earlier version. Available assignments can update copies people installed
             # from Company Portal.
@@ -399,14 +375,6 @@ public static class IntuneArtifacts
                 }
 
                 $copy
-            }
-
-            # An error that stops publishing still reaches the result file.
-            trap
-            {
-                $result.error = $_.Exception.Message
-                Write-PublishResult
-                break
             }
 
             # Waits until Intune has finished a step of the upload, such as azureStorageUriRequest or commitFile.

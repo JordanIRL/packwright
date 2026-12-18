@@ -698,7 +698,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool HasExportError => ExportError.Length > 0;
 
-    public string RemediationPublishCommandText => $".\\{RemovalRemediation.PublishFile}";
+    public string RemediationPublishCommandText => Packwright.Core.Packaging.IntunePublisher.RemediationCommandText(Project);
 
     public string ExportButtonLabel => HasExportedRemediation ? "Export scripts again…" : "Export scripts…";
 
@@ -725,6 +725,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         ExportRemediationCommand.NotifyCanExecuteChanged();
         OpenExportedRemediationCommand.NotifyCanExecuteChanged();
         CopyRemediationPublishCommand.NotifyCanExecuteChanged();
+        RaiseRemediationPublishing();
     }
 
     [RelayCommand(CanExecute = nameof(CanExportRemediation))]
@@ -737,6 +738,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
             return;
         }
 
+        // Exporting again replaces the scripts and the record of publishing them.
+        ImportManualRemediationResult(HasExportedRemediation ? ExportedRemediationPath : null);
         var folder = await _main.Dialogs.PickFolderAsync("Choose where to export the removal remediation");
         if (string.IsNullOrWhiteSpace(folder) || _main.Session != _session)
         {
@@ -803,6 +806,122 @@ public sealed partial class IntunePageViewModel : PageViewModel
         _main.ShowToast("Copied the remediation publish command.");
     }
 
+    // ------------------------------------------------------------------ publish the removal remediation
+
+    /// <summary>Publish over the remediation published before, which keeps its assignments.</summary>
+    public bool UpdateRemediation
+    {
+        get => Project.Publishing.UpdateRemediation;
+        set
+        {
+            if (Project.Publishing.UpdateRemediation != value)
+            {
+                Project.Publishing.UpdateRemediation = value;
+                RaiseRemediationPublishing();
+            }
+        }
+    }
+
+    public bool HasPreviousRemediation => Project.Publishing.PreviousRemediations().Count > 0;
+
+    [ObservableProperty] public partial bool IsPublishingRemediation { get; set; }
+
+    [ObservableProperty] public partial string? RemediationPublishError { get; set; }
+
+    [ObservableProperty] public partial string RemediationPublishWarnings { get; set; } = string.Empty;
+
+    public bool HasRemediationPublishError => !string.IsNullOrEmpty(RemediationPublishError);
+
+    public bool HasRemediationPublishWarnings => RemediationPublishWarnings.Length > 0;
+
+    /// <summary>What the latest publish of the removal remediation did.</summary>
+    public string RemediationPublishedText => Project.Publishing.Remediations.LastOrDefault() is { } last ? Describe(last) : string.Empty;
+
+    public bool HasRemediationPublished => RemediationPublishedText.Length > 0;
+
+    public string PublishRemediationLabel => HasPreviousRemediation && UpdateRemediation ? "Update in Intune" : "Publish to Intune";
+
+    public bool CanPublishExportedRemediation => ExportedMatchesCurrent && !IsPublishingRemediation;
+
+    private static string Describe(PublishedRemediation remediation) => remediation.Updated
+        ? $"Updated {remediation.DisplayName} on {remediation.PublishedAt.ToLocalTime():d MMM yyyy 'at' HH:mm}. It keeps its assignments, so devices run the new scripts at their next check."
+        : $"Published {remediation.DisplayName} on {remediation.PublishedAt.ToLocalTime():d MMM yyyy 'at' HH:mm}. Assign it in the Intune admin center under Devices > Scripts and remediations.";
+
+    [RelayCommand(CanExecute = nameof(CanPublishExportedRemediation))]
+    private Task PublishRemediation() => CanPublishExportedRemediation ? PublishRemediationAsync(ExportedRemediationPath) : Task.CompletedTask;
+
+    /// <summary>Runs Publish-Remediation.ps1 from <paramref name="folder"/> in a PowerShell window and records what it published.</summary>
+    internal async Task PublishRemediationAsync(string folder)
+    {
+        if (IsPublishingRemediation || _main.Session != _session)
+        {
+            return;
+        }
+
+        // A run from PowerShell may have published these scripts already.
+        ImportManualRemediationResult(folder);
+        IsPublishingRemediation = true;
+        RemediationPublishError = null;
+        RemediationPublishWarnings = string.Empty;
+        try
+        {
+            var result = await Packwright.Core.Packaging.IntunePublisher.RunRemediationAsync(folder, Project, _main.PublishRunner);
+            if (_main.Session != _session)
+            {
+                return;
+            }
+
+            if (result.Succeeded && result.ScriptId.Length > 0)
+            {
+                var record = result.ToPublishedRemediation();
+                _main.RecordRemediationPublication(_session, record);
+                RemediationPublishWarnings = string.Join(Environment.NewLine, result.Warnings);
+                _main.ShowToast(record.Updated ? $"Updated {record.DisplayName} in Intune." : $"Published {record.DisplayName} to Intune.");
+            }
+            else
+            {
+                RemediationPublishError = result.Error ?? "Publishing finished without saying which remediation it created. Check Intune.";
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            RemediationPublishError = $"Couldn't start Windows PowerShell: {ex.Message}";
+        }
+        finally
+        {
+            IsPublishingRemediation = false;
+            RaiseRemediationPublishing();
+        }
+    }
+
+    /// <summary>Records what someone's own run of Publish-Remediation.ps1 in <paramref name="folder"/> published.</summary>
+    internal void ImportManualRemediationResult(string? folder)
+    {
+        if (!string.IsNullOrEmpty(folder) && Packwright.Core.Packaging.IntunePublisher.ReadManualResult(folder) is { Succeeded: true, ScriptId.Length: > 0 } result)
+        {
+            _main.RecordRemediationPublication(_session, result.ToPublishedRemediation());
+            RaiseRemediationPublishing();
+        }
+    }
+
+    partial void OnIsPublishingRemediationChanged(bool value) => RaiseRemediationPublishing();
+
+    partial void OnRemediationPublishErrorChanged(string? value) => OnPropertyChanged(nameof(HasRemediationPublishError));
+
+    partial void OnRemediationPublishWarningsChanged(string value) => OnPropertyChanged(nameof(HasRemediationPublishWarnings));
+
+    private void RaiseRemediationPublishing()
+    {
+        OnPropertyChanged(nameof(UpdateRemediation));
+        OnPropertyChanged(nameof(HasPreviousRemediation));
+        OnPropertyChanged(nameof(RemediationPublishedText));
+        OnPropertyChanged(nameof(HasRemediationPublished));
+        OnPropertyChanged(nameof(PublishRemediationLabel));
+        OnPropertyChanged(nameof(RemediationPublishCommandText));
+        OnPropertyChanged(nameof(CanPublishExportedRemediation));
+        PublishRemediationCommand.NotifyCanExecuteChanged();
+    }
+
     [RelayCommand]
     private void OpenUninstallSteps() => _main.GoToSection("uninstall");
 
@@ -865,6 +984,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         SyncInlineFieldsFromModel();
         RefreshCommands();
         RefreshRemoval(readTest: true);
+        ImportManualRemediationResult(HasExportedRemediation ? ExportedRemediationPath : null);
+        RaiseRemediationPublishing();
     }
 
     public override void OnProjectChanged()
@@ -873,6 +994,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         SyncInlineFieldsFromModel();
         RefreshCommands();
         RefreshRemoval(readTest: false);
+        RaiseRemediationPublishing();
     }
 
     private void RefreshCommands()

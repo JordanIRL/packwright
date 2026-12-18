@@ -12,6 +12,12 @@ public sealed class PublishResult
     public Guid? BuildId { get; init; }
     public string TenantId { get; init; } = string.Empty;
     public string AppId { get; init; } = string.Empty;
+
+    /// <summary>The removal remediation's ID in Intune, when the remediation was published.</summary>
+    public string ScriptId { get; init; } = string.Empty;
+
+    /// <summary>True when the remediation published before was updated rather than a new one added.</summary>
+    public bool Updated { get; init; }
     public string DisplayName { get; init; } = string.Empty;
     public string Version { get; init; } = string.Empty;
     public DateTimeOffset? Published { get; init; }
@@ -23,7 +29,16 @@ public sealed class PublishResult
     public IReadOnlyList<string> Warnings { get; init; } = [];
     public string? Error { get; init; }
 
-    public bool Succeeded => string.IsNullOrEmpty(Error) && AppId.Length > 0;
+    public bool Succeeded => string.IsNullOrEmpty(Error) && (AppId.Length > 0 || ScriptId.Length > 0);
+
+    public PublishedRemediation ToPublishedRemediation() => new()
+    {
+        TenantId = TenantId,
+        ScriptId = ScriptId,
+        DisplayName = DisplayName,
+        PublishedAt = Published ?? DateTimeOffset.Now,
+        Updated = Updated,
+    };
 
     public PublishedApp ToPublishedApp() => new()
     {
@@ -75,6 +90,8 @@ public sealed class PublishResult
             BuildId = Guid.TryParse(Text("buildId"), out var build) ? build : null,
             TenantId = Text("tenantId"),
             AppId = Text("appId"),
+            ScriptId = Text("scriptId"),
+            Updated = root.TryGetProperty("updated", out var updated) && updated.ValueKind == JsonValueKind.True,
             DisplayName = Text("displayName"),
             Version = Text("version"),
             Published = DateTimeOffset.TryParse(Text("published"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when) ? when : null,
@@ -125,6 +142,16 @@ public static class IntunePublisher
     /// <summary>The command to run from the Intune folder, such as <c>.\Publish-IntuneApp.ps1 -SupersedeAppId '…'</c>.</summary>
     public static string CommandText(PackageProject project) => ".\\" + ScriptName + Arguments(Parameters(project));
 
+    /// <summary>The parameters of Publish-Remediation.ps1 for the next publish of the project's removal remediation.</summary>
+    public static IReadOnlyList<(string Name, string? Value)> RemediationParameters(PackageProject project) =>
+        project.Publishing.UpdateRemediation && project.Publishing.PreviousRemediations() is { Count: > 0 } previous
+            ? [("UpdateScriptId", string.Join(",", previous.Select(r => r.ScriptId)))]
+            : [];
+
+    /// <summary>The command to run from the remediation's folder.</summary>
+    public static string RemediationCommandText(PackageProject project) =>
+        ".\\" + RemovalRemediation.PublishFile + Arguments(RemediationParameters(project));
+
     private static string Arguments(IEnumerable<(string Name, string? Value)> parameters) =>
         string.Concat(parameters.Select(p => " -" + p.Name + (p.Value is null ? string.Empty : " " + Ps.SingleQuote(p.Value))));
 
@@ -133,16 +160,27 @@ public static class IntunePublisher
     /// If the script can't start, for example without the Microsoft.Graph.Authentication module, the error still
     /// reaches <paramref name="resultPath"/>.
     /// </summary>
-    public static PublishLaunch CreateLaunch(string intuneFolder, PackageProject project, string resultPath)
+    public static PublishLaunch CreateLaunch(string intuneFolder, PackageProject project, string resultPath) =>
+        CreateLaunch(intuneFolder, ScriptName, Parameters(project), AppTitle(project), resultPath);
+
+    /// <summary>Like <see cref="CreateLaunch(string, PackageProject, string)"/>, for the script in a remediation's folder.</summary>
+    public static PublishLaunch CreateRemediationLaunch(string remediationFolder, PackageProject project, string resultPath) =>
+        CreateLaunch(remediationFolder, RemovalRemediation.PublishFile, RemediationParameters(project), RemediationTitle, resultPath);
+
+    private static string AppTitle(PackageProject project) =>
+        $"Publishing {IntuneArtifacts.DisplayName(project)} {project.App.Version.Trim()} to Intune".Trim();
+
+    private const string RemediationTitle = "Publishing the removal remediation to Intune";
+
+    private static PublishLaunch CreateLaunch(string folder, string scriptName, IReadOnlyList<(string Name, string? Value)> parameters, string title, string resultPath)
     {
-        var script = Path.Combine(intuneFolder, ScriptName);
-        var title = $"Publishing {IntuneArtifacts.DisplayName(project)} {project.App.Version.Trim()} to Intune".Trim();
-        var command = WrapperScript(script, resultPath, Parameters(project), title);
+        var script = Path.Combine(folder, scriptName);
+        var command = WrapperScript(script, resultPath, parameters, title);
         var start = new ProcessStartInfo(WindowsPowerShell())
         {
             UseShellExecute = false,
             CreateNoWindow = false,
-            WorkingDirectory = intuneFolder,
+            WorkingDirectory = folder,
         };
         foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) })
         {
@@ -179,15 +217,22 @@ public static class IntunePublisher
     /// The script writes its result to the Intune folder, as when someone runs it themselves, so a publish that
     /// outlives Packwright is still recorded the next time the project opens.
     /// </summary>
-    public static async Task<PublishResult> RunAsync(string intuneFolder, PackageProject project, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default)
+    public static Task<PublishResult> RunAsync(string intuneFolder, PackageProject project, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default) =>
+        RunAsync(intuneFolder, path => CreateLaunch(intuneFolder, project, path), run, ct);
+
+    /// <summary>Publishes the removal remediation in <paramref name="remediationFolder"/>, as <see cref="RunAsync(string, PackageProject, Func{PublishLaunch, CancellationToken, Task{int}}, CancellationToken)"/> does the app.</summary>
+    public static Task<PublishResult> RunRemediationAsync(string remediationFolder, PackageProject project, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default) =>
+        RunAsync(remediationFolder, path => CreateRemediationLaunch(remediationFolder, project, path), run, ct);
+
+    private static async Task<PublishResult> RunAsync(string folder, Func<string, PublishLaunch> launch, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct)
     {
-        var resultPath = Path.Combine(intuneFolder, ResultName);
+        var resultPath = Path.Combine(folder, ResultName);
         if (!TryDelete(resultPath))
         {
             resultPath = Path.Combine(Path.GetTempPath(), $"packwright-publish-{Guid.NewGuid():N}.json");
         }
 
-        var exitCode = await run(CreateLaunch(intuneFolder, project, resultPath), ct).ConfigureAwait(false);
+        var exitCode = await run(launch(resultPath), ct).ConfigureAwait(false);
         return PublishResult.Read(resultPath) ?? new PublishResult
         {
             Error = exitCode == 0
@@ -217,8 +262,8 @@ public static class IntunePublisher
         return process.ExitCode;
     }
 
-    /// <summary>The result someone's own run of the script left in the Intune folder, if any.</summary>
-    public static PublishResult? ReadManualResult(string intuneFolder) => PublishResult.Read(Path.Combine(intuneFolder, ResultName));
+    /// <summary>The result someone's own run of a publish script left in its folder, if any.</summary>
+    public static PublishResult? ReadManualResult(string folder) => PublishResult.Read(Path.Combine(folder, ResultName));
 
     private static string WindowsPowerShell()
     {

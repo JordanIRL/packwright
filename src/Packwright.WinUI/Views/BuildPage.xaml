@@ -893,8 +893,40 @@
                                 </StackPanel>
                             </Border>
 
+                            <CheckBox IsChecked="{x:Bind Vm.Intune.UpdateRemediation, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.Intune.HasPreviousRemediation), Mode=OneWay}">
+                                <TextBlock TextWrapping="Wrap" Text="Update the remediation published before. It keeps its assignments, so devices run the new scripts at their next check." />
+                            </CheckBox>
+
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishRemediationCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <c:GlyphIcon IconKey="cloud-upload" />
+                                        <TextBlock Text="{x:Bind Vm.Intune.PublishRemediationLabel, Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                                <ProgressRing Width="18" Height="18" VerticalAlignment="Center"
+                                              IsActive="{x:Bind Vm.Intune.IsPublishingRemediation, Mode=OneWay}"
+                                              Visibility="{x:Bind local:Bind.Visible(Vm.Intune.IsPublishingRemediation), Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.Intune.IsPublishingRemediation), Mode=OneWay}"
+                                           Text="Sign in as an Intune administrator in the PowerShell window." />
+                            </StackPanel>
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Success"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.Intune.HasRemediationPublished), Mode=OneWay}"
+                                     Message="{x:Bind Vm.Intune.RemediationPublishedText, Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.Intune.HasRemediationPublishWarnings), Mode=OneWay}"
+                                     Message="{x:Bind Vm.Intune.RemediationPublishWarnings, Mode=OneWay}" />
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.Intune.HasRemediationPublishError), Mode=OneWay}"
+                                     Message="{x:Bind Vm.Intune.RemediationPublishError, Mode=OneWay}" />
+
                             <TextBlock FontSize="13.5" TextWrapping="Wrap"
-                                       Text="Open PowerShell in the Remediation folder and run Publish-Remediation.ps1 to add the scripts to Intune without assigning them." />
+                                       Text="Packwright runs Publish-Remediation.ps1 from the Remediation folder, or from the folder you exported the scripts to. To run it yourself, open PowerShell there and run this command." />
 
                             <Border Style="{StaticResource CodeBlockStyle}">
                                 <Grid ColumnSpacing="10">
@@ -902,7 +934,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.RemediationPublishCommandText}"
+                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.RemediationPublishCommandText, Mode=OneWay}"
                                                TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
                                     <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
                                             Command="{x:Bind Vm.CopyRemediationPublishCommand}">

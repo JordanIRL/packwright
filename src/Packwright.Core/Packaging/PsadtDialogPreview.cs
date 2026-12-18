@@ -465,7 +465,12 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
 
     public static bool CanRenderToolkit(string? toolkitPath) => DetectLayout(toolkitPath) != ToolkitUiLayout.Unsupported;
 
-    /// <summary>Renders the requested dialogs (serving unchanged dialogs straight from the in-memory cache).</summary>
+    /// <summary>
+    /// Renders the requested dialogs (serving unchanged dialogs straight from the in-memory cache).
+    /// Cancelling stops a request that is still waiting for the worker. Once rendering has started it runs to
+    /// the end, bounded by the startup and render timeouts, so the worker stays warm for the next edit and the
+    /// finished dialogs are cached.
+    /// </summary>
     public async Task<DialogPreviewResult> RenderAsync(DialogPreviewRequest request, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -524,7 +529,11 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                 };
             }
 
-            await EnsureWorkerAsync(request.ToolkitPath, layout, request.AccentColor, ct).ConfigureAwait(false);
+            // A newer edit may have replaced this request while it waited for the worker.
+            ct.ThrowIfCancellationRequested();
+
+            // Stopping mid-render would mean restarting Windows PowerShell and compiling the worker again.
+            await EnsureWorkerAsync(request.ToolkitPath, layout, request.AccentColor).ConfigureAwait(false);
 
             var requestId = ++_nextRequestId;
             var payload = new Dictionary<string, object?>
@@ -564,7 +573,7 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
             }
 
             var jsonLine = JsonSerializer.Serialize(payload, JsonOptions);
-            using var responseDoc = await SendAndReadAsync(jsonLine, requestId, ct).ConfigureAwait(false);
+            using var responseDoc = await SendAndReadAsync(jsonLine, requestId).ConfigureAwait(false);
             var root = responseDoc.RootElement;
 
             if (needWelcome && TryDecodeBase64(root, "welcome", out var wBytes))
@@ -640,7 +649,7 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         _gate.Dispose();
     }
 
-    private async Task EnsureWorkerAsync(string toolkitPath, ToolkitUiLayout layout, int? accentColor, CancellationToken ct)
+    private async Task EnsureWorkerAsync(string toolkitPath, ToolkitUiLayout layout, int? accentColor)
     {
         var fullToolkit = Path.GetFullPath(toolkitPath);
         // PSADT 4.1 uses iNKORE.UI.WPF.Modern StaticColorExtension which caches the first accent colour
@@ -709,7 +718,7 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         _workerLayout = layout;
         _workerV41AccentColor = layout == ToolkitUiLayout.V41 ? accentColor : null;
 
-        using var readyDoc = await ReadPrefixedJsonAsync(proc, StartupTimeout, expectedId: null, ct).ConfigureAwait(false);
+        using var readyDoc = await ReadFromWorkerAsync(proc, StartupTimeout, expectedId: null).ConfigureAwait(false);
         var root = readyDoc.RootElement;
         var ready = root.TryGetProperty("ready", out var rProp) && rProp.ValueKind == JsonValueKind.True;
         if (!ready)
@@ -720,48 +729,52 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         }
     }
 
-    private async Task<JsonDocument> SendAndReadAsync(string jsonLine, int requestId, CancellationToken ct)
+    private async Task<JsonDocument> SendAndReadAsync(string jsonLine, int requestId)
     {
         var proc = _worker ?? throw new InvalidOperationException("Preview worker isn't running.");
+        await proc.StandardInput.WriteLineAsync(jsonLine).ConfigureAwait(false);
+        await proc.StandardInput.FlushAsync().ConfigureAwait(false);
+        return await ReadFromWorkerAsync(proc, RenderTimeout, requestId).ConfigureAwait(false);
+    }
+
+    private async Task<JsonDocument> ReadFromWorkerAsync(Process proc, TimeSpan timeout, int? expectedId)
+    {
+        using var timeoutCts = new CancellationTokenSource(timeout);
+        JsonDocument? doc;
         try
         {
-            await proc.StandardInput.WriteLineAsync(jsonLine.AsMemory(), ct).ConfigureAwait(false);
-            await proc.StandardInput.FlushAsync(ct).ConfigureAwait(false);
-            return await ReadPrefixedJsonAsync(proc, RenderTimeout, requestId, ct).ConfigureAwait(false);
+            doc = await ReadResponseAsync(proc.StandardOutput, expectedId, timeoutCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            // Keep framing clean if a caller cancelled mid-read.
             StopWorker();
-            throw;
+            throw new TimeoutException("Timed out waiting for PSAppDeployToolkit to render the dialog preview.");
         }
+
+        if (doc is null)
+        {
+            var stderr = GetStderrSummary();
+            StopWorker();
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr)
+                ? "The dialog preview worker exited unexpectedly."
+                : $"The dialog preview worker exited: {stderr}");
+        }
+
+        return doc;
     }
 
-    private async Task<JsonDocument> ReadPrefixedJsonAsync(Process proc, TimeSpan timeout, int? expectedId, CancellationToken ct)
+    /// <summary>
+    /// Reads worker output until the line that answers request <paramref name="expectedId"/>, or the ready
+    /// message when it is null. Returns null when the worker closes its output first.
+    /// </summary>
+    internal static async Task<JsonDocument?> ReadResponseAsync(TextReader output, int? expectedId, CancellationToken ct)
     {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
-
         while (true)
         {
-            string? line;
-            try
-            {
-                line = await proc.StandardOutput.ReadLineAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                StopWorker();
-                throw new TimeoutException("Timed out waiting for PSAppDeployToolkit to render the dialog preview.");
-            }
-
+            var line = await output.ReadLineAsync(ct).ConfigureAwait(false);
             if (line is null)
             {
-                var stderr = GetStderrSummary();
-                StopWorker();
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr)
-                    ? "The dialog preview worker exited unexpectedly."
-                    : $"The dialog preview worker exited: {stderr}");
+                return null;
             }
 
             if (!line.StartsWith(PsadtDialogPreviewWorker.ResponsePrefix, StringComparison.Ordinal))
@@ -769,20 +782,32 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                 continue;
             }
 
-            var json = line[PsadtDialogPreviewWorker.ResponsePrefix.Length..];
-            var doc = JsonDocument.Parse(json);
-            if (expectedId.HasValue
-                && doc.RootElement.TryGetProperty("id", out var idProp)
-                && idProp.ValueKind == JsonValueKind.Number
-                && idProp.TryGetInt32(out var gotId)
-                && gotId != expectedId.Value)
+            var doc = JsonDocument.Parse(line[PsadtDialogPreviewWorker.ResponsePrefix.Length..]);
+            if (Answers(doc.RootElement, expectedId))
             {
-                doc.Dispose();
-                continue;
+                return doc;
             }
 
-            return doc;
+            doc.Dispose();
         }
+    }
+
+    private static bool Answers(JsonElement root, int? expectedId)
+    {
+        var isReady = root.TryGetProperty("ready", out _);
+        if (expectedId is not { } id)
+        {
+            return isReady;
+        }
+
+        // A ready message or an answer to an earlier request is never this request's result.
+        if (isReady)
+        {
+            return false;
+        }
+
+        return !root.TryGetProperty("id", out var idProp)
+            || (idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt32(out var gotId) && gotId == id);
     }
 
     private void StopWorker()
@@ -817,7 +842,7 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                 }
             }
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException)
         {
         }
         finally

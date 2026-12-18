@@ -48,6 +48,12 @@ internal static class RemovalIntuneSync
             return $null
         }
 
+        function ConvertTo-IntuneSyncTimeText([datetime]$Utc)
+        {
+            # Task Scheduler and -SyncSinceUtc need ':' between hours, minutes and seconds whatever the device's time separator.
+            return $Utc.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+
         function Get-RemediationReportWaitReason(
             [string]$PolicyId,
             $SinceUtc = $null,
@@ -62,7 +68,6 @@ internal static class RemovalIntuneSync
             $hasPolicy = $PolicyId -match '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
             $escapedPolicy = if ($hasPolicy) { [regex]::Escape($PolicyId) } else { '' }
 
-            $sawPostDetect = $false
             $sawDelayAtUtc = $null
             $delaySecs = 0
             $sawPolicySent = $false
@@ -78,10 +83,6 @@ internal static class RemovalIntuneSync
                     if ($null -eq $entryUtc -or $entryUtc -lt $windowStartUtc) { continue }
                     $msg = $m.Groups[1].Value
 
-                    if ($hasPolicy -and $msg -match "post detection script result for $escapedPolicy\b")
-                    {
-                        $sawPostDetect = $true
-                    }
                     if ($msg -match 'Policy Result workload is delayed for (\d+) secs')
                     {
                         $sawDelayAtUtc = $entryUtc
@@ -603,15 +604,15 @@ internal static class RemovalIntuneSync
                 $definition.Settings.DeleteExpiredTaskAfter = 'PT1M'
 
                 $trigger = $definition.Triggers.Create(1)  # TASK_TRIGGER_TIME
-                $trigger.StartBoundary = $startUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
-                $trigger.EndBoundary = $endUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                $trigger.StartBoundary = ConvertTo-IntuneSyncTimeText -Utc $startUtc
+                $trigger.EndBoundary = ConvertTo-IntuneSyncTimeText -Utc $endUtc
 
                 $policyArg = ''
                 if ($PSCommandPath -match '\\HealthScripts\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_\d+\\')
                 {
                     $policyArg = ' -SyncPolicyId ' + $Matches[1]
                 }
-                $sinceArg = ' -SyncSinceUtc ' + $nowUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                $sinceArg = ' -SyncSinceUtc ' + (ConvertTo-IntuneSyncTimeText -Utc $nowUtc)
 
                 $action = $definition.Actions.Create(0)  # TASK_ACTION_EXEC
                 $action.Path = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"

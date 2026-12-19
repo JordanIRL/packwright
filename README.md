@@ -8,7 +8,7 @@ Download **Packwright-win-x64.zip** from the [latest release](https://github.com
 
 ## What it does
 
-**Work from a focused six-section workspace.** Every open package keeps the same collapsible sidebar — **Overview**, **Installer & files**, **Deployment**, **User experience**, **Intune & detection**, and **Build & test** — with a persistent top bar showing live readiness, **Save**, and **Save and build** (`Ctrl+B`). Complex areas are broken into clear, plain-English tabs rather than long scrolling walls so newcomers can discover every option naturally. **Overview** separates **Summary**, **App details**, **Logging & toolkit** (open cards for logs, file copy, MSI defaults, prompt timings, working folders, and special environments), and **Extensions** (bundled `PSAppDeployToolkit.*` modules). On **Summary**, set the app icon, publisher, name, version, description and install account in one place, or select any readiness tile to jump straight to that area.
+**Work from a focused six-section workspace.** Every open package keeps the same collapsible sidebar — **Overview**, **Installer & files**, **Deployment**, **User experience**, **Intune & detection**, and **Build & test** — with a persistent top bar showing live readiness, **Save**, and **Save and build**. Complex areas are broken into clear, plain-English tabs rather than long scrolling walls so newcomers can discover every option naturally. **Overview** separates **Summary**, **App details**, **Logging & toolkit** (open cards for logs, file copy, MSI defaults, prompt timings, working folders, and special environments), and **Extensions** (bundled `PSAppDeployToolkit.*` modules). On **Summary**, set the app icon, publisher, name, version, description and install account in one place, or select any readiness tile to jump straight to that area.
 
 ![Overview with editable app details, the package settings and Save and build](docs/images/overview.png)
 
@@ -123,7 +123,7 @@ Packwright builds with PSAppDeployToolkit 4 (including 4.1 stable, 4.2 release c
 
 1. Choose or drop an installer on **Start**. Check the app details on **Overview** and follow any prompts to fix issues.
 2. If you need PSAppDeployToolkit, select **Download toolkit** on **Start** or **Overview** for the latest stable release, or **Use a local copy** to import a `.zip`, `.7z` or folder (or enable pre-releases in **Settings**).
-3. Select **Save and build** in the top bar (or press `Ctrl+B`). Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
+3. Select **Save and build** in the top bar. Choose where to save your `.pwproj` file the first time. Later, the same button saves your edits before rebuilding. For example, saving `Agent.pwproj` creates the package in `Output/Agent` beside the project. You can change the destination on **Build & test**.
 4. When the build finishes, open the `.intunewin` folder or select **Test in Sandbox** to run a full lifecycle check on **Build & test → Sandbox test**. Review the results before publishing.
 5. Switch to **Build & test → Publish** and select **Publish to Intune**. Sign in as an Intune administrator in the PowerShell window that opens and follow the upload. Check the new app in Intune.
 

@@ -300,7 +300,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public string QuickArchiveTooltip => IsRemediationOnly ? "Open the exported remediation folder" : "Open the Intune output folder";
 
-    public string PrimaryCtaTooltip => IsRemediationOnly ? "Run the next step (Ctrl+B to save and export)" : "Run the next step (Ctrl+B to save and build)";
+    public string PrimaryCtaTooltip => IsRemediationOnly ? "Next step to export the remediation" : "Next step to build, test and publish the package";
 
     public bool IsDirty => Session?.IsDirty == true;
 

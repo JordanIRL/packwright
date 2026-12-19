@@ -296,8 +296,6 @@ public sealed partial class MainWindow : Window
 
     private void OnSaveAs(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.SaveAsCommand, args);
 
-    private void OnSaveAndBuild(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.SaveAndBuildCommand, args);
-
     private void OnOpen(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.OpenProjectCommand, args);
 
     private void OnNew(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.NewFromInstallerCommand, args);

@@ -119,7 +119,7 @@
                                 <Button Style="{StaticResource TileButtonStyle}"
                                         Command="{x:Bind Vm.Main.OpenProjectCommand}"
                                         AutomationProperties.Name="Open a project"
-                                        ToolTipService.ToolTip="Open or drop a .pwproj file (Ctrl+O)">
+                                        ToolTipService.ToolTip="Open or drop a .pwproj file">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />

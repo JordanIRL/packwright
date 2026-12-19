@@ -503,7 +503,7 @@
                                         <c:GlyphIcon IconKey="arrow-down" />
                                     </Button>
                                     <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.DuplicateCommand}"
-                                            ToolTipService.ToolTip="Duplicate (Ctrl+D)" AutomationProperties.Name="Duplicate step">
+                                            ToolTipService.ToolTip="Duplicate" AutomationProperties.Name="Duplicate step">
                                         <c:GlyphIcon IconKey="copy-plus" />
                                     </Button>
                                     <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ToggleEnabledCommand}"
@@ -741,7 +741,7 @@
                             </StackPanel>
                             <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
                                     Command="{x:Bind Vm.Palette.CloseCommand}"
-                                    ToolTipService.ToolTip="Close (Esc)" AutomationProperties.Name="Close step picker">
+                                    ToolTipService.ToolTip="Close" AutomationProperties.Name="Close step picker">
                                 <c:GlyphIcon IconKey="x" />
                             </Button>
                         </Grid>

@@ -13,7 +13,6 @@
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="OnSave" />
             <KeyboardAccelerator Key="S" Modifiers="Control,Shift" Invoked="OnSaveAs" />
-            <KeyboardAccelerator Key="B" Modifiers="Control" Invoked="OnSaveAndBuild" />
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="OnOpen" />
             <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnNew" />
         </Grid.KeyboardAccelerators>
@@ -84,12 +83,12 @@
                                 <c:GlyphIcon IconKey="more" GlyphSize="14" />
                                 <Button.Flyout>
                                     <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                        <MenuFlyoutItem Text="Save" Command="{x:Bind Vm.SaveCommand}" KeyboardAcceleratorTextOverride="Ctrl+S">
+                                        <MenuFlyoutItem Text="Save" Command="{x:Bind Vm.SaveCommand}">
                                             <MenuFlyoutItem.Icon>
                                                 <FontIcon Glyph="&#xE74E;" />
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
-                                        <MenuFlyoutItem Text="Save as…" Command="{x:Bind Vm.SaveAsCommand}" KeyboardAcceleratorTextOverride="Ctrl+Shift+S">
+                                        <MenuFlyoutItem Text="Save as…" Command="{x:Bind Vm.SaveAsCommand}">
                                             <MenuFlyoutItem.Icon>
                                                 <FontIcon Glyph="&#xE792;" />
                                             </MenuFlyoutItem.Icon>
@@ -135,12 +134,12 @@
                         </Grid>
                         <Button.Flyout>
                             <MenuFlyout Placement="RightEdgeAlignedTop">
-                                <MenuFlyoutItem Text="Save" Command="{x:Bind Vm.SaveCommand}" KeyboardAcceleratorTextOverride="Ctrl+S">
+                                <MenuFlyoutItem Text="Save" Command="{x:Bind Vm.SaveCommand}">
                                     <MenuFlyoutItem.Icon>
                                         <FontIcon Glyph="&#xE74E;" />
                                     </MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Save as…" Command="{x:Bind Vm.SaveAsCommand}" KeyboardAcceleratorTextOverride="Ctrl+Shift+S">
+                                <MenuFlyoutItem Text="Save as…" Command="{x:Bind Vm.SaveAsCommand}">
                                     <MenuFlyoutItem.Icon>
                                         <FontIcon Glyph="&#xE792;" />
                                     </MenuFlyoutItem.Icon>
@@ -206,7 +205,7 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                             <Button Style="{StaticResource SubtleButtonStyle}" Padding="10,6"
                                     Command="{x:Bind Vm.SaveCommand}"
-                                    ToolTipService.ToolTip="Save project (Ctrl+S)"
+                                    ToolTipService.ToolTip="Save project"
                                     AutomationProperties.Name="Save project">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <c:GlyphIcon IconKey="save" GlyphSize="14" Tone="{x:Bind SaveIconTone(Vm.IsDirty), Mode=OneWay}" />

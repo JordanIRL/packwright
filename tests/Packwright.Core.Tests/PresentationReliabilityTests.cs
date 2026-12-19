@@ -453,6 +453,9 @@ public sealed class PresentationReliabilityTests
             var exePath = Path.Combine(work, "CustomSetup.exe");
             File.Copy(TestPaths.NsisExe, exePath);
             var project = ProjectFactory.CreateFromInstaller(exePath);
+            // Count the winget catalogue as checked. Otherwise the installer page starts a real lookup, and when it
+            // finishes it changes the analysis between the saves below.
+            project.Files[0].Analysis!.Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow };
             var projFile = Path.Combine(work, "CustomSetup.pwproj");
             vm.OpenSession(project, null);
             vm.Session!.Save(projFile);

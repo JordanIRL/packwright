@@ -46,6 +46,28 @@
     <HoursBetweenUpdateChecks Condition="'$(HoursBetweenUpdateChecks)' == ''">0</HoursBetweenUpdateChecks>
   </PropertyGroup>
 
+  <!-- The package version follows <Version> in Directory.Build.props, so the Store package and the app can't drift apart.
+       The Store keeps the fourth part of a package version for itself, so it is always 0. -->
+  <Target Name="SetPackageVersionFromAppVersion"
+          BeforeTargets="_ValidatePresenceOfAppxManifestItems"
+          Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '^[1-9][0-9]{0,4}\.[0-9]{1,5}\.[0-9]{1,5}$'))"
+           Text="Version '$(Version)' in Directory.Build.props must be three numbers, such as 1.1.0, to make the MSIX package version." />
+    <PropertyGroup>
+      <_VersionedAppxManifest>$(IntermediateOutputPath)Package.appxmanifest</_VersionedAppxManifest>
+    </PropertyGroup>
+    <Copy SourceFiles="@(AppxManifest)" DestinationFiles="$(_VersionedAppxManifest)" />
+    <XmlPoke XmlInputPath="$(_VersionedAppxManifest)"
+             Query="/m:Package/m:Identity/@Version"
+             Value="$(Version).0"
+             Namespaces="&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;" />
+    <ItemGroup>
+      <AppxManifest Remove="@(AppxManifest)" />
+      <AppxManifest Include="$(_VersionedAppxManifest)" />
+      <FileWrites Include="$(_VersionedAppxManifest)" />
+    </ItemGroup>
+  </Target>
+
   <!-- Keep only English WinUI native MUI packs and drop compile-time metadata / unused SDK helpers from build and publish output. -->
   <Target Name="TrimWindowsAppSdkPayload"
           DependsOnTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"

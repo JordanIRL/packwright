@@ -184,7 +184,20 @@ To build an MSIX package and `.msixupload` for the Microsoft Store:
 dotnet publish src/Packwright.WinUI -c Release -p:PublishProfile=win-x64-msix
 ```
 
-Packages are written to `publish/msix`.
+Packages are written to `publish/msix`. The package version is `<Version>` in `Directory.Build.props` with `.0` added, such as `1.1.0.0`. The Store only updates people to a higher version, so raise `<Version>` before each Store release.
+
+## Microsoft Store
+
+The **Microsoft Store** workflow in GitHub Actions builds the Store package from `main` and sends it to Partner Center as an update of the existing app. Run it from the **Actions** tab. Leave **Send the update for certification** on to submit it, or turn it off to leave a draft you can check and submit in Partner Center. The workflow also keeps the `.msixupload` it sent as a download.
+
+It needs a Microsoft Entra app that Partner Center allows to manage submissions. Set this up once:
+
+1. In Partner Center, open **Account settings → User management → Microsoft Entra applications**. Add or create an app and give it the **Manager** role.
+2. Open the app there and note its tenant ID and client ID. Add a client secret to it, in Partner Center or in the Entra admin center under **App registrations**.
+3. Note your seller ID from **Account settings → Legal info → Developer**, and the app's Store ID from **Product management → Product identity** in the app.
+4. In the GitHub repository, open **Settings → Secrets and variables → Actions**. Add the secrets `PARTNER_CENTER_TENANT_ID`, `PARTNER_CENTER_SELLER_ID`, `PARTNER_CENTER_CLIENT_ID` and `PARTNER_CENTER_CLIENT_SECRET`, and the variable `STORE_PRODUCT_ID` with the Store ID.
+
+When the client secret expires, add a new one and replace `PARTNER_CENTER_CLIENT_SECRET`.
 
 ## Project layout
 

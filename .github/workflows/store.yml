@@ -1,0 +1,95 @@
+name: Microsoft Store
+
+# Run from the Actions tab on main. It tests, builds the Store package for the version in Directory.Build.props
+# and sends it to Partner Center as an update of the existing app. README.md ("Microsoft Store") lists the secrets
+# and the STORE_PRODUCT_ID variable it needs.
+on:
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Send the update for certification (turn off to leave a draft in Partner Center)
+        type: boolean
+        default: true
+
+concurrency:
+  group: microsoft-store
+  cancel-in-progress: false
+
+jobs:
+  store:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check the branch and settings
+        shell: pwsh
+        env:
+          PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
+          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: |
+          if ('${{ github.ref }}' -ne 'refs/heads/main') { throw 'Run this workflow on main.' }
+          $missing = @(
+            if (-not $env:PRODUCT_ID) { 'variable STORE_PRODUCT_ID' }
+            if (-not $env:TENANT_ID) { 'secret PARTNER_CENTER_TENANT_ID' }
+            if (-not $env:SELLER_ID) { 'secret PARTNER_CENTER_SELLER_ID' }
+            if (-not $env:CLIENT_ID) { 'secret PARTNER_CENTER_CLIENT_ID' }
+            if (-not $env:CLIENT_SECRET) { 'secret PARTNER_CENTER_CLIENT_SECRET' }
+          )
+          if ($missing) { throw "Add these in Settings > Secrets and variables > Actions: $($missing -join ', ')." }
+
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test --configuration Release
+
+      - name: Build the Store package
+        id: package
+        shell: pwsh
+        run: |
+          dotnet publish src/Packwright.WinUI -c Release -p:PublishProfile=win-x64-msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uploads = @(Get-ChildItem publish/msix -Filter *.msixupload)
+          if ($uploads.Count -ne 1) { throw "Expected one .msixupload in publish/msix, found $($uploads.Count)." }
+          "path=$($uploads[0].FullName)" >> $env:GITHUB_OUTPUT
+          "Built $($uploads[0].Name)" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Packwright-Store
+          path: publish/msix/*.msixupload
+
+      - name: Set up the Microsoft Store Developer CLI
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Send to Partner Center
+        shell: pwsh
+        env:
+          PRODUCT_ID: ${{ vars.STORE_PRODUCT_ID }}
+          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          PACKAGE: ${{ steps.package.outputs.path }}
+          SUBMIT: ${{ inputs.submit }}
+        run: |
+          # Any other command before reconfigure starts the CLI's interactive first-run setup.
+          msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msstore settings --enableTelemetry false
+          # --replacePackages leaves only this package in the submission, so every customer moves to it.
+          $arguments = @('publish', $env:PACKAGE, '--appId', $env:PRODUCT_ID, '--replacePackages')
+          if ($env:SUBMIT -ne 'true') { $arguments += '--noCommit' }
+          msstore @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:SUBMIT -eq 'true') {
+            'Sent for certification. Follow it in Partner Center.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            'Saved as a draft in Partner Center. Submit it there.' >> $env:GITHUB_STEP_SUMMARY
+          }

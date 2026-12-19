@@ -13,7 +13,7 @@ Packwright makes outbound HTTPS requests only when you use features that read pu
 - **PSAppDeployToolkit releases** (`api.github.com` and `github.com`), when you check for or download toolkit templates.
 - **The winget community repository** (`github.com` / `raw.githubusercontent.com` for `microsoft/winget-pkgs`), when looking up silent switches and installer details for an EXE installer. You can skip these checks and build offline.
 
-If you run the generated `Publish-IntuneApp.ps1` or `Publish-Remediation.ps1` scripts in PowerShell, those scripts connect directly to Microsoft Graph using your own Microsoft Intune administrator sign-in. Packwright itself doesn't sign in to Microsoft Graph or receive your credentials.
+The generated `Publish-IntuneApp.ps1` and `Publish-Remediation.ps1` scripts connect directly to Microsoft Graph using your own Microsoft Intune administrator sign-in. They run in a PowerShell window, either when you start them or when you select **Publish to Intune** in Packwright. Packwright itself doesn't sign in to Microsoft Graph or receive your credentials. It saves the tenant ID and the IDs of the apps and remediations it published in your project file, so the next build can supersede or update them.
 
 ## Contact
 

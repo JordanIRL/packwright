@@ -31,11 +31,14 @@ public sealed class PublishResult
 
     public bool Succeeded => string.IsNullOrEmpty(Error) && (AppId.Length > 0 || ScriptId.Length > 0);
 
-    public PublishedRemediation ToPublishedRemediation() => new()
+    public PublishedRemediation ToPublishedRemediation(RemovalScope? scope = null) => new()
     {
         TenantId = TenantId,
         ScriptId = ScriptId,
         DisplayName = DisplayName,
+        Scope = scope?.ToString() ?? (DisplayName.EndsWith(" installed by users", StringComparison.OrdinalIgnoreCase)
+            ? nameof(RemovalScope.InstalledByUsers)
+            : DisplayName.Length > 0 ? nameof(RemovalScope.Everywhere) : string.Empty),
         PublishedAt = Published ?? DateTimeOffset.Now,
         Updated = Updated,
     };
@@ -163,7 +166,9 @@ public static class IntunePublisher
 
     /// <summary>The parameters of Publish-Remediation.ps1 for the next publish of the project's removal remediation.</summary>
     public static IReadOnlyList<(string Name, string? Value)> RemediationParameters(PackageProject project) =>
-        project.Publishing.UpdateRemediation ? RemediationParameters(project.Publishing.Remediations) : [];
+        project.Publishing.UpdateRemediation
+            ? RemediationParameters(project.Publishing.Remediations.Where(r => r.MatchesScope(project.Intune.RemovalScope)))
+            : [];
 
     /// <summary>The parameters that update the latest remediation in each tenant of <paramref name="published"/>.</summary>
     public static IReadOnlyList<(string Name, string? Value)> RemediationParameters(IEnumerable<PublishedRemediation> published) =>

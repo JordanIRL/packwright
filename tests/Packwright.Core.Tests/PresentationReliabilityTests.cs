@@ -453,9 +453,10 @@ public sealed class PresentationReliabilityTests
             var exePath = Path.Combine(work, "CustomSetup.exe");
             File.Copy(TestPaths.NsisExe, exePath);
             var project = ProjectFactory.CreateFromInstaller(exePath);
-            // Count the winget catalogue as checked. Otherwise the installer page starts a real lookup, and when it
-            // finishes it changes the analysis between the saves below.
+            // Count the winget catalogue and packed-options scan as checked. Otherwise the installer page starts
+            // background lookups that update the analysis between the saves below.
             project.Files[0].Analysis!.Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow };
+            project.Files[0].Analysis!.Options = new OptionFinding { CheckedUtc = DateTime.UtcNow };
             var projFile = Path.Combine(work, "CustomSetup.pwproj");
             vm.OpenSession(project, null);
             vm.Session!.Save(projFile);
@@ -495,6 +496,33 @@ public sealed class PresentationReliabilityTests
             vm.Dispose();
             TryDelete(work);
         }
+    }
+
+    [Fact]
+    public async Task ProjectSessionErrorCountRemainsThreadSafeDuringConcurrentRefreshAndDispose()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var session = new ProjectSession(project, null);
+        using var cts = new CancellationTokenSource();
+        var reader = Task.Run(() =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                _ = session.ErrorCount;
+                _ = session.WarningCount;
+            }
+        });
+
+        for (var i = 0; i < 40; i++)
+        {
+            project.App.Name = i % 2 == 0 ? string.Empty : "Agent";
+            session.Refresh(force: true);
+        }
+
+        session.Dispose();
+        cts.Cancel();
+        await reader;
+        Assert.False(session.Refresh(force: true));
     }
 
     [Fact]

@@ -119,4 +119,45 @@ public class InstallerDefaultsTests
         Assert.Null(DetectionSuggestions.Improve(project, wasDefault));
         Assert.Same(rule, Assert.Single(project.Detection.Rules));
     }
+
+    [Theory]
+    [InlineData("Fabrikam Corp.", "Fabrikam")]
+    [InlineData("Fabrikam Corp", "Fabrikam")]
+    [InlineData("Acme Co.", "Acme")]
+    [InlineData("NordSec B.V.", "NordSec")]
+    [InlineData("NordSec B.V", "NordSec")]
+    [InlineData("Tefincom S.A.", "Tefincom")]
+    [InlineData("Nord Security UAB", "Nord Security")]
+    [InlineData("Contoso Pty. Ltd.", "Contoso")]
+    [InlineData("Contoso Pte. Ltd.", "Contoso")]
+    [InlineData("Contoso Co., Ltd.", "Contoso")]
+    [InlineData("Cisco", "Cisco")]
+    public void CleanVendorStripsLegalFormsWithOrWithoutTrailingPeriods(string input, string expected) =>
+        Assert.Equal(expected, ProjectFactory.CleanVendor(input));
+
+    [Fact]
+    public void ElectronNsisUsesPerUserSafeSilentUninstallSwitch()
+    {
+        var analysis = new InstallerAnalysis { FileName = "AppSetup.exe", Kind = InstallerKind.Exe };
+        InstallerAnalyzer.Detect(analysis, null, new InstallerAnalyzer.ScanResult("electron app-64.7z", string.Empty, HasNsisOverlay: true, Has7zSignature: false));
+
+        Assert.Equal(InstallerFramework.ElectronNsis, analysis.Framework);
+        Assert.Equal("/S /allusers", analysis.SilentInstallArgs);
+        Assert.Equal("/S", analysis.SilentUninstallArgs);
+    }
+
+    [Theory]
+    [InlineData("NordPass", "NordPassSetup.exe", "NordPass Team", "Nord Security", "NordPass")]
+    [InlineData("Citrix Workspace", "CitrixWorkspaceApp.exe", "Citrix Systems, Inc.", "Cloud Software Group", "SelfService")]
+    [InlineData("Global Secure Access Client", "GlobalSecureAccessInstaller.exe", "Microsoft Corporation", "Microsoft", "GlobalSecureAccessClient")]
+    [InlineData("Zoom Workplace", "ZoomInstallerFull.exe", "Zoom Video Communications", "Zoom Communications", "Zoom")]
+    public void KnownInstallersProvidePublisherAliasesAndDefaultProcesses(string product, string file, string company, string expectedPublisher, string expectedProcess)
+    {
+        var analysis = new InstallerAnalysis { ProductName = product, FileName = file, CompanyName = company, Manufacturer = company };
+        var known = KnownInstallers.Find(analysis);
+
+        Assert.NotNull(known);
+        Assert.Contains(known!.Publishers, p => string.Equals(p, expectedPublisher, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(known.Processes, p => string.Equals(p, expectedProcess, StringComparison.OrdinalIgnoreCase));
+    }
 }

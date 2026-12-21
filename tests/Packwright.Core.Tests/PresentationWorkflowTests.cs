@@ -2204,6 +2204,65 @@ public sealed class PresentationWorkflowTests
             Assert.False(exeRem.IsCheckingInstaller);
             Assert.Equal("Fabrikam Notes", exeRem.RemovalDisplayName);
             Assert.True(exeRem.CanExportRemediation);
+
+            // Clearing the read installer resets generated rules cleanly and surfaces missing-publisher warnings when editing manually.
+            exeRem.ClearReadInstallerCommand.Execute(null);
+            Assert.False(exeRem.HasReadInstaller);
+            Assert.False(exeRem.RemovalCanFind);
+            Assert.Empty(exeRem.Project.Detection.Rules);
+            exeRem.Project.App.Vendor = string.Empty;
+            exeRem.RemovalDisplayName = "Fabrikam Notes";
+            Assert.Contains(exeRem.RemediationIssues, i => i.IsWarning && i.Message.Contains("publisher", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task SwitchingRemediationScopeSeparatesLibraryFoldersClearsImeRestartAndNeverOverwritesOtherScopeInIntune()
+    {
+        const string userScriptId = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var (work, _, settings, dialogs, vm) = CreateHarness();
+        try
+        {
+            settings.RemediationsFolder = Path.Combine(work, "Remediations");
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            var project = ProjectFactory.CreateFromInstaller(msi);
+            project.Intune.RemovalScope = RemovalScope.InstalledByUsers;
+            project.Intune.RestartIntuneAfterRemoval = true;
+
+            vm.OpenSession(project, null);
+            vm.GoToSection("remediation");
+            var intune = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Intune;
+
+            var launches = new List<PublishLaunch>();
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, RemediationResultJson(userScriptId, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
+                return Task.FromResult(0);
+            };
+
+            dialogs.FolderPath = Path.Combine(work, "UserExport");
+            await intune.ExportRemediationCommand.ExecuteAsync(null);
+            await intune.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.Single(launches);
+            Assert.True(intune.HasPreviousRemediation);
+
+            // Switching to Every copy disables IME restart, separates the library folder, and does NOT auto-PATCH the user-profile remediation in Intune.
+            intune.RemovesEveryCopy = true;
+            Assert.False(intune.Intune.RestartIntuneAfterRemoval);
+            Assert.False(intune.HasPreviousRemediation);
+            Assert.Equal(".\\Publish-Remediation.ps1", intune.RemediationPublishCommandText);
+
+            dialogs.FolderPath = Path.Combine(work, "AllExport");
+            await intune.ExportRemediationCommand.ExecuteAsync(null);
+            Assert.Single(launches);
+            Assert.Equal(2, Directory.GetDirectories(settings.RemediationsFolder).Length);
         }
         finally
         {

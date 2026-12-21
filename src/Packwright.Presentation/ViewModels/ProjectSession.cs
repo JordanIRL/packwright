@@ -23,6 +23,9 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private readonly Dictionary<string, string> _linkedBefore = [];
     private readonly HashSet<INotifyPropertyChanged> _trackedObjects = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<INotifyCollectionChanged> _trackedCollections = new(ReferenceEqualityComparer.Instance);
+    private readonly object _issuesLock = new();
+    private int _errorCount;
+    private int _warningCount;
     private string _savedSnapshot;
     private string _lastSnapshot;
     private string _sourceHash = string.Empty;
@@ -278,14 +281,14 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowRebuildNotice))]
     public partial WorkflowState? Workflow { get; set; }
 
-    public int ErrorCount => Issues.Count(i => i.Severity == IssueSeverity.Error);
+    public int ErrorCount => Volatile.Read(ref _errorCount);
 
-    public int WarningCount => Issues.Count(i => i.Severity == IssueSeverity.Warning);
+    public int WarningCount => Volatile.Read(ref _warningCount);
 
     /// <summary>Compares the project with the last check and refreshes problems when it changed. Returns true when it changed.</summary>
     public bool Refresh(bool force = false)
     {
-        if (!force && !_modelDirty)
+        if (_disposed || (!force && !_modelDirty))
         {
             return false;
         }
@@ -302,15 +305,26 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         var toolkit = _getToolkit?.Invoke();
         var catalog = PsadtCommandCatalog.ForToolkit(toolkit?.Path);
         var issues = ProjectValidator.Validate(Project, catalog: catalog, toolkitVersion: toolkit?.Version, extensionLibraryRoot: _getExtensionLibraryRoot?.Invoke());
-        Issues.Clear();
-        foreach (var issue in issues.OrderByDescending(i => i.Severity))
+        var ordered = issues.OrderByDescending(i => i.Severity).ToList();
+        Volatile.Write(ref _errorCount, ordered.Count(i => i.Severity == IssueSeverity.Error));
+        Volatile.Write(ref _warningCount, ordered.Count(i => i.Severity == IssueSeverity.Warning));
+        lock (_issuesLock)
         {
-            Issues.Add(issue);
+            if (_disposed)
+            {
+                return false;
+            }
+
+            Issues.Clear();
+            foreach (var issue in ordered)
+            {
+                Issues.Add(issue);
+            }
         }
 
         // A refresh happens on the UI thread, sometimes on every keystroke. Only use
         // a digest computed in the background, never open large installers from here.
-        Workflow = PackageWorkflow.Evaluate(Project, issues, _sourceHash);
+        Workflow = PackageWorkflow.Evaluate(Project, ordered, _sourceHash);
         OnPropertyChanged(nameof(ErrorCount));
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(DisplayName));

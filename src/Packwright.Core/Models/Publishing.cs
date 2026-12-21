@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Packwright.Core.Models;
@@ -32,6 +33,10 @@ public partial class PublishingSettings : ObservableObject
 
     /// <summary>The latest removal remediation published to each tenant, newest first.</summary>
     public IReadOnlyList<PublishedRemediation> PreviousRemediations() => LatestPerTenant(Remediations);
+
+    /// <summary>The latest removal remediation published to each tenant for <paramref name="scope"/>, newest first.</summary>
+    public IReadOnlyList<PublishedRemediation> PreviousRemediations(RemovalScope scope) =>
+        LatestPerTenant(Remediations.Where(r => r.MatchesScope(scope)));
 
     /// <summary>The latest of <paramref name="published"/> in each tenant, newest first.</summary>
     public static IReadOnlyList<PublishedRemediation> LatestPerTenant(IEnumerable<PublishedRemediation> published) => published
@@ -69,6 +74,27 @@ public sealed class PublishedRemediation
 
     /// <summary>A hash of the Detect.ps1 and Remediate.ps1 it published.</summary>
     public string ScriptsHash { get; set; } = string.Empty;
+
+    /// <summary>Which removal scope was published ("Everywhere" or "InstalledByUsers"). Empty for older records.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string Scope { get; set; } = string.Empty;
+
+    /// <summary>True when this publication belongs to <paramref name="scope"/>, using DisplayName for older records without Scope.</summary>
+    public bool MatchesScope(RemovalScope scope)
+    {
+        if (!string.IsNullOrWhiteSpace(Scope))
+        {
+            return string.Equals(Scope, scope.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (string.IsNullOrWhiteSpace(DisplayName))
+        {
+            return true;
+        }
+
+        var userOnly = DisplayName.EndsWith(" installed by users", StringComparison.OrdinalIgnoreCase);
+        return scope == RemovalScope.InstalledByUsers ? userOnly : !userOnly;
+    }
 }
 
 /// <summary>An app in Intune that this project published.</summary>

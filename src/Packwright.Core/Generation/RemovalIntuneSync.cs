@@ -3,7 +3,7 @@ namespace Packwright.Core.Generation;
 /// <summary>
 /// Schedules a delayed, self-cleaning Intune Management Extension check-in after verified removal:
 /// waits for Intune's delayed HealthScripts report upload and any active Intune workloads to finish,
-/// then stops IME, clears stale Win32 app re-evaluation/GRS timers for the removed app, and starts
+/// then stops IME, clears stale Win32 app re-evaluation/GRS timers for the removed app only, and starts
 /// IME so active Required Win32 app assignments reinstall promptly.
 /// </summary>
 internal static class RemovalIntuneSync
@@ -20,7 +20,8 @@ internal static class RemovalIntuneSync
             $reader = $null
             try
             {
-                $stream = [System.IO.FileStream]::new($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+                $stream = [System.IO.FileStream]::new($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
                 if ($stream.Length -gt $MaxBytes)
                 {
                     $null = $stream.Seek($stream.Length - $MaxBytes, [System.IO.SeekOrigin]::Begin)
@@ -54,6 +55,163 @@ internal static class RemovalIntuneSync
             return $Utc.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
         }
 
+        function ConvertFrom-IntuneSyncTimeText([string]$Text)
+        {
+            if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+            $dt = [datetime]::MinValue
+            $styles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal
+            if ([datetime]::TryParseExact($Text, 'yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$dt))
+            {
+                return $dt
+            }
+            return $null
+        }
+
+        function Get-IntuneSyncStatePath
+        {
+            $commonData = [Environment]::GetFolderPath('CommonApplicationData')
+            if (!$commonData) { $commonData = $env:ProgramData }
+            return Join-Path $commonData 'Packwright\ImeSync.json'
+        }
+
+        function Invoke-WithIntuneSyncStateLock([scriptblock]$Action)
+        {
+            $mutex = $null
+            $acquired = $false
+            try
+            {
+                $mutex = [System.Threading.Mutex]::new($false, 'Global\PackwrightImeSyncState')
+                try { $acquired = $mutex.WaitOne(10000) }
+                catch [System.Threading.AbandonedMutexException] { $acquired = $true }
+                if (!$acquired) { return $null }
+                return (& $Action)
+            }
+            catch { return $null }
+            finally
+            {
+                if ($acquired -and $mutex) { try { $mutex.ReleaseMutex() } catch { } }
+                if ($mutex) { $mutex.Dispose() }
+            }
+        }
+
+        function Read-IntuneSyncPendingItems([string]$StatePath = (Get-IntuneSyncStatePath))
+        {
+            if (![System.IO.File]::Exists($StatePath)) { return @() }
+            return @(Invoke-WithIntuneSyncStateLock {
+                if (![System.IO.File]::Exists($StatePath)) { return @() }
+                try
+                {
+                    $raw = [System.IO.File]::ReadAllText($StatePath, [System.Text.Encoding]::UTF8)
+                    if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
+                    $parsed = $raw | ConvertFrom-Json
+                    if (!$parsed -or !$parsed.items) { return @() }
+                    $cutoff = (Get-Date).ToUniversalTime().AddMinutes(-30)
+                    $fresh = [System.Collections.Generic.List[object]]::new()
+                    foreach ($item in @($parsed.items))
+                    {
+                        $dt = ConvertFrom-IntuneSyncTimeText -Text ([string]$item.sinceUtc)
+                        if ($null -ne $dt -and $dt -ge $cutoff) { $fresh.Add($item) }
+                    }
+                    return @($fresh)
+                }
+                catch { return @() }
+            })
+        }
+
+        function Add-IntuneSyncPendingItem(
+            [string]$PolicyId,
+            [string]$SinceUtc,
+            [string]$StatePath = (Get-IntuneSyncStatePath))
+        {
+            $null = Invoke-WithIntuneSyncStateLock {
+                try
+                {
+                    $dir = Split-Path -Path $StatePath -Parent
+                    if ($dir -and ![System.IO.Directory]::Exists($dir))
+                    {
+                        $createdDir = New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop
+                        $acl = [System.Security.AccessControl.DirectorySecurity]::new()
+                        $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+                        Set-Acl -LiteralPath $createdDir.FullName -AclObject $acl
+                    }
+                    $items = [System.Collections.Generic.List[object]]::new()
+                    $cutoff = (Get-Date).ToUniversalTime().AddMinutes(-30)
+                    if ([System.IO.File]::Exists($StatePath))
+                    {
+                        try
+                        {
+                            $existing = ([System.IO.File]::ReadAllText($StatePath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+                            if ($existing -and $existing.items)
+                            {
+                                foreach ($entry in @($existing.items))
+                                {
+                                    $dt = ConvertFrom-IntuneSyncTimeText -Text ([string]$entry.sinceUtc)
+                                    if ($null -eq $dt -or $dt -lt $cutoff) { continue }
+                                    if ($PolicyId -and [string]$entry.policyId -eq $PolicyId) { continue }
+                                    $items.Add($entry)
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    $patterns = @($nameRules | Where-Object { $_.Pattern } | ForEach-Object { [string]$_.Pattern } | Select-Object -Unique)
+                    $knownIds = @()
+                    $knownVar = Get-Variable -Name knownIntuneAppIds -ValueOnly -ErrorAction SilentlyContinue
+                    if ($knownVar) { $knownIds = @($knownVar | Where-Object { $_ } | Select-Object -Unique) }
+
+                    $items.Add([pscustomobject]@{
+                        id = [guid]::NewGuid().ToString('N')
+                        policyId = [string]$PolicyId
+                        sinceUtc = [string]$SinceUtc
+                        appName = [string]$appName
+                        patterns = [string[]]$patterns
+                        appIds = [string[]]$knownIds
+                    })
+                    $payload = @{ items = @($items) } | ConvertTo-Json -Depth 5 -Compress
+                    [System.IO.File]::WriteAllText($StatePath, $payload, [System.Text.UTF8Encoding]::new($false))
+                }
+                catch { }
+            }
+        }
+
+        function Clear-IntuneSyncPendingItems([string[]]$ProcessedIds, [string]$StatePath = (Get-IntuneSyncStatePath))
+        {
+            $null = Invoke-WithIntuneSyncStateLock {
+                if (![System.IO.File]::Exists($StatePath)) { return }
+                try
+                {
+                    $raw = [System.IO.File]::ReadAllText($StatePath, [System.Text.Encoding]::UTF8)
+                    $parsed = if (![string]::IsNullOrWhiteSpace($raw)) { $raw | ConvertFrom-Json } else { $null }
+                    $handled = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    foreach ($pidItem in @($ProcessedIds)) { if ($pidItem) { $null = $handled.Add($pidItem) } }
+
+                    $remaining = [System.Collections.Generic.List[object]]::new()
+                    $cutoff = (Get-Date).ToUniversalTime().AddMinutes(-30)
+                    if ($parsed -and $parsed.items)
+                    {
+                        foreach ($entry in @($parsed.items))
+                        {
+                            if ($entry.id -and $handled.Contains([string]$entry.id)) { continue }
+                            $dt = ConvertFrom-IntuneSyncTimeText -Text ([string]$entry.sinceUtc)
+                            if ($null -ne $dt -and $dt -ge $cutoff) { $remaining.Add($entry) }
+                        }
+                    }
+
+                    if ($remaining.Count -eq 0)
+                    {
+                        [System.IO.File]::Delete($StatePath)
+                    }
+                    else
+                    {
+                        $payload = @{ items = @($remaining) } | ConvertTo-Json -Depth 5 -Compress
+                        [System.IO.File]::WriteAllText($StatePath, $payload, [System.Text.UTF8Encoding]::new($false))
+                    }
+                }
+                catch { }
+            }
+        }
+
         function Get-RemediationReportWaitReason(
             [string]$PolicyId,
             $SinceUtc = $null,
@@ -73,10 +231,31 @@ internal static class RemovalIntuneSync
             $sawPolicySent = $false
             $completedAtUtc = $null
 
-            $text = Read-LogTailText -Path $HealthLogPath -MaxBytes 262144
-            if ($text)
+            $logFiles = [System.Collections.Generic.List[string]]::new()
+            if (![string]::IsNullOrWhiteSpace($HealthLogPath))
             {
-                $entryPattern = '(?s)<!\[LOG\[(.*?)\]LOG\]!><time="([^"]+)"\s+date="([^"]+)"'
+                try
+                {
+                    $logDir = Split-Path -Path $HealthLogPath -Parent
+                    $baseName = [System.IO.Path]::GetFileNameWithoutExtension($HealthLogPath)
+                    if ($logDir -and [System.IO.Directory]::Exists($logDir) -and $baseName)
+                    {
+                        $dirInfo = [System.IO.DirectoryInfo]::new($logDir)
+                        foreach ($rotated in @($dirInfo.GetFiles("$baseName-*.log") | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1))
+                        {
+                            $logFiles.Add($rotated.FullName)
+                        }
+                    }
+                }
+                catch { }
+                if ([System.IO.File]::Exists($HealthLogPath)) { $logFiles.Add($HealthLogPath) }
+            }
+
+            $entryPattern = '(?s)<!\[LOG\[(.*?)\]LOG\]!><time="([^"]+)"\s+date="([^"]+)"'
+            foreach ($logFilePath in $logFiles)
+            {
+                $text = Read-LogTailText -Path $logFilePath -MaxBytes 262144
+                if (!$text) { continue }
                 foreach ($m in [regex]::Matches($text, $entryPattern))
                 {
                     $entryUtc = ConvertFrom-CmTraceTimestamp -TimeText $m.Groups[2].Value -DateText $m.Groups[3].Value
@@ -95,7 +274,19 @@ internal static class RemovalIntuneSync
                     }
                     if ($msg -match '\[HS\]\s+(?:Saving policy results|Runner-+.*policy poller stopped\.)')
                     {
-                        $afterDelay = ($null -eq $sawDelayAtUtc) -or ($entryUtc -ge $sawDelayAtUtc)
+                        $afterDelay = if ($null -eq $sawDelayAtUtc)
+                        {
+                            $true
+                        }
+                        elseif ($hasPolicy)
+                        {
+                            $entryUtc -ge $sawDelayAtUtc
+                        }
+                        else
+                        {
+                            # Without a PolicyId, another policy finishing mid-delay must not cut short the delay window.
+                            $entryUtc -ge $sawDelayAtUtc.AddSeconds($delaySecs)
+                        }
                         $matchesPolicy = (!$hasPolicy) -or $sawPolicySent
                         if ($afterDelay -and $matchesPolicy)
                         {
@@ -206,25 +397,49 @@ internal static class RemovalIntuneSync
             return $null
         }
 
-        function Test-RemovedAppTitleMatch([string]$Title)
+        function Test-RemovedAppTitleMatch([string]$Title, [string[]]$ExtraPatterns = @(), [string[]]$ExtraAppNames = @())
         {
             if ([string]::IsNullOrWhiteSpace($Title)) { return $false }
             foreach ($rule in $nameRules)
             {
                 if ($rule.Pattern -and $Title -match $rule.Pattern) { return $true }
             }
-            if ($appName -and ([regex]::Matches($appName, '[A-Za-z0-9]').Count -ge 3) -and $appName -ne 'the app')
+            foreach ($pattern in @($ExtraPatterns))
             {
-                if ($Title -match "(?i)(?:^|\b)$([regex]::Escape($appName))(?:\b|$)") { return $true }
+                if ($pattern -and $Title -match $pattern) { return $true }
+            }
+            $namesToCheck = [System.Collections.Generic.List[string]]::new()
+            if ($appName) { $namesToCheck.Add($appName) }
+            foreach ($extraName in @($ExtraAppNames)) { if ($extraName) { $namesToCheck.Add($extraName) } }
+            foreach ($candidateName in $namesToCheck)
+            {
+                if (([regex]::Matches($candidateName, '[A-Za-z0-9]').Count -ge 3) -and $candidateName -ne 'the app')
+                {
+                    if ($Title -match "(?i)(?:^|\b)$([regex]::Escape($candidateName))(?:\b|$)") { return $true }
+                }
             }
             return $false
         }
 
-        function Get-MatchingIntuneWin32AppInfo([string]$LogDirectory = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\IntuneManagementExtension\Logs'))
+        function Get-MatchingIntuneWin32AppInfo(
+            [string]$LogDirectory = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\IntuneManagementExtension\Logs'),
+            [string[]]$ExtraAppIds = @(),
+            [string[]]$ExtraPatterns = @(),
+            [string[]]$ExtraAppNames = @())
         {
+            $guidPattern = '\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z'
             $appIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             $hashes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $appHashes = @{}
+
+            $knownVar = Get-Variable -Name knownIntuneAppIds -ValueOnly -ErrorAction SilentlyContinue
+            foreach ($seedId in (@($knownVar) + @($ExtraAppIds)))
+            {
+                if ($seedId -and [string]$seedId -match $guidPattern)
+                {
+                    $null = $appIds.Add([string]$seedId)
+                }
+            }
 
             if ([string]::IsNullOrWhiteSpace($LogDirectory) -or ![System.IO.Directory]::Exists($LogDirectory))
             {
@@ -254,7 +469,7 @@ internal static class RemovalIntuneSync
                     $id = $m.Groups[1].Value
                     $name = $m.Groups[2].Value
                     try { $name = [regex]::Unescape($name) } catch { }
-                    if (Test-RemovedAppTitleMatch -Title $name)
+                    if (Test-RemovedAppTitleMatch -Title $name -ExtraPatterns $ExtraPatterns -ExtraAppNames $ExtraAppNames)
                     {
                         $null = $appIds.Add($id)
                     }
@@ -291,7 +506,7 @@ internal static class RemovalIntuneSync
 
         function Test-IntuneAppFailed($Win32Key, [string]$ScopeName, [string]$AppId)
         {
-            # Check IME Reporting and per-app EnforcementStateMessage so fallback resets preserve failed-app GRS backoff.
+            # Check IME Reporting and per-app EnforcementStateMessage (including JSON-escaped values).
             $scopes = [System.Collections.Generic.List[string]]::new()
             $scopes.Add($ScopeName)
             if ($ScopeName -ne '00000000-0000-0000-0000-000000000000') { $scopes.Add('00000000-0000-0000-0000-000000000000') }
@@ -307,8 +522,8 @@ internal static class RemovalIntuneSync
                         $json = [string]$reportKey.GetValue('ReportingState')
                         if ($json)
                         {
-                            if ($json -match '"EnforcementState"\s*:\s*5\d{3}\b') { return $true }
-                            if ($json -match '"EnforcementErrorCode"\s*:\s*(-?[1-9]\d*)') { return $true }
+                            if ($json -match '\\?"EnforcementState\\?"\s*:\s*5\d{3}\b') { return $true }
+                            if ($json -match '\\?"EnforcementErrorCode\\?"\s*:\s*(-?[1-9]\d*)') { return $true }
                         }
                     }
                 }
@@ -334,8 +549,8 @@ internal static class RemovalIntuneSync
                                     $json = [string]$enfKey.GetValue('EnforcementStateMessage')
                                     if ($json)
                                     {
-                                        if ($json -match '"EnforcementState"\s*:\s*5\d{3}\b') { return $true }
-                                        if ($json -match '"ErrorCode"\s*:\s*(-?[1-9]\d*)') { return $true }
+                                        if ($json -match '\\?"EnforcementState\\?"\s*:\s*5\d{3}\b') { return $true }
+                                        if ($json -match '\\?"(?:Enforcement)?ErrorCode\\?"\s*:\s*(-?[1-9]\d*)') { return $true }
                                     }
                                 }
                             }
@@ -354,13 +569,22 @@ internal static class RemovalIntuneSync
         function Reset-IntuneWin32Reevaluation(
             [Microsoft.Win32.RegistryHive]$RegistryHive = [Microsoft.Win32.RegistryHive]::LocalMachine,
             [string]$SubKeyPath = 'SOFTWARE\Microsoft\IntuneManagementExtension\Win32Apps',
-            [string]$LogDirectory = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\IntuneManagementExtension\Logs'))
+            [string]$LogDirectory = (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\IntuneManagementExtension\Logs'),
+            [string[]]$ExtraAppIds = @(),
+            [string[]]$ExtraPatterns = @(),
+            [string[]]$ExtraAppNames = @())
         {
-            # Clear stale V3 subgraph re-evaluation (8h SubgraphEvaluationTimeUTC) and GRS (24h) timers while IME is stopped.
+            # Clear stale V3 subgraph re-evaluation (8h SubgraphEvaluationTimeUTC) and GRS (24h) timers ONLY for matched
+            # apps while IME is stopped. Never wipe unrelated apps or failed-app backoff schedules.
             # Use Microsoft.Win32.RegistryKey directly because Base64 subgraph hashes contain '/'.
             $guidPattern = '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
-            $matched = Get-MatchingIntuneWin32AppInfo -LogDirectory $LogDirectory
+            $matched = Get-MatchingIntuneWin32AppInfo -LogDirectory $LogDirectory -ExtraAppIds $ExtraAppIds -ExtraPatterns $ExtraPatterns -ExtraAppNames $ExtraAppNames
             $hasMatchedTarget = ($matched.AppIds.Count -gt 0) -or ($matched.Hashes.Count -gt 0)
+            if (!$hasMatchedTarget)
+            {
+                Write-Log 'No matching Intune Win32 app subgraphs found; leaving other Win32 app schedules untouched.'
+                return 0
+            }
 
             $baseKey = $null
             $win32Key = $null
@@ -373,55 +597,6 @@ internal static class RemovalIntuneSync
                 $scopeNames = @($win32Key.GetSubKeyNames() | Where-Object { $_ -match $guidPattern })
                 $resetCount = 0
 
-                if ($hasMatchedTarget)
-                {
-                    foreach ($scopeName in $scopeNames)
-                    {
-                        $grsKey = $null
-                        try
-                        {
-                            $grsKey = $win32Key.OpenSubKey("$scopeName\GRS", $true)
-                            if (!$grsKey) { continue }
-                            foreach ($hashName in @($grsKey.GetSubKeyNames()))
-                            {
-                                $hashKey = $null
-                                try
-                                {
-                                    $hashKey = $grsKey.OpenSubKey($hashName, $true)
-                                    if (!$hashKey) { continue }
-                                    $valueNames = @($hashKey.GetValueNames())
-                                    $matchedValues = @($valueNames | Where-Object { $matched.AppIds.Contains($_) })
-                                    $isTarget = $matched.Hashes.Contains($hashName) -or ($matchedValues.Count -gt 0)
-                                    if (!$isTarget) { continue }
-
-                                    $changed = $false
-                                    if ($valueNames -contains 'SubgraphEvaluationTimeUTC')
-                                    {
-                                        $hashKey.DeleteValue('SubgraphEvaluationTimeUTC', $false)
-                                        $changed = $true
-                                    }
-                                    foreach ($val in $matchedValues)
-                                    {
-                                        $hashKey.DeleteValue($val, $false)
-                                        $changed = $true
-                                    }
-                                    if ($changed) { $resetCount++ }
-                                }
-                                finally { if ($hashKey) { $hashKey.Dispose() } }
-                            }
-                        }
-                        finally { if ($grsKey) { $grsKey.Dispose() } }
-                    }
-
-                    if ($resetCount -gt 0)
-                    {
-                        Write-Log "Reset Intune Win32 re-evaluation schedule for $resetCount matched app subgraph(s)."
-                        return $resetCount
-                    }
-                }
-
-                # Fallback: clear SubgraphEvaluationTimeUTC (8h detection interval) and non-failing app GRS timers,
-                # preserving failed apps' 24-hour GRS backoff.
                 foreach ($scopeName in $scopeNames)
                 {
                     $grsKey = $null
@@ -437,19 +612,20 @@ internal static class RemovalIntuneSync
                                 $hashKey = $grsKey.OpenSubKey($hashName, $true)
                                 if (!$hashKey) { continue }
                                 $valueNames = @($hashKey.GetValueNames())
+                                $matchedValues = @($valueNames | Where-Object { $matched.AppIds.Contains($_) })
+                                $isTarget = $matched.Hashes.Contains($hashName) -or ($matchedValues.Count -gt 0)
+                                if (!$isTarget) { continue }
+
                                 $changed = $false
                                 if ($valueNames -contains 'SubgraphEvaluationTimeUTC')
                                 {
                                     $hashKey.DeleteValue('SubgraphEvaluationTimeUTC', $false)
                                     $changed = $true
                                 }
-                                foreach ($val in @($valueNames | Where-Object { $_ -match $guidPattern }))
+                                foreach ($val in $matchedValues)
                                 {
-                                    if (!(Test-IntuneAppFailed -Win32Key $win32Key -ScopeName $scopeName -AppId $val))
-                                    {
-                                        $hashKey.DeleteValue($val, $false)
-                                        $changed = $true
-                                    }
+                                    $hashKey.DeleteValue($val, $false)
+                                    $changed = $true
                                 }
                                 if ($changed) { $resetCount++ }
                             }
@@ -461,7 +637,11 @@ internal static class RemovalIntuneSync
 
                 if ($resetCount -gt 0)
                 {
-                    Write-Log "Reset Intune Win32 re-evaluation schedule for $resetCount subgraph(s) (preserving failed app backoff)."
+                    Write-Log "Reset Intune Win32 re-evaluation schedule for $resetCount matched app subgraph(s)."
+                }
+                else
+                {
+                    Write-Log 'Matched Intune Win32 app had no cached GRS subgraphs to reset.'
                 }
                 return $resetCount
             }
@@ -481,9 +661,10 @@ internal static class RemovalIntuneSync
         {
             if ($TaskName -notmatch '\APackwright-ImeSync-[0-9a-f]{32}\z') { return }
 
+            $scheduler = $null
+            $folder = $RootFolder
             try
             {
-                $folder = $RootFolder
                 if ($null -eq $folder)
                 {
                     $scheduler = New-Object -ComObject 'Schedule.Service'
@@ -493,39 +674,58 @@ internal static class RemovalIntuneSync
                 $null = $folder.DeleteTask($TaskName, 0)
             }
             catch { }
-
-            try
+            finally
             {
-                $stagePath = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $TaskName
-                $item = Get-Item -LiteralPath $stagePath -Force -ErrorAction SilentlyContinue
-                if ($item -and $item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
+                if ($null -eq $RootFolder -and $folder) { try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($folder) } catch { } }
+                if ($scheduler) { try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($scheduler) } catch { } }
+            }
+
+            $stagePath = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $TaskName
+            for ($attempt = 1; $attempt -le 3; $attempt++)
+            {
+                try
                 {
-                    $scriptPath = Join-Path $stagePath 'Remediate.ps1'
-                    if (Test-Path -LiteralPath $scriptPath -PathType Leaf -ErrorAction SilentlyContinue)
+                    $item = Get-Item -LiteralPath $stagePath -Force -ErrorAction SilentlyContinue
+                    if ($item -and $item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
                     {
-                        [System.IO.File]::Delete($scriptPath)
+                        $scriptPath = Join-Path $stagePath 'Remediate.ps1'
+                        if ([System.IO.File]::Exists($scriptPath)) { [System.IO.File]::Delete($scriptPath) }
+                        [System.IO.Directory]::Delete($stagePath)
                     }
-                    [System.IO.Directory]::Delete($stagePath)
+                    break
+                }
+                catch
+                {
+                    if ($attempt -eq 3) { Write-Log "Could not remove temporary Intune sync files for $TaskName. $($_.Exception.Message)" }
+                    else { Start-Sleep -Milliseconds 300 }
                 }
             }
-            catch { Write-Log "Could not remove temporary Intune sync files for $TaskName. $($_.Exception.Message)" }
         }
 
         function Clear-StaleIntuneSyncArtifact($RootFolder)
         {
-            $runningExisting = $false
+            $activeExisting = $false
+            $activeNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             try
             {
+                $nowLocal = Get-Date
                 foreach ($task in @($RootFolder.GetTasks(1)))
                 {
                     if ($task.Name -notmatch '\APackwright-ImeSync-[0-9a-f]{32}\z') { continue }
                     if ($task.State -eq 4)
                     {
-                        # Another delayed Intune sync helper is already running and waiting for idle.
-                        $runningExisting = $true
+                        # Another delayed Intune sync helper is already running and will read merged pending items.
+                        $activeExisting = $true
+                        $null = $activeNames.Add($task.Name)
                         continue
                     }
-                    # Replace any pending task so this remediation also gets the full reporting window.
+                    if ($task.State -eq 3 -and $task.NextRunTime -gt $nowLocal.AddSeconds(-5) -and $task.NextRunTime -lt $nowLocal.AddMinutes(30))
+                    {
+                        # A valid pending task is already scheduled; keep it so we never drop sibling remediations.
+                        $activeExisting = $true
+                        $null = $activeNames.Add($task.Name)
+                        continue
+                    }
                     Remove-IntuneSyncArtifact -TaskName $task.Name -RootFolder $RootFolder
                 }
             }
@@ -538,6 +738,7 @@ internal static class RemovalIntuneSync
                 foreach ($dir in @(Get-ChildItem -LiteralPath $programFiles -Directory -Filter 'Packwright-ImeSync-*' -ErrorAction SilentlyContinue))
                 {
                     if ($dir.Name -notmatch '\APackwright-ImeSync-[0-9a-f]{32}\z') { continue }
+                    if ($activeNames.Contains($dir.Name)) { continue }
                     if ($dir.LastWriteTimeUtc -lt $cutoff)
                     {
                         Remove-IntuneSyncArtifact -TaskName $dir.Name -RootFolder $RootFolder
@@ -546,7 +747,7 @@ internal static class RemovalIntuneSync
             }
             catch { }
 
-            return $runningExisting
+            return $activeExisting
         }
 
         function Register-IntuneSyncTask([int]$DelaySeconds = 45)
@@ -555,10 +756,17 @@ internal static class RemovalIntuneSync
 
             $stagePath = $null
             $taskId = $null
+            $scheduler = $null
+            $root = $null
+            $definition = $null
+            $trigger = $null
+            $action = $null
             try
             {
                 $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
-                if (!$ime -or $ime.Status -ne 'Running')
+                $imeRunning = $ime -and $ime.Status -eq 'Running'
+                if ($ime -is [System.IDisposable]) { $ime.Dispose() }
+                if (!$imeRunning)
                 {
                     Write-Log 'IntuneManagementExtension service is not running. Skipping delayed Intune check-in.'
                     return
@@ -570,12 +778,24 @@ internal static class RemovalIntuneSync
                     return
                 }
 
+                $nowUtc = (Get-Date).ToUniversalTime()
+                $sinceText = ConvertTo-IntuneSyncTimeText -Utc $nowUtc
+                $policyId = ''
+                if ($PSCommandPath -match '\\HealthScripts\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_[^\\]+\\')
+                {
+                    $policyId = $Matches[1]
+                }
+
+                # Record this remediation's policy/app details in the shared state file before checking existing tasks
+                # so an already-pending or running sync task waits for our report and resets our Win32 app too.
+                Add-IntuneSyncPendingItem -PolicyId $policyId -SinceUtc $sinceText
+
                 $scheduler = New-Object -ComObject 'Schedule.Service'
                 $null = $scheduler.Connect()
                 $root = $scheduler.GetFolder('\')
                 if (Clear-StaleIntuneSyncArtifact -RootFolder $root)
                 {
-                    Write-Log 'A delayed Intune check-in task is already running. Skipping duplicate registration.'
+                    Write-Log 'A delayed Intune check-in task is already scheduled or running; merged this remediation into its queue.'
                     return
                 }
 
@@ -588,7 +808,6 @@ internal static class RemovalIntuneSync
                 $helper = Join-Path $stage.FullName 'Remediate.ps1'
                 [System.IO.File]::WriteAllBytes($helper, [System.IO.File]::ReadAllBytes($PSCommandPath))
 
-                $nowUtc = (Get-Date).ToUniversalTime()
                 $startUtc = $nowUtc.AddSeconds($DelaySeconds)
                 $endUtc = $startUtc.AddMinutes(25)
                 $definition = $scheduler.NewTask(0)
@@ -607,12 +826,8 @@ internal static class RemovalIntuneSync
                 $trigger.StartBoundary = ConvertTo-IntuneSyncTimeText -Utc $startUtc
                 $trigger.EndBoundary = ConvertTo-IntuneSyncTimeText -Utc $endUtc
 
-                $policyArg = ''
-                if ($PSCommandPath -match '\\HealthScripts\\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_\d+\\')
-                {
-                    $policyArg = ' -SyncPolicyId ' + $Matches[1]
-                }
-                $sinceArg = ' -SyncSinceUtc ' + (ConvertTo-IntuneSyncTimeText -Utc $nowUtc)
+                $policyArg = if ($policyId) { ' -SyncPolicyId ' + $policyId } else { '' }
+                $sinceArg = ' -SyncSinceUtc ' + $sinceText
 
                 $action = $definition.Actions.Create(0)  # TASK_ACTION_EXEC
                 $action.Path = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -634,6 +849,29 @@ internal static class RemovalIntuneSync
                     try { Remove-Item -LiteralPath $stagePath -Recurse -Force -ErrorAction SilentlyContinue } catch { }
                 }
             }
+            finally
+            {
+                foreach ($com in @($action, $trigger, $definition, $root, $scheduler))
+                {
+                    if ($com) { try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($com) } catch { } }
+                }
+            }
+        }
+
+        function Get-MergedRemediationWaitReason([string]$PolicyId, $SinceParsed, $PendingItems)
+        {
+            $reason = Get-RemediationReportWaitReason -PolicyId $PolicyId -SinceUtc $SinceParsed
+            if ($reason) { return $reason }
+            foreach ($item in @($PendingItems))
+            {
+                $itemSince = ConvertFrom-IntuneSyncTimeText -Text ([string]$item.sinceUtc)
+                if ($null -eq $itemSince) { continue }
+                $itemPolicy = [string]$item.policyId
+                if ($PolicyId -and $itemPolicy -eq $PolicyId -and $SinceParsed -is [datetime] -and $itemSince -le $SinceParsed) { continue }
+                $itemReason = Get-RemediationReportWaitReason -PolicyId $itemPolicy -SinceUtc $itemSince
+                if ($itemReason) { return $itemReason }
+            }
+            return $null
         }
 
         function Invoke-IntuneSyncTask(
@@ -645,20 +883,16 @@ internal static class RemovalIntuneSync
         {
             if ($ProfileOwner -or !$elevated -or $TaskName -notmatch '\APackwright-ImeSync-[0-9a-f]{32}\z') { return }
 
-            $sinceParsed = $null
-            if ($SinceUtc)
-            {
-                $dt = [datetime]::MinValue
-                if ([datetime]::TryParseExact($SinceUtc, 'yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dt))
-                {
-                    $sinceParsed = $dt
-                }
-            }
+            $sinceParsed = ConvertFrom-IntuneSyncTimeText -Text $SinceUtc
+            $pendingItems = @()
+            $processedIds = [System.Collections.Generic.List[string]]::new()
 
             try
             {
                 $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
-                if (!$ime -or $ime.Status -ne 'Running')
+                $imeRunning = $ime -and $ime.Status -eq 'Running'
+                if ($ime -is [System.IDisposable]) { $ime.Dispose() }
+                if (!$imeRunning)
                 {
                     Write-Log 'IntuneManagementExtension service is not running. Skipping restart.'
                     return
@@ -669,7 +903,8 @@ internal static class RemovalIntuneSync
                 $timer = [System.Diagnostics.Stopwatch]::StartNew()
                 while ($true)
                 {
-                    $busy = Get-RemediationReportWaitReason -PolicyId $PolicyId -SinceUtc $sinceParsed
+                    $pendingItems = @(Read-IntuneSyncPendingItems)
+                    $busy = Get-MergedRemediationWaitReason -PolicyId $PolicyId -SinceParsed $sinceParsed -PendingItems $pendingItems
                     if (!$busy) { $busy = Get-IntuneBusyReason }
                     if (!$busy)
                     {
@@ -677,7 +912,8 @@ internal static class RemovalIntuneSync
                         {
                             # Allow IME a brief settle window after active work finishes to report its results.
                             Start-Sleep -Seconds $PollSeconds
-                            $busy = Get-RemediationReportWaitReason -PolicyId $PolicyId -SinceUtc $sinceParsed
+                            $pendingItems = @(Read-IntuneSyncPendingItems)
+                            $busy = Get-MergedRemediationWaitReason -PolicyId $PolicyId -SinceParsed $sinceParsed -PendingItems $pendingItems
                             if (!$busy) { $busy = Get-IntuneBusyReason }
                             if (!$busy) { break }
                         }
@@ -704,10 +940,23 @@ internal static class RemovalIntuneSync
                 }
 
                 $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
-                if (!$ime -or $ime.Status -ne 'Running')
+                $imeRunning = $ime -and $ime.Status -eq 'Running'
+                if ($ime -is [System.IDisposable]) { $ime.Dispose() }
+                if (!$imeRunning)
                 {
                     Write-Log 'IntuneManagementExtension service is no longer running. Skipping restart.'
                     return
+                }
+
+                $extraAppIds = [System.Collections.Generic.List[string]]::new()
+                $extraPatterns = [System.Collections.Generic.List[string]]::new()
+                $extraAppNames = [System.Collections.Generic.List[string]]::new()
+                foreach ($item in $pendingItems)
+                {
+                    if ($item.id) { $processedIds.Add([string]$item.id) }
+                    foreach ($idVal in @($item.appIds)) { if ($idVal) { $extraAppIds.Add([string]$idVal) } }
+                    foreach ($patVal in @($item.patterns)) { if ($patVal) { $extraPatterns.Add([string]$patVal) } }
+                    if ($item.appName) { $extraAppNames.Add([string]$item.appName) }
                 }
 
                 Write-Log 'Restarting IntuneManagementExtension service to trigger an Intune check-in.'
@@ -715,32 +964,65 @@ internal static class RemovalIntuneSync
                 {
                     Stop-Service -Name 'IntuneManagementExtension' -Force -ErrorAction Stop
                     $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
-                    if ($ime.PSObject.Methods['WaitForStatus'])
+                    try
                     {
-                        $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(60))
+                        if ($ime.PSObject.Methods['WaitForStatus'])
+                        {
+                            $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(60))
+                        }
                     }
-                    $null = Reset-IntuneWin32Reevaluation
+                    finally { if ($ime -is [System.IDisposable]) { $ime.Dispose() } }
+
+                    if ($extraAppIds.Count -or $extraPatterns.Count -or $extraAppNames.Count)
+                    {
+                        $null = Reset-IntuneWin32Reevaluation -ExtraAppIds @($extraAppIds) -ExtraPatterns @($extraPatterns) -ExtraAppNames @($extraAppNames)
+                    }
+                    else
+                    {
+                        $null = Reset-IntuneWin32Reevaluation
+                    }
+
                     Start-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
                     $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
-                    if ($ime.PSObject.Methods['WaitForStatus'])
+                    try
                     {
-                        $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(60))
+                        if ($ime.PSObject.Methods['WaitForStatus'])
+                        {
+                            $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(60))
+                        }
                     }
+                    finally { if ($ime -is [System.IDisposable]) { $ime.Dispose() } }
                     Write-Log 'IntuneManagementExtension service restarted and is running.'
+                    if ($processedIds.Count -gt 0) { Clear-IntuneSyncPendingItems -ProcessedIds @($processedIds) }
                 }
                 catch
                 {
                     Write-Log "Could not restart IntuneManagementExtension cleanly: $($_.Exception.Message)"
-                    try
+                    for ($recoverAttempt = 1; $recoverAttempt -le 3; $recoverAttempt++)
                     {
-                        $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
-                        if ($ime -and $ime.Status -ne 'Running')
+                        try
                         {
+                            $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
+                            $isRunning = $ime -and $ime.Status -eq 'Running'
+                            $hasService = $null -ne $ime
+                            if ($ime -is [System.IDisposable]) { $ime.Dispose() }
+                            if (!$hasService -or $isRunning) { break }
                             Start-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
                             Write-Log 'Recovered IntuneManagementExtension service back to Running.'
+                            break
+                        }
+                        catch
+                        {
+                            if ($recoverAttempt -eq 3)
+                            {
+                                Write-Log "Could not recover IntuneManagementExtension service: $($_.Exception.Message)"
+                            }
+                            elseif ($PollSeconds -gt 0)
+                            {
+                                Start-Sleep -Seconds 5
+                            }
                         }
                     }
-                    catch { Write-Log "Could not recover IntuneManagementExtension service: $($_.Exception.Message)" }
                 }
             }
             catch

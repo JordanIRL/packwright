@@ -118,9 +118,13 @@ public static class RemediationLibrary
 
         Directory.Delete(folder, recursive: true);
     }
-    /// <summary>The app's folder in the library, such as <c>Remediations\Contoso Agent</c>.</summary>
-    public static string FolderFor(string root, RemovalPlan plan) =>
-        Path.Combine(root, PackageBuilder.SafeFileName(plan.AppName) is { Length: > 0 } name ? name : "Remediation");
+    /// <summary>The app's folder in the library, separated by scope so user-only and PC-wide scripts stay distinct.</summary>
+    public static string FolderFor(string root, RemovalPlan plan)
+    {
+        var baseName = PackageBuilder.SafeFileName(plan.AppName) is { Length: > 0 } name ? name : "Remediation";
+        var folderName = plan.Scope == RemovalScope.InstalledByUsers ? $"{baseName} (User profiles)" : baseName;
+        return Path.Combine(root, folderName);
+    }
 
     /// <summary>
     /// Copies Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt from <paramref name="source"/> into the
@@ -148,9 +152,10 @@ public static class RemediationLibrary
         // A result from publishing the copy that was here before doesn't belong to these scripts.
         File.Delete(Path.Combine(target, IntunePublisher.ResultName));
 
-        // The record keeps every publish, from the project and from the library.
+        // The record keeps every publish for this scope, from the project and from the library.
         var record = ReadRecord(target);
-        foreach (var publication in published ?? [])
+        record.Published = record.Published.Where(p => p.MatchesScope(plan.Scope)).ToList();
+        foreach (var publication in (published ?? []).Where(p => p.MatchesScope(plan.Scope)))
         {
             if (!record.Published.Any(p => Same(p, publication)))
             {

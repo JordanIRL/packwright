@@ -846,6 +846,61 @@ public sealed class PackagingValidationTests
     }
 
     [Fact]
+    public void ProjectValidatorCatchesRemediationRegexDangerousProcessesSizeLimitsAndUnsupportedSteps()
+    {
+        var project = ProjectFactory.CreateForRemoval("Packaging team", "Contoso");
+        project.App.Name = "Agent";
+        project.App.Vendor = "Contoso";
+        project.Intune.RemovalScope = RemovalScope.Everywhere;
+        project.Intune.RestartIntuneAfterRemoval = true;
+
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "powershell" });
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "IntuneManagementExtension.exe" });
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "Docker Desktop" });
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "app*" });
+
+        var badRegex = StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = "Contoso [unclosed",
+            ["NameMatch"] = "Regex",
+            ["FilterScript"] = "$true",
+            ["ProductCode"] = "{11111111-2222-3333-4444-555555555555}, {22222222-3333-4444-5555-666666666666}",
+        });
+        project.Uninstall.Main.Add(badRegex);
+
+        var unsupported = StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = "hello" });
+        project.Uninstall.Post.Add(unsupported);
+        project.Uninstall.Post.Add(StepCatalog.Create("remove-leftovers", new Dictionary<string, string>
+        {
+            ["Folders"] = "$envUnknownFolder\\Contoso",
+        }));
+
+        var issues = ProjectValidator.Validate(project, checkGeneratedScript: true);
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("powershell", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("IntuneManagementExtension", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(issues, i => i.Message.Contains("Docker Desktop", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("wildcards", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Step == badRegex && i.Message.Contains("regular expression", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(issues, i => i.Step == badRegex && i.Message.Contains("valid MSI product code", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Step == badRegex && i.Message.Contains("FilterScript", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Step == unsupported && i.Message.Contains("skipped", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("left out", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Intune check-in", StringComparison.OrdinalIgnoreCase));
+
+        // Exceeding Intune's 200 KB script size limit surfaces an error.
+        var huge = ProjectFactory.CreateForRemoval("Packaging team", "Contoso");
+        huge.App.Name = "Agent";
+        huge.App.Vendor = "Contoso";
+        huge.Uninstall.Main.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string> { ["Name"] = "Contoso Agent" }));
+        huge.Uninstall.Post.Add(StepCatalog.Create("remove-leftovers", new Dictionary<string, string>
+        {
+            ["Folders"] = string.Join('\n', Enumerable.Range(0, 3500).Select(i => $@"C:\ProgramData\Contoso\VeryLongCleanupFolderNameNumber_{i:D5}\Subfolder")),
+        }));
+        var sizeIssues = ProjectValidator.Validate(huge, checkGeneratedScript: true);
+        Assert.Contains(sizeIssues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("200 KB", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ProjectValidatorRoutesExtensionsAndUsesUpdatedAreasCopyAndContracts()
     {
         var work = TestPaths.NewTempDirectory();

@@ -188,8 +188,8 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
         var project = Session.Project;
         var installer = InstallerSwitches.MainInstaller(project);
-        string Summary(string key) => state.Steps.First(s => s.Key == key).Summary;
-        GuideState StepState(string key) => state.Steps.First(s => s.Key == key).State;
+        string Summary(string key) => state.Steps.FirstOrDefault(s => s.Key == key)?.Summary ?? string.Empty;
+        GuideState StepState(params string[] keys) => state.Steps.FirstOrDefault(s => keys.Contains(s.Key))?.State ?? GuideState.Todo;
         bool HasErrors(params IssueArea[] areas) => Session.Issues.Any(i => i.Severity == IssueSeverity.Error && areas.Contains(i.Area));
         bool HasWarnings(params IssueArea[] areas) => Session.Issues.Any(i => i.Severity == IssueSeverity.Warning && areas.Contains(i.Area));
 
@@ -211,7 +211,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
         // 2. Deployment steps
         var deployText = $"{Steps(project.Install)} · {Steps(project.Uninstall)}";
-        var deployTone = AreaTone(StepState("install"), IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script);
+        var deployTone = AreaTone(StepState("install", "uninstall", "repair", "script"), IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script);
         _deploymentRow.Update(deployText, deployTone, StatusWord(deployTone, "Ready"));
 
         // 3. User experience

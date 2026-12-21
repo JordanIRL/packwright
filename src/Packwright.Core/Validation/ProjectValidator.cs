@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
@@ -39,7 +41,7 @@ public static class ProjectValidator
         var activeCatalog = catalog ?? PsadtCommandCatalog.Default;
         if (project.RemediationOnly)
         {
-            return ValidateRemediation(project, activeCatalog);
+            return ValidateRemediation(project, activeCatalog, checkGeneratedScript);
         }
 
         var issues = new List<ValidationIssue>();
@@ -49,6 +51,7 @@ public static class ProjectValidator
         ValidateSteps(project, issues, activeCatalog, checkFilesOnDisk, extensionLibraryRoot);
         ValidateDetection(project, issues);
         ValidateIntune(project, issues);
+        ValidateRemediationOutput(project, RemovalPlan.For(project), issues, checkScripts: checkGeneratedScript);
 
         if (checkGeneratedScript)
         {
@@ -274,14 +277,7 @@ public static class ProjectValidator
 
         foreach (var p in ux.ProcessesToClose)
         {
-            if (string.IsNullOrWhiteSpace(p.Name))
-            {
-                issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, "A process to close has no name and will be ignored.", Target: p));
-            }
-            else if (p.Name.Contains('\\') || p.Name.Contains('/'))
-            {
-                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"'{p.Name}' must be a process name such as winword, not a path.", Target: p));
-            }
+            ValidateProcessToClose(p, IssueArea.Experience, issues);
         }
 
         var hasProcesses = ux.ProcessesToClose.Any(p => !string.IsNullOrWhiteSpace(p.Name));
@@ -353,7 +349,41 @@ public static class ProjectValidator
         }
     }
 
-    private static List<ValidationIssue> ValidateRemediation(PackageProject project, PsadtCommandCatalog catalog)
+    private static readonly HashSet<string> DangerousProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "powershell", "pwsh", "intunemanagementextension", "agentexecutor",
+        "csrss", "lsass", "svchost", "winlogon", "services", "smss", "explorer",
+    };
+
+    private static void ValidateProcessToClose(ProcessToClose process, IssueArea area, List<ValidationIssue> issues)
+    {
+        if (string.IsNullOrWhiteSpace(process.Name))
+        {
+            issues.Add(new(IssueSeverity.Warning, area, "A process to close has no name and will be ignored.", Target: process));
+            return;
+        }
+
+        var trimmed = process.Name.Trim();
+        if (trimmed.Contains('\\') || trimmed.Contains('/'))
+        {
+            issues.Add(new(IssueSeverity.Error, area, $"'{process.Name}' must be a process name such as winword, not a path.", Target: process));
+            return;
+        }
+
+        if (trimmed.Contains('*') || trimmed.Contains('?'))
+        {
+            issues.Add(new(IssueSeverity.Error, area, $"'{process.Name}' must be a literal process name without wildcards.", Target: process));
+            return;
+        }
+
+        var bare = trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed[..^4] : trimmed;
+        if (DangerousProcesses.Contains(bare))
+        {
+            issues.Add(new(IssueSeverity.Error, area, $"'{process.Name}' is a Windows or Intune system process and must not be closed.", Target: process));
+        }
+    }
+
+    private static List<ValidationIssue> ValidateRemediation(PackageProject project, PsadtCommandCatalog catalog, bool checkGeneratedScript)
     {
         var issues = new List<ValidationIssue>();
         if (string.IsNullOrWhiteSpace(project.App.Name))
@@ -368,42 +398,106 @@ public static class ProjectValidator
 
         foreach (var p in project.Experience.ProcessesToClose)
         {
-            if (string.IsNullOrWhiteSpace(p.Name))
-            {
-                issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "A process to close has no name and will be ignored.", Target: p));
-            }
-            else if (p.Name.Contains('\\') || p.Name.Contains('/'))
-            {
-                issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"'{p.Name}' must be a process name such as winword, not a path.", Target: p));
-            }
+            ValidateProcessToClose(p, IssueArea.Intune, issues);
         }
 
-        ValidateStepList(project, project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall), issues, catalog, checkFilesOnDisk: false, extensionLibraryRoot: null, validateUninstallProductCodes: false);
-        foreach (var (_, _, step) in project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall && s.Step.Enabled && s.Step.Type == "uninstall-app"))
+        ValidateStepList(project, project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall), issues, catalog,
+            checkFilesOnDisk: false, extensionLibraryRoot: null, validateUninstallProductCodes: false, checkToolkitCompatibility: false);
+
+        foreach (var (_, _, step) in project.AllSteps().Where(s => s.Type == DeploymentType.Uninstall && s.Step.Enabled))
         {
-            foreach (var code in Ps.SplitList(step.Get("ProductCode")))
+            if (step.Type == "uninstall-app")
             {
-                if (!Guid.TryParse(code, out _))
+                foreach (var code in Ps.SplitCsv(step.Get("ProductCode")))
                 {
-                    issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"'{code}' isn't a valid MSI product code.", step));
+                    if (!Guid.TryParse(code, out _))
+                    {
+                        issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"'{code}' isn't a valid MSI product code.", step));
+                    }
+                }
+
+                if (step.Has("FilterScript"))
+                {
+                    issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Custom FilterScript rules aren't supported by removal remediation scripts and will be skipped.", step));
                 }
             }
+            else if (step.Type == "msi" && step.Get("Action") == "Uninstall")
+            {
+                // Validated by ValidateStepList.
+            }
+            else if (step.Type is not ("msix-remove" or "remove-leftovers"))
+            {
+                var summary = StepCatalog.Find(step.Type)?.GetSummary(step) ?? step.Type;
+                issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, $"\"{summary}\" isn't used by removal remediation scripts and will be skipped.", step));
+            }
         }
 
-        if (project.Detection.Rules.Count > 0)
+        var plan = RemovalPlan.For(project);
+        if (!plan.CanFind)
         {
-            ValidateDetection(project, issues);
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Add an Installed apps name, MSI product code or MSIX package name so the remediation can find the app."));
         }
 
-        if (!RemovalPlan.For(project).CanFind)
-        {
-            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Add an Installed apps name or MSI product code so the remediation can find the app."));
-        }
+        ValidateRemediationOutput(project, plan, issues, checkScripts: checkGeneratedScript);
 
         return issues
             .OrderByDescending(i => i.Severity)
             .ThenBy(i => i.Area)
             .ToList();
+    }
+
+    private static void ValidateRemediationOutput(PackageProject project, RemovalPlan plan, List<ValidationIssue> issues, bool checkScripts)
+    {
+        if (plan.LeftOut.Count > 0)
+        {
+            var text = plan.LeftOut.Count == 1
+                ? "1 cleanup item uses a toolkit variable that removal remediation scripts can't expand and will be left out."
+                : $"{plan.LeftOut.Count} cleanup items use toolkit variables that removal remediation scripts can't expand and will be left out.";
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, text));
+        }
+
+        if (project.Intune.RestartIntuneAfterRemoval && project.Intune.RemovalScope == RemovalScope.Everywhere)
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Intune,
+                "Triggering an Intune check-in in the removal remediation is intended for 'User profiles only' removals so a Required app reinstalls. With 'Every copy', the remediation removes Intune-managed copies too."));
+        }
+
+        if (!checkScripts || !plan.CanFind)
+        {
+            return;
+        }
+
+        var detect = RemovalRemediation.DetectionScript(project, plan);
+        var remediate = RemovalRemediation.RemediationScript(project, plan);
+        var publish = RemovalRemediation.PublishScript(project, plan);
+
+        foreach (var (fileName, script, checkSize) in new[]
+        {
+            (RemovalRemediation.DetectionFile, detect, true),
+            (RemovalRemediation.RemediationFile, remediate, true),
+            (RemovalRemediation.PublishFile, publish, false),
+        })
+        {
+            foreach (var problem in ScriptAnalyzer.SyntaxErrors(script))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Remediation script {fileName} line {problem.Line}: {problem.Message}"));
+            }
+
+            if (checkSize)
+            {
+                var bytes = Encoding.UTF8.GetByteCount(script);
+                if (bytes > RemovalRemediation.MaxScriptBytes)
+                {
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Intune,
+                        $"Remediation script {fileName} is {bytes / 1024.0:0.0} KB, which exceeds Intune's 200 KB script size limit. Reduce cleanup items so it fits."));
+                }
+                else if (bytes >= RemovalRemediation.WarnScriptBytes)
+                {
+                    issues.Add(new(IssueSeverity.Warning, IssueArea.Intune,
+                        $"Remediation script {fileName} is {bytes / 1024.0:0.0} KB, close to Intune's 200 KB script size limit."));
+                }
+            }
+        }
     }
 
     private static readonly HashSet<string> ValidNameMatchModes = new(StringComparer.OrdinalIgnoreCase)
@@ -433,7 +527,8 @@ public static class ProjectValidator
         PsadtCommandCatalog catalog,
         bool checkFilesOnDisk = false,
         string? extensionLibraryRoot = null,
-        bool validateUninstallProductCodes = true)
+        bool validateUninstallProductCodes = true,
+        bool checkToolkitCompatibility = true)
     {
         var filesInFilesFolder = project.Files
             .Where(f => f.Folder == PackageFolder.Files && !f.IsDirectory)
@@ -584,7 +679,7 @@ public static class ProjectValidator
 
             if (validateUninstallProductCodes && step.Type == "uninstall-app")
             {
-                foreach (var code in Ps.SplitList(step.Get("ProductCode")))
+                foreach (var code in Ps.SplitCsv(step.Get("ProductCode")))
                 {
                     if (!Guid.TryParse(code, out _))
                     {
@@ -593,37 +688,65 @@ public static class ProjectValidator
                 }
             }
 
-            var stepRequiresNewerToolkit = def.MinToolkitVersion is not null
-                && !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, def.MinToolkitVersion);
-            if (stepRequiresNewerToolkit)
+            if (step.Type == "uninstall-app")
             {
-                issues.Add(new(IssueSeverity.Error, area,
-                    $"{where}: \"{summary}\" requires PSAppDeployToolkit {def.MinToolkitVersion} or later (current toolkit is {catalog.ToolkitVersion}).", step));
-            }
-            else
-            {
-                var fieldVersionProblem = false;
-                foreach (var field in def.Fields.Where(f => f.MinToolkitVersion is not null && f.IsVisible(step.Get) && step.Has(f.Name)))
+                var matchMode = step.Get("NameMatch").Trim();
+                if (matchMode.Length > 0 && !ValidNameMatchModes.Contains(matchMode))
                 {
-                    if (field.Kind == FieldKind.Switch && !step.GetBool(field.Name))
+                    issues.Add(new(IssueSeverity.Error, checkToolkitCompatibility ? area : IssueArea.Intune,
+                        $"{where}: \"{summary}\" has an unsupported match mode '{matchMode}'. Choose Contains, Exact, Wildcard or Regex.", step));
+                }
+                else if (string.Equals(matchMode, "Regex", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var pattern in Ps.SplitList(step.Get("Name")))
                     {
-                        continue;
-                    }
-
-                    if (!ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, field.MinToolkitVersion))
-                    {
-                        issues.Add(new(IssueSeverity.Error, area,
-                            $"{where}: \"{summary}\" uses {field.Label}, which requires PSAppDeployToolkit {field.MinToolkitVersion} or later (current toolkit is {catalog.ToolkitVersion}).", step));
-                        fieldVersionProblem = true;
+                        try
+                        {
+                            _ = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            issues.Add(new(IssueSeverity.Error, checkToolkitCompatibility ? area : IssueArea.Intune,
+                                $"{where}: '{pattern}' isn't a valid regular expression: {ex.Message}", step));
+                        }
                     }
                 }
+            }
 
-                if (!fieldVersionProblem && StepEmitter.GetInvocation(step) is { } call && (def.Emit is null || def.BuildParameters is not null))
+            if (checkToolkitCompatibility)
+            {
+                var stepRequiresNewerToolkit = def.MinToolkitVersion is not null
+                    && !ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, def.MinToolkitVersion);
+                if (stepRequiresNewerToolkit)
                 {
-                    var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
-                    if (!check.IsValid)
+                    issues.Add(new(IssueSeverity.Error, area,
+                        $"{where}: \"{summary}\" requires PSAppDeployToolkit {def.MinToolkitVersion} or later (current toolkit is {catalog.ToolkitVersion}).", step));
+                }
+                else
+                {
+                    var fieldVersionProblem = false;
+                    foreach (var field in def.Fields.Where(f => f.MinToolkitVersion is not null && f.IsVisible(step.Get) && step.Has(f.Name)))
                     {
-                        issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\": {check.Message}", step));
+                        if (field.Kind == FieldKind.Switch && !step.GetBool(field.Name))
+                        {
+                            continue;
+                        }
+
+                        if (!ToolkitLibrary.MeetsMinimumVersion(catalog.ToolkitVersion, field.MinToolkitVersion))
+                        {
+                            issues.Add(new(IssueSeverity.Error, area,
+                                $"{where}: \"{summary}\" uses {field.Label}, which requires PSAppDeployToolkit {field.MinToolkitVersion} or later (current toolkit is {catalog.ToolkitVersion}).", step));
+                            fieldVersionProblem = true;
+                        }
+                    }
+
+                    if (!fieldVersionProblem && StepEmitter.GetInvocation(step) is { } call && (def.Emit is null || def.BuildParameters is not null))
+                    {
+                        var check = catalog.Check(call.Command, call.Parameters.Select(p => p.Name));
+                        if (!check.IsValid)
+                        {
+                            issues.Add(new(IssueSeverity.Error, area, $"{where}: \"{summary}\": {check.Message}", step));
+                        }
                     }
                 }
             }

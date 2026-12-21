@@ -34,7 +34,7 @@ public class PublishScriptTests
         Run(graph, Path.Combine(folder, "Publish-IntuneApp.ps1"));
 
         Assert.Equal([IntuneArtifacts.AppPermission, IntuneArtifacts.ScopeTagPermission], graph.Scopes);
-        Assert.Equal(["Scopes", "NoWelcome"], graph.SignInParameters);
+        Assert.Equal(["Scopes", "ContextScope", "NoWelcome"], graph.SignInParameters);
 
         var app = graph.App!.Value;
         Assert.Equal("#microsoft.graph.win32LobApp", app.GetProperty("@odata.type").GetString());
@@ -142,7 +142,7 @@ public class PublishScriptTests
         Run(graph, Path.Combine(folder, RemovalRemediation.PublishFile));
 
         Assert.Equal([RemovalRemediation.Permission], graph.Scopes);
-        Assert.Equal(["Scopes", "NoWelcome"], graph.SignInParameters);
+        Assert.Equal(["Scopes", "ContextScope", "NoWelcome"], graph.SignInParameters);
         var package = graph.HealthScript!.Value;
         Assert.Equal(plan.DisplayName, package.GetProperty("displayName").GetString());
         Assert.Equal(Convert.ToBase64String(File.ReadAllBytes(Path.Combine(folder, RemovalRemediation.DetectionFile))), package.GetProperty("detectionScriptContent").GetString());
@@ -213,16 +213,17 @@ public class PublishScriptTests
         Assert.Equal(RemediationLibrary.ScriptsHash(built), RemediationLibrary.ScriptsHash(copy));
         Assert.False(File.Exists(Path.Combine(copy, IntunePublisher.ResultName)));
 
-        // Removing fewer copies renames the remediation but keeps the app's folder.
+        // Removing fewer copies uses a scope-separated folder so user-profile and PC-wide remediations never overwrite each other.
         project.Intune.RemovalScope = RemovalScope.InstalledByUsers;
         var userOnly = RemovalPlan.For(project);
         Assert.NotEqual(plan.DisplayName, userOnly.DisplayName);
         RemovalRemediation.WriteTo(built, project, userOnly);
-        Assert.Equal(copy, RemediationLibrary.Save(root, built, userOnly));
-        Assert.Equal([copy], Directory.GetDirectories(root));
+        var userCopy = Path.Combine(root, $"{plan.AppName} (User profiles)");
+        Assert.Equal(userCopy, RemediationLibrary.Save(root, built, userOnly));
+        Assert.Equal([copy, userCopy], Directory.GetDirectories(root).Order(StringComparer.Ordinal));
 
         // The library's own folder is already up to date.
-        Assert.Null(RemediationLibrary.Save(root, copy, userOnly));
+        Assert.Null(RemediationLibrary.Save(root, userCopy, userOnly));
         Assert.Equal(string.Empty, RemediationLibrary.ScriptsHash(TestPaths.NewTempDirectory()));
     }
 
@@ -298,7 +299,7 @@ public class PublishScriptTests
 
         Assert.DoesNotContain("IntuneWin32App", script);
         Assert.DoesNotContain("Connect-MSIntuneGraph", script);
-        Assert.Contains("Connect-MgGraph -Scopes 'DeviceManagementApps.ReadWrite.All' -NoWelcome", script);
+        Assert.Contains("Connect-MgGraph -Scopes 'DeviceManagementApps.ReadWrite.All' -ContextScope Process -NoWelcome", script);
     }
 
     [Fact]
@@ -510,6 +511,70 @@ public class PublishScriptTests
         Assert.Equal("The script needs the Microsoft.Graph.Authentication module. Packwright passed: 5aebf22d-5389-427e-b2a2-a47f3947287a True", result.Error);
     }
 
+    [Fact]
+    public void ATransientGraphErrorOnUpdateLookupStopsInsteadOfCreatingADuplicateRemediation()
+    {
+        const string earlier = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var folder = TestPaths.NewTempDirectory();
+        var plan = RemovalPlan.For(project);
+        RemovalRemediation.WriteTo(folder, project, plan);
+        var script = Path.Combine(folder, RemovalRemediation.PublishFile);
+
+        foreach (var message in new[] { "TooManyRequests: 429 throttled", "ServiceUnavailable: 503", "Forbidden: 403 missing scope" })
+        {
+            var graph = new FakeGraph { GetScriptError = message };
+            var error = Assert.ThrowsAny<RuntimeException>(() => Run(graph, script, $"-UpdateScriptId '{earlier}'"));
+
+            Assert.Contains(message, error.Message);
+            Assert.Null(graph.HealthScript);
+            Assert.Null(graph.PatchedScript);
+
+            var result = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+            Assert.False(result.Succeeded);
+            Assert.Contains(message, result.Error);
+        }
+    }
+
+    [Fact]
+    public void OversizedRemediationScriptsAreRejectedBeforeUploadAndPublisherFallsBackToCompanyName()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.Intune.Developer = string.Empty;
+        project.Toolkit.CompanyName = "Contoso Packaging";
+        var plan = RemovalPlan.For(project);
+        var scriptText = RemovalRemediation.PublishScript(project, plan);
+        Assert.Contains("publisher = 'Contoso Packaging'", scriptText);
+
+        var folder = TestPaths.NewTempDirectory();
+        RemovalRemediation.WriteTo(folder, project, plan);
+        File.WriteAllBytes(Path.Combine(folder, RemovalRemediation.RemediationFile), new byte[RemovalRemediation.MaxScriptBytes + 1]);
+
+        var graph = new FakeGraph();
+        var error = Assert.ThrowsAny<RuntimeException>(() => Run(graph, Path.Combine(folder, RemovalRemediation.PublishFile)));
+
+        Assert.Contains("200 KB", error.Message);
+        Assert.Null(graph.HealthScript);
+    }
+
+    [Fact]
+    public void RelativeResultPathResolvesAgainstThePowerShellWorkingDirectory()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var folder = TestPaths.NewTempDirectory();
+        var workDir = TestPaths.NewTempDirectory();
+        var plan = RemovalPlan.For(project);
+        RemovalRemediation.WriteTo(folder, project, plan);
+
+        var graph = new FakeGraph();
+        Run(graph, Path.Combine(folder, RemovalRemediation.PublishFile), "-ResultPath 'nested\\custom-result.json'", workingDirectory: workDir);
+
+        var written = PublishResult.Read(Path.Combine(workDir, "nested", "custom-result.json"));
+        Assert.NotNull(written);
+        Assert.True(written.Succeeded);
+        Assert.Equal("script-1", written.ScriptId);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static readonly byte[] FakeIcon = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
@@ -542,7 +607,7 @@ public class PublishScriptTests
         return copy.ToArray();
     }
 
-    private static void Run(FakeGraph graph, string script, string arguments = "")
+    private static void Run(FakeGraph graph, string script, string arguments = "", string? workingDirectory = null)
     {
         var module = Path.Combine(TestPaths.NewTempDirectory(), "Microsoft.Graph.Authentication");
         Directory.CreateDirectory(module);
@@ -550,7 +615,7 @@ public class PublishScriptTests
             @{ RootModule = 'Microsoft.Graph.Authentication.psm1'; ModuleVersion = '{{GraphSignIn.ModuleVersion}}'; FunctionsToExport = '*' }
             """);
         File.WriteAllText(Path.Combine(module, "Microsoft.Graph.Authentication.psm1"), """
-            function Connect-MgGraph([string[]]$Scopes, [string]$TenantId, [string]$ClientId, [switch]$UseDeviceCode, [switch]$NoWelcome)
+            function Connect-MgGraph([string[]]$Scopes, [string]$TenantId, [string]$ClientId, [string]$ContextScope, [switch]$UseDeviceCode, [switch]$NoWelcome)
             {
                 $global:graph.SignIn($Scopes, [string[]]$PSBoundParameters.Keys)
             }
@@ -571,6 +636,7 @@ public class PublishScriptTests
 
         using var ps = PowerShell.Create(state);
         ps.Runspace.SessionStateProxy.SetVariable("graph", graph);
+        var cd = workingDirectory is not null ? $"Set-Location -LiteralPath '{workingDirectory}'\r\n" : string.Empty;
         ps.AddScript($$"""
             Import-Module -Name '{{Path.Combine(module, "Microsoft.Graph.Authentication.psd1")}}'
             function global:Invoke-WebRequest([string]$Uri, [string]$Method, [hashtable]$Headers, [byte[]]$Body, [string]$ContentType, [switch]$UseBasicParsing)
@@ -579,7 +645,7 @@ public class PublishScriptTests
             }
 
             function global:Start-Sleep([int]$Seconds) {}
-            & '{{script}}' {{arguments}}
+            {{cd}}& '{{script}}' {{arguments}}
             """);
         ps.Invoke();
         Assert.Empty(ps.Streams.Error.Select(e => e.ToString()));
@@ -606,6 +672,9 @@ public class PublishScriptTests
 
         /// <summary>Remediations already in the tenant, by ID.</summary>
         public HashSet<string> ExistingScripts { get; } = [];
+
+        /// <summary>When set, GET on a remediation script fails with this message instead of NotFound.</summary>
+        public string? GetScriptError { get; init; }
 
         public string? PatchedScript { get; private set; }
         public List<string> CategoryLinks { get; } = [];
@@ -694,6 +763,11 @@ public class PublishScriptTests
                         ? new Hashtable { ["value"] = existing.Assignments }
                         : new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobApp", ["id"] = parts[0], ["displayName"] = existing.Name, ["displayVersion"] = existing.Version };
                 case ("GET", var scriptPath) when scriptPath.StartsWith("deviceManagement/deviceHealthScripts/", StringComparison.Ordinal):
+                    if (GetScriptError is not null)
+                    {
+                        throw new InvalidOperationException(GetScriptError);
+                    }
+
                     var scriptId = scriptPath["deviceManagement/deviceHealthScripts/".Length..];
                     return ExistingScripts.Contains(scriptId)
                         ? new Hashtable { ["id"] = scriptId, ["displayName"] = "Remove Notes" }

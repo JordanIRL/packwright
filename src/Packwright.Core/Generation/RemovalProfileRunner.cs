@@ -4,14 +4,55 @@ namespace Packwright.Core.Generation;
 internal static class RemovalProfileRunner
 {
     public const string Script = """
-        function Invoke-ProfileRemoval($Hive, [switch]$CleanupOnly)
+        function Clear-StaleProfileRunnerStage
+        {
+            try
+            {
+                $cutoff = (Get-Date).ToUniversalTime().AddMinutes(-60)
+                $programFiles = [Environment]::GetFolderPath('ProgramFiles')
+                foreach ($dir in @(Get-ChildItem -LiteralPath $programFiles -Directory -Filter 'Packwright-Remove-*' -ErrorAction SilentlyContinue))
+                {
+                    if ($dir.Name -notmatch '\APackwright-Remove-[0-9a-f]{32}\z') { continue }
+                    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                    if ($dir.LastWriteTimeUtc -lt $cutoff)
+                    {
+                        try
+                        {
+                            $staleScript = Join-Path $dir.FullName 'Remediate.ps1'
+                            if ([System.IO.File]::Exists($staleScript)) { [System.IO.File]::Delete($staleScript) }
+                            [System.IO.Directory]::Delete($dir.FullName)
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        function Invoke-ProfileRemoval($Hive, [switch]$CleanupOnly, [int]$CopyCount = 1)
         {
             $sid = [string]$Hive.Sid
-            if ($sid -notmatch '\AS-1-(?:5-21|12-1)(?:-[0-9]{1,10}){4}\z' -or
-                ![System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { return $false }
+            if ($sid -notmatch '\AS-1-(?:5-21|12-1)(?:-[0-9]{1,10}){4}\z')
+            {
+                Write-Log "Profile removal skipped: invalid user SID '$sid'."
+                return $false
+            }
+            if (![System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem)
+            {
+                $who = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+                Write-Log "Profile removal for $sid requires SYSTEM (currently running as $who)."
+                Add-FailureReason "Profile removal for $sid requires SYSTEM (running as $who)."
+                return $false
+            }
+
+            Clear-StaleProfileRunnerStage
 
             $ErrorActionPreference = 'Stop'
             $stage = $null
+            $scheduler = $null
+            $root = $null
+            $definition = $null
+            $action = $null
             try
             {
                 # The user can read this copy but cannot replace it. Pass only the SID and mode.
@@ -24,6 +65,9 @@ internal static class RemovalProfileRunner
                 $helper = Join-Path $stage.FullName 'Remediate.ps1'
                 [System.IO.File]::WriteAllBytes($helper, [System.IO.File]::ReadAllBytes($PSCommandPath))
 
+                $copiesForBudget = [Math]::Max(1, $CopyCount)
+                $limitMinutes = [Math]::Min(55, ($uninstallMinutes * $copiesForBudget) + 3)
+
                 $scheduler = New-Object -ComObject 'Schedule.Service'
                 $null = $scheduler.Connect()
                 $root = $scheduler.GetFolder('\')
@@ -32,15 +76,17 @@ internal static class RemovalProfileRunner
                 $definition.Principal.RunLevel = 0  # TASK_RUNLEVEL_LUA
                 $definition.Settings.DisallowStartIfOnBatteries = $false
                 $definition.Settings.StopIfGoingOnBatteries = $false
-                $definition.Settings.ExecutionTimeLimit = "PT$($uninstallMinutes + 3)M"
+                $definition.Settings.ExecutionTimeLimit = "PT${limitMinutes}M"
                 $action = $definition.Actions.Create(0)
                 $action.Path = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-                $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}" -ProfileOwner {1}' -f $helper, $sid
+                $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -ProfileOwner {1}' -f $helper, $sid
                 if ($CleanupOnly) { $arguments += ' -CleanupOnly' }
                 $action.Arguments = $arguments
 
                 # Demand-start only. Try the interactive session first, then a passwordless
                 # local S4U logon if no session was available. Never retry a failed uninstall here.
+                $sessionErrors = @(0x80041320L, 0x80070520L, 0x800704DDL, 0x80070569L, 0x80070533L, 0x80070534L, 0x80070775L)
+                $lastSessionError = $null
                 foreach ($mode in 3, 2)
                 {
                     $task = $null
@@ -58,64 +104,110 @@ internal static class RemovalProfileRunner
                         do
                         {
                             Start-Sleep -Milliseconds 500
-                            if ($task.State -eq 3)  # Ready again
+                            $state = $task.State
+                            if ($state -in 0, 1) { break }  # Unknown or Disabled
+                            if ($state -eq 3)  # Ready again
                             {
                                 $started = $task.LastRunTime -gt $before
                                 $status = $task.LastTaskResult
                                 if ($null -eq $status) { throw 'No task result was available.' }
                                 $result = [long]$status -band 4294967295L
-                                if ($result -in 0x80041320L, 0x80070520L, 0x800704DDL) { break }
-                                if ($started -and $result -notin 0x41301, 0x41303)
+                                if ($result -in $sessionErrors)
+                                {
+                                    $lastSessionError = '0x{0:X8}' -f $result
+                                    Write-Log "Profile task for $sid (logon type $mode) could not start session ($lastSessionError)."
+                                    break
+                                }
+                                if ($started -and $result -notin 0x41301, 0x41303, 0x41325)
                                 {
                                     if ($result -eq 3)
                                     {
-                                        Write-Log "Profile task for $sid did not run because the user's token is still elevated (for example UAC is disabled or this is the built-in Administrator account)."
+                                        $msg = "Profile task for $sid did not run because the user's token is still elevated (for example UAC is disabled or this is the built-in Administrator account)."
+                                        Write-Log $msg
+                                        Add-FailureReason $msg
                                     }
                                     else
                                     {
                                         Write-Log "Profile task for $sid finished with code $result."
+                                        if ($result -ne 0) { Add-FailureReason "Profile task for $sid exited with code $result." }
                                     }
                                     return ($result -eq 0)
                                 }
                                 if (!$started -and $timer.Elapsed.TotalSeconds -ge 15) { break }
                             }
-                        } while ($timer.Elapsed.TotalMinutes -lt ($uninstallMinutes + 3))
+                        } while ($timer.Elapsed.TotalMinutes -lt $limitMinutes)
 
                         if ($task.State -in 2, 4)
                         {
                             $null = $task.Stop(0)
-                            Write-Log "Profile task for $sid timed out."
+                            Start-Sleep -Milliseconds 500
+                            Write-Log "Profile task for $sid timed out after $limitMinutes minutes."
+                            Add-FailureReason "Profile task for $sid timed out after $limitMinutes minutes."
                             return $false
                         }
                     }
                     catch
                     {
                         Write-Log "Profile task for $sid (logon type $mode) failed: $($_.Exception.Message)"
-                        if ($submitted) { return $false }
+                        if ($submitted)
+                        {
+                            Add-FailureReason "Profile task for $sid failed: $($_.Exception.Message)"
+                            return $false
+                        }
                     }
                     finally
                     {
-                        if ($task) { $null = $root.DeleteTask($name, 0) }
+                        if ($task)
+                        {
+                            try { $null = $root.DeleteTask($name, 0) } catch { }
+                            try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($task) } catch { }
+                        }
                     }
                 }
-                Write-Log "Could not start a limited session for $sid. Retry at the next check."
+
+                if ($sid -like 'S-1-12-1-*')
+                {
+                    $msg = "Could not start a limited session for Entra ID user $sid while signed out (last error: $lastSessionError). Retry when the user is signed in."
+                    Write-Log $msg
+                    Add-FailureReason $msg
+                }
+                else
+                {
+                    $msg = "Could not start a limited session for $sid$(if ($lastSessionError) { " ($lastSessionError)" }). Retry at the next check."
+                    Write-Log $msg
+                    Add-FailureReason $msg
+                }
                 return $false
             }
             catch
             {
                 Write-Log "Could not run profile removal for $sid. $($_.Exception.Message)"
+                Add-FailureReason "Could not run profile removal for ${sid}: $($_.Exception.Message)"
                 return $false
             }
             finally
             {
+                foreach ($com in @($action, $definition, $root, $scheduler))
+                {
+                    if ($com) { try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($com) } catch { } }
+                }
                 if ($stage)
                 {
-                    try
+                    for ($attempt = 1; $attempt -le 3; $attempt++)
                     {
-                        [System.IO.File]::Delete((Join-Path $stage.FullName 'Remediate.ps1'))
-                        [System.IO.Directory]::Delete($stage.FullName)
+                        try
+                        {
+                            $stagedFile = Join-Path $stage.FullName 'Remediate.ps1'
+                            if ([System.IO.File]::Exists($stagedFile)) { [System.IO.File]::Delete($stagedFile) }
+                            if ([System.IO.Directory]::Exists($stage.FullName)) { [System.IO.Directory]::Delete($stage.FullName) }
+                            break
+                        }
+                        catch
+                        {
+                            if ($attempt -eq 3) { Write-Log "Could not remove the temporary script. $($_.Exception.Message)" }
+                            else { Start-Sleep -Milliseconds 300 }
+                        }
                     }
-                    catch { Write-Log "Could not remove the temporary script. $($_.Exception.Message)" }
                 }
             }
         }

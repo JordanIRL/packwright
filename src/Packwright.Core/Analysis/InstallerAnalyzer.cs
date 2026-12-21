@@ -554,7 +554,7 @@ public static class InstallerAnalyzer
             var electron = Has(s, "electron") && (Has(s, "app-64.7z") || Has(s, "app-32.7z") || Has(s, "electron-builder"));
             if (electron)
             {
-                Set(InstallerFramework.ElectronNsis, Confidence.Medium, "/S /allusers", "/S /allusers",
+                Set(InstallerFramework.ElectronNsis, Confidence.Medium, "/S /allusers", "/S",
                     evidence + " It also packs an Electron app archive.",
                     "electron-builder installers install per user unless /allusers is passed.");
                 Alternative("Per user", "/S", "/S", "Installs for the signed-in user only.");

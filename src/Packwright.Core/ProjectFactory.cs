@@ -30,6 +30,7 @@ public static partial class ProjectFactory
     {
         var project = CreateFromInstaller(installerPath, author, company);
         project.RemediationOnly = true;
+        project.Detection.Rules.Clear();
         return project;
     }
 
@@ -48,7 +49,7 @@ public static partial class ProjectFactory
         project.Detection.Rules.Clear();
         for (var i = project.Uninstall.Main.Count - 1; i >= 0; i--)
         {
-            if (project.Uninstall.Main[i].Type is "uninstall-app" or "msi")
+            if (project.Uninstall.Main[i].Type is "uninstall-app" or "msi" or "msix-remove")
             {
                 project.Uninstall.Main.RemoveAt(i);
             }
@@ -78,7 +79,11 @@ public static partial class ProjectFactory
             project.Uninstall.Main.Add(step);
         }
 
-        AddDefaultDetection(project, analysis);
+        if (!project.RemediationOnly)
+        {
+            AddDefaultDetection(project, analysis);
+        }
+
         return analysis;
     }
 
@@ -267,7 +272,7 @@ public static partial class ProjectFactory
         }
     }
 
-    [GeneratedRegex(@"\b(Inc|Inc\.|LLC|Ltd|Ltd\.|GmbH|Corporation|Corp\.|Co\.|S\.A\.|B\.V\.|AB|AG|Limited)\.?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"[\s,]+(?:Inc(?:orporated)?|Corp(?:oration)?|L(?:td|imited)|LLC|GmbH|AG|AB|Co|Company|S\.?A\.?|B\.?V\.?|N\.?V\.?|UAB|Pte\.?|Pty\.?|PLC|SE|Oy|S\.?r\.?l\.?|A/S)\.?$", RegexOptions.IgnoreCase)]
     private static partial Regex CompanySuffix();
 
     [GeneratedRegex(@"[\s_\-]*\(?(?<![a-zA-Z0-9])(x64|x86|64-bit|32-bit|amd64|arm64)(?![a-zA-Z0-9])\)?", RegexOptions.IgnoreCase)]
@@ -278,10 +283,16 @@ public static partial class ProjectFactory
 
     public static string CleanVendor(string vendor)
     {
-        var v = vendor.Trim().TrimEnd(',', '.');
-        for (var i = 0; i < 2; i++)
+        var v = vendor.Trim().TrimEnd(',');
+        for (var i = 0; i < 3; i++)
         {
-            v = CompanySuffix().Replace(v, string.Empty).Trim().TrimEnd(',', '.').Trim();
+            var next = CompanySuffix().Replace(v, string.Empty).Trim().TrimEnd(',', '.').Trim();
+            if (next == v)
+            {
+                break;
+            }
+
+            v = next;
         }
 
         return v.Length == 0 ? vendor.Trim() : v;

@@ -41,7 +41,7 @@ public class RemovalRemediationTests
         Assert.Equal(RemovalScope.Everywhere, plan.Scope);
         Assert.Equal("Remove Notes", plan.DisplayName);
         var rule = Assert.Single(plan.Names);
-        Assert.Equal("EXE", rule.Type);
+        Assert.Equal(string.Empty, rule.Type);
         Assert.Equal(uninstall.Get("ArgumentList"), rule.Arguments);
         Assert.Matches(rule.Publisher, "Fabrikam Inc.");
         Assert.DoesNotMatch(rule.Publisher, "Fabrikam Partner Corp.");
@@ -67,7 +67,7 @@ public class RemovalRemediationTests
         Assert.DoesNotMatch(name.Pattern, "Contoso Agent Viewer");
         Assert.Matches(name.Publisher, "Contoso Ltd.");
         Assert.DoesNotMatch(name.Publisher, "Other Contoso");
-        Assert.Equal("MSI", name.Type);
+        Assert.Equal(string.Empty, name.Type);
         Assert.Null(name.Arguments);
 
         using var ps = Shell(RemovalRemediation.DetectionScript(project, plan));
@@ -279,9 +279,9 @@ public class RemovalRemediationTests
 
         var found = Run(ps, "Get-InstalledCopy -Hives @($hive) | ForEach-Object { '{0} {1}' -f $_.Code, [bool]$_.Hive }");
 
-        // An MSI rule leaves out the EXE entry with a similar name.
+        // Cross-format name matching removes both MSI and EXE copies from the same publisher.
         Assert.Equal(
-            ["{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B} False", "{11111111-2222-3333-4444-555555555555} False", "{22222222-2222-3333-4444-555555555555} True"],
+            ["{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B} False", "{11111111-2222-3333-4444-555555555555} False", "ContosoAgentExe False", "{22222222-2222-3333-4444-555555555555} True"],
             found);
     }
 
@@ -321,7 +321,7 @@ public class RemovalRemediationTests
                 Key(MachineUninstall, "runtime", "Microsoft Windows Desktop Runtime 10.0.9 (x64)", publisher));
 
             var matches = Run(ps, "Get-InstalledCopy @($hive) | ForEach-Object { $_.Code + '|' + $_.Rule.Arguments }");
-            Assert.Equal([$"tested|{switches}", $"older|{switches}", $"newer|{switches}", $"prefixed|{switches}", $"short|{switches}"], matches);
+            Assert.Equal([$"tested|{switches}", $"older|{switches}", $"msi|{switches}", $"newer|{switches}", $"prefixed|{switches}", $"short|{switches}"], matches);
             Assert.Empty(Run(ps, "$scanProblems"));
         }
     }
@@ -532,9 +532,13 @@ public class RemovalRemediationTests
             $calls
             """).SingleOrDefault();
 
-        // The package's switches replace the uninstaller's own, as the toolkit's uninstall does.
-        Assert.Equal(@"C:\Program Files\Fabrikam Notes\uninst.exe|/S",
-            Uninstall("$false", "FabrikamNotes", "", "\"C:\\Program Files\\Fabrikam Notes\\uninst.exe\" /currentuser", "@{ Arguments = '/S'; AdditionalArguments = '' }"));
+        // Context-critical flags such as /currentuser are preserved alongside the package's silent switches.
+        var currentUserCall = Uninstall("$false", "FabrikamNotes", "", "\"C:\\Program Files\\Fabrikam Notes\\uninst.exe\" /currentuser", "@{ Arguments = '/S'; AdditionalArguments = '' }");
+        Assert.NotNull(currentUserCall);
+        Assert.StartsWith(@"C:\Program Files\Fabrikam Notes\uninst.exe|", currentUserCall);
+        var currentUserArgs = currentUserCall![(@"C:\Program Files\Fabrikam Notes\uninst.exe|".Length)..];
+        Assert.Contains("/currentuser", currentUserArgs, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("/S", currentUserArgs, StringComparison.Ordinal);
 
         // Without switches of its own, the quiet command runs as it is, with any extra arguments after it.
         Assert.Equal(@"C:\Tools\un.exe|/quiet /norestart",
@@ -891,10 +895,24 @@ public class RemovalRemediationTests
     }
 
     [Fact]
-    public void DelayedIntuneSyncIsIncludedByDefaultAndCanBeDisabled()
+    public void DelayedIntuneSyncIsDisabledByDefaultAndCanBeEnabled()
     {
         var project = Exe();
-        Assert.True(project.Intune.RestartIntuneAfterRemoval);
+        Assert.False(project.Intune.RestartIntuneAfterRemoval);
+
+        var disabledPlan = RemovalPlan.For(project);
+        var disabledScript = RemovalRemediation.RemediationScript(project, disabledPlan);
+        var disabledReadme = RemovalRemediation.Readme(project, disabledPlan);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(disabledScript));
+        Assert.DoesNotContain("Register-IntuneSyncTask", disabledScript);
+        Assert.DoesNotContain("Invoke-IntuneSyncTask", disabledScript);
+        Assert.DoesNotContain("SyncIntuneTask", disabledScript);
+        Assert.DoesNotContain("stops IntuneManagementExtension", disabledReadme);
+        Assert.DoesNotContain(disabledPlan.Summary(), line => line.Contains("Intune check-in", StringComparison.OrdinalIgnoreCase));
+
+        var before = ProjectFingerprint.Compute(project);
+        project.Intune.RestartIntuneAfterRemoval = true;
+        Assert.NotEqual(before, ProjectFingerprint.Compute(project));
 
         var enabledPlan = RemovalPlan.For(project);
         var enabledScript = RemovalRemediation.RemediationScript(project, enabledPlan);
@@ -916,34 +934,21 @@ public class RemovalRemediationTests
 
         // Register-IntuneSyncTask must only be called AFTER the verification gate exits on incomplete removal.
         var gateIndex = enabledScript.IndexOf("exit 1", StringComparison.Ordinal);
-        var triggerIndex = enabledScript.IndexOf("Register-IntuneSyncTask\r\n}", StringComparison.Ordinal);
+        var triggerIndex = enabledScript.IndexOf("if (!$ProfileOwner -and $removed -gt 0)", StringComparison.Ordinal);
         Assert.True(gateIndex > 0 && triggerIndex > gateIndex, "Sync trigger must run only after verification gate.");
 
-        var before = ProjectFingerprint.Compute(project);
-        project.Intune.RestartIntuneAfterRemoval = false;
-        Assert.NotEqual(before, ProjectFingerprint.Compute(project));
-
-        var disabledPlan = RemovalPlan.For(project);
-        var disabledScript = RemovalRemediation.RemediationScript(project, disabledPlan);
-        var disabledReadme = RemovalRemediation.Readme(project, disabledPlan);
-        Assert.Empty(ScriptAnalyzer.SyntaxErrors(disabledScript));
-        Assert.DoesNotContain("Register-IntuneSyncTask", disabledScript);
-        Assert.DoesNotContain("Invoke-IntuneSyncTask", disabledScript);
-        Assert.DoesNotContain("SyncIntuneTask", disabledScript);
-        Assert.DoesNotContain("stops IntuneManagementExtension", disabledReadme);
-        Assert.DoesNotContain(disabledPlan.Summary(), line => line.Contains("Intune check-in", StringComparison.OrdinalIgnoreCase));
-
-        // Round-trip & backward compatibility for projects saved before this option existed.
+        // Round-trip & backward compatibility: explicit true stays true; legacy JSON omitting it defaults safely to false.
         var roundTripped = ProjectSerializer.Deserialize(ProjectSerializer.Serialize(project));
-        Assert.False(roundTripped.Intune.RestartIntuneAfterRemoval);
+        Assert.True(roundTripped.Intune.RestartIntuneAfterRemoval);
         var legacy = ProjectSerializer.Deserialize("""{"intune":{"removalScope":"everywhere"}}""");
-        Assert.True(legacy.Intune.RestartIntuneAfterRemoval);
+        Assert.False(legacy.Intune.RestartIntuneAfterRemoval);
     }
 
     [Fact]
     public void DelayedIntuneSyncWaitsForActiveOperationsResetsWhileStoppedRecoversAndCleansUp()
     {
         var project = Exe();
+        project.Intune.RestartIntuneAfterRemoval = true;
         var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
         using var ps = Shell(script);
         const string validTask = "Packwright-ImeSync-0123456789abcdef0123456789abcdef";
@@ -1039,6 +1044,7 @@ public class RemovalRemediationTests
     public void DelayedIntuneSyncTimesKeepColonsWhateverTheDevicesTimeSeparator()
     {
         var project = Exe();
+        project.Intune.RestartIntuneAfterRemoval = true;
         using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
         const string validTask = "Packwright-ImeSync-0123456789abcdef0123456789abcdef";
 
@@ -1086,6 +1092,7 @@ public class RemovalRemediationTests
         const string policyId = "a28891cb-f87b-4bb2-924d-8184a5a3d611";
         const string otherPolicyId = "49a328d5-75a2-4a91-b0b3-d3f8dec4ed2b";
         var project = Exe();
+        project.Intune.RestartIntuneAfterRemoval = true;
         using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
 
         var nowLocal = DateTime.Now;
@@ -1125,7 +1132,7 @@ public class RemovalRemediationTests
     }
 
     [Fact]
-    public void ResetIntuneWin32ReevaluationClearsMatchedSubgraphWithSlashHashAndPreservesFailedAppsInFallback()
+    public void ResetIntuneWin32ReevaluationClearsMatchedSubgraphWithSlashHashAndNeverWipesUnmatchedApps()
     {
         var work = TestPaths.NewTempDirectory();
         var testRegRoot = $@"Software\PackwrightTests\ImeSync_{Guid.NewGuid():N}";
@@ -1140,6 +1147,7 @@ public class RemovalRemediationTests
         var project = new PackageProject();
         project.App.Vendor = "Citrix Systems";
         project.App.Name = "Citrix Workspace";
+        project.Intune.RestartIntuneAfterRemoval = true;
         project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.UninstallEntry, DisplayName = "Citrix Workspace*" });
 
         var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
@@ -1204,23 +1212,23 @@ public class RemovalRemediationTests
                 Assert.Equal("12/18/2026 02:01:46", failedKey.GetValue(failedId));
             }
 
-            // 2. Fallback reset (empty log dir) -> clears SubgraphEvaluationTimeUTC and compliant GRS, but preserves failed app's 24h GRS backoff.
+            // 2. Empty log dir (no matched apps) -> never wipes unrelated or failed subgraphs.
             SeedRegistry();
             var emptyLogs = Directory.CreateDirectory(Path.Combine(work, "empty")).FullName;
             var fallbackCount = Run(ps, $"Reset-IntuneWin32Reevaluation -RegistryHive ([Microsoft.Win32.RegistryHive]::CurrentUser) -SubKeyPath {RemovalRemediation.Lit(testRegRoot)} -LogDirectory {RemovalRemediation.Lit(emptyLogs)}");
-            Assert.Equal(["3"], fallbackCount);
+            Assert.Equal(["0"], fallbackCount);
 
             using (var grs = baseKey.OpenSubKey($@"{testRegRoot}\{userScope}\GRS")!)
             {
                 using var citrixKey = grs.OpenSubKey(citrixHash)!;
-                Assert.Null(citrixKey.GetValue("SubgraphEvaluationTimeUTC"));
-                Assert.Null(citrixKey.GetValue(citrixId));
+                Assert.Equal("12/18/2026 01:57:30", citrixKey.GetValue("SubgraphEvaluationTimeUTC"));
+                Assert.Equal("12/18/2026 01:57:30", citrixKey.GetValue(citrixId));
 
                 using var edgeKey = grs.OpenSubKey(edgeHash)!;
-                Assert.Null(edgeKey.GetValue("SubgraphEvaluationTimeUTC"));
+                Assert.Equal("12/18/2026 01:36:13", edgeKey.GetValue("SubgraphEvaluationTimeUTC"));
 
                 using var failedKey = grs.OpenSubKey(failedHash)!;
-                Assert.Null(failedKey.GetValue("SubgraphEvaluationTimeUTC"));
+                Assert.Equal("12/18/2026 02:01:46", failedKey.GetValue("SubgraphEvaluationTimeUTC"));
                 Assert.Equal("12/18/2026 02:01:46", failedKey.GetValue(failedId));
             }
         }
@@ -1234,6 +1242,7 @@ public class RemovalRemediationTests
     public void GetIntuneBusyReasonDetectsActiveAgentExecutorAndAppDeployments()
     {
         var project = Exe();
+        project.Intune.RestartIntuneAfterRemoval = true;
         var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
         Assert.Contains("'Global\\_MSIExecute'", script, StringComparison.Ordinal);
 
@@ -1281,6 +1290,7 @@ public class RemovalRemediationTests
     public void RegisterIntuneSyncTaskSkipsSafelyWhenServiceIsAbsentOrInProfileContext()
     {
         var project = Exe();
+        project.Intune.RestartIntuneAfterRemoval = true;
         using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
 
         var results = Run(ps, """
@@ -1304,6 +1314,217 @@ public class RemovalRemediationTests
         Assert.Equal(["noService:1,1", "profile:0,0"], results);
     }
 
+    [Fact]
+    public void EnterpriseReleaseSuffixesPublisherAliasesAndKnownProcessesAreMatched()
+    {
+        var citrix = ProjectFactory.CreateForRemoval();
+        citrix.App.Vendor = "Citrix Systems";
+        citrix.App.Name = "Citrix Workspace";
+        citrix.Uninstall.Main.Add(Catalog.StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = "Citrix Workspace 2402 LTSR CU2",
+            ["ArgumentList"] = "/silent /uninstall",
+        }));
+
+        var citrixPlan = RemovalPlan.For(citrix);
+        var citrixRule = Assert.Single(citrixPlan.Names);
+        Assert.Matches(citrixRule.Pattern, "Citrix Workspace 2402 LTSR CU2");
+        Assert.Matches(citrixRule.Pattern, "Citrix Workspace 2402 LTSR CU3 (x64)");
+        Assert.Matches(citrixRule.Pattern, "Citrix Workspace 2503 CR");
+        Assert.Matches(citrixRule.Pattern, "Citrix Workspace LTSR");
+        Assert.Matches(citrixRule.Pattern, "Citrix Workspace 26.10.0");
+        Assert.DoesNotMatch(citrixRule.Pattern, "Citrix Workspace Helper");
+        Assert.Matches(citrixRule.Publisher, "Citrix Systems, Inc.");
+        Assert.Matches(citrixRule.Publisher, "Cloud Software Group, Inc.");
+        Assert.Matches(citrixRule.Publisher, "Citrix");
+        Assert.Contains("SelfService", citrixPlan.Processes);
+        Assert.Contains("wfica32", citrixPlan.Processes);
+
+        var nord = ProjectFactory.CreateForRemoval();
+        nord.App.Vendor = "NordPass Team";
+        nord.App.Name = "NordPass";
+        nord.Uninstall.Main.Add(Catalog.StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = "NordPass",
+            ["ArgumentList"] = "/S",
+        }));
+
+        var nordPlan = RemovalPlan.For(nord);
+        Assert.Contains(nordPlan.Names, r => System.Text.RegularExpressions.Regex.IsMatch("NordPass 7.13.7", r.Pattern));
+        Assert.Contains(nordPlan.Names, r => System.Text.RegularExpressions.Regex.IsMatch("NordPass Password Manager 7.13.7", r.Pattern));
+        var nordRule = nordPlan.Names[0];
+        Assert.Matches(nordRule.Publisher, "NordPass Team");
+        Assert.Matches(nordRule.Publisher, "Nord Security UAB");
+        Assert.Matches(nordRule.Publisher, "NordSec B.V.");
+        Assert.Contains("NordPass", nordPlan.Processes);
+    }
+
+    [Fact]
+    public void DisplayNamePatternHandlesEsrLtsEditionTrademarksWildcardsAndYymmReleases()
+    {
+        var project = ProjectFactory.CreateForRemoval();
+        project.App.Vendor = "Mozilla";
+        project.App.Name = "Firefox";
+        project.Uninstall.Main.Add(Catalog.StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = "Mozilla Firefox\n7-Zip\nAdobe® Acrobat® Reader\nCitrix Workspace*",
+        }));
+
+        var plan = RemovalPlan.For(project);
+        Assert.Contains(plan.Names, r => System.Text.RegularExpressions.Regex.IsMatch("Mozilla Firefox 128.0 ESR (x64 en-US)", r.Pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            && System.Text.RegularExpressions.Regex.IsMatch("Firefox 130.0", r.Pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        Assert.Contains(plan.Names, r => System.Text.RegularExpressions.Regex.IsMatch("7-Zip 24.08 (x64 edition)", r.Pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        Assert.Contains(plan.Names, r => System.Text.RegularExpressions.Regex.IsMatch("Adobe Acrobat Reader 24.0", r.Pattern)
+            && System.Text.RegularExpressions.Regex.IsMatch("Adobe\u00AE Acrobat\u00AE Reader", r.Pattern));
+        Assert.Contains(plan.Names, r => System.Text.RegularExpressions.Regex.IsMatch("Citrix Workspace Custom Build", r.Pattern));
+
+        // Year-month 2402 is treated as a release even without App.Version, while SQL Server 2012 keeps 2012.
+        var manual = ProjectFactory.CreateForRemoval();
+        manual.App.Name = "Citrix Workspace";
+        manual.Uninstall.Main.Add(Catalog.StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = "Citrix Workspace 2402\nSQL Server 2012",
+        }));
+        var manualPlan = RemovalPlan.For(manual);
+        Assert.Contains(manualPlan.Names, r => System.Text.RegularExpressions.Regex.IsMatch("Citrix Workspace 2507", r.Pattern));
+        var sqlRule = Assert.Single(manualPlan.Names, r => r.Label.Contains("SQL Server", StringComparison.Ordinal));
+        Assert.Matches(sqlRule.Pattern, "SQL Server 2012");
+        Assert.DoesNotMatch(sqlRule.Pattern, "SQL Server 2019");
+    }
+
+    [Fact]
+    public void CustomApplicationTypeStillNarrowsMatchingWhileRemediationOnlyIgnoresHiddenDetectionRules()
+    {
+        var project = ProjectFactory.CreateForRemoval();
+        project.App.Vendor = "Fabrikam";
+        project.App.Name = "Notes";
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.UninstallEntry, DisplayName = "Ghost App*" });
+        project.Uninstall.Main.Add(Catalog.StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = "Fabrikam Notes",
+            ["ApplicationType"] = "MSI",
+        }));
+
+        var plan = RemovalPlan.For(project);
+        var rule = Assert.Single(plan.Names);
+        Assert.Equal("MSI", rule.Type);
+        Assert.DoesNotContain(plan.Names, r => r.Label.Contains("Ghost App", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MsixPackagesAndPublishedIntuneAppIdsAreIncludedInRemovalPlan()
+    {
+        var project = ProjectFactory.CreateForRemoval();
+        project.App.Name = "Contoso Store App";
+        project.Uninstall.Main.Add(Catalog.StepCatalog.Create("msix-remove", new Dictionary<string, string>
+        {
+            ["PackageName"] = "Contoso.StoreApp",
+        }));
+        project.Publishing.History.Add(new PublishedApp { AppId = "5AEBF22D-5389-427E-B2A2-A47F3947287A" });
+        project.Publishing.History.Add(new PublishedApp { AppId = "not-a-guid" });
+
+        var plan = RemovalPlan.For(project);
+        Assert.True(plan.CanFind);
+        Assert.Equal(["Contoso.StoreApp"], plan.MsixPackages);
+        Assert.Equal(["5aebf22d-5389-427e-b2a2-a47f3947287a"], plan.IntuneAppIds);
+        Assert.Contains(plan.Summary(), line => line.Contains("Contoso.StoreApp", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CleanupNormalisesEnvPathsPreservesLiteralDollarNamesAndRedirectsHkcuRegistryKeys()
+    {
+        var project = Exe();
+        project.Uninstall.Post.Add(new Step("remove-leftovers", new Dictionary<string, string>
+        {
+            ["Folders"] = "$env:ProgramData/Fabrikam\n%ProgramFiles%/Fabrikam Notes",
+            ["RegistryKeys"] = "HKCU/Software/Fabrikam/PerUser\nHKLM/Software/Fabrikam/$Config",
+            ["Services"] = "MSSQL$SQLEXPRESS",
+            ["Tasks"] = "Fabrikam/NightlyTask",
+        }));
+
+        var plan = RemovalPlan.For(project);
+        Assert.Contains(@"$envProgramData\Fabrikam", plan.Cleanup.Folders);
+        Assert.Contains(@"$envProgramFiles\Fabrikam Notes", plan.Cleanup.Folders);
+        Assert.Contains(@"HKLM:\Software\Fabrikam\$Config", plan.Cleanup.RegistryKeys);
+        Assert.DoesNotContain(plan.Cleanup.RegistryKeys, k => k.Contains("PerUser", StringComparison.Ordinal));
+        Assert.Contains(@"Software\Fabrikam\PerUser", plan.Cleanup.UserKeys);
+        Assert.Contains("MSSQL$SQLEXPRESS", plan.Cleanup.Services);
+        Assert.Contains(@"\Fabrikam\NightlyTask", plan.Cleanup.Tasks);
+        Assert.Empty(plan.LeftOut);
+    }
+
+    [Fact]
+    public void EmbeddedPrimaryMsisInInstallShieldBundlesContributeUpgradeCodesWithoutPullingRuntimes()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        var analysis = new InstallerAnalysis
+        {
+            Kind = InstallerKind.Exe,
+            Framework = InstallerFramework.InstallShieldMsi,
+            ContainsMsi = true,
+            ProductName = "Contoso Agent",
+            Manufacturer = "Contoso Corp.",
+            SilentInstallArgs = "/s /v\"/qn\"",
+            SilentUninstallArgs = "/s /x /v\"/qn\"",
+        };
+        var appMsi = new PackedMsi { ProductCode = Guid.NewGuid().ToString("B"), UpgradeCode = Guid.NewGuid().ToString("B"), ProductName = "Contoso Agent", Manufacturer = "Contoso Corp." };
+        var runtimeMsi = new PackedMsi { ProductCode = Guid.NewGuid().ToString("B"), UpgradeCode = Guid.NewGuid().ToString("B"), ProductName = "Microsoft Visual C++ 2022 Redistributable", Manufacturer = "Microsoft" };
+        analysis.Options = new OptionFinding { Msis = [appMsi, runtimeMsi] };
+        ProjectFactory.AddInstaller(project, "setup.exe", analysis, populateMetadata: true);
+
+        var plan = RemovalPlan.For(project);
+        Assert.Contains(appMsi.ProductCode.ToUpperInvariant(), plan.ProductCodes);
+        Assert.Contains(RemovalPlan.PackGuid(Guid.Parse(appMsi.UpgradeCode)), plan.UpgradeCodes);
+        Assert.DoesNotContain(runtimeMsi.ProductCode.ToUpperInvariant(), plan.ProductCodes);
+    }
+
+    [Fact]
+    public void RemediationLibraryAndIntunePublisherIsolatePublishedScriptIdsByScope()
+    {
+        var root = TestPaths.NewTempDirectory();
+        var project = Exe();
+        project.Intune.RemovalScope = RemovalScope.InstalledByUsers;
+        var userPlan = RemovalPlan.For(project);
+        var userBuilt = TestPaths.NewTempDirectory();
+        RemovalRemediation.WriteTo(userBuilt, project, userPlan);
+        var userPub = new PublishedRemediation
+        {
+            TenantId = "tenant-1",
+            ScriptId = "11111111-2222-3333-4444-555555555555",
+            DisplayName = userPlan.DisplayName,
+            Scope = nameof(RemovalScope.InstalledByUsers),
+            PublishedAt = DateTimeOffset.UtcNow,
+        };
+        project.Publishing.Remediations.Add(userPub);
+        var userFolder = RemediationLibrary.Save(root, userBuilt, userPlan, published: [userPub])!;
+
+        project.Intune.RemovalScope = RemovalScope.Everywhere;
+        var allPlan = RemovalPlan.For(project);
+        var allBuilt = TestPaths.NewTempDirectory();
+        RemovalRemediation.WriteTo(allBuilt, project, allPlan);
+        var allFolder = RemediationLibrary.Save(root, allBuilt, allPlan, published: project.Publishing.Remediations)!;
+
+        Assert.NotEqual(userFolder, allFolder);
+        Assert.EndsWith(" (User profiles)", userFolder);
+        Assert.Empty(RemediationLibrary.ReadRecord(allFolder).Published);
+        Assert.Single(RemediationLibrary.ReadRecord(userFolder).Published);
+        Assert.Empty(IntunePublisher.RemediationParameters(project));
+
+        project.Intune.RemovalScope = RemovalScope.InstalledByUsers;
+        var userParams = IntunePublisher.RemediationParameters(project);
+        Assert.Equal([("UpdateScriptId", userPub.ScriptId)], userParams);
+    }
+
+    [Fact]
+    public void IsSameAppMatchesSinglePartAndPrereleaseVersionsWithoutMatchingSiblingApps()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        Assert.True(RemovalPlan.IsSameApp("Contoso Agent 2402", project));
+        Assert.True(RemovalPlan.IsSameApp("Contoso Agent 2.4.1-beta", project));
+        Assert.True(RemovalPlan.IsSameApp("Contoso Agent 2402 LTSR", project));
+        Assert.False(RemovalPlan.IsSameApp("Contoso Agent Viewer 2402", project));
+    }
+
     private static FakeKey Key(string parent, string id, string name, string publisher, bool msi = false, string uninstall = "", string version = "1.0") => new(parent, id, new Dictionary<string, object?>
     {
         ["DisplayName"] = name,
@@ -1314,7 +1535,7 @@ public class RemovalRemediationTests
     });
 
     /// <summary>Stands in for a registry key under Uninstall, with the members the scripts use.</summary>
-    public sealed class FakeKey(string parent, string id, Dictionary<string, object?> values)
+    public sealed class FakeKey(string parent, string id, Dictionary<string, object?> values) : IDisposable
     {
         public string Parent { get; } = parent;
 
@@ -1325,5 +1546,11 @@ public class RemovalRemediationTests
         public string[] GetValueNames() => values.Keys.ToArray();
 
         public object? GetValue(string name) => values.TryGetValue(name, out var value) ? value : null;
+
+        public object? GetValue(string name, object? defaultValue, Microsoft.Win32.RegistryValueOptions options) => GetValue(name) ?? defaultValue;
+
+        public void Dispose()
+        {
+        }
     }
 }

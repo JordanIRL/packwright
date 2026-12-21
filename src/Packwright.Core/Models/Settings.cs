@@ -39,7 +39,7 @@ public partial class IntuneSettings : ObservableObject
     [ObservableProperty] public partial RemovalScope RemovalScope { get; set; } = RemovalScope.Everywhere;
 
     /// <summary>Schedule a delayed Intune Management Extension restart after verified removal so required apps reinstall sooner.</summary>
-    [ObservableProperty] public partial bool RestartIntuneAfterRemoval { get; set; } = true;
+    [ObservableProperty] public partial bool RestartIntuneAfterRemoval { get; set; }
 
     public static readonly string[] InstallExperiences = ["system", "user"];
     public static readonly string[] RestartBehaviors = ["basedOnReturnCode", "allow", "suppress", "force"];

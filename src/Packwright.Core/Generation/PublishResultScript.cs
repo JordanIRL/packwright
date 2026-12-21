@@ -19,7 +19,13 @@ internal static class PublishResultScript
             $result.warnings = [System.String[]]$warnings.ToArray()
             try
             {
-                [System.IO.File]::WriteAllText($ResultPath, (ConvertTo-Json -InputObject $result -Depth 5), [System.Text.UTF8Encoding]::new($false))
+                $resolvedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResultPath)
+                $parentDir = Split-Path -Path $resolvedPath -Parent
+                if ($parentDir -and !(Test-Path -LiteralPath $parentDir -PathType Container))
+                {
+                    $null = New-Item -Path $parentDir -ItemType Directory -Force
+                }
+                [System.IO.File]::WriteAllText($resolvedPath, (ConvertTo-Json -InputObject $result -Depth 5), [System.Text.UTF8Encoding]::new($false))
             }
             catch
             {
@@ -36,7 +42,9 @@ internal static class PublishResultScript
         # An error that stops publishing still reaches the result file.
         trap
         {
-            $result.error = $_.Exception.Message
+            $detail = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { [System.String]$_.ErrorDetails.Message } else { '' }
+            $message = [System.String]$_.Exception.Message
+            $result.error = if ($detail -and $detail -ne $message -and !$message.Contains($detail)) { "$message $detail".Trim() } else { $message }
             Write-PublishResult
             break
         }

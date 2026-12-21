@@ -490,7 +490,7 @@
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="MSI product code" />
                                     <TextBox Style="{StaticResource CodeTextBoxStyle}"
                                              Text="{x:Bind Vm.RemovalProductCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="Optional, e.g. {6F1D2B3A-…}"
+                                             PlaceholderText="Optional, e.g. {6F1D2B3A-…} (separate multiple with commas)"
                                              AutomationProperties.Name="MSI product code" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
@@ -552,8 +552,12 @@
                                 <CheckBox Content="Trigger Intune check-in after verified removal"
                                           IsChecked="{x:Bind Vm.Intune.RestartIntuneAfterRemoval, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="28,0,0,0"
-                                           Text="Schedules a one-time delayed restart of the Intune Management Extension after the script reports success (waiting for any active Intune work to finish first) so a Required assignment reinstalls the app in minutes instead of waiting for the next polling cycle. Cleans up its temporary task automatically." />
+                                           Text="Optional (best for User profiles only): schedules a one-time delayed restart of the Intune Management Extension after the script reports success (waiting for any active Intune work to finish first) so a Required assignment reinstalls the app in minutes instead of waiting for the next polling cycle. Cleans up its temporary task automatically." />
                             </StackPanel>
+
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.ShowImeRestartConflictWarning), Mode=OneWay}"
+                                     Message="{x:Bind Vm.ImeRestartConflictWarningText, Mode=OneWay}" />
 
                             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                                      Visibility="{x:Bind local:Bind.Visible(Vm.ShowConflictWarning), Mode=OneWay}"

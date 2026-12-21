@@ -26,6 +26,15 @@ public sealed class KnownInstaller
     /// <summary>EXE or MSI: how the installed product is removed.</summary>
     [JsonPropertyName("uninstallType")] public string UninstallType { get; init; } = "EXE";
 
+    /// <summary>Alternate publisher names (for example after a vendor rebrand) matched alongside the primary vendor.</summary>
+    [JsonPropertyName("publishers")] public string[] Publishers { get; init; } = [];
+
+    /// <summary>Alternate display names the app may register in Windows Installed apps.</summary>
+    [JsonPropertyName("names")] public string[] Names { get; init; } = [];
+
+    /// <summary>Default process names (without .exe) closed before removal.</summary>
+    [JsonPropertyName("processes")] public string[] Processes { get; init; } = [];
+
     [JsonPropertyName("notes")] public string[] Notes { get; init; } = [];
 
     public bool Matches(InstallerAnalysis analysis)
@@ -52,6 +61,48 @@ public static class KnownInstallers
     public static IReadOnlyList<KnownInstaller> All => Catalogue.Value;
 
     public static KnownInstaller? Find(InstallerAnalysis analysis) => All.FirstOrDefault(k => k.Matches(analysis));
+
+    public static KnownInstaller? FindByApp(string? appName) =>
+        string.IsNullOrWhiteSpace(appName)
+            ? null
+            : All.FirstOrDefault(k => string.Equals(k.App, appName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Finds the known app matching an installer analysis or, when none is attached, the project's app name and publisher.</summary>
+    public static KnownInstaller? FindFor(PackageProject project, InstallerAnalysis? analysis)
+    {
+        if (analysis is not null)
+        {
+            return FindByApp(analysis.KnownApp) ?? Find(analysis);
+        }
+
+        var name = project.App.Name.Trim();
+        var title = project.App.DisplayTitle.Trim();
+        if (name.Length == 0 && title.Length == 0)
+        {
+            return null;
+        }
+
+        var vendor = project.App.Vendor.Trim();
+        foreach (var entry in All)
+        {
+            var nameMatches = string.Equals(entry.App, name, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(entry.App, title, StringComparison.OrdinalIgnoreCase)
+                || entry.Names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase) || string.Equals(n, title, StringComparison.OrdinalIgnoreCase));
+            if (!nameMatches)
+            {
+                continue;
+            }
+
+            if (vendor.Length == 0 || entry.Company is null
+                || Regex.IsMatch(vendor, entry.Company, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+                || entry.Publishers.Any(p => string.Equals(ProjectFactory.CleanVendor(p), ProjectFactory.CleanVendor(vendor), StringComparison.OrdinalIgnoreCase)))
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Puts the known app's switches first when the installer matches an entry.</summary>
     public static void Apply(InstallerAnalysis analysis)

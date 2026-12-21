@@ -708,7 +708,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (Session == s && !s.Project.Publishing.Remediations.Any(r => RemediationLibrary.Same(r, remediation)))
         {
             SavePublishing(s, () => s.Project.Publishing.Remediations.Add(remediation));
-            if (LibraryFolderFor(s) is { } folder)
+            if (remediation.MatchesScope(s.Project.Intune.RemovalScope) && LibraryFolderFor(s) is { } folder)
             {
                 try
                 {
@@ -754,16 +754,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         try
         {
-            // Publishes made from the remediations folder belong to this app's remediation too.
+            var plan = Core.Generation.RemovalPlan.For(s.Project);
+            // Publishes made from the remediations folder belong to this app's remediation for the same scope.
             if (LibraryFolderFor(s) is { } existing)
             {
-                foreach (var publication in RemediationLibrary.ReadRecord(existing).Published)
+                foreach (var publication in RemediationLibrary.ReadRecord(existing).Published.Where(p => p.MatchesScope(plan.Scope)))
                 {
                     RecordRemediationPublication(s, publication);
                 }
             }
 
-            RemediationLibrary.Save(root, folder, Core.Generation.RemovalPlan.For(s.Project), s.FilePath, s.Project.Publishing.Remediations);
+            RemediationLibrary.Save(root, folder, plan, s.FilePath, s.Project.Publishing.Remediations);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

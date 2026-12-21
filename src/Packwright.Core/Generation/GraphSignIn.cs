@@ -26,7 +26,7 @@ public static class GraphSignIn
     /// <summary>The PowerShell that signs in and says which account it used.</summary>
     public static IEnumerable<string> Connect(params string[] permissions) =>
     [
-        $"Connect-MgGraph -Scopes {string.Join(", ", permissions.Select(Ps.SingleQuote))} -NoWelcome",
-        "Write-Host \"Signed in as $((Get-MgContext).Account).\"",
+        $"Connect-MgGraph -Scopes {string.Join(", ", permissions.Select(Ps.SingleQuote))} -ContextScope Process -NoWelcome",
+        "Write-Host \"Signed in as $((Get-MgContext).Account) (tenant $((Get-MgContext).TenantId)).\"",
     ];
 }

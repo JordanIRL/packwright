@@ -357,7 +357,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public bool RemovalCanFind => Removal.CanFind;
 
     public string RemovalCantFindText => IsRemediationOnly
-        ? "Add an Installed apps name or MSI product code so the remediation can find the app."
+        ? "Add an Installed apps name, MSI product code or MSIX package name so the remediation can find the app."
         : RemovalPlan.CantFindMessage;
 
     public string RemovalStatusMissingLabel => IsRemediationOnly ? "Needs matching rule" : "Needs detection";
@@ -415,6 +415,11 @@ public sealed partial class IntunePageViewModel : PageViewModel
         ? "Removes copies installed by Intune too. Avoid assigning this remediation to devices that still need the app."
         : "This scope includes copies installed by this package. Avoid assigning the remediation to devices that still need the app.";
 
+    public bool ShowImeRestartConflictWarning => RemovesEveryCopy && Intune.RestartIntuneAfterRemoval;
+
+    public string ImeRestartConflictWarningText =>
+        "Triggering an Intune check-in is intended for 'User profiles only' removals so a Required app reinstalls. With 'Every copy', the remediation removes Intune-managed copies too.";
+
     // ------------------------------------------------------------------ remediation-only inline editor
 
     private Step? PrimaryUninstallStep =>
@@ -447,22 +452,29 @@ public sealed partial class IntunePageViewModel : PageViewModel
             {
                 if (PrimaryUninstallStep is null && PrimaryMsiUninstallStep is { } msiStep)
                 {
-                    _syncingInline = true;
-                    try
+                    if (Ps.SplitCsv(next).Count() > 1)
                     {
-                        msiStep.Set("ProductCode", next);
-                        if (!msiStep.Has("ProductCode") && !msiStep.Has("FilePath"))
-                        {
-                            Project.Uninstall.Main.Remove(msiStep);
-                            _main.ReloadFlowPage(DeploymentType.Uninstall);
-                        }
-
-                        RefreshRemoval(readTest: false);
-                        _main.RefreshSession(force: true);
+                        UpdatePrimaryUninstallStep(step => step.Set("ProductCode", next));
                     }
-                    finally
+                    else
                     {
-                        _syncingInline = false;
+                        _syncingInline = true;
+                        try
+                        {
+                            msiStep.Set("ProductCode", next);
+                            if (!msiStep.Has("ProductCode") && !msiStep.Has("FilePath"))
+                            {
+                                Project.Uninstall.Main.Remove(msiStep);
+                                _main.ReloadFlowPage(DeploymentType.Uninstall);
+                            }
+
+                            RefreshRemoval(readTest: false);
+                            _main.RefreshSession(force: true);
+                        }
+                        finally
+                        {
+                            _syncingInline = false;
+                        }
                     }
                 }
                 else
@@ -565,6 +577,11 @@ public sealed partial class IntunePageViewModel : PageViewModel
             {
                 if (anyValue)
                 {
+                    if (PrimaryMsiUninstallStep is { } msiStep)
+                    {
+                        Project.Uninstall.Main.Remove(msiStep);
+                    }
+
                     step = StepCatalog.Create("uninstall-app");
                     step.Set("Name", _removalDisplayName);
                     step.Set("ProductCode", _removalProductCode);
@@ -677,6 +694,20 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
         _installer?.StopChecks();
         Project.Files.Clear();
+        if (IsRemediationOnly)
+        {
+            Project.Detection.Rules.Clear();
+            for (var i = Project.Uninstall.Main.Count - 1; i >= 0; i--)
+            {
+                if (Project.Uninstall.Main[i].Type is "uninstall-app" or "msi" or "msix-remove")
+                {
+                    Project.Uninstall.Main.RemoveAt(i);
+                }
+            }
+
+            _main.ReloadFlowPage(DeploymentType.Uninstall);
+        }
+
         SyncInlineFieldsFromModel();
         RefreshRemoval(readTest: false);
         _main.RefreshSession(force: true);
@@ -823,7 +854,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
-    public bool HasPreviousRemediation => Project.Publishing.PreviousRemediations().Count > 0;
+    public bool HasPreviousRemediation => Project.Publishing.PreviousRemediations(Intune.RemovalScope).Count > 0;
 
     /// <summary>After a build or export that changes the scripts, update the remediation published before.</summary>
     public bool UpdateRemediationAfterBuild
@@ -851,8 +882,11 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool HasRemediationPublishWarnings => RemediationPublishWarnings.Length > 0;
 
-    /// <summary>What the latest publish of the removal remediation did.</summary>
-    public string RemediationPublishedText => Project.Publishing.Remediations.OrderBy(r => r.PublishedAt).LastOrDefault() is { } last ? Describe(last) : string.Empty;
+    /// <summary>What the latest publish of the removal remediation did for the current scope.</summary>
+    public string RemediationPublishedText => Project.Publishing.Remediations
+        .Where(r => r.MatchesScope(Intune.RemovalScope))
+        .OrderBy(r => r.PublishedAt)
+        .LastOrDefault() is { } last ? Describe(last) : string.Empty;
 
     public bool HasRemediationPublished => RemediationPublishedText.Length > 0;
 
@@ -897,7 +931,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
             if (result.Succeeded && result.ScriptId.Length > 0)
             {
-                var record = result.ToPublishedRemediation();
+                var record = result.ToPublishedRemediation(Intune.RemovalScope);
                 record.ScriptsHash = scriptsHash;
                 _main.RecordRemediationPublication(_session, record);
                 RemediationPublishWarnings = string.Join(Environment.NewLine, result.Warnings);
@@ -925,7 +959,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (!string.IsNullOrEmpty(folder) && Packwright.Core.Packaging.IntunePublisher.ReadManualResult(folder) is { Succeeded: true, ScriptId.Length: > 0 } result)
         {
             // Writing new scripts drops the result, so the scripts beside it are the ones it published.
-            var record = result.ToPublishedRemediation();
+            var record = result.ToPublishedRemediation(string.IsNullOrWhiteSpace(result.DisplayName) ? Intune.RemovalScope : null);
             record.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
             _main.RecordRemediationPublication(_session, record);
             RaiseRemediationPublishing();
@@ -940,13 +974,18 @@ public sealed partial class IntunePageViewModel : PageViewModel
     {
         _main.KeepRemediationCopy(_session, folder);
         var publishing = Project.Publishing;
+        var scope = Project.Intune.RemovalScope;
+        var last = publishing.Remediations
+            .Where(r => r.MatchesScope(scope))
+            .OrderBy(r => r.PublishedAt)
+            .LastOrDefault();
         if (updateIntune
             && _main.Session == _session
             && !IsPublishingRemediation
             && publishing.UpdateRemediation
             && publishing.UpdateRemediationAfterBuild
-            && publishing.PreviousRemediations().Count > 0
-            && publishing.Remediations.OrderBy(r => r.PublishedAt).LastOrDefault() is { } last
+            && publishing.PreviousRemediations(scope).Count > 0
+            && last is not null
             && Packwright.Core.Packaging.IntunePublisher.CanReportResult(Path.Combine(folder, RemovalRemediation.PublishFile))
             && RemediationLibrary.ScriptsHash(folder) is { Length: > 0 } hash
             && hash != last.ScriptsHash)
@@ -984,6 +1023,10 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (Intune.RemovalScope != scope)
         {
             Intune.RemovalScope = scope;
+            if (scope == RemovalScope.Everywhere && Intune.RestartIntuneAfterRemoval)
+            {
+                Intune.RestartIntuneAfterRemoval = false;
+            }
         }
     }
 
@@ -1011,6 +1054,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasRemovalConflict));
         OnPropertyChanged(nameof(ShowConflictWarning));
         OnPropertyChanged(nameof(ConflictWarningText));
+        OnPropertyChanged(nameof(ShowImeRestartConflictWarning));
         RefreshExportState();
     }
 
@@ -1053,19 +1097,25 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     private void RefreshCommands()
     {
-        var all = _session.Issues.Where(i =>
-            i.Area == IssueArea.Intune
-            && (!IsRemediationOnly || (i.Severity == IssueSeverity.Error && (i.Step is not null || i.Target is not null)))).ToList();
-        Issues = ValidationIssueView.From(all);
         if (IsRemediationOnly)
         {
+            var all = _session.Issues.Where(i =>
+                i.Area is IssueArea.Intune or IssueArea.Uninstall
+                && !(i.Severity == IssueSeverity.Error && i.Step is null && i.Target is null
+                    && i.Message.Contains("so the remediation can find the app", StringComparison.OrdinalIgnoreCase))).ToList();
+            Issues = ValidationIssueView.From(all);
             CompanyPortalIssues = [];
             RemediationIssues = Issues;
         }
         else
         {
+            var all = _session.Issues.Where(i => i.Area == IssueArea.Intune).ToList();
+            Issues = ValidationIssueView.From(all);
             static bool IsRemediationIssue(ValidationIssue issue) =>
-                issue.Target is ProcessToClose || issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase);
+                issue.Target is ProcessToClose
+                || issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase)
+                || issue.Message.Contains("Detect.ps1", StringComparison.OrdinalIgnoreCase)
+                || issue.Message.Contains("Remediate.ps1", StringComparison.OrdinalIgnoreCase);
 
             CompanyPortalIssues = ValidationIssueView.From(all.Where(i => !IsRemediationIssue(i)));
             RemediationIssues = ValidationIssueView.From(all.Where(IsRemediationIssue));

@@ -139,9 +139,10 @@ public sealed class PsadtCommandCatalog
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // A default set can exist without parameters of its own (for example 'None'); it then holds only the shared parameters.
-        if (info.DefaultParameterSet is { Length: > 0 } defaultSet && !setNames.Contains(defaultSet, StringComparer.OrdinalIgnoreCase))
+        // Always evaluate the command's default parameter set first, including when it defines no set-only parameters.
+        if (info.DefaultParameterSet is { Length: > 0 } defaultSet)
         {
+            setNames.RemoveAll(s => s.Equals(defaultSet, StringComparison.OrdinalIgnoreCase));
             setNames.Insert(0, defaultSet);
         }
 

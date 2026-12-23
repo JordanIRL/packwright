@@ -109,7 +109,7 @@ public sealed class PeInfo
             {
                 if (ReadResourceData(stream, headers, resBaseRva, leaf.DataEntryOffset) is { } manifest)
                 {
-                    info.Manifest = Encoding.UTF8.GetString(manifest).Trim('\0', '\uFEFF', ' ', '\r', '\n');
+                    info.Manifest = DecodeManifest(manifest);
                     break;
                 }
             }
@@ -444,6 +444,29 @@ public sealed class PeInfo
     private static bool IsZeroVersion(Version version) =>
         version.Major == 0 && version.Minor == 0 && version.Build <= 0 && version.Revision <= 0;
 
+    private static string DecodeManifest(byte[] manifest)
+    {
+        string text;
+        if (manifest.Length >= 2 && manifest[0] == 0xFF && manifest[1] == 0xFE)
+        {
+            text = Encoding.Unicode.GetString(manifest, 2, (manifest.Length - 2) & ~1);
+        }
+        else if (manifest.Length >= 2 && manifest[0] == 0xFE && manifest[1] == 0xFF)
+        {
+            text = Encoding.BigEndianUnicode.GetString(manifest, 2, (manifest.Length - 2) & ~1);
+        }
+        else if (manifest.Length >= 4 && manifest[0] != 0 && manifest[1] == 0 && manifest[2] != 0 && manifest[3] == 0)
+        {
+            text = Encoding.Unicode.GetString(manifest, 0, manifest.Length & ~1);
+        }
+        else
+        {
+            text = Encoding.UTF8.GetString(manifest);
+        }
+
+        return text.Trim('\0', '\uFEFF', ' ', '\r', '\n');
+    }
+
     private static (string Key, int ValueStart, int ValueLength, int ChildrenStart, int End) ReadHeader(byte[] data, int pos, bool isText)
     {
         if (pos + 6 > data.Length)
@@ -453,19 +476,19 @@ public sealed class PeInfo
 
         var length = BitConverter.ToUInt16(data, pos);
         var valueLength = BitConverter.ToUInt16(data, pos + 2);
+        var end = Math.Min(pos + Math.Max((int)length, 6), data.Length);
         var keyStart = pos + 6;
         var keyEnd = keyStart;
-        while (keyEnd + 1 < data.Length && (data[keyEnd] != 0 || data[keyEnd + 1] != 0))
+        while (keyEnd + 1 < end && (data[keyEnd] != 0 || data[keyEnd + 1] != 0))
         {
             keyEnd += 2;
         }
 
         var key = Encoding.Unicode.GetString(data, keyStart, keyEnd - keyStart);
-        var valueStart = Align(keyEnd + 2);
-        var end = Math.Min(pos + Math.Max((int)length, 6), data.Length);
+        var valueStart = Align(Math.Min(keyEnd + 2, end));
         var valueBytes = isText ? valueLength * 2 : valueLength;
         var childrenStart = Align(valueStart + valueBytes);
-        return (key, valueStart, valueLength, Math.Min(childrenStart, end), end);
+        return (key, Math.Min(valueStart, end), valueLength, Math.Min(childrenStart, end), end);
     }
 
     private static int Align(int value) => (value + 3) & ~3;

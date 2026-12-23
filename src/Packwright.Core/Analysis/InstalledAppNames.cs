@@ -26,11 +26,17 @@ public static partial class InstalledAppNames
         var name = displayName.Trim();
         if (!string.IsNullOrWhiteSpace(displayVersion))
         {
-            var index = FindVersionIndex(name, displayVersion.Trim());
-            if (index < 0)
+            var trimmedVersion = displayVersion.Trim();
+            var parts = trimmedVersion.Split('.');
+            var index = FindVersionIndex(name, trimmedVersion);
+            if (index < 0 && parts.Length > 3)
             {
-                var shortVersion = string.Join('.', displayVersion.Trim().Split('.').Take(2));
-                index = shortVersion.Contains('.') ? FindVersionIndex(name, shortVersion) : -1;
+                index = FindVersionIndex(name, string.Join('.', parts.Take(3)));
+            }
+
+            if (index < 0 && parts.Length >= 2)
+            {
+                index = FindVersionIndex(name, string.Join('.', parts.Take(2)));
             }
 
             if (index > 0)

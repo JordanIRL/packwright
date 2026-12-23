@@ -48,7 +48,7 @@ public static class InstallerSwitches
         }
 
         if (UninstallStep(project) is { } uninstall && !string.IsNullOrWhiteSpace(best.Uninstall)
-            && string.Equals(uninstall.Get("ApplicationType"), "EXE", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(uninstall.Get("ApplicationType"), "MSI", StringComparison.OrdinalIgnoreCase)
             && uninstall.Get("ArgumentList").Trim() == previous.Uninstall.Trim())
         {
             uninstall.Set("ArgumentList", best.Uninstall);

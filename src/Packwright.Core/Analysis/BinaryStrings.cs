@@ -29,7 +29,7 @@ public sealed class BinaryStrings
         {
             result.ReadMetadata(data);
         }
-        catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException or DecoderFallbackException)
+        catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or DecoderFallbackException)
         {
             // Not a well-formed assembly; the plain strings below still apply.
         }
@@ -110,7 +110,7 @@ public sealed class BinaryStrings
         }
 
         var pe = BitConverter.ToInt32(data[0x3C..]);
-        if (pe <= 0 || pe + 0x18 > data.Length || BitConverter.ToUInt32(data[pe..]) != 0x00004550)
+        if (pe <= 0 || (long)pe + 0x18 > data.Length || BitConverter.ToUInt32(data[pe..]) != 0x00004550)
         {
             return;
         }
@@ -118,7 +118,7 @@ public sealed class BinaryStrings
         var sections = BitConverter.ToUInt16(data[(pe + 6)..]);
         var optionalSize = BitConverter.ToUInt16(data[(pe + 20)..]);
         var optional = pe + 24;
-        if (optional + optionalSize > data.Length || optionalSize < 96)
+        if ((long)optional + optionalSize > data.Length || optionalSize < 96)
         {
             return;
         }
@@ -126,7 +126,7 @@ public sealed class BinaryStrings
         var magic = BitConverter.ToUInt16(data[optional..]);
         var numDirsOffset = optional + (magic == 0x20B ? 108 : 92);
         var directories = optional + (magic == 0x20B ? 112 : 96);
-        if (directories + 15 * 8 > optional + optionalSize || directories + 15 * 8 > data.Length)
+        if ((long)directories + 15 * 8 > (long)optional + optionalSize || (long)directories + 15 * 8 > data.Length)
         {
             return;
         }
@@ -144,7 +144,7 @@ public sealed class BinaryStrings
         }
 
         var sectionTable = optional + optionalSize;
-        if (sectionTable + sections * 40 > data.Length)
+        if ((long)sectionTable + (long)sections * 40 > data.Length)
         {
             return;
         }
@@ -161,7 +161,7 @@ public sealed class BinaryStrings
         {
             foreach (var (va, size, raw, rawSize) in map)
             {
-                if (rva >= va && rva < va + Math.Max(size, rawSize))
+                if (rva >= va && rva < (ulong)va + Math.Max(size, rawSize))
                 {
                     var delta = rva - va;
                     if (delta >= rawSize)
@@ -178,34 +178,59 @@ public sealed class BinaryStrings
         }
 
         var clr = ToOffset(clrRva);
-        if (clr < 0)
+        if (clr < 0 || (long)clr + 12 > data.Length)
         {
             return;
         }
 
         var root = ToOffset(BitConverter.ToUInt32(data[(clr + 8)..]));
-        if (root < 0 || BitConverter.ToUInt32(data[root..]) != 0x424A5342)
+        if (root < 0 || (long)root + 20 > data.Length || BitConverter.ToUInt32(data[root..]) != 0x424A5342)
         {
             return;
         }
 
         var versionLength = BitConverter.ToInt32(data[(root + 12)..]);
-        var p = root + 16 + versionLength + 2;
+        if (versionLength < 0 || versionLength > 1024)
+        {
+            return;
+        }
+
+        var alignedVersion = (versionLength + 3) & ~3;
+        if ((long)root + 16 + alignedVersion + 4 > data.Length)
+        {
+            return;
+        }
+
+        var p = root + 16 + alignedVersion + 2;
         var streamCount = BitConverter.ToUInt16(data[p..]);
         p += 2;
         var heaps = new Dictionary<string, (int Offset, int Size)>();
         for (var i = 0; i < streamCount; i++)
         {
+            if ((long)p + 9 > data.Length)
+            {
+                break;
+            }
+
             var offset = BitConverter.ToInt32(data[p..]);
             var size = BitConverter.ToInt32(data[(p + 4)..]);
             p += 8;
             var end = p;
-            while (data[end] != 0)
+            while (end < data.Length && end - p < 64 && data[end] != 0)
             {
                 end++;
             }
 
-            heaps[Encoding.ASCII.GetString(data[p..end])] = (root + offset, size);
+            if (end >= data.Length || data[end] != 0)
+            {
+                break;
+            }
+
+            if (offset >= 0 && size >= 0 && (long)root + offset + size <= data.Length)
+            {
+                heaps[Encoding.ASCII.GetString(data[p..end])] = (root + offset, size);
+            }
+
             p = (end + 4) & ~3;
         }
 
@@ -249,20 +274,39 @@ public sealed class BinaryStrings
             }
             else if ((b & 0xC0) == 0x80)
             {
+                if (q + 2 > userStrings.Length)
+                {
+                    break;
+                }
+
                 length = ((b & 0x3F) << 8) | userStrings[q + 1];
                 q += 2;
             }
-            else
+            else if ((b & 0xE0) == 0xC0)
             {
+                if (q + 4 > userStrings.Length)
+                {
+                    break;
+                }
+
                 length = ((b & 0x1F) << 24) | (userStrings[q + 1] << 16) | (userStrings[q + 2] << 8) | userStrings[q + 3];
                 q += 4;
             }
+            else
+            {
+                break;
+            }
 
-            if (length > 0 && q + length <= userStrings.Length)
+            if (length > 0 && (long)q + length <= userStrings.Length)
             {
                 var text = Encoding.Unicode.GetString(userStrings.Slice(q, length - 1));
                 Literals.Add(text);
                 byOffset[entry] = text;
+            }
+
+            if ((long)q + length > userStrings.Length)
+            {
+                break;
             }
 
             q += length;

@@ -136,7 +136,10 @@ public static partial class InstallerContents
             if (found.Count > 0)
             {
                 helpOptions.AddRange(found);
-                finding.FilesRead.Add(name);
+                if (!finding.FilesRead.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    finding.FilesRead.Add(name);
+                }
             }
 
             if (name != HelpName)
@@ -338,6 +341,11 @@ public static partial class InstallerContents
 
     private static string Decode(byte[] bytes)
     {
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        }
+
         if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
         {
             return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);

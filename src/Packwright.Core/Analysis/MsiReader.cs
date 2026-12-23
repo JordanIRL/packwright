@@ -329,17 +329,28 @@ public sealed class MsiReader
                     }
 
                     break;
-                case 64: // VT_FILETIME
-                    var ft = BitConverter.ToInt64(bytes, p + 4);
-                    if (ft > 0)
+                case 31: // VT_LPWSTR
+                    var wlen = (long)BitConverter.ToUInt32(bytes, p + 4) * 2;
+                    if (wlen > 0 && wlen <= int.MaxValue && pos + 8 + wlen <= bytes.Length)
                     {
-                        try
+                        target[pid] = Encoding.Unicode.GetString(bytes, p + 8, (int)wlen).TrimEnd('\0');
+                    }
+
+                    break;
+                case 64: // VT_FILETIME
+                    if (pos + 12 <= bytes.Length)
+                    {
+                        var ft = BitConverter.ToInt64(bytes, p + 4);
+                        if (ft > 0)
                         {
-                            target[pid] = DateTime.FromFileTimeUtc(ft);
-                        }
-                        catch (ArgumentOutOfRangeException)
-                        {
-                            // Ignore invalid timestamps.
+                            try
+                            {
+                                target[pid] = DateTime.FromFileTimeUtc(ft);
+                            }
+                            catch (ArgumentOutOfRangeException)
+                            {
+                                // Ignore invalid timestamps.
+                            }
                         }
                     }
 

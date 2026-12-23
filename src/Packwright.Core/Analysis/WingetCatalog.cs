@@ -173,7 +173,7 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
             ? new WingetAppsEntry(Scalar(first, "DisplayName").Trim(), Scalar(first, "Publisher").Trim(), Scalar(first, "ProductCode").Trim(), Scalar(first, "InstallerType").Trim().ToLowerInvariant())
             : shared?.Entry;
         return new WingetInstaller(
-            Pick(Scalar(node, "Architecture"), shared?.Architecture),
+            Pick(Scalar(node, "Architecture"), shared?.Architecture).ToLowerInvariant(),
             Pick(Scalar(node, "InstallerType"), shared?.InstallerType).ToLowerInvariant(),
             Pick(Scalar(node, "Scope"), shared?.Scope).ToLowerInvariant(),
             Pick(switches is null ? string.Empty : Scalar(switches, "Silent"), shared?.Silent),
@@ -552,7 +552,7 @@ public static partial class WingetCatalog
 
         var used = path.Split('/').Skip(2).SelectMany(FolderWords).ToHashSet();
         var remaining = wanted.Where(w => !used.Contains(w)).ToList();
-        var x64 = a.Architecture is "x64" or "arm64" || a.FileName.Contains("64", StringComparison.Ordinal);
+        var x64 = a.Architecture is "x64" or "arm64" || SuggestsX64FileName(a.FileName);
         var best = subs
             .Select(sub => (sub, score: remaining.Count > 0 ? Similarity(remaining, sub) : 0.0))
             .Where(x => x.score >= 1.0)
@@ -578,25 +578,58 @@ public static partial class WingetCatalog
     [GeneratedRegex(@"^v?\d+(\.[0-9A-Za-z]+)+([\-+][0-9A-Za-z.\-]+)?$|^\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex VersionPattern();
 
+    [GeneratedRegex(@"(?<![a-zA-Z0-9])(?:x86|win32|32-?bit|ia32)(?![a-zA-Z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExplicitX86FileName();
+
+    [GeneratedRegex(@"(?:x64|amd64|win64|64-?bit|(?<![.\d])64(?![.\d]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex X64FileName();
+
+    private static bool SuggestsX64FileName(string fileName) =>
+        !string.IsNullOrEmpty(fileName) && !ExplicitX86FileName().IsMatch(fileName) && X64FileName().IsMatch(fileName);
+
     private static bool IsVersion(string name) => VersionPattern().IsMatch(name);
 
     /// <summary>The catalogue folder of a package identifier: Citrix.Workspace is manifests/c/Citrix/Workspace.</summary>
     public static string? PathOf(string id)
     {
         id = id.Trim();
-        if (id.Length < 3 || !id.Contains('.') || id.Contains('/') || id.Contains('\\') || id.EndsWith('…'))
+        if (id.Length < 3 || !char.IsAsciiLetterOrDigit(id[0]) || !id.Contains('.') || id.Contains('/') || id.Contains('\\') || id.EndsWith('…'))
         {
             return null;
         }
 
-        return $"manifests/{char.ToLowerInvariant(id[0])}/{id.Replace('.', '/')}";
+        var parts = id.Split('.');
+        if (parts.Length < 2 || parts.Any(p => p.Length == 0))
+        {
+            return null;
+        }
+
+        return $"manifests/{char.ToLowerInvariant(id[0])}/{string.Join('/', parts)}";
     }
 
     private static string IdOf(string packagePath) => string.Join('.', packagePath.Split('/').Skip(2));
 
     private static string TrimVersion(string v) => Regex.Replace((v ?? string.Empty).Trim().TrimStart('v', 'V'), @"(\.0)+$", string.Empty);
 
-    private static bool SameVersion(string a, string b) => !string.IsNullOrWhiteSpace(b) && TrimVersion(a) == TrimVersion(b);
+    private static bool SameVersion(string a, string b) =>
+        !string.IsNullOrWhiteSpace(b) && string.Equals(TrimVersion(a), TrimVersion(b), StringComparison.OrdinalIgnoreCase);
+
+    private static string SeriesOf(string v)
+    {
+        var clean = (v ?? string.Empty).Trim().TrimStart('v', 'V').Split('-', '+')[0];
+        if (clean.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var parts = clean.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            0 => string.Empty,
+            1 => $"{parts[0]}.0",
+            _ => $"{parts[0]}.{parts[1]}",
+        };
+    }
 
     /// <summary>The version that matches the installer, or else the newest one in the same series, or else the newest.</summary>
     internal static string? PickVersion(IReadOnlyList<string> versions, string wanted)
@@ -613,8 +646,8 @@ public static partial class WingetCatalog
         }
 
         var ordered = versions.OrderByDescending(v => v, VersionComparer.Instance).ToList();
-        var series = string.Join('.', TrimVersion(wanted).Split('.').Take(2));
-        return ordered.FirstOrDefault(v => series.Length > 0 && (TrimVersion(v) + ".").StartsWith(series + ".", StringComparison.Ordinal)) ?? ordered[0];
+        var series = SeriesOf(wanted);
+        return ordered.FirstOrDefault(v => series.Length > 0 && SeriesOf(v) == series) ?? ordered[0];
     }
 
     private static int TypeRank(string type, bool holdsMsi) => holdsMsi
@@ -664,8 +697,9 @@ public static partial class WingetCatalog
 
     private static int ArchitectureRank(string arch, InstallerAnalysis a)
     {
-        var mine = a.Architecture is "x86" && a.FileName.Contains("64", StringComparison.Ordinal) ? "x64" : a.Architecture;
-        return string.Equals(arch, mine, StringComparison.OrdinalIgnoreCase) ? 0 : arch is "x64" ? 1 : arch is "x86" or "neutral" ? 2 : 3;
+        var mine = a.Architecture is "x86" && SuggestsX64FileName(a.FileName) ? "x64" : a.Architecture;
+        var lower = (arch ?? string.Empty).ToLowerInvariant();
+        return string.Equals(lower, mine, StringComparison.OrdinalIgnoreCase) ? 0 : lower is "x64" ? 1 : lower is "x86" or "neutral" ? 2 : 3;
     }
 
     private static async Task<string> Sha256Async(string path, CancellationToken ct)
@@ -691,16 +725,51 @@ public static partial class WingetCatalog
 
         public int Compare(string? x, string? y)
         {
-            var a = (x ?? string.Empty).TrimStart('v', 'V').Split('.', '-');
-            var b = (y ?? string.Empty).TrimStart('v', 'V').Split('.', '-');
+            var (mainA, preA) = SplitPreRelease(x);
+            var (mainB, preB) = SplitPreRelease(y);
+            var a = mainA.Split('.', StringSplitOptions.RemoveEmptyEntries);
+            var b = mainB.Split('.', StringSplitOptions.RemoveEmptyEntries);
             for (var i = 0; i < Math.Max(a.Length, b.Length); i++)
             {
                 var pa = i < a.Length ? a[i] : "0";
                 var pb = i < b.Length ? b[i] : "0";
-                var c = long.TryParse(pa, NumberStyles.Integer, CultureInfo.InvariantCulture, out var na)
-                    && long.TryParse(pb, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nb)
-                    ? na.CompareTo(nb)
-                    : string.CompareOrdinal(pa, pb);
+                var c = CompareSegment(pa, pb);
+                if (c != 0)
+                {
+                    return c;
+                }
+            }
+
+            if (preA.Length == 0 && preB.Length == 0)
+            {
+                return 0;
+            }
+
+            if (preA.Length == 0)
+            {
+                return 1;
+            }
+
+            if (preB.Length == 0)
+            {
+                return -1;
+            }
+
+            var qa = preA.Split(['.', '-'], StringSplitOptions.RemoveEmptyEntries);
+            var qb = preB.Split(['.', '-'], StringSplitOptions.RemoveEmptyEntries);
+            for (var i = 0; i < Math.Max(qa.Length, qb.Length); i++)
+            {
+                if (i >= qa.Length)
+                {
+                    return -1;
+                }
+
+                if (i >= qb.Length)
+                {
+                    return 1;
+                }
+
+                var c = CompareSegment(qa[i], qb[i]);
                 if (c != 0)
                 {
                     return c;
@@ -709,6 +778,25 @@ public static partial class WingetCatalog
 
             return 0;
         }
+
+        private static (string Main, string PreRelease) SplitPreRelease(string? v)
+        {
+            var clean = (v ?? string.Empty).Trim().TrimStart('v', 'V');
+            var plus = clean.IndexOf('+');
+            if (plus >= 0)
+            {
+                clean = clean[..plus];
+            }
+
+            var dash = clean.IndexOf('-');
+            return dash >= 0 ? (clean[..dash], clean[(dash + 1)..]) : (clean, string.Empty);
+        }
+
+        private static int CompareSegment(string pa, string pb) =>
+            long.TryParse(pa, NumberStyles.Integer, CultureInfo.InvariantCulture, out var na)
+                && long.TryParse(pb, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nb)
+                ? na.CompareTo(nb)
+                : string.Compare(pa, pb, StringComparison.OrdinalIgnoreCase);
     }
 
     // ------------------------------------------------------------------ the winget command

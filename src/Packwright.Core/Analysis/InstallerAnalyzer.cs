@@ -342,9 +342,12 @@ public static class InstallerAnalyzer
         }
 
         var end = 0;
-        while (end < v.Length && (char.IsDigit(v[end]) || v[end] == '.'))
+        if (v.Length > 0 && char.IsAsciiDigit(v[0]))
         {
-            end++;
+            while (end < v.Length && (char.IsAsciiDigit(v[end]) || v[end] == '.'))
+            {
+                end++;
+            }
         }
 
         string cleaned;
@@ -397,7 +400,10 @@ public static class InstallerAnalyzer
             : Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1)
                 + (bytes.Length > 1 ? Encoding.Unicode.GetString(bytes, 1, (bytes.Length - 1) & ~1) : string.Empty);
         var containsMsi = ascii.AsSpan(Math.Min(ascii.Length, 4096)).IndexOf(OleSignature, StringComparison.Ordinal) >= 0
-            && (ascii.Contains("Windows Installer", StringComparison.Ordinal) || unicode.Contains("Windows Installer", StringComparison.Ordinal) || ascii.Contains(".msi", StringComparison.OrdinalIgnoreCase));
+            && (ascii.Contains("Windows Installer", StringComparison.Ordinal)
+                || unicode.Contains("Windows Installer", StringComparison.Ordinal)
+                || ascii.Contains(".msi", StringComparison.OrdinalIgnoreCase)
+                || unicode.Contains(".msi", StringComparison.OrdinalIgnoreCase));
         return new ScanResult(ascii, unicode, hasNsis, has7z || ascii.Contains("7z¼¯'\u001C", StringComparison.Ordinal), containsMsi);
     }
 

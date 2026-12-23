@@ -93,6 +93,7 @@ public static class InstallerHelp
     /// <summary>Starts the installer without elevation, collects its console output and window text, then closes it.</summary>
     public static async Task<HelpFinding> ReadAsync(string installerPath, string argument, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var work = Path.Combine(Path.GetTempPath(), "Packwright", "Help", Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(work);
         try
@@ -104,6 +105,7 @@ public static class InstallerHelp
                 RedirectStandardError = true,
                 WorkingDirectory = work,
                 StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
             };
             start.ArgumentList.Add(argument);
 
@@ -350,7 +352,8 @@ public static class InstallerHelp
                 var buffer = Marshal.AllocHGlobal(size);
                 try
                 {
-                    if (QueryInformationJobObject(_handle, JobObjectBasicProcessIdList, buffer, (uint)size, out _))
+                    if (QueryInformationJobObject(_handle, JobObjectBasicProcessIdList, buffer, (uint)size, out _)
+                        || Marshal.GetLastWin32Error() == 234)
                     {
                         var count = Math.Min(maxPids, Marshal.ReadInt32(buffer, 4));
                         for (var i = 0; i < count; i++)

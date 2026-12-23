@@ -151,11 +151,17 @@ public static partial class DetectionSuggestions
             }
         }
 
-        var files = project.Files.Where(f => f.Analysis is { Kind: InstallerKind.Msi }).OrderByDescending(f => f == installer);
+        var files = project.Files.Where(f => f.Analysis is { Kind: InstallerKind.Msi }).OrderByDescending(f => f == installer).ToList();
+        if (installer?.Analysis is { Kind: InstallerKind.Msi } && !files.Contains(installer))
+        {
+            files.Insert(0, installer);
+        }
+
         foreach (var file in files)
         {
             var a = file.Analysis!;
-            Add(new(a.ProductCode, a.ProductName, a.ProductVersion, $"Read from {file.FileName}.", false));
+            var sourceName = string.IsNullOrWhiteSpace(file.FileName) ? a.FileName : file.FileName;
+            Add(new(a.ProductCode, a.ProductName, a.ProductVersion, $"Read from {sourceName}.", false));
         }
 
         if (installer?.Analysis is not { } main)
@@ -279,7 +285,9 @@ public static partial class DetectionSuggestions
     private static DetectionFill FileRule(PackageProject project, PackageFile? installer)
     {
         var app = project.App;
-        if (installer?.Analysis?.InstalledApp is { InstallLocation.Length: > 0 } seen && SplitFolder(seen.InstallLocation) is var (folder, item) && item.Length > 0)
+        if (installer?.Analysis?.InstalledApp is { InstallLocation.Length: > 0 } seen
+            && SplitFolder(seen.InstallLocation) is var (folder, item)
+            && folder.Length > 0 && item.Length > 0)
         {
             return new DetectionFill
             {
@@ -447,8 +455,8 @@ public static partial class DetectionSuggestions
     /// <summary>Splits an install folder into the folder above it, with environment variables, and its own name.</summary>
     private static (string Folder, string Item) SplitFolder(string location)
     {
-        var path = location.Trim().Trim('"').TrimEnd('\\');
-        var item = Path.GetFileName(path.Replace('\\', '/'));
+        var path = location.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
+        var item = Path.GetFileName(path);
         var parent = path.Length > item.Length ? path[..(path.Length - item.Length)].TrimEnd('\\') : string.Empty;
         if (UserLocalAppData().Match(parent) is { Success: true } local)
         {

@@ -98,7 +98,7 @@ public static partial class ScriptImporter
 
         if (result.Success)
         {
-            CompleteFromInstallers(project);
+            CompleteFromInstallers(project, packageFolder);
         }
 
         return result;
@@ -330,18 +330,15 @@ public static partial class ScriptImporter
                 t.DialogStyle = style;
             }
 
-            if (Psd1Reader.Get(data, "UI.FluentAccentColor") is { } accent and not "")
+            if (FormatImportedAccent(Psd1Reader.Get(data, "UI.FluentAccentColor")) is { Length: > 0 } accentHex)
             {
-                t.FluentAccentColor = accent is long l ? "#" + (l & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture) : accent.ToString() ?? string.Empty;
+                t.FluentAccentColor = accentHex;
             }
 
-            if (Psd1Reader.Get(data, "UI.FluentAccentColorDark") is { } darkAccent and not "")
+            if (FormatImportedAccent(Psd1Reader.Get(data, "UI.FluentAccentColorDark")) is { Length: > 0 } darkHex
+                && !string.Equals(darkHex, t.FluentAccentColor, StringComparison.OrdinalIgnoreCase))
             {
-                var darkHex = darkAccent is long dl ? "#" + (dl & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture) : darkAccent.ToString() ?? string.Empty;
-                if (!string.Equals(darkHex, t.FluentAccentColor, StringComparison.OrdinalIgnoreCase))
-                {
-                    t.FluentAccentColorDark = darkHex;
-                }
+                t.FluentAccentColorDark = darkHex;
             }
 
             if (Str("UI.LanguageOverride") is { Length: > 0 } language)
@@ -552,15 +549,50 @@ public static partial class ScriptImporter
         }
     }
 
-    /// <summary>Fills in empty details and detection from the main installer once the steps are known.</summary>
-    private static void CompleteFromInstallers(PackageProject project)
+    private static string FormatImportedAccent(object? raw)
     {
-        var installerSteps = project.Install.Main.Where(s => s.Type is "msi" or "exe" or "msix-install").ToList();
+        if (raw is long l)
+        {
+            return "#" + (l & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture);
+        }
+
+        var text = (raw?.ToString() ?? string.Empty).Trim();
+        if (text.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var hex = text.StartsWith('#') ? text[1..]
+            : text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..]
+            : null;
+        if (hex is not null && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsed))
+        {
+            if (hex.Length == 6 || (hex.Length == 8 && (parsed >> 24) == 0xFF))
+            {
+                return "#" + (parsed & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture);
+            }
+
+            if (hex.Length == 8)
+            {
+                return "#" + parsed.ToString("X8", CultureInfo.InvariantCulture);
+            }
+        }
+
+        return text;
+    }
+
+    /// <summary>Fills in empty details and detection from the main installer once the steps are known.</summary>
+    private static void CompleteFromInstallers(PackageProject project, string? packageFolder = null)
+    {
+        var installerSteps = project.Install.Main.Where(s => s.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install").ToList();
         foreach (var step in installerSteps)
         {
-            var fileName = Path.GetFileName((step.Get("FilePath").Length > 0 ? step.Get("FilePath") : step.Get("PackagePath")).Replace('\\', '/'));
-            var file = project.Files.FirstOrDefault(f => f.Analysis is not null && f.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
-            if (file?.Analysis is not { } analysis)
+            var rawPath = step.Get("FilePath").Length > 0 ? step.Get("FilePath") : step.Get("PackagePath");
+            var fileName = Path.GetFileName(rawPath.Replace('\\', '/'));
+            var file = project.Files.FirstOrDefault(f => f.Analysis is not null && InstallerSwitches.IsSameFile(rawPath, f))
+                ?? project.Files.FirstOrDefault(f => f.Analysis is not null && f.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            var analysis = file?.Analysis ?? TryAnalyzeSubfolderInstaller(packageFolder, rawPath);
+            if (analysis is null)
             {
                 continue;
             }
@@ -584,6 +616,33 @@ public static partial class ScriptImporter
             }
 
             break;
+        }
+    }
+
+    private static InstallerAnalysis? TryAnalyzeSubfolderInstaller(string? packageFolder, string rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(packageFolder) || string.IsNullOrWhiteSpace(rawPath) || rawPath.Contains('$'))
+        {
+            return null;
+        }
+
+        try
+        {
+            var filesDir = Path.GetFullPath(Path.Combine(packageFolder, "Files"));
+            var relative = rawPath.Trim().Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+            var candidate = Path.GetFullPath(Path.Combine(filesDir, relative));
+            if (!candidate.StartsWith(filesDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(candidate)
+                || !IsInstallerFile(candidate))
+            {
+                return null;
+            }
+
+            return InstallerAnalyzer.Analyze(candidate);
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 }

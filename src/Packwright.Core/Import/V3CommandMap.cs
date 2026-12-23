@@ -85,9 +85,12 @@ public static partial class V3CommandMap
             ("Path", "FilePath"), ("Parameters", "ArgumentList"), ("Arguments", "ArgumentList"), ("SecureParameters", "SecureArgumentList"), ("ExitOnProcessFailure", null));
         Add("Execute-ProcessAsUser", "Start-ADTProcessAsUser", null, true,
             ("UserName", "Username"), ("Path", "FilePath"), ("Parameters", "ArgumentList"), ("SecureParameters", "SecureArgumentList"), ("TempPath", null), ("RunLevel", null), ("Wait", null));
-        Add("Execute-MSP", "Start-ADTMspProcess", null, false, ("Path", "FilePath"), ("AddParameters", "AdditionalArgumentList"));
+        Add("Execute-MSP", "Start-ADTMspProcess", null, false,
+            ("Path", "FilePath"), ("Parameters", "AdditionalArgumentList"), ("Arguments", "AdditionalArgumentList"),
+            ("AddParameters", "AdditionalArgumentList"), ("SecureParameters", "SecureArgumentList"), ("LogName", "LogFileName"));
         Add("Remove-MSIApplications", "Uninstall-ADTApplication", null, true,
-            ("Parameters", "ArgumentList"), ("AddParameters", "AdditionalArgumentList"), ("LogName", "LogFileName"), ("Exact", null), ("WildCard", null));
+            ("Parameters", "ArgumentList"), ("AddParameters", "AdditionalArgumentList"), ("LogName", "LogFileName"), ("Exact", null), ("WildCard", null), ("RegEx", null));
+        Add("Get-InstalledApplication", "Get-ADTApplication", null, false, ("Exact", null), ("WildCard", null), ("RegEx", null));
         Add("Show-InstallationWelcome", "Show-ADTInstallationWelcome", ["MinimizeWindows", "TopMost"], false,
             ("CloseApps", "CloseProcesses"), ("CloseAppsCountdown", "CloseProcessesCountdown"), ("ForceCloseAppsCountdown", "ForceCloseProcessesCountdown"),
             ("AllowDeferCloseApps", "AllowDeferCloseProcesses"));
@@ -95,11 +98,11 @@ public static partial class V3CommandMap
         Add("Show-InstallationPrompt", "Show-ADTInstallationPrompt", ["MinimizeWindows", "TopMost", "ExitOnTimeout"], false);
         Add("Show-InstallationRestartPrompt", "Show-ADTInstallationRestartPrompt", ["NoSilentRestart", "TopMost"], false);
         Add("Show-DialogBox", "Show-ADTDialogBox", ["TopMost"], false);
-        Add("Show-BalloonTip", "Show-ADTBalloonTip", null, false, ("NoWait", null));
+        Add("Show-BalloonTip", "Show-ADTBalloonTip", null, false, ("NoWait", null), ("BalloonTipTitle", null));
         Add("Close-InstallationProgress", "Close-ADTInstallationProgress");
-        Add("Copy-File", "Copy-ADTFile", ["UseRobocopy"], true);
-        Add("Remove-File", "Remove-ADTFile", null, true);
-        Add("Copy-FileToUserProfiles", "Copy-ADTFileToUserProfiles", ["UseRobocopy", "ExcludeSystemProfiles", "ExcludeServiceProfiles"], true);
+        Add("Copy-File", "Copy-ADTFile", ["UseRobocopy", "ContinueFileCopyOnError"], true);
+        Add("Remove-File", "Remove-ADTFile", ["ContinueFileRemovalOnError"], true, ("ContinueFileRemovalOnError", null));
+        Add("Copy-FileToUserProfiles", "Copy-ADTFileToUserProfiles", ["UseRobocopy", "ContinueFileCopyOnError", "ExcludeSystemProfiles", "ExcludeServiceProfiles"], true);
         Add("Remove-FileFromUserProfiles", "Remove-ADTFileFromUserProfiles", ["ExcludeSystemProfiles", "ExcludeServiceProfiles"], true);
         Add("New-Folder", "New-ADTFolder", null, true, ("Path", "LiteralPath"));
         Add("Remove-Folder", "Remove-ADTFolder", null, true);

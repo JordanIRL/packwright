@@ -1,4 +1,5 @@
 using System.Management.Automation.Language;
+using System.Text;
 
 namespace Packwright.Core.Import;
 
@@ -57,11 +58,13 @@ public static class Psd1Reader
         null => null,
         HashtableAst h => ReadTable(h),
         StringConstantExpressionAst s => s.Value,
-        ExpandableStringExpressionAst x => x.Value,
+        ExpandableStringExpressionAst x => UnescapeExpandable(x),
         ConstantExpressionAst { Value: int i } => (long)i,
         ConstantExpressionAst { Value: long l } => l,
         ConstantExpressionAst { Value: double d } => d,
         ConstantExpressionAst c => c.Value,
+        UnaryExpressionAst { TokenKind: TokenKind.Minus } u => Negate(ReadValue(u.Child), u.Extent.Text),
+        UnaryExpressionAst { TokenKind: TokenKind.Plus } u => ReadValue(u.Child),
         VariableExpressionAst v when v.VariablePath.UserPath.Equals("true", StringComparison.OrdinalIgnoreCase) => true,
         VariableExpressionAst v when v.VariablePath.UserPath.Equals("false", StringComparison.OrdinalIgnoreCase) => false,
         VariableExpressionAst v when v.VariablePath.UserPath.Equals("null", StringComparison.OrdinalIgnoreCase) => null,
@@ -70,6 +73,98 @@ public static class Psd1Reader
         ParenExpressionAst p => ReadValue((p.Pipeline as PipelineAst)?.GetPureExpression()),
         _ => e.Extent.Text,
     };
+
+    private static object? Negate(object? value, string fallback) => value switch
+    {
+        long l => -l,
+        int i => -(long)i,
+        double d => -d,
+        _ => fallback,
+    };
+
+    /// <summary>
+    /// Unescapes PowerShell backtick sequences (`", `n, `t, ``) outside nested variable and subexpression spans
+    /// of an expandable double-quoted string so values round-trip without double-escaping.
+    /// </summary>
+    internal static string UnescapeExpandable(ExpandableStringExpressionAst x)
+    {
+        var raw = x.Extent.Text;
+        if (!raw.Contains('`'))
+        {
+            return x.Value;
+        }
+
+        int innerStart;
+        int innerEnd;
+        if (x.StringConstantType == StringConstantType.DoubleQuoted && raw.Length >= 2)
+        {
+            innerStart = 1;
+            innerEnd = raw.Length - 1;
+        }
+        else if (x.StringConstantType == StringConstantType.DoubleQuotedHereString)
+        {
+            var firstNewline = raw.IndexOf('\n');
+            var lastNewline = raw.LastIndexOf('\n');
+            if (firstNewline < 0 || lastNewline <= firstNewline)
+            {
+                return x.Value;
+            }
+
+            innerStart = firstNewline + 1;
+            innerEnd = lastNewline > 0 && raw[lastNewline - 1] == '\r' ? lastNewline - 1 : lastNewline;
+        }
+        else
+        {
+            return x.Value;
+        }
+
+        var baseOffset = x.Extent.StartOffset;
+        var sb = new StringBuilder(innerEnd - innerStart);
+        var cursor = innerStart;
+        foreach (var nested in x.NestedExpressions.OrderBy(n => n.Extent.StartOffset))
+        {
+            var nStart = nested.Extent.StartOffset - baseOffset;
+            var nEnd = nested.Extent.EndOffset - baseOffset;
+            if (nStart < cursor || nEnd > innerEnd || nEnd < nStart)
+            {
+                return x.Value;
+            }
+
+            AppendUnescaped(sb, raw.AsSpan(cursor, nStart - cursor));
+            sb.Append(raw, nStart, nEnd - nStart);
+            cursor = nEnd;
+        }
+
+        AppendUnescaped(sb, raw.AsSpan(cursor, innerEnd - cursor));
+        return sb.ToString();
+    }
+
+    private static void AppendUnescaped(StringBuilder sb, ReadOnlySpan<char> span)
+    {
+        for (var i = 0; i < span.Length; i++)
+        {
+            var c = span[i];
+            if (c != '`' || i + 1 >= span.Length)
+            {
+                sb.Append(c);
+                continue;
+            }
+
+            var next = span[++i];
+            sb.Append(next switch
+            {
+                '0' => '\0',
+                'a' => '\a',
+                'b' => '\b',
+                'f' => '\f',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'v' => '\v',
+                _ => next,
+            });
+        }
+    }
 
     private static object?[] ReadArray(ArrayExpressionAst array)
     {

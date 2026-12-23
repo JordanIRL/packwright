@@ -1375,7 +1375,7 @@ public static class StepCatalog
             ],
             Summarize = s => $"Ask \"{Truncate(FirstLine(s.Get("Text")), 60)}\"",
             BuildParameters = s => DefaultParameters(Get("dialog-box"), s),
-            Emit = s => ["$dialogResult = " + CommandLine("Show-ADTDialogBox", DefaultParameters(Get("dialog-box"), s))],
+            Emit = s => FormatAssignment("$dialogResult", "Show-ADTDialogBox", DefaultParameters(Get("dialog-box"), s), "dialogParams"),
         },
         new()
         {

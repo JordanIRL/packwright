@@ -8,6 +8,7 @@ internal sealed class LzxBits(Func<int> readByte)
 {
     private ulong _buffer;
     private int _left;
+    private int _eofBits;
 
     public int Left => _left;
 
@@ -17,6 +18,11 @@ internal sealed class LzxBits(Func<int> readByte)
         {
             var b0 = readByte();
             var b1 = readByte();
+            if (b0 < 0 || b1 < 0)
+            {
+                _eofBits += 16;
+            }
+
             var word = (ulong)(((b1 < 0 ? 0 : b1) << 8) | (b0 < 0 ? 0 : b0));
             _buffer |= word << (64 - 16 - _left);
             _left += 16;
@@ -29,6 +35,10 @@ internal sealed class LzxBits(Func<int> readByte)
     {
         _buffer <<= n;
         _left -= n;
+        if (_left < _eofBits)
+        {
+            throw new CompressedDataException("The cabinet data is truncated or damaged.");
+        }
     }
 
     public int Read(int n)
@@ -48,6 +58,7 @@ internal sealed class LzxBits(Func<int> readByte)
     {
         _buffer = 0;
         _left = 0;
+        _eofBits = 0;
     }
 }
 
@@ -100,6 +111,11 @@ internal sealed class LzxTree
             if (len == 1)
             {
                 code = 0;
+            }
+
+            if (code + _count[len] > (1 << len))
+            {
+                throw new CompressedDataException("A Huffman table is overfull.");
             }
 
             _first[len] = code;
@@ -374,7 +390,7 @@ public sealed class LzxDecoder
                         _intelStarted = true;
                         if (_bits.Left == 0)
                         {
-                            _bits.Ensure(16);
+                            _bits.Read(16);
                         }
 
                         _bits.Reset();
@@ -401,7 +417,12 @@ public sealed class LzxDecoder
                 for (var k = 0; k < thisRun; k++)
                 {
                     var b = _readByte();
-                    _window[_windowPosn++] = (byte)(b < 0 ? 0 : b);
+                    if (b < 0)
+                    {
+                        throw new CompressedDataException("The cabinet data is truncated or damaged.");
+                    }
+
+                    _window[_windowPosn++] = (byte)b;
                 }
 
                 thisRun = 0;
@@ -466,7 +487,12 @@ public sealed class LzxDecoder
         for (var k = 0; k < 4; k++)
         {
             var b = _readByte();
-            value |= (b < 0 ? 0 : b) << (8 * k);
+            if (b < 0)
+            {
+                throw new CompressedDataException("The cabinet data is truncated or damaged.");
+            }
+
+            value |= b << (8 * k);
         }
 
         return value;

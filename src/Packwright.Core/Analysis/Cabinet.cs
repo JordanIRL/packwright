@@ -146,13 +146,14 @@ public sealed class Cabinet
                 SkipString(r);
             }
 
+            var cabEnd = offset + size;
             for (var i = 0; i < folders; i++)
             {
                 var dataStart = r.ReadUInt32();
                 var blocks = r.ReadUInt16();
                 var type = r.ReadUInt16();
                 stream.Position += folderReserve;
-                if (dataStart >= size)
+                if (dataStart >= size || stream.Position > cabEnd)
                 {
                     return null;
                 }
@@ -171,6 +172,11 @@ public sealed class Cabinet
                 r.ReadUInt16();
                 var attributes = r.ReadUInt16();
                 var name = ReadName(r, (attributes & 0x80) != 0);
+                if (stream.Position > cabEnd)
+                {
+                    return null;
+                }
+
                 if (folder >= 0xFFFD)
                 {
                     // Continued from or into another cabinet in a set; not something a single installer carries.
@@ -316,7 +322,7 @@ public sealed class Cabinet
                 continue;
             }
 
-            var reader = new BlockReader(_stream, folder.DataStart, folder.Blocks, _dataReserve);
+            var reader = new BlockReader(_stream, folder.DataStart, Offset + Size, folder.Blocks, _dataReserve);
             try
             {
                 switch (folder.Type)
@@ -427,7 +433,7 @@ public sealed class Cabinet
     }
 
     /// <summary>Reads a folder's data blocks, either one at a time or as one continuous stream of compressed bytes.</summary>
-    private sealed class BlockReader(Stream stream, long start, int blocks, int reserve)
+    private sealed class BlockReader(Stream stream, long start, long cabEnd, int blocks, int reserve)
     {
         private readonly byte[] _buffer = new byte[65536 + 8];
         private long _next = start;
@@ -444,11 +450,21 @@ public sealed class Cabinet
                 return false;
             }
 
+            if (_next + 8L + reserve > cabEnd)
+            {
+                throw new EndOfStreamException();
+            }
+
             stream.Position = _next;
             Span<byte> header = stackalloc byte[8];
             stream.ReadExactly(header);
             var packed = header[4] | (header[5] << 8);
             unpacked = header[6] | (header[7] << 8);
+            if (_next + 8L + reserve + packed > cabEnd)
+            {
+                throw new EndOfStreamException();
+            }
+
             stream.Position += reserve;
             stream.ReadExactly(_buffer, 0, packed);
             _next = stream.Position;

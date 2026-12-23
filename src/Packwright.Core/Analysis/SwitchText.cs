@@ -66,7 +66,7 @@ public static partial class SwitchText
     /// <summary>Finds switches in help text an installer printed or showed. Every line counts.</summary>
     public static SwitchMentions FromHelp(string text)
     {
-        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
+        var lines = (text ?? string.Empty).TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
             .Select(l => l.Trim())
             .Where(l => l.Length > 0 && SwitchToken().IsMatch(l))
             .Select(l => l.Length > MaxLineLength ? l[..MaxLineLength] : l)

@@ -142,16 +142,21 @@ public static partial class InstallerOptions
     private static partial Regex BurnOverridable();
 
     /// <summary>True when the text reads like a usage message: at least three lines that each start with a switch and explain it.</summary>
-    public static bool LooksLikeHelp(string text) => HelpLine().Matches(text).Count >= 3;
+    public static bool LooksLikeHelp(string text) => HelpLine().Matches((text ?? string.Empty).TrimStart('\uFEFF')).Count >= 3;
 
     /// <summary>The switches a usage message lists at the start of its lines, such as /silent and /noreboot, or none when it isn't one.</summary>
-    public static List<string> SwitchesIn(string text) => LooksLikeHelp(text)
-        ? HelpLine().Matches(text).Select(m => m.Groups["p"].Value + m.Groups["name"].Value.TrimEnd('-')).Distinct(StringComparer.Ordinal).ToList()
-        : [];
+    public static List<string> SwitchesIn(string text)
+    {
+        var clean = (text ?? string.Empty).TrimStart('\uFEFF');
+        return LooksLikeHelp(clean)
+            ? HelpLine().Matches(clean).Select(m => m.Groups["p"].Value + m.Groups["name"].Value.TrimEnd('-')).Distinct(StringComparer.Ordinal).ToList()
+            : [];
+    }
 
     /// <summary>Reads the options a usage message lists, with their descriptions, values and defaults.</summary>
     public static List<InstallerOption> FromHelp(string text, string origin)
     {
+        text = (text ?? string.Empty).TrimStart('\uFEFF');
         var options = new List<InstallerOption>();
         var byName = new Dictionary<string, InstallerOption>(StringComparer.OrdinalIgnoreCase);
         if (!LooksLikeHelp(text))

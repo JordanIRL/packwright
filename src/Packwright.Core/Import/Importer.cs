@@ -17,8 +17,8 @@ internal sealed partial class Importer
     private static readonly HashSet<string> V3Switches = new(StringComparer.OrdinalIgnoreCase)
     {
         "AllowDefer", "AllowDeferCloseApps", "CheckDiskSpace", "PersistPrompt", "PromptToSave", "BlockExecution", "Silent", "NoWait", "PassThru",
-        "Recurse", "Flatten", "ContinueFileCopyOnError", "SkipMSIAlreadyInstalledCheck", "IncludeUpdatesAndHotfixes", "SecureParameters",
-        "CreateNoWindow", "WaitForMsiExec", "UseShellExecute", "Wait", "RunAsAdmin", "Exact", "WildCard", "NoCountdown", "Wow6432Node",
+        "Recurse", "Flatten", "SkipMSIAlreadyInstalledCheck", "IncludeUpdatesAndHotfixes", "SecureParameters",
+        "CreateNoWindow", "WaitForMsiExec", "UseShellExecute", "Wait", "RunAsAdmin", "Exact", "WildCard", "RegEx", "NoCountdown", "Wow6432Node",
         "SkipServiceExistsTest", "SkipDependentServices", "DisableRecursion", "ExcludeDefaultUser", "CustomText", "Add", "Remove",
         "DisableActiveSetup", "PurgeActiveSetupKey", "EnableInheritance", "LogDebugMessage", "Quiet",
     };
@@ -578,6 +578,17 @@ internal sealed partial class Importer
             return retryOutcome;
         }
 
+        // Packwright's generated MSIX provisioning and removal step sequences.
+        if (TryImportMsixInstall(statements, index) is { } msixInstallOutcome)
+        {
+            return msixInstallOutcome;
+        }
+
+        if (TryImportMsixRemove(statements, index) is { } msixRemoveOutcome)
+        {
+            return msixRemoveOutcome;
+        }
+
         // A splat built over several statements and then passed to a command.
         if (TryCollectSplat(statements, index, out var splatCall, out var consumed))
         {
@@ -832,6 +843,181 @@ internal sealed partial class Importer
             }
         }
 
+        return outcome;
+    }
+
+    private Outcome? TryImportMsixInstall(IReadOnlyList<StatementAst> statements, int index)
+    {
+        if (statements[index] is not AssignmentStatementAst { Operator: TokenKind.Equals } init
+            || AssignedVariable(init.Left) is not { } varName
+            || !varName.Equals("appxParams", StringComparison.OrdinalIgnoreCase)
+            || ScriptImporter.PureExpression(init.Right) is not HashtableAst table)
+        {
+            return null;
+        }
+
+        string? packagePath = null;
+        string? licensePath = null;
+        var dependencies = new List<string>();
+        var sawOnline = false;
+
+        bool ApplyKeyValue(string key, ExpressionAst? expr)
+        {
+            if (expr is null)
+            {
+                return false;
+            }
+
+            switch (key.ToLowerInvariant())
+            {
+                case "online":
+                    if (BoolValue(expr) != true)
+                    {
+                        return false;
+                    }
+
+                    sawOnline = true;
+                    return true;
+                case "skiplicense":
+                    return BoolValue(expr) is not null;
+                case "packagepath":
+                    if (Scalar(expr) is not { } pkg)
+                    {
+                        return false;
+                    }
+
+                    packagePath = StripFilesFolder(pkg);
+                    return true;
+                case "licensepath":
+                    if (Scalar(expr) is not { } lic)
+                    {
+                        return false;
+                    }
+
+                    licensePath = StripFilesFolder(lic);
+                    return true;
+                case "dependencypackagepath":
+                    if (ListOf(expr) is not { } deps)
+                    {
+                        return false;
+                    }
+
+                    dependencies = deps.Select(StripFilesFolder).ToList();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        foreach (var (k, v) in table.KeyValuePairs)
+        {
+            var key = k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text;
+            if (!ApplyKeyValue(key, ScriptImporter.PureExpression(v)))
+            {
+                return null;
+            }
+        }
+
+        for (var j = index + 1; j < statements.Count; j++)
+        {
+            var st = statements[j];
+            if (SplatAddition(st, varName) is { Value: not null } added)
+            {
+                if (!ApplyKeyValue(added.Name, added.Value))
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            if (st is PipelineAst { PipelineElements: [CommandAst logCmd] }
+                && logCmd.GetCommandName()?.Equals("Write-ADTLogEntry", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                continue;
+            }
+
+            CommandAst? provisionCmd = st switch
+            {
+                PipelineAst { PipelineElements: [CommandAst c] } => c,
+                AssignmentStatementAst { Left: VariableExpressionAst lhs, Right: PipelineAst { PipelineElements: [CommandAst c] } }
+                    when lhs.VariablePath.UserPath.Equals("null", StringComparison.OrdinalIgnoreCase) => c,
+                _ => null,
+            };
+
+            if (provisionCmd is not null
+                && provisionCmd.GetCommandName()?.Equals("Add-AppxProvisionedPackage", StringComparison.OrdinalIgnoreCase) == true
+                && provisionCmd.CommandElements.Count == 2
+                && provisionCmd.CommandElements[1] is VariableExpressionAst { Splatted: true } splatVar
+                && splatVar.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase)
+                && sawOnline && !string.IsNullOrWhiteSpace(packagePath))
+            {
+                var step = StepCatalog.Create("msix-install", new Dictionary<string, string>
+                {
+                    ["PackagePath"] = packagePath,
+                    ["Dependencies"] = string.Join('\n', dependencies),
+                    ["LicensePath"] = licensePath ?? string.Empty,
+                });
+                var outcome = new Outcome { Consumed = j - index + 1 };
+                outcome.Steps.Add(step);
+                return outcome;
+            }
+
+            break;
+        }
+
+        return null;
+    }
+
+    private Outcome? TryImportMsixRemove(IReadOnlyList<StatementAst> statements, int index)
+    {
+        var cur = index;
+        if (cur < statements.Count
+            && statements[cur] is PipelineAst { PipelineElements: [CommandAst logCmd] }
+            && logCmd.GetCommandName()?.Equals("Write-ADTLogEntry", StringComparison.OrdinalIgnoreCase) == true
+            && ParseCommand(logCmd) is { Positional.Count: 0 } logCall
+            && ArgText(logCall, "Message") is { } msg
+            && msg.StartsWith("Removing package [", StringComparison.Ordinal))
+        {
+            cur++;
+        }
+
+        if (cur + 1 >= statements.Count
+            || statements[cur] is not PipelineAst { PipelineElements: [CommandAst getProv, CommandAst whereCmd, CommandAst forEachCmd] }
+            || statements[cur + 1] is not PipelineAst { PipelineElements: [CommandAst getPkg, CommandAst removePkg] })
+        {
+            return null;
+        }
+
+        if (getProv.GetCommandName()?.Equals("Get-AppxProvisionedPackage", StringComparison.OrdinalIgnoreCase) != true
+            || whereCmd.GetCommandName()?.Equals("Where-Object", StringComparison.OrdinalIgnoreCase) != true
+            || forEachCmd.GetCommandName()?.Equals("ForEach-Object", StringComparison.OrdinalIgnoreCase) != true
+            || getPkg.GetCommandName()?.Equals("Get-AppxPackage", StringComparison.OrdinalIgnoreCase) != true
+            || removePkg.GetCommandName()?.Equals("Remove-AppxPackage", StringComparison.OrdinalIgnoreCase) != true)
+        {
+            return null;
+        }
+
+        if (!forEachCmd.Extent.Text.Contains("Remove-AppxProvisionedPackage", StringComparison.OrdinalIgnoreCase)
+            || ParseCommand(getPkg) is not { Positional.Count: 0 } getPkgCall
+            || !SwitchOn(getPkgCall, "AllUsers")
+            || ArgText(getPkgCall, "Name") is not { Length: > 0 } packageName)
+        {
+            return null;
+        }
+
+        var whereBlock = whereCmd.CommandElements.OfType<ScriptBlockExpressionAst>().FirstOrDefault();
+        if (whereBlock?.ScriptBlock.EndBlock?.Statements is not [var whereStmt]
+            || ScriptImporter.PureExpression(whereStmt) is not BinaryExpressionAst { Operator: TokenKind.Ieq or TokenKind.Ceq } bin
+            || Scalar(bin.Right) is not { } provName
+            || !string.Equals(provName, packageName, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var step = StepCatalog.Create("msix-remove", new Dictionary<string, string> { ["PackageName"] = packageName });
+        var outcome = new Outcome { Consumed = cur - index + 2 };
+        outcome.Steps.Add(step);
         return outcome;
     }
 
@@ -1487,6 +1673,13 @@ internal sealed partial class Importer
                 case "continueonprocessclosure": o.ContinueOnProcessClosure = SwitchOn(arg); break;
                 case "blockexecution": o.BlockExecution = SwitchOn(arg); break;
                 case "minimizewindows": o.MinimizeWindows = SwitchOn(arg); break;
+                case "nominimizewindows":
+                    if (SwitchOn(arg))
+                    {
+                        o.MinimizeWindows = false;
+                    }
+
+                    break;
                 case "allowminimize": o.AllowMinimize = SwitchOn(arg); break;
                 case "hideclosebutton": o.HideCloseButton = SwitchOn(arg); break;
                 case "nottopmost": o.NotTopMost = SwitchOn(arg); break;
@@ -1610,6 +1803,7 @@ internal sealed partial class Importer
 
                 var exact = args.LastOrDefault(a => a.Name.Equals("Exact", StringComparison.OrdinalIgnoreCase));
                 var wildcard = args.LastOrDefault(a => a.Name.Equals("WildCard", StringComparison.OrdinalIgnoreCase));
+                var regex = args.LastOrDefault(a => a.Name.Equals("RegEx", StringComparison.OrdinalIgnoreCase));
                 if (exact is not null && SwitchOn(exact))
                 {
                     call.Set("NameMatch", "Exact");
@@ -1617,6 +1811,10 @@ internal sealed partial class Importer
                 else if (wildcard is not null && SwitchOn(wildcard))
                 {
                     call.Set("NameMatch", "Wildcard");
+                }
+                else if (regex is not null && SwitchOn(regex))
+                {
+                    call.Set("NameMatch", "Regex");
                 }
 
                 call.Set("ApplicationType", "MSI");
@@ -1677,6 +1875,15 @@ internal sealed partial class Importer
                 {
                     call.Remove("UseRobocopy");
                     call.Set("FileCopyMode", BoolOf(robocopy) == false ? "Native" : "Robocopy");
+                }
+
+                if (call.Arg("ContinueFileCopyOnError") is { } continueCopy)
+                {
+                    call.Remove("ContinueFileCopyOnError");
+                    if (BoolOf(continueCopy) != false)
+                    {
+                        call.Set("ContinueFileCopyOnError", "true");
+                    }
                 }
 
                 ConvertExcludeProfiles(call);
@@ -1810,8 +2017,10 @@ internal sealed partial class Importer
         var names = call.Args.Select(a => a.Name.ToLowerInvariant()).ToHashSet();
         switch (call.Command.ToLowerInvariant())
         {
-            case "get-adtapplication" or "get-installedapplication" when A("Name") is { } app && names.IsSubsetOf(["name", "namematch"]):
-                return new StepCondition { Kind = ConditionKind.ApplicationInstalled, Value = app, Value2 = A("NameMatch") ?? string.Empty };
+            case "get-adtapplication" or "get-installedapplication" when A("Name") is { } app && names.IsSubsetOf(["name", "namematch", "exact", "wildcard", "regex"]):
+                var nameMatch = A("NameMatch")
+                    ?? (SwitchOn(call, "Exact") ? "Exact" : SwitchOn(call, "WildCard") ? "Wildcard" : SwitchOn(call, "RegEx") ? "Regex" : string.Empty);
+                return new StepCondition { Kind = ConditionKind.ApplicationInstalled, Value = app, Value2 = nameMatch };
             case "test-path" when (A("LiteralPath") ?? A("Path")) is { } path && names.IsSubsetOf(["literalpath", "path", "pathtype"]):
                 if (A("LiteralPath") is null && (path.Contains('*') || path.Contains('?')))
                 {
@@ -1894,7 +2103,10 @@ internal sealed partial class Importer
 
             var isEdge = nameAst.Value.Equals("Configure-EdgeExtension", StringComparison.OrdinalIgnoreCase);
             var isRunAsUser = nameAst.Value.Equals("Execute-ProcessAsUser", StringComparison.OrdinalIgnoreCase);
-            var isRemoveMsi = nameAst.Value.Equals("Remove-MSIApplications", StringComparison.OrdinalIgnoreCase);
+            var isNameMatchCmd = nameAst.Value.Equals("Remove-MSIApplications", StringComparison.OrdinalIgnoreCase)
+                || nameAst.Value.Equals("Get-InstalledApplication", StringComparison.OrdinalIgnoreCase);
+            var isCopyFile = nameAst.Value.Equals("Copy-File", StringComparison.OrdinalIgnoreCase)
+                || nameAst.Value.Equals("Copy-FileToUserProfiles", StringComparison.OrdinalIgnoreCase);
             var sawWaitSwitch = false;
             var v4Name = isEdge
                 ? (command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase) && (p.Argument is null || BoolValue(p.Argument) != false)) ? "Remove-ADTEdgeExtension" : "Add-ADTEdgeExtension")
@@ -1909,8 +2121,9 @@ internal sealed partial class Importer
                 }
 
                 var isEdgeActionSwitch = isEdge && (parameter.ParameterName.Equals("Add", StringComparison.OrdinalIgnoreCase) || parameter.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase));
+                var isCopyContinueParam = isCopyFile && parameter.ParameterName.Equals("ContinueFileCopyOnError", StringComparison.OrdinalIgnoreCase);
                 string? to;
-                if (isEdgeActionSwitch)
+                if (isEdgeActionSwitch || isCopyContinueParam)
                 {
                     to = null;
                 }
@@ -1931,7 +2144,14 @@ internal sealed partial class Importer
                     var removeStart = parameter.Extent.StartOffset;
                     var removeEnd = argument?.Extent.EndOffset ?? parameter.Extent.EndOffset;
                     var replacement = string.Empty;
-                    if (parameter.ParameterName.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase) && argument is not null && BoolValue(argument) == true)
+                    if (isCopyContinueParam)
+                    {
+                        if (argument is null || BoolValue(argument) != false)
+                        {
+                            replacement = "-ContinueFileCopyOnError";
+                        }
+                    }
+                    else if (parameter.ParameterName.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase) && argument is not null && BoolValue(argument) == true)
                     {
                         replacement = "-ErrorAction SilentlyContinue";
                     }
@@ -1950,18 +2170,25 @@ internal sealed partial class Importer
                             replacement = "-NoWait";
                         }
                     }
-                    else if (isRemoveMsi && parameter.ParameterName.Equals("Exact", StringComparison.OrdinalIgnoreCase))
+                    else if (isNameMatchCmd && parameter.ParameterName.Equals("Exact", StringComparison.OrdinalIgnoreCase))
                     {
                         if (argument is null || BoolValue(argument) == true)
                         {
                             replacement = "-NameMatch 'Exact'";
                         }
                     }
-                    else if (isRemoveMsi && parameter.ParameterName.Equals("WildCard", StringComparison.OrdinalIgnoreCase))
+                    else if (isNameMatchCmd && parameter.ParameterName.Equals("WildCard", StringComparison.OrdinalIgnoreCase))
                     {
                         if (argument is null || BoolValue(argument) == true)
                         {
                             replacement = "-NameMatch 'Wildcard'";
+                        }
+                    }
+                    else if (isNameMatchCmd && parameter.ParameterName.Equals("RegEx", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (argument is null || BoolValue(argument) == true)
+                        {
+                            replacement = "-NameMatch 'Regex'";
                         }
                     }
 
@@ -2219,7 +2446,8 @@ internal sealed partial class Importer
         {
             case null:
                 return null;
-            case ConvertExpressionAst convert when convert.Type.TypeName.FullName.Equals("byte[]", StringComparison.OrdinalIgnoreCase):
+            case ConvertExpressionAst convert when convert.Type.TypeName.FullName.Equals("byte[]", StringComparison.OrdinalIgnoreCase)
+                || convert.Type.TypeName.FullName.Equals("System.Byte[]", StringComparison.OrdinalIgnoreCase):
                 return string.Join(", ", Elements(convert.Child).Select(e => e.Extent.Text));
             case ArrayLiteralAst or ArrayExpressionAst:
                 return ListOf(value) is { } list ? string.Join('\n', list) : null;
@@ -2416,8 +2644,12 @@ internal sealed partial class Importer
         string? text = Unwrap(value) switch
         {
             StringConstantExpressionAst s => s.Value,
-            ExpandableStringExpressionAst x => x.Value,
+            ExpandableStringExpressionAst x => Psd1Reader.UnescapeExpandable(x),
             ConstantExpressionAst c => Convert.ToString(c.Value, CultureInfo.InvariantCulture),
+            UnaryExpressionAst { TokenKind: TokenKind.Minus } u when Unwrap(u.Child) is ConstantExpressionAst { Value: int or long or double } neg =>
+                "-" + Convert.ToString(neg.Value, CultureInfo.InvariantCulture),
+            UnaryExpressionAst { TokenKind: TokenKind.Plus } u when Unwrap(u.Child) is ConstantExpressionAst { Value: int or long or double } pos =>
+                Convert.ToString(pos.Value, CultureInfo.InvariantCulture),
             VariableExpressionAst v when v.VariablePath.UserPath.ToLowerInvariant() is "true" or "false" or "null" => null,
             VariableExpressionAst v => "$" + v.VariablePath.UserPath,
             MemberExpressionAst { Static: false, Expression: VariableExpressionAst, Member: StringConstantExpressionAst } m when !m.Extent.Text.Contains('"') && !m.Extent.Text.Contains('\'') => $"$({m.Extent.Text})",

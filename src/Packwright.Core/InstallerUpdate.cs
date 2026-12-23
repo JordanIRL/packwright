@@ -150,7 +150,8 @@ public sealed class InstallerUpdate
         {
             Changes.Add(new("Architecture", old.Architecture, fresh.Architecture));
             var oldAppArch = Same(old.Architecture, "x86") ? "x64" : old.Architecture;
-            if (old.Kind is InstallerKind.Msi or InstallerKind.Msix && Same(app.Architecture, oldAppArch)
+            if (old.Kind is InstallerKind.Msi or InstallerKind.Msix
+                && (Same(app.Architecture, oldAppArch) || Same(app.Architecture, old.Architecture))
                 && fresh.Architecture is "x86" or "x64" or "arm64")
             {
                 var nextAppArch = Same(fresh.Architecture, "x86") ? "x64" : fresh.Architecture;
@@ -176,10 +177,16 @@ public sealed class InstallerUpdate
 
         foreach (var (type, _, step) in Updated.AllSteps())
         {
-            var field = step.Type == "msix-install" ? "PackagePath" : "FilePath";
-            var linked = file.Folder == PackageFolder.Files && step.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install" or "msp" or "msp-user"
+            var field = step.Type switch
+            {
+                "msix-install" => "PackagePath",
+                "new-mst" => "MsiPath",
+                _ => "FilePath",
+            };
+            var linked = file.Folder == PackageFolder.Files
+                && step.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install" or "msp" or "msp-user" or "new-mst"
                 && Same(step.Get(field).Trim().Replace('/', '\\'), previousTarget);
-            linkedInstall |= linked && type == DeploymentType.Install && step.Enabled;
+            linkedInstall |= linked && step.Type != "new-mst" && type == DeploymentType.Install && step.Enabled;
             var changed = false;
             if (linked && previousTarget != file.RelativeTarget)
             {
@@ -267,9 +274,35 @@ public sealed class InstallerUpdate
                     Warnings.Add("Check the custom detection script for references to the previous version.");
                 }
             }
-            else if (previousVersion.Length > 0 && Updated.App.Version != previousVersion)
+            else
             {
-                changed = ProjectLinks.UpdateVersion(rule, previousVersion, Updated.App.Version);
+                if (rule.Kind == DetectionKind.Registry
+                    && old.Kind == InstallerKind.Msi
+                    && DetectionSuggestions.IsProductCode(old.ProductCode)
+                    && RegistryTarget.For(rule) is { IsValid: true, IsMachine: true } regTarget
+                    && regTarget.ItemPath.StartsWith(RegistryTarget.Uninstall, StringComparison.OrdinalIgnoreCase)
+                    && SameCode(regTarget.ItemPath[RegistryTarget.Uninstall.Length..], old.ProductCode))
+                {
+                    var freshCode = Guid.Parse(fresh.ProductCode.Trim()).ToString("B").ToUpperInvariant();
+                    var use32Bit = fresh.Architecture.Length > 0 ? Same(fresh.Architecture, "x86") : regTarget.Is32Bit;
+                    var nextPath = RegistryTarget.Parse(DetectionSuggestions.UninstallKey + freshCode, is32Bit: use32Bit).EditorPath;
+                    if (rule.Path != nextPath || rule.Check32BitOn64System)
+                    {
+                        rule.Path = nextPath;
+                        rule.Check32BitOn64System = false;
+                        changed = true;
+                    }
+
+                    if (old.ProductVersion.Length > 0 && old.ProductVersion != fresh.ProductVersion)
+                    {
+                        changed |= ProjectLinks.UpdateVersion(rule, old.ProductVersion, fresh.ProductVersion);
+                    }
+                }
+
+                if (previousVersion.Length > 0 && Updated.App.Version != previousVersion)
+                {
+                    changed |= ProjectLinks.UpdateVersion(rule, previousVersion, Updated.App.Version);
+                }
             }
 
             if (changed)

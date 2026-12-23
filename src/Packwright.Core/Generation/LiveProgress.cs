@@ -351,6 +351,7 @@ public static class LiveProgress
                 [switch]$ThrowOnFailure
             )
 
+            $script:packwrightExitCompleted = $false
             $ignored = $false
             foreach ($code in $IgnoreExitCodes)
             {
@@ -364,6 +365,7 @@ public static class LiveProgress
             if ($ignored)
             {
                 Write-ADTLogEntry -Message "Exit code [$ExitCode] is ignored; continuing."
+                $script:packwrightExitCompleted = $true
                 return
             }
 
@@ -371,6 +373,7 @@ public static class LiveProgress
             if ($successList -contains $ExitCode)
             {
                 Write-ADTLogEntry -Message "Execution completed successfully with exit code [$ExitCode]."
+                $script:packwrightExitCompleted = $true
                 return
             }
 
@@ -382,6 +385,7 @@ public static class LiveProgress
                 {
                     $adtSession.SetExitCode($ExitCode)
                 }
+                $script:packwrightExitCompleted = $true
                 return
             }
 
@@ -1057,13 +1061,22 @@ public static class LiveProgress
             }
 
             $effectiveSuccess = if ($SuccessExitCodes.Count -gt 0) { @($SuccessExitCodes) } else { @($adtSession.AppSuccessExitCodes) }
-            if ($Action -eq 'Uninstall' -and -not ($effectiveSuccess -contains 1605))
+            if ($Action -eq 'Uninstall')
             {
-                $effectiveSuccess = @($effectiveSuccess) + @(1605)
+                foreach ($absentCode in @(1605, 1614))
+                {
+                    if (-not ($effectiveSuccess -contains $absentCode))
+                    {
+                        $effectiveSuccess = @($effectiveSuccess) + @($absentCode)
+                    }
+                }
             }
 
             Complete-PackwrightExitCode -ExitCode $exitCode -SuccessExitCodes $effectiveSuccess -RebootExitCodes $RebootExitCodes -IgnoreExitCodes $IgnoreExitCodes -Detail $msiMsg -ThrowOnFailure:$ThrowOnFailure
-            Show-ADTInstallationProgress -StatusMessage (Format-PackwrightProgressMessage -Message $base.Message -Percent $ProgressEnd) -StatusMessageDetail $base.Detail -StatusBarPercentage ([double]$ProgressEnd)
+            if ($script:packwrightExitCompleted)
+            {
+                Show-ADTInstallationProgress -StatusMessage (Format-PackwrightProgressMessage -Message $base.Message -Percent $ProgressEnd) -StatusMessageDetail $base.Detail -StatusBarPercentage ([double]$ProgressEnd)
+            }
         }
         """;
 
@@ -1119,10 +1132,12 @@ public static class LiveProgress
             $hasCustomDetail = ![string]::IsNullOrWhiteSpace($ProgressDetail)
 
             $handle = Start-ADTProcess @launchParams -NoWait -PassThru
+            $taskProp = if ($null -ne $handle) { $handle.PSObject.Properties['Task'] } else { $null }
+            $task = if ($null -ne $taskProp) { $taskProp.Value } else { $null }
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $lastBucket = 0
 
-            while ($null -ne $handle -and $null -ne $handle.Task -and -not $handle.Task.IsCompleted)
+            while ($null -ne $task -and -not $task.IsCompleted)
             {
                 Start-Sleep -Milliseconds 250
                 $elapsedSec = [int][Math]::Floor($sw.Elapsed.TotalSeconds)
@@ -1154,7 +1169,7 @@ public static class LiveProgress
                 }
             }
 
-            $result = if ($null -ne $handle -and $null -ne $handle.Task) { $handle.Task.GetAwaiter().GetResult() } else { $null }
+            $result = if ($null -ne $task) { $task.GetAwaiter().GetResult() } elseif ($null -ne $handle -and $null -ne $handle.PSObject.Properties['ExitCode']) { $handle } else { $null }
             if ($null -ne $result)
             {
                 foreach ($streamName in @('StdOut', 'StdErr'))
@@ -1226,10 +1241,12 @@ public static class LiveProgress
             $hasCustomDetail = ![string]::IsNullOrWhiteSpace($ProgressDetail)
 
             $handle = Start-ADTProcess @launchParams -NoWait -PassThru
+            $taskProp = if ($null -ne $handle) { $handle.PSObject.Properties['Task'] } else { $null }
+            $task = if ($null -ne $taskProp) { $taskProp.Value } else { $null }
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $lastBucket = 0
 
-            while ($null -ne $handle -and $null -ne $handle.Task -and -not $handle.Task.IsCompleted)
+            while ($null -ne $task -and -not $task.IsCompleted)
             {
                 Start-Sleep -Milliseconds 250
                 $elapsedSec = [int][Math]::Floor($sw.Elapsed.TotalSeconds)
@@ -1250,7 +1267,7 @@ public static class LiveProgress
                 }
             }
 
-            $result = if ($null -ne $handle -and $null -ne $handle.Task) { $handle.Task.GetAwaiter().GetResult() } else { $null }
+            $result = if ($null -ne $task) { $task.GetAwaiter().GetResult() } elseif ($null -ne $handle -and $null -ne $handle.PSObject.Properties['ExitCode']) { $handle } else { $null }
             if ($null -ne $result)
             {
                 foreach ($streamName in @('StdOut', 'StdErr'))

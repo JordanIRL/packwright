@@ -6,10 +6,10 @@ internal static class RemovalProfileRunner
     public const string Script = """
         function Clear-StaleProfileRunnerStage
         {
+            $cutoff = (Get-Date).ToUniversalTime().AddMinutes(-60)
+            $programFiles = [Environment]::GetFolderPath('ProgramFiles')
             try
             {
-                $cutoff = (Get-Date).ToUniversalTime().AddMinutes(-60)
-                $programFiles = [Environment]::GetFolderPath('ProgramFiles')
                 foreach ($dir in @(Get-ChildItem -LiteralPath $programFiles -Directory -Filter 'Packwright-Remove-*' -ErrorAction SilentlyContinue))
                 {
                     if ($dir.Name -notmatch '\APackwright-Remove-[0-9a-f]{32}\z') { continue }
@@ -19,7 +19,19 @@ internal static class RemovalProfileRunner
                         try
                         {
                             $staleScript = Join-Path $dir.FullName 'Remediate.ps1'
-                            if ([System.IO.File]::Exists($staleScript)) { [System.IO.File]::Delete($staleScript) }
+                            if ([System.IO.File]::Exists($staleScript))
+                            {
+                                $scriptAttrs = [System.IO.File]::GetAttributes($staleScript)
+                                if ($scriptAttrs -band [IO.FileAttributes]::ReadOnly)
+                                {
+                                    [System.IO.File]::SetAttributes($staleScript, ($scriptAttrs -band (-bnot [IO.FileAttributes]::ReadOnly)))
+                                }
+                                [System.IO.File]::Delete($staleScript)
+                            }
+                            if ($dir.Attributes -band [IO.FileAttributes]::ReadOnly)
+                            {
+                                $dir.Attributes = $dir.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly)
+                            }
                             [System.IO.Directory]::Delete($dir.FullName)
                         }
                         catch { }
@@ -27,6 +39,49 @@ internal static class RemovalProfileRunner
                 }
             }
             catch { }
+
+            $scheduler = $null
+            $root = $null
+            $tasks = $null
+            try
+            {
+                $scheduler = New-Object -ComObject 'Schedule.Service'
+                $null = $scheduler.Connect()
+                $root = $scheduler.GetFolder('\')
+                $tasks = $root.GetTasks(1)
+                foreach ($task in @($tasks))
+                {
+                    try
+                    {
+                        if ($task.Name -notmatch '\A(Packwright-Remove-[0-9a-f]{32})-[23]\z') { continue }
+                        if ($task.State -eq 4) { continue }
+                        $stageDir = Join-Path $programFiles $Matches[1]
+                        $stageItem = Get-Item -LiteralPath $stageDir -Force -ErrorAction SilentlyContinue
+                        if (!$stageItem -or $stageItem.LastWriteTimeUtc -lt $cutoff)
+                        {
+                            try { $null = $root.DeleteTask($task.Name, 0) } catch { }
+                        }
+                    }
+                    finally
+                    {
+                        if ($task -and [System.Runtime.InteropServices.Marshal]::IsComObject($task))
+                        {
+                            try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($task) } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                foreach ($com in @($tasks, $root, $scheduler))
+                {
+                    if ($com -and [System.Runtime.InteropServices.Marshal]::IsComObject($com))
+                    {
+                        try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($com) } catch { }
+                    }
+                }
+            }
         }
 
         function Invoke-ProfileRemoval($Hive, [switch]$CleanupOnly, [int]$CopyCount = 1)
@@ -98,7 +153,11 @@ internal static class RemovalProfileRunner
                         # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. Only System and admins can change the task.
                         $task = $root.RegisterTaskDefinition($name, $definition, 18, $sid, $null, $mode, 'D:P(A;;GA;;;SY)(A;;GA;;;BA)')
                         $before = $task.LastRunTime
-                        $null = $task.Run($null)
+                        $running = $task.Run($null)
+                        if ($running -and [System.Runtime.InteropServices.Marshal]::IsComObject($running))
+                        {
+                            try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($running) } catch { }
+                        }
                         $submitted = $true
                         $timer = [System.Diagnostics.Stopwatch]::StartNew()
                         do
@@ -153,6 +212,14 @@ internal static class RemovalProfileRunner
                         {
                             Add-FailureReason "Profile task for $sid failed: $($_.Exception.Message)"
                             return $false
+                        }
+                        $lastSessionError = if ($_.Exception -and $_.Exception.HResult)
+                        {
+                            '0x{0:X8}' -f ([long]$_.Exception.HResult -band 4294967295L)
+                        }
+                        else
+                        {
+                            $_.Exception.Message
                         }
                     }
                     finally

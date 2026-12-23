@@ -966,7 +966,9 @@ public static class ScriptGenerator
         w.Line("            if ($_.Name -match 'PSAppDeployToolkit\\..+$')");
         w.Line("            {");
         w.Line("                Get-ChildItem -LiteralPath $_.FullName -Recurse -File | Unblock-File -ErrorAction Ignore");
-        w.Line("                Import-Module -Name $_.FullName -Force");
+        w.Line("                $extManifest = Join-Path -Path $_.FullName -ChildPath \"$($_.Name).psd1\"");
+        w.Line("                $extModule = if (Test-Path -LiteralPath $extManifest -PathType Leaf) { $extManifest } else { Join-Path -Path $_.FullName -ChildPath \"$($_.Name).psm1\" }");
+        w.Line("                Import-Module -Name ([System.Management.Automation.WildcardPattern]::Escape($(if (Test-Path -LiteralPath $extModule -PathType Leaf) { $extModule } else { $_.FullName }))) -Force");
         w.Line("            }");
         w.Line("        }");
         w.Line("    }");

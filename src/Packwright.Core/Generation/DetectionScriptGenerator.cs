@@ -56,6 +56,7 @@ public static class DetectionScriptGenerator
         if (includeUserHive)
         {
             sb.AppendLine("    'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'");
+            sb.AppendLine("    'HKCU:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'");
         }
 
         sb.AppendLine(")");
@@ -99,7 +100,7 @@ public static class DetectionScriptGenerator
         sb.AppendLine();
         AppendConvertToDetectionVersion(sb);
         sb.AppendLine();
-        sb.AppendLine("$package = Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $packageName } | Sort-Object -Property { ConvertTo-DetectionVersion $_.Version } -Descending | Select-Object -First 1");
+        sb.AppendLine("$package = try { Get-AppxProvisionedPackage -Online -ErrorAction Stop | Where-Object { $_.DisplayName -eq $packageName } | Sort-Object -Property { ConvertTo-DetectionVersion $_.Version } -Descending | Select-Object -First 1 } catch { $null }");
         sb.AppendLine("if ($package)");
         sb.AppendLine("{");
         sb.AppendLine("    if (!$requiredVersion)");
@@ -125,7 +126,7 @@ public static class DetectionScriptGenerator
     {
         sb.AppendLine("function ConvertTo-DetectionVersion([string]$Value)");
         sb.AppendLine("{");
-        sb.AppendLine("    $clean = ($Value -replace '[^0-9\\.].*$', '').Trim('.')");
+        sb.AppendLine("    $clean = (($Value.Trim() -replace '^[vV](?=\\d)', '') -replace '[^0-9\\.].*$', '').Trim('.')");
         sb.AppendLine("    $parts = @($clean -split '\\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)");
         sb.AppendLine("    if ($parts.Count -eq 0) { return $null }");
         sb.AppendLine("    while ($parts.Count -lt 4) { $parts += '0' }");

@@ -153,7 +153,7 @@ public static class StepEmitter
     public static IReadOnlyList<string> FormatCall(string command, IReadOnlyList<(string Name, string Value)> parameters, string splatName = "params")
     {
         var inline = StepCatalog.CommandLine(command, parameters);
-        if (inline.Length <= MaxInlineLength && !inline.Contains('\n'))
+        if (inline.Length <= MaxInlineLength && !inline.Contains('\n') && !inline.Contains('\r'))
         {
             return [inline];
         }
@@ -348,6 +348,19 @@ public static class StepEmitter
             if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
                 p = p[prefix.Length..];
+            }
+        }
+
+        if (p.StartsWith("Registry::", StringComparison.OrdinalIgnoreCase))
+        {
+            var afterRegistry = p["Registry::".Length..];
+            foreach (var shortHive in new[] { "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU" })
+            {
+                if (afterRegistry.StartsWith(shortHive + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    p = afterRegistry;
+                    break;
+                }
             }
         }
 

@@ -37,7 +37,7 @@ public static class DetectionTestGenerator
         {
             var powershell = scriptRule.RunAs32Bit
                 ? "\"$env:WinDir\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\""
-                : "\"$env:WinDir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\"";
+                : "$(if ([System.Environment]::Is64BitOperatingSystem -and -not [System.Environment]::Is64BitProcess) { \"$env:WinDir\\SysNative\\WindowsPowerShell\\v1.0\\powershell.exe\" } else { \"$env:WinDir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" })";
             L($"    $scriptPath = Join-Path -Path $PSScriptRoot -ChildPath '{DetectionScriptFileName}'");
             L("    # Capture STDOUT and STDERR separately via Process so STDERR never throws in Windows PowerShell 5.1");
             L("    # and any STDERR output fails detection, matching Intune Win32 detection behaviour.");
@@ -167,12 +167,15 @@ public static class DetectionTestGenerator
                         switch (rule.FileType)
                         {
                             case FileDetectionType.Version:
+                                yield return "if ($item.PSIsContainer) { return @{ passed = $false; detail = \"$path is a folder, not a file.\" } }";
                                 yield return "$info = $item.VersionInfo";
+                                yield return "if ($null -eq $info -or ([System.String]::IsNullOrEmpty($info.FileVersion) -and $info.FileMajorPart -eq 0 -and $info.FileMinorPart -eq 0 -and $info.FileBuildPart -eq 0 -and $info.FilePrivatePart -eq 0)) { return @{ passed = $false; detail = \"$path has no version information.\" } }";
                                 yield return "$actual = [System.Version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)";
                                 yield return $"$expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.Value.Trim())}";
                                 yield return "$what = \"File version is $actual.\"";
                                 break;
                             case FileDetectionType.Size:
+                                yield return "if ($item.PSIsContainer) { return @{ passed = $false; detail = \"$path is a folder, not a file.\" } }";
                                 yield return "$actual = [System.Math]::Round($item.Length / 1MB, 2)";
                                 yield return $"$expected = [System.Double]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture)";
                                 yield return "$what = \"File size is $actual MB.\"";
@@ -220,8 +223,8 @@ public static class DetectionTestGenerator
                         switch (rule.RegistryType)
                         {
                             case RegistryDetectionType.Integer:
-                                yield return "    $actual = [System.Int64]$raw";
                                 yield return $"    $expected = [System.Int64]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture)";
+                                yield return "    $actual = if ($raw -is [System.Int32] -and $raw -lt 0 -and $expected -gt [System.Int32]::MaxValue) { [System.Int64]$raw -band 4294967295L } else { [System.Int64]$raw }";
                                 break;
                             case RegistryDetectionType.Version:
                                 yield return "    $actual = ConvertTo-PwVersion -Value ([System.String]$raw)";
@@ -252,7 +255,7 @@ public static class DetectionTestGenerator
         # Versions are compared with four parts, so 2.4.1 and 2.4.1.0 are the same version.
         function ConvertTo-PwVersion([System.String]$Value)
         {
-            $clean = ($Value -replace '[^0-9\.].*$', '').Trim('.')
+            $clean = (($Value.Trim() -replace '^[vV](?=\d)', '') -replace '[^0-9\.].*$', '').Trim('.')
             $parts = @($clean -split '\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)
             if ($parts.Count -eq 0) { return $null }
             while ($parts.Count -lt 4) { $parts += '0' }
@@ -278,9 +281,24 @@ public static class DetectionTestGenerator
 
         function Expand-PwPath([System.String]$Path, [System.Boolean]$Use32Bit)
         {
-            if ($Use32Bit -and [System.Environment]::Is64BitOperatingSystem)
+            if ([System.Environment]::Is64BitOperatingSystem)
             {
-                $Path = $Path -replace '%ProgramFiles%', '%ProgramFiles(x86)%' -replace '%CommonProgramFiles%', '%CommonProgramFiles(x86)%' -replace '\\System32(?=\\|$)', '\SysWOW64'
+                if ($Use32Bit)
+                {
+                    $Path = $Path -replace '%ProgramFiles%', '%ProgramFiles(x86)%' -replace '%CommonProgramFiles%', '%CommonProgramFiles(x86)%' -replace '\\System32(?=\\|$)', '\SysWOW64'
+                    $pf64 = if ([System.Environment]::Is64BitProcess) { $env:ProgramFiles } else { $env:ProgramW6432 }
+                    $pf32 = ${env:ProgramFiles(x86)}
+                    if ($pf64 -and $pf32 -and $Path.StartsWith($pf64.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase))
+                    {
+                        $Path = $pf32.TrimEnd('\') + $Path.Substring($pf64.TrimEnd('\').Length)
+                    }
+                }
+                elseif (-not [System.Environment]::Is64BitProcess)
+                {
+                    if ($env:ProgramW6432) { $Path = $Path -replace '%ProgramFiles%', '%ProgramW6432%' }
+                    if ($env:CommonProgramW6432) { $Path = $Path -replace '%CommonProgramFiles%', '%CommonProgramW6432%' }
+                    $Path = $Path -replace '\\System32(?=\\|$)', '\SysNative'
+                }
             }
             return [System.Environment]::ExpandEnvironmentVariables($Path)
         }

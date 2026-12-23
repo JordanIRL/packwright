@@ -70,24 +70,54 @@ public sealed partial class RemovalPlan
     [
         ("${env:ProgramFiles(x86)}", "$envProgramFilesX86"),
         ("%ProgramFiles(x86)%", "$envProgramFilesX86"),
+        ("${env:ProgramW6432}", "$envProgramFiles"),
+        ("$env:ProgramW6432", "$envProgramFiles"),
+        ("%ProgramW6432%", "$envProgramFiles"),
+        ("${env:ProgramFiles}", "$envProgramFiles"),
         ("$env:ProgramFiles", "$envProgramFiles"),
         ("%ProgramFiles%", "$envProgramFiles"),
         ("${env:CommonProgramFiles(x86)}", "$envCommonProgramFilesX86"),
         ("%CommonProgramFiles(x86)%", "$envCommonProgramFilesX86"),
+        ("${env:CommonProgramW6432}", "$envCommonProgramFiles"),
+        ("$env:CommonProgramW6432", "$envCommonProgramFiles"),
+        ("%CommonProgramW6432%", "$envCommonProgramFiles"),
+        ("${env:CommonProgramFiles}", "$envCommonProgramFiles"),
         ("$env:CommonProgramFiles", "$envCommonProgramFiles"),
         ("%CommonProgramFiles%", "$envCommonProgramFiles"),
+        ("${env:ProgramData}", "$envProgramData"),
         ("$env:ProgramData", "$envProgramData"),
         ("%ProgramData%", "$envProgramData"),
+        ("${env:ALLUSERSPROFILE}", "$envAllUsersProfile"),
         ("$env:ALLUSERSPROFILE", "$envAllUsersProfile"),
         ("%ALLUSERSPROFILE%", "$envAllUsersProfile"),
+        ("${env:PUBLIC}", "$envPublic"),
         ("$env:PUBLIC", "$envPublic"),
         ("%PUBLIC%", "$envPublic"),
+        ("${env:SystemDrive}", "$envSystemDrive"),
         ("$env:SystemDrive", "$envSystemDrive"),
         ("%SystemDrive%", "$envSystemDrive"),
+        ("${env:SystemRoot}", "$envSystemRoot"),
         ("$env:SystemRoot", "$envSystemRoot"),
         ("%SystemRoot%", "$envSystemRoot"),
+        ("${env:WINDIR}", "$envWinDir"),
         ("$env:WINDIR", "$envWinDir"),
         ("%WINDIR%", "$envWinDir"),
+    ];
+
+    private static readonly (string Prefix, string ProfileRelativePrefix)[] ProfileEnvPathNormalisations =
+    [
+        ("${env:APPDATA}", @"AppData\Roaming"),
+        ("$env:APPDATA", @"AppData\Roaming"),
+        ("%APPDATA%", @"AppData\Roaming"),
+        ("$envAppData", @"AppData\Roaming"),
+        ("${env:LOCALAPPDATA}", @"AppData\Local"),
+        ("$env:LOCALAPPDATA", @"AppData\Local"),
+        ("%LOCALAPPDATA%", @"AppData\Local"),
+        ("$envLocalAppData", @"AppData\Local"),
+        ("${env:USERPROFILE}", string.Empty),
+        ("$env:USERPROFILE", string.Empty),
+        ("%USERPROFILE%", string.Empty),
+        ("$envUserProfile", string.Empty),
     ];
 
     private static readonly HashSet<string> GenericProductWords = new(StringComparer.OrdinalIgnoreCase)
@@ -675,8 +705,51 @@ public sealed partial class RemovalPlan
             }
         }
 
-        Add("Folders", Cleanup.Folders, NormalizeCleanupPath, checkVariables: true);
-        Add("Files", Cleanup.Files, NormalizeCleanupPath, checkVariables: true);
+        // Redirect per-user %APPDATA% / %LOCALAPPDATA% / %USERPROFILE% entries placed in machine Folders or Files into ProfilePaths.
+        void AddMachineOrProfileItems(string key, List<string> machineTarget)
+        {
+            foreach (var raw in Ps.SplitList(step.Get(key)))
+            {
+                if (TryNormalizeProfileCleanupPath(raw, out var profileRel))
+                {
+                    if (profileRel is not null && !Cleanup.ProfilePaths.Contains(profileRel, StringComparer.OrdinalIgnoreCase))
+                    {
+                        Cleanup.ProfilePaths.Add(profileRel);
+                    }
+
+                    continue;
+                }
+
+                var item = NormalizeCleanupPath(raw);
+                if (item is null)
+                {
+                    continue;
+                }
+
+                if (PackageCachePath().IsMatch(item.Trim().Trim('"', '\'').Replace('/', '\\')))
+                {
+                    continue;
+                }
+
+                if (!UsesKnownVariables(item))
+                {
+                    if (!LeftOut.Contains(item, StringComparer.OrdinalIgnoreCase))
+                    {
+                        LeftOut.Add(item);
+                    }
+
+                    continue;
+                }
+
+                if (!machineTarget.Contains(item, StringComparer.OrdinalIgnoreCase))
+                {
+                    machineTarget.Add(item);
+                }
+            }
+        }
+
+        AddMachineOrProfileItems("Folders", Cleanup.Folders);
+        AddMachineOrProfileItems("Files", Cleanup.Files);
 
         // Redirect HKCU entries accidentally listed in machine RegistryKeys to UserKeys so SYSTEM cleans each profile.
         foreach (var raw in Ps.SplitList(step.Get("RegistryKeys")))
@@ -704,7 +777,7 @@ public sealed partial class RemovalPlan
             }
         }
 
-        Add("ProfilePaths", Cleanup.ProfilePaths, p => p.Trim().Replace('/', '\\').TrimStart('\\') is { Length: > 0 } rel ? rel : null);
+        Add("ProfilePaths", Cleanup.ProfilePaths, NormalizeProfileCleanupPath);
         Add("UserKeys", Cleanup.UserKeys, UserKeyPath);
         Add("EmptyFolders", Cleanup.EmptyFolders, NormalizeCleanupPath, checkVariables: true);
         Add("EmptyKeys", Cleanup.EmptyKeys, k => StepEmitter.NormalizeRegistryProviderPath(k.Trim().Replace('/', '\\')));
@@ -731,6 +804,48 @@ public sealed partial class RemovalPlan
         }
 
         return path;
+    }
+
+    private static bool TryNormalizeProfileCleanupPath(string raw, out string? profileRelativePath)
+    {
+        profileRelativePath = null;
+        var path = raw.Trim().Replace('/', '\\');
+        foreach (var (prefix, relativePrefix) in ProfileEnvPathNormalisations)
+        {
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                && (path.Length == prefix.Length || path[prefix.Length] == '\\'))
+            {
+                var rest = path[prefix.Length..].TrimStart('\\');
+                var combined = string.IsNullOrEmpty(relativePrefix)
+                    ? rest
+                    : string.IsNullOrEmpty(rest) ? relativePrefix : $"{relativePrefix}\\{rest}";
+                combined = combined.TrimEnd('\\');
+                if (combined.Length > 0
+                    && !combined.Equals("AppData", StringComparison.OrdinalIgnoreCase)
+                    && !combined.Equals(@"AppData\Local", StringComparison.OrdinalIgnoreCase)
+                    && !combined.Equals(@"AppData\LocalLow", StringComparison.OrdinalIgnoreCase)
+                    && !combined.Equals(@"AppData\Roaming", StringComparison.OrdinalIgnoreCase)
+                    && !combined.Contains("$(", StringComparison.Ordinal)
+                    && !combined.Contains("${", StringComparison.Ordinal))
+                {
+                    profileRelativePath = combined;
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? NormalizeProfileCleanupPath(string raw)
+    {
+        if (TryNormalizeProfileCleanupPath(raw, out var profileRel))
+        {
+            return profileRel;
+        }
+
+        return raw.Trim().Replace('/', '\\').TrimStart('\\') is { Length: > 0 } rel ? rel : null;
     }
 
     /// <summary>HKCU\Software\Contoso, HKCU:\Software\Contoso, Registry::HKEY_CURRENT_USER\Software\Contoso and Software\Contoso all become Software\Contoso.</summary>

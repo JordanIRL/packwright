@@ -296,28 +296,25 @@ public static class IntuneArtifacts
                 if ($null -ne $Body)
                 {
                     $request.Body = ConvertTo-Json -InputObject $Body -Depth 10 -Compress
-                    $request.ContentType = 'application/json'
+                    $request.ContentType = 'application/json; charset=utf-8'
                 }
 
                 Invoke-MgGraphRequest @request
             }
-            """);
-        if (categories.Count > 0 || scopeTags.Count > 0)
-        {
-            Raw("""
 
-                function Get-GraphList([System.String]$Path)
+            function Get-GraphList([System.String]$Path)
+            {
+                $page = Invoke-Graph -Method GET -Path $Path
+                if ($null -ne $page) { $page.value }
+                while ($null -ne $page)
                 {
-                    $page = Invoke-Graph -Method GET -Path $Path
-                    $page.value
-                    while ($page.'@odata.nextLink')
-                    {
-                        $page = Invoke-MgGraphRequest -Method GET -Uri $page.'@odata.nextLink'
-                        $page.value
-                    }
+                    $nextLink = if ($page -is [System.Collections.IDictionary]) { $page['@odata.nextLink'] } elseif ($page.PSObject.Properties['@odata.nextLink']) { $page.'@odata.nextLink' } else { $null }
+                    if (!$nextLink) { break }
+                    $page = Invoke-MgGraphRequest -Method GET -Uri $nextLink
+                    if ($null -ne $page) { $page.value }
                 }
-                """);
-        }
+            }
+            """);
 
         if (readsFiles)
         {
@@ -356,7 +353,11 @@ public static class IntuneArtifacts
                 }
                 elseif ($Assignment.settings)
                 {
-                    $settings = $Assignment.settings
+                    $settings = @{}
+                    foreach ($prop in $Assignment.settings.PSObject.Properties)
+                    {
+                        $settings[$prop.Name] = $prop.Value
+                    }
                 }
 
                 if ($AutoUpdate -and $Assignment.intent -eq 'available' -and $Assignment.target.'@odata.type' -ne '#microsoft.graph.exclusionGroupAssignmentTarget')
@@ -364,6 +365,10 @@ public static class IntuneArtifacts
                     if (!$settings)
                     {
                         $settings = @{ '@odata.type' = '#microsoft.graph.win32LobAppAssignmentSettings' }
+                    }
+                    elseif (!$settings.ContainsKey('@odata.type'))
+                    {
+                        $settings['@odata.type'] = '#microsoft.graph.win32LobAppAssignmentSettings'
                     }
 
                     $settings['autoUpdateSettings'] = @{ '@odata.type' = '#microsoft.graph.win32LobAppAutoUpdateSettings'; autoUpdateSupersededApps = 'enabled' }
@@ -430,7 +435,9 @@ public static class IntuneArtifacts
             L(line);
         }
 
-        L("$result.tenantId = [System.String](Get-MgContext).TenantId");
+        L("$mgContext = Get-MgContext");
+        L("if (!$mgContext -or !$mgContext.TenantId) { throw 'Not signed in to Microsoft Graph.' }");
+        L("$result.tenantId = [System.String]$mgContext.TenantId");
 
         if (scopeTags.Count > 0)
         {
@@ -713,21 +720,25 @@ public static class IntuneArtifacts
 
             # Link this version to the earlier one. Intune then updates or replaces it on devices this version is assigned to.
             $previous = $null
-            foreach ($candidate in @($SupersedeAppId -split '[,;\s]+' | Where-Object { $_ }))
+            $supersedenceLookupFailed = $false
+            $supersedenceCandidates = @($SupersedeAppId -split '[,;\s]+' | Where-Object { $_ -match '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' })
+            foreach ($candidate in $supersedenceCandidates)
             {
-                if ($candidate -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
-                {
-                    continue
-                }
-
                 try
                 {
                     $found = Invoke-Graph -Method GET -Path "deviceAppManagement/mobileApps/$candidate"
                 }
                 catch
                 {
-                    # Not in this tenant, or deleted.
-                    continue
+                    if (Test-GraphNotFoundError $_)
+                    {
+                        # Not in this tenant, or deleted.
+                        continue
+                    }
+
+                    $supersedenceLookupFailed = $true
+                    Add-PublishWarning "Couldn't check the earlier version '$candidate': $(Format-PublishError $_)"
+                    break
                 }
 
                 if ($found.'@odata.type' -eq '#microsoft.graph.win32LobApp')
@@ -737,7 +748,7 @@ public static class IntuneArtifacts
                 }
             }
 
-            if ($SupersedeAppId -and !$previous)
+            if ($SupersedeAppId -and !$previous -and !$supersedenceLookupFailed)
             {
                 Add-PublishWarning "The earlier version isn't in this tenant any more, so this version doesn't supersede it."
             }
@@ -771,7 +782,7 @@ public static class IntuneArtifacts
                 }
                 catch
                 {
-                    Add-PublishWarning "Couldn't link it to '$($previous.displayName)': $($_.Exception.Message)"
+                    Add-PublishWarning "Couldn't link it to '$($previous.displayName)': $(Format-PublishError $_)"
                     $previous = $null
                 }
             }
@@ -780,7 +791,7 @@ public static class IntuneArtifacts
             {
                 try
                 {
-                    $assignments = @((Invoke-Graph -Method GET -Path "deviceAppManagement/mobileApps/$($previous.id)/assignments").value | Where-Object { $_ })
+                    $assignments = @(Get-GraphList -Path "deviceAppManagement/mobileApps/$($previous.id)/assignments" | Where-Object { $_ })
                     if ($assignments.Count -eq 0)
                     {
                         Add-PublishWarning "'$($previous.displayName)' has no assignments to copy."
@@ -795,7 +806,7 @@ public static class IntuneArtifacts
                         {
                             # Copy them unchanged if Intune doesn't take auto-update on one of them.
                             $null = Invoke-Graph -Method POST -Path "$appPath/assign" -Body @{ mobileAppAssignments = @($assignments | ForEach-Object { ConvertTo-AssignmentCopy -Assignment $_ }) }
-                            Add-PublishWarning "Copied the assignments without updating copies people installed from Company Portal: $($_.Exception.Message)"
+                            Add-PublishWarning "Copied the assignments without updating copies people installed from Company Portal: $(Format-PublishError $_)"
                         }
 
                         $result.assignmentsCopied = $assignments.Count
@@ -803,7 +814,7 @@ public static class IntuneArtifacts
                 }
                 catch
                 {
-                    Add-PublishWarning "Couldn't copy the assignments of '$($previous.displayName)': $($_.Exception.Message)"
+                    Add-PublishWarning "Couldn't copy the assignments of '$($previous.displayName)': $(Format-PublishError $_)"
                 }
             }
 
@@ -896,7 +907,7 @@ public static class IntuneArtifacts
 
     /// <summary>A file date as Intune stores it, such as 2026-01-31T00:00:00.000Z for 2026-01-31.</summary>
     private static string GraphDate(string value) =>
-        DateTime.TryParse(value.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+        DateTime.TryParse(value.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date)
             ? date.ToString("yyyy-MM-dd'T'HH:mm:ss'.000Z'", CultureInfo.InvariantCulture)
             : value.Trim();
 

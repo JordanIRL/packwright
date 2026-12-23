@@ -39,12 +39,33 @@ internal static class PublishResultScript
             $warnings.Add($Message)
         }
 
+        function Format-PublishError($ErrorRecord)
+        {
+            $detail = if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) { [System.String]$ErrorRecord.ErrorDetails.Message } else { '' }
+            $message = [System.String]$ErrorRecord.Exception.Message
+            if ($detail -and $detail -ne $message -and !$message.Contains($detail)) { return "$message $detail".Trim() }
+            return $message
+        }
+
+        function Test-GraphNotFoundError($ErrorRecord)
+        {
+            $ex = $ErrorRecord.Exception
+            while ($ex)
+            {
+                if ($ex.PSObject.Properties['ResponseStatusCode'] -and [int]$ex.ResponseStatusCode -eq 404) { return $true }
+                if ($ex.PSObject.Properties['Response'] -and $ex.Response -and $ex.Response.PSObject.Properties['StatusCode'] -and [int]$ex.Response.StatusCode -eq 404) { return $true }
+                $ex = $ex.InnerException
+            }
+            $detail = if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) { [System.String]$ErrorRecord.ErrorDetails.Message } else { '' }
+            $msg = [System.String]$ErrorRecord.Exception.Message
+            if ("$msg`n$detail" -match '(?i)\b(?:404|NotFound|ResourceNotFound|Request_ResourceNotFound)\b') { return $true }
+            return $false
+        }
+
         # An error that stops publishing still reaches the result file.
         trap
         {
-            $detail = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { [System.String]$_.ErrorDetails.Message } else { '' }
-            $message = [System.String]$_.Exception.Message
-            $result.error = if ($detail -and $detail -ne $message -and !$message.Contains($detail)) { "$message $detail".Trim() } else { $message }
+            $result.error = Format-PublishError $_
             Write-PublishResult
             break
         }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Management.Automation.Language;
 using System.Text;
 
 namespace Packwright.Core.Generation;
@@ -164,7 +165,7 @@ public static class Ps
         if (next == '{')
         {
             var close = FindClosingBrace(value, nextIndex);
-            if (close < 0)
+            if (close < 0 || !IsValidExpandableToken(value, dollarIndex, close))
             {
                 return false;
             }
@@ -176,7 +177,7 @@ public static class Ps
         if (next == '(')
         {
             var close = FindClosingParen(value, nextIndex);
-            if (close < 0)
+            if (close < 0 || !IsValidExpandableToken(value, dollarIndex, close))
             {
                 return false;
             }
@@ -186,6 +187,15 @@ public static class Ps
         }
 
         return false;
+    }
+
+    private static bool IsValidExpandableToken(string value, int startIndex, int endIndex)
+    {
+        var quoted = "\"" + value.Substring(startIndex, endIndex - startIndex + 1) + "\"";
+        var ast = Parser.ParseInput(quoted, out _, out var errors);
+        return errors.Length == 0
+            && ast.EndBlock?.Statements is [PipelineAst { PipelineElements: [CommandExpressionAst { Expression: ExpandableStringExpressionAst str }] }]
+            && str.Extent.Text.Length == quoted.Length;
     }
 
     private static int FindClosingBrace(string value, int openIndex)
@@ -201,6 +211,11 @@ public static class Ps
 
             if (c == '`' && i + 1 < value.Length)
             {
+                if (value[i + 1] is '\r' or '\n' or '"' or '“' or '”' or '„')
+                {
+                    return -1;
+                }
+
                 i += 2;
                 continue;
             }
@@ -230,6 +245,7 @@ public static class Ps
 
             if (c is '\'' or '‘' or '’' or '‚' or '‛')
             {
+                var openQuote = c;
                 i++;
                 var closed = false;
                 while (i < value.Length)
@@ -246,6 +262,11 @@ public static class Ps
                         {
                             i += 2;
                             continue;
+                        }
+
+                        if (sc != openQuote)
+                        {
+                            return -1;
                         }
 
                         closed = true;
@@ -266,6 +287,7 @@ public static class Ps
 
             if (c is '"' or '“' or '”' or '„')
             {
+                var openQuote = c;
                 i++;
                 var closed = false;
                 while (i < value.Length)
@@ -278,12 +300,22 @@ public static class Ps
 
                     if (dc == '`' && i + 1 < value.Length)
                     {
+                        if (value[i + 1] is '\r' or '\n')
+                        {
+                            return -1;
+                        }
+
                         i += 2;
                         continue;
                     }
 
                     if (dc is '"' or '“' or '”' or '„')
                     {
+                        if (dc != openQuote)
+                        {
+                            return -1;
+                        }
+
                         closed = true;
                         i++;
                         break;

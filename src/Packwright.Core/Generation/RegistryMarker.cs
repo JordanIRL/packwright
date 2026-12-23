@@ -39,9 +39,23 @@ internal static class RegistryMarker
             {
                 $key = $root.OpenSubKey($Path, $true)
                 $created = $null -eq $key
+                $createdPath = ''
                 if ($created)
                 {
                     if ($Remove) { return }
+                    $parts = $Path -split '\\'
+                    $probe = $parts[0]
+                    for ($i = 1; $i -lt $parts.Length; $i++)
+                    {
+                        $probe = "$probe\$($parts[$i])"
+                        $existingAncestor = $root.OpenSubKey($probe, $false)
+                        if ($null -eq $existingAncestor)
+                        {
+                            $createdPath = $probe
+                            break
+                        }
+                        $existingAncestor.Dispose()
+                    }
                     $key = $root.CreateSubKey($Path)
                 }
 
@@ -58,12 +72,17 @@ internal static class RegistryMarker
                 }
                 else
                 {
-                    $saved = ConvertFrom-Json -InputObject $raw
+                    $saved = try { ConvertFrom-Json -InputObject ([string]$raw) } catch { $null }
+                    if ($null -eq $saved -or $null -eq $saved.PSObject.Properties['name'] -or $null -eq $saved.PSObject.Properties['keyOnly'])
+                    {
+                        throw "The managed detection entry metadata is invalid at $Hive\$Path. Choose a dedicated key or value."
+                    }
                     if ($saved.name -ne $Name -or $saved.keyOnly -ne [bool]$KeyOnly)
                     {
                         throw "The managed detection entry changed at $Hive\$Path. Choose a dedicated key or value."
                     }
-                    $created = $saved.created
+                    $created = [bool]$saved.created
+                    $createdPath = if ($null -ne $saved.PSObject.Properties['createdPath'] -and ![string]::IsNullOrWhiteSpace([string]$saved.createdPath)) { [string]$saved.createdPath } else { '' }
                     if ($Remove -and ($saved.kind -ne [string]$Kind -or $saved.data -cne [string]$value)) { return }
                     if ($hasValue -and ($key.GetValueKind($Name).ToString() -ne $saved.kind -or
                         [string]$key.GetValue($Name, $null, 'DoNotExpandEnvironmentNames') -cne $saved.data))
@@ -84,12 +103,27 @@ internal static class RegistryMarker
                     if ($created -and $key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0)
                     {
                         $key.Dispose()
-                        $root.DeleteSubKey($Path, $false)
+                        $key = $null
+                        $stopAt = if ($createdPath) { $createdPath } else { $Path }
+                        $curr = $Path
+                        while ($curr.Length -ge $stopAt.Length)
+                        {
+                            $check = $root.OpenSubKey($curr, $false)
+                            if ($null -eq $check) { break }
+                            $empty = ($check.ValueCount -eq 0 -and $check.SubKeyCount -eq 0)
+                            $check.Dispose()
+                            if (!$empty) { break }
+                            $root.DeleteSubKey($curr, $false)
+                            if ($curr.Equals($stopAt, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+                            $slash = $curr.LastIndexOf('\')
+                            if ($slash -le 0) { break }
+                            $curr = $curr.Substring(0, $slash)
+                        }
                     }
                     return
                 }
 
-                $record = @{ name = $Name; keyOnly = [bool]$KeyOnly; created = $created; kind = [string]$Kind; data = [string]$value }
+                $record = @{ name = $Name; keyOnly = [bool]$KeyOnly; created = [bool]$created; createdPath = $createdPath; kind = [string]$Kind; data = [string]$value }
                 $key.SetValue($Owner, (ConvertTo-Json -InputObject $record -Compress), 'String')
                 if (!$KeyOnly) { $key.SetValue($Name, $value, $Kind) }
             }

@@ -278,6 +278,7 @@ public static class RemovalRemediation
             }
             else
             {
+                Clear-StaleProfileRunnerStage
                 $hives = @(Get-UserHive)
             }
 
@@ -564,21 +565,6 @@ public static class RemovalRemediation
                     throw "$FileName is $($bytes.Length) bytes, which exceeds Intune's 200 KB ({{MaxScriptBytes}}-byte) remediation script limit."
                 }
                 [System.Convert]::ToBase64String($bytes)
-            }
-
-            function Test-GraphNotFoundError($ErrorRecord)
-            {
-                $ex = $ErrorRecord.Exception
-                while ($ex)
-                {
-                    if ($ex.PSObject.Properties['ResponseStatusCode'] -and [int]$ex.ResponseStatusCode -eq 404) { return $true }
-                    if ($ex.PSObject.Properties['Response'] -and $ex.Response -and $ex.Response.PSObject.Properties['StatusCode'] -and [int]$ex.Response.StatusCode -eq 404) { return $true }
-                    $ex = $ex.InnerException
-                }
-                $detail = if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) { [System.String]$ErrorRecord.ErrorDetails.Message } else { '' }
-                $msg = [System.String]$ErrorRecord.Exception.Message
-                if ("$msg`n$detail" -match '(?i)\b(?:404|NotFound|ResourceNotFound|Request_ResourceNotFound)\b') { return $true }
-                return $false
             }
 
             """);
@@ -1550,6 +1536,27 @@ public static class RemovalRemediation
             if (!$targets -or @($targets).Count -eq 0) { return }
 
             $isProfileTask = [bool](Get-Variable -Name ProfileOwner -ValueOnly -ErrorAction SilentlyContinue)
+            $provisionedList = $null
+            $provisionedFullNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            if (!$isProfileTask)
+            {
+                try
+                {
+                    $provisionedList = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
+                    foreach ($provItem in $provisionedList)
+                    {
+                        if ($provItem -and $provItem.PackageName) { $null = $provisionedFullNames.Add([string]$provItem.PackageName) }
+                    }
+                }
+                catch
+                {
+                    if ($scope -eq 'All')
+                    {
+                        $scanProblems.Add("Could not enumerate provisioned MSIX packages: $($_.Exception.Message)")
+                    }
+                }
+            }
+
             try
             {
                 $installed = if ($isProfileTask) { @(Get-AppxPackage -ErrorAction Stop) } else { @(Get-AppxPackage -AllUsers -ErrorAction Stop) }
@@ -1564,9 +1571,12 @@ public static class RemovalRemediation
 
                     if ($scope -eq 'User' -and !$isProfileTask)
                     {
+                        if ($pkg.PackageFullName -and $provisionedFullNames.Contains([string]$pkg.PackageFullName)) { continue }
                         foreach ($userInfo in @($pkg.PackageUserInformation))
                         {
-                            $sid = if ($userInfo -and $userInfo.UserSecurityId) { [string]$userInfo.UserSecurityId.Sid } else { '' }
+                            if (!$userInfo) { continue }
+                            if ($userInfo.PSObject.Properties['InstallState'] -and ([string]$userInfo.InstallState -in 'Staged', 'NotInstalled')) { continue }
+                            $sid = if ($userInfo.UserSecurityId) { [string]$userInfo.UserSecurityId.Sid } else { '' }
                             if ($sid -notmatch '^S-1-(5-21|12-1)(-\d+){4}$') { continue }
                             [pscustomobject]@{
                                 Name = [string]$pkg.Name
@@ -1580,6 +1590,17 @@ public static class RemovalRemediation
                     }
                     else
                     {
+                        $userSids = [System.Collections.Generic.List[string]]::new()
+                        if (!$isProfileTask -and $pkg.PSObject.Properties['PackageUserInformation'])
+                        {
+                            foreach ($userInfo in @($pkg.PackageUserInformation))
+                            {
+                                if (!$userInfo) { continue }
+                                if ($userInfo.PSObject.Properties['InstallState'] -and ([string]$userInfo.InstallState -in 'Staged', 'NotInstalled')) { continue }
+                                $sid = if ($userInfo.UserSecurityId) { [string]$userInfo.UserSecurityId.Sid } else { '' }
+                                if ($sid -match '^S-1-(5-21|12-1)(-\d+){4}$' -and !$userSids.Contains($sid)) { $userSids.Add($sid) }
+                            }
+                        }
                         [pscustomobject]@{
                             Name = [string]$pkg.Name
                             Version = [string]$pkg.Version
@@ -1587,35 +1608,32 @@ public static class RemovalRemediation
                             Kind = 'Appx'
                             Scope = if ($isProfileTask) { 'User' } else { 'AllUsers' }
                             UserSid = $null
+                            UserSids = $userSids.ToArray()
                         }
                     }
                 }
             }
             catch { $scanProblems.Add("Could not enumerate MSIX packages: $($_.Exception.Message)") }
 
-            if ($scope -eq 'All' -and !$isProfileTask)
+            if ($scope -eq 'All' -and !$isProfileTask -and $null -ne $provisionedList)
             {
-                try
+                foreach ($prov in $provisionedList)
                 {
-                    foreach ($prov in @(Get-AppxProvisionedPackage -Online -ErrorAction Stop))
+                    $matched = $false
+                    foreach ($pattern in $targets)
                     {
-                        $matched = $false
-                        foreach ($pattern in $targets)
-                        {
-                            if ($prov.DisplayName -like $pattern -or $prov.PackageName -like $pattern) { $matched = $true; break }
-                        }
-                        if (!$matched) { continue }
-                        [pscustomobject]@{
-                            Name = [string]$prov.DisplayName
-                            Version = [string]$prov.Version
-                            PackageFullName = [string]$prov.PackageName
-                            Kind = 'Provisioned'
-                            Scope = 'Machine'
-                            UserSid = $null
-                        }
+                        if ($prov.DisplayName -like $pattern -or $prov.PackageName -like $pattern) { $matched = $true; break }
+                    }
+                    if (!$matched) { continue }
+                    [pscustomobject]@{
+                        Name = [string]$prov.DisplayName
+                        Version = [string]$prov.Version
+                        PackageFullName = [string]$prov.PackageName
+                        Kind = 'Provisioned'
+                        Scope = 'Machine'
+                        UserSid = $null
                     }
                 }
-                catch { $scanProblems.Add("Could not enumerate provisioned MSIX packages: $($_.Exception.Message)") }
             }
         }
 
@@ -1692,7 +1710,7 @@ public static class RemovalRemediation
         function Test-HasSilentSwitch([System.String]$Arguments)
         {
             if ([string]::IsNullOrWhiteSpace($Arguments)) { return $false }
-            return $Arguments -match '(?i)(?:^|\s)(?:/(?:s|q|qn|qb!?|quiet|silent|verysilent|passive|unattended)\b|--?(?:silent|quiet|verysilent|unattended|force-uninstall|uninstall-silent)\b|-s\b)'
+            return $Arguments -match '(?i)(?:^|\s)(?:/(?:s|q|qn|qb[!-]*|quiet|silent|verysilent|passive|unattended)\b|--?(?:silent|quiet|verysilent|unattended|force-uninstall|uninstall-silent)\b|-[sq]\b|--mode\s+unattended\b)'
         }
 
         function Split-ArgumentTokens([System.String]$Arguments)
@@ -1716,7 +1734,7 @@ public static class RemovalRemediation
             foreach ($tok in $existingTokens)
             {
                 if ($UserScope -and $tok -match '(?i)^(?:/allusers|--system-level)$') { continue }
-                if ($tok -match '(?i)^(?:/currentuser|/allusers|--user-level|--system-level|--uninstall|/uninstall|-removeonly|/removeonly|/cleanup|-cleanup|-runfromtemp|/runfromtemp|-uninst|/uninst|--force-uninstall|[-/]l0x[0-9a-f]+)$')
+                if ($tok -match '(?i)^(?:/currentuser|/allusers|--user-level|--system-level|--uninstall|/uninstall|uninstall|--remove|/remove|-removeonly|/removeonly|/cleanup|-cleanup|-runfromtemp|/runfromtemp|-uninst|/uninst|--force-uninstall|--multi-install|--chrome|--brave|--vivaldi|--verbose-logging|[-/][xu]|[-/]l0x[0-9a-f]+)$')
                 {
                     if ($seen.Add($tok)) { $preserved.Add($tok) }
                 }
@@ -1781,27 +1799,43 @@ public static class RemovalRemediation
         function Stop-AppProcess([System.String]$Within, [System.String]$Folder)
         {
             # The processes the package closes, only those running from $Within when it's given, and anything running from $Folder.
+            $protectedProcesses = @(
+                'powershell', 'pwsh', 'conhost', 'msiexec', 'IntuneManagementExtension', 'AgentExecutor',
+                'csrss', 'lsass', 'svchost', 'winlogon', 'services', 'smss', 'wininit', 'explorer', 'taskhostw', 'sihost', 'dwm'
+            )
+            $allProcesses = @(Get-Process -ErrorAction SilentlyContinue)
             $stopped = [System.Collections.Generic.List[object]]::new()
-            foreach ($process in @(Get-Process -ErrorAction SilentlyContinue))
+            try
             {
-                if ($process.Id -eq $PID) { continue }
-                $path = [System.String]$process.Path
-                $named = $processNames -contains $process.ProcessName -and (!$Within -or $path.StartsWith($Within + '\', [System.StringComparison]::OrdinalIgnoreCase))
-                $inFolder = $Folder -and $path.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase)
-                if ($named -or $inFolder)
+                foreach ($process in $allProcesses)
                 {
-                    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-                    $stopped.Add($process)
+                    if (!$process -or $process.Id -eq $PID) { continue }
+                    if ($protectedProcesses -contains $process.ProcessName) { continue }
+                    $path = [System.String]$process.Path
+                    $named = $processNames -contains $process.ProcessName -and (!$Within -or $path.StartsWith($Within + '\', [System.StringComparison]::OrdinalIgnoreCase))
+                    $inFolder = $Folder -and $path.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase)
+                    if ($named -or $inFolder)
+                    {
+                        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+                        $stopped.Add($process)
+                    }
+                }
+                if ($stopped.Count -gt 0)
+                {
+                    $deadline = [System.Diagnostics.Stopwatch]::StartNew()
+                    foreach ($proc in $stopped)
+                    {
+                        $remainingMs = [int](3000 - $deadline.ElapsedMilliseconds)
+                        if ($remainingMs -le 0) { break }
+                        try { $null = $proc.WaitForExit([Math]::Min(1000, $remainingMs)) } catch { }
+                    }
                 }
             }
-            if ($stopped.Count -gt 0)
+            finally
             {
-                $deadline = [System.Diagnostics.Stopwatch]::StartNew()
-                foreach ($proc in $stopped)
+                foreach ($process in $allProcesses)
                 {
-                    $remainingMs = [int](3000 - $deadline.ElapsedMilliseconds)
-                    if ($remainingMs -le 0) { break }
-                    try { $null = $proc.WaitForExit([Math]::Min(1000, $remainingMs)) } catch { }
+                    if ($process -is [System.IDisposable]) { try { $process.Dispose() } catch { } }
                 }
             }
         }
@@ -1978,7 +2012,7 @@ public static class RemovalRemediation
 
             $additional = if ($Copy.Rule) { [string]$Copy.Rule.AdditionalArguments } else { '' }
             $msiAdditional = if ($Copy.Rule -and $Copy.Rule.Type -ne 'EXE') { [string]$Copy.Rule.AdditionalArguments } else { '' }
-            if ($Copy.Msi -and $Copy.Code -match '^\{[0-9A-Fa-f-]{36}\}$')
+            if ($Copy.Msi -and $Copy.Code -match '^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$')
             {
                 return Start-Uninstaller -FilePath "$env:WINDIR\System32\msiexec.exe" -Arguments ("/x $($Copy.Code) /qn /norestart REBOOT=ReallySuppress $msiAdditional").Trim()
             }
@@ -2011,7 +2045,7 @@ public static class RemovalRemediation
                 $commandLine = $candidate.CommandLine
                 if (!$commandLine) { continue }
                 $command = Split-Command $commandLine
-                if ($command.FilePath -match '(^|\\)msiexec(\.exe)?$' -and $commandLine -match '\{[0-9A-Fa-f-]{36}\}')
+                if ($command.FilePath -match '(^|\\)msiexec(\.exe)?$' -and $commandLine -match '\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}')
                 {
                     $file = "$env:WINDIR\System32\msiexec.exe"
                     $arguments = ("/x $($Matches[0]) /qn /norestart REBOOT=ReallySuppress $msiAdditional").Trim()
@@ -2095,7 +2129,20 @@ public static class RemovalRemediation
                 elseif ($Package.Scope -eq 'AllUsers')
                 {
                     Write-Log "Removing MSIX package $($Package.PackageFullName) for all users"
-                    $null = Remove-AppxPackage -Package $Package.PackageFullName -AllUsers -ErrorAction Stop
+                    try
+                    {
+                        $null = Remove-AppxPackage -Package $Package.PackageFullName -AllUsers -ErrorAction Stop
+                    }
+                    catch
+                    {
+                        $fallbackSids = if ($Package.PSObject.Properties['UserSids']) { @($Package.UserSids | Where-Object { $_ }) } else { @() }
+                        if ($fallbackSids.Count -eq 0) { throw }
+                        foreach ($uSid in $fallbackSids)
+                        {
+                            Write-Log "Retrying MSIX removal of $($Package.PackageFullName) for user $uSid"
+                            $null = Remove-AppxPackage -Package $Package.PackageFullName -User $uSid -ErrorAction Stop
+                        }
+                    }
                 }
                 elseif ($Package.UserSid)
                 {
@@ -2126,7 +2173,40 @@ public static class RemovalRemediation
             }
             if ($Path -notmatch '^[a-z]:\\[^:]+$' -or $Path -match '\\\.\.?(\\|$)') { throw 'Invalid cleanup path.' }
             $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-            if ($item.PSIsContainer -and $null -eq $item.Parent) { throw 'Refusing to remove a drive.' }
+            if ($item.PSIsContainer)
+            {
+                if ($null -eq $item.Parent) { throw 'Refusing to remove a drive.' }
+                $cleanFull = $item.FullName.TrimEnd('\')
+                $usersRoot = if ($env:PUBLIC) { Split-Path -Path $env:PUBLIC -Parent } else { '' }
+                $protectedRoots = @(
+                    $env:WINDIR, $env:SystemRoot,
+                    $(if ($env:WINDIR) { Join-Path $env:WINDIR 'System32' }),
+                    $(if ($env:WINDIR) { Join-Path $env:WINDIR 'SysWOW64' }),
+                    $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:CommonProgramFiles, ${env:CommonProgramFiles(x86)},
+                    $env:ProgramData, $env:ALLUSERSPROFILE, $env:PUBLIC, $usersRoot,
+                    ([System.IO.Path]::GetTempPath()),
+                    $(if ($env:ProgramData) { Join-Path $env:ProgramData 'Microsoft' }),
+                    $(if ($env:ProgramData) { Join-Path $env:ProgramData 'Package Cache' }),
+                    $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Common Files' }),
+                    $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'WindowsApps' }),
+                    $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Windows Defender' })
+                )
+                foreach ($pRoot in $protectedRoots)
+                {
+                    if ($pRoot -and $cleanFull.Equals($pRoot.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase))
+                    {
+                        throw 'Refusing to remove a protected system root.'
+                    }
+                }
+                if ($usersRoot -and $cleanFull.StartsWith($usersRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase))
+                {
+                    $relUser = $cleanFull.Substring($usersRoot.TrimEnd('\').Length + 1)
+                    if ($relUser -match '^[^\\]+(?:\\(?:AppData(?:\\(?:Local(?:\\(?:Programs|Microsoft|Packages|Temp))?|LocalLow|Roaming(?:\\Microsoft)?))?|Desktop|Documents|Downloads|Pictures|Music|Videos|OneDrive[^\\]*))?$')
+                    {
+                        throw 'Refusing to remove a protected user profile folder.'
+                    }
+                }
+            }
             $current = $item
             while ($current)
             {
@@ -2182,6 +2262,10 @@ public static class RemovalRemediation
                 }
                 else
                 {
+                    if ($Path -match '^(?i)(?:Registry::HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS\\[^\\]+)|HKLM:|HKCU:)\\(?:SOFTWARE|SYSTEM|SAM|SECURITY|HARDWARE)(?:\\(?:Classes|Clients|Microsoft(?:\\Windows(?:\\CurrentVersion)?)?|Policies|RegisteredApplications|WOW6432Node(?:\\Microsoft(?:\\Windows(?:\\CurrentVersion)?)?)?))?\\?$')
+                    {
+                        throw 'Refusing to remove a protected registry key.'
+                    }
                     if (!(Test-Path -LiteralPath $Path -ErrorAction Stop)) { return }
                     Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
                 }
@@ -2226,12 +2310,34 @@ public static class RemovalRemediation
                 $startMenu = Join-Path -Path $ProfilePath -ChildPath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
                 $desktops = [System.Collections.Generic.List[string]]::new()
                 $seenDesktops = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $shellDesktop = $null
+                try
+                {
+                    $usfKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders', $false)
+                    if ($usfKey)
+                    {
+                        try
+                        {
+                            $rawDesk = [string]$usfKey.GetValue('Desktop', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                            if ($rawDesk)
+                            {
+                                $shellDesktop = $rawDesk -replace '(?i)%USERPROFILE%', $ProfilePath.Replace('$', '$$')
+                            }
+                        }
+                        finally { $usfKey.Dispose() }
+                    }
+                }
+                catch { }
                 foreach ($desk in @(
                     (Join-Path -Path $ProfilePath -ChildPath 'Desktop'),
+                    $shellDesktop,
                     ([Environment]::GetFolderPath('DesktopDirectory'))
                 ))
                 {
-                    if ($desk -and $seenDesktops.Add($desk.TrimEnd('\'))) { $desktops.Add($desk) }
+                    if ($desk -and $desk.StartsWith($ProfilePath + '\', [System.StringComparison]::OrdinalIgnoreCase) -and $seenDesktops.Add($desk.TrimEnd('\')))
+                    {
+                        $desktops.Add($desk)
+                    }
                 }
 
                 $places = [System.Collections.Generic.List[object]]::new()

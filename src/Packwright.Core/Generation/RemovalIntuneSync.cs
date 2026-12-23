@@ -266,9 +266,10 @@ internal static class RemovalIntuneSync
                     {
                         $sawDelayAtUtc = $entryUtc
                         $delaySecs = [int]$Matches[1]
+                        $sawPolicySent = $false
                         $completedAtUtc = $null
                     }
-                    if ($hasPolicy -and $msg -match 'data in request\s*=' -and $msg -match ('"PolicyId"\s*:\s*"' + $escapedPolicy + '"'))
+                    if ($hasPolicy -and $msg -match 'data in request\s*=' -and $msg -match ('\\?"PolicyId\\?"\s*:\s*\\?"' + $escapedPolicy + '\\?"'))
                     {
                         $sawPolicySent = $true
                     }
@@ -504,68 +505,6 @@ internal static class RemovalIntuneSync
             return [pscustomobject]@{ AppIds = $appIds; Hashes = $hashes }
         }
 
-        function Test-IntuneAppFailed($Win32Key, [string]$ScopeName, [string]$AppId)
-        {
-            # Check IME Reporting and per-app EnforcementStateMessage (including JSON-escaped values).
-            $scopes = [System.Collections.Generic.List[string]]::new()
-            $scopes.Add($ScopeName)
-            if ($ScopeName -ne '00000000-0000-0000-0000-000000000000') { $scopes.Add('00000000-0000-0000-0000-000000000000') }
-
-            foreach ($scope in $scopes)
-            {
-                $reportKey = $null
-                try
-                {
-                    $reportKey = $Win32Key.OpenSubKey("Reporting\$scope\$AppId", $false)
-                    if ($reportKey)
-                    {
-                        $json = [string]$reportKey.GetValue('ReportingState')
-                        if ($json)
-                        {
-                            if ($json -match '\\?"EnforcementState\\?"\s*:\s*5\d{3}\b') { return $true }
-                            if ($json -match '\\?"EnforcementErrorCode\\?"\s*:\s*(-?[1-9]\d*)') { return $true }
-                        }
-                    }
-                }
-                catch { }
-                finally { if ($reportKey) { $reportKey.Dispose() } }
-
-                $scopeKey = $null
-                try
-                {
-                    $scopeKey = $Win32Key.OpenSubKey($scope, $false)
-                    if ($scopeKey)
-                    {
-                        $prefix = $AppId + '_'
-                        foreach ($subName in @($scopeKey.GetSubKeyNames()))
-                        {
-                            if (!$subName.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-                            $enfKey = $null
-                            try
-                            {
-                                $enfKey = $scopeKey.OpenSubKey("$subName\EnforcementStateMessage", $false)
-                                if ($enfKey)
-                                {
-                                    $json = [string]$enfKey.GetValue('EnforcementStateMessage')
-                                    if ($json)
-                                    {
-                                        if ($json -match '\\?"EnforcementState\\?"\s*:\s*5\d{3}\b') { return $true }
-                                        if ($json -match '\\?"(?:Enforcement)?ErrorCode\\?"\s*:\s*(-?[1-9]\d*)') { return $true }
-                                    }
-                                }
-                            }
-                            catch { }
-                            finally { if ($enfKey) { $enfKey.Dispose() } }
-                        }
-                    }
-                }
-                catch { }
-                finally { if ($scopeKey) { $scopeKey.Dispose() } }
-            }
-
-            return $false
-        }
-
         function Reset-IntuneWin32Reevaluation(
             [Microsoft.Win32.RegistryHive]$RegistryHive = [Microsoft.Win32.RegistryHive]::LocalMachine,
             [string]$SubKeyPath = 'SOFTWARE\Microsoft\IntuneManagementExtension\Win32Apps',
@@ -706,30 +645,49 @@ internal static class RemovalIntuneSync
         {
             $activeExisting = $false
             $activeNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $tasks = $null
             try
             {
                 $nowLocal = Get-Date
-                foreach ($task in @($RootFolder.GetTasks(1)))
+                $tasks = $RootFolder.GetTasks(1)
+                foreach ($task in @($tasks))
                 {
-                    if ($task.Name -notmatch '\APackwright-ImeSync-[0-9a-f]{32}\z') { continue }
-                    if ($task.State -eq 4)
+                    try
                     {
-                        # Another delayed Intune sync helper is already running and will read merged pending items.
-                        $activeExisting = $true
-                        $null = $activeNames.Add($task.Name)
-                        continue
+                        if ($task.Name -notmatch '\APackwright-ImeSync-[0-9a-f]{32}\z') { continue }
+                        if ($task.State -eq 4)
+                        {
+                            # Another delayed Intune sync helper is already running and will read merged pending items.
+                            $activeExisting = $true
+                            $null = $activeNames.Add($task.Name)
+                            continue
+                        }
+                        if ($task.State -eq 3 -and $task.NextRunTime -gt $nowLocal.AddSeconds(-5) -and $task.NextRunTime -lt $nowLocal.AddMinutes(30))
+                        {
+                            # A valid pending task is already scheduled; keep it so we never drop sibling remediations.
+                            $activeExisting = $true
+                            $null = $activeNames.Add($task.Name)
+                            continue
+                        }
+                        Remove-IntuneSyncArtifact -TaskName $task.Name -RootFolder $RootFolder
                     }
-                    if ($task.State -eq 3 -and $task.NextRunTime -gt $nowLocal.AddSeconds(-5) -and $task.NextRunTime -lt $nowLocal.AddMinutes(30))
+                    finally
                     {
-                        # A valid pending task is already scheduled; keep it so we never drop sibling remediations.
-                        $activeExisting = $true
-                        $null = $activeNames.Add($task.Name)
-                        continue
+                        if ($task -and [System.Runtime.InteropServices.Marshal]::IsComObject($task))
+                        {
+                            try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($task) } catch { }
+                        }
                     }
-                    Remove-IntuneSyncArtifact -TaskName $task.Name -RootFolder $RootFolder
                 }
             }
             catch { }
+            finally
+            {
+                if ($tasks -and [System.Runtime.InteropServices.Marshal]::IsComObject($tasks))
+                {
+                    try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($tasks) } catch { }
+                }
+            }
 
             try
             {
@@ -834,7 +792,11 @@ internal static class RemovalIntuneSync
                 $action.Arguments = ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -SyncIntuneTask {1}{2}{3}' -f $helper, $taskId, $policyArg, $sinceArg)
 
                 # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. Only System and admins can change the task.
-                $null = $root.RegisterTaskDefinition($taskId, $definition, 18, 'NT AUTHORITY\SYSTEM', $null, 5, 'D:P(A;;GA;;;SY)(A;;GA;;;BA)')
+                $registered = $root.RegisterTaskDefinition($taskId, $definition, 18, 'NT AUTHORITY\SYSTEM', $null, 5, 'D:P(A;;GA;;;SY)(A;;GA;;;BA)')
+                if ($registered -and [System.Runtime.InteropServices.Marshal]::IsComObject($registered))
+                {
+                    try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($registered) } catch { }
+                }
                 Write-Log "Scheduled delayed Intune check-in task $taskId for $($startUtc.ToLocalTime().ToString('HH:mm:ss'))."
             }
             catch

@@ -304,11 +304,12 @@ public static partial class ProjectFactory
         var n = name.Trim();
         if (!string.IsNullOrWhiteSpace(version))
         {
-            n = n.Replace(version, string.Empty, StringComparison.OrdinalIgnoreCase);
-            var shortVersion = string.Join('.', version.Split('.').Take(2));
+            var trimmedVersion = version.Trim();
+            n = Regex.Replace(n, $@"(?<=[\s_(-])v?{Regex.Escape(trimmedVersion)}(?![A-Za-z0-9.])", string.Empty, RegexOptions.IgnoreCase);
+            var shortVersion = string.Join('.', trimmedVersion.Split('.').Take(2));
             if (shortVersion.Contains('.'))
             {
-                n = Regex.Replace(n, $@"\b{Regex.Escape(shortVersion)}\b", string.Empty);
+                n = Regex.Replace(n, $@"(?<=[\s_(-])v?{Regex.Escape(shortVersion)}(?![A-Za-z0-9.])", string.Empty, RegexOptions.IgnoreCase);
             }
         }
 

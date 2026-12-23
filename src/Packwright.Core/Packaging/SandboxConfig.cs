@@ -487,9 +487,28 @@ public static class SandboxConfig
             {
                 try
                 {
-                    $envWinDir = $env:WinDir; $envSystemRoot = $env:SystemRoot; $envSystemDrive = $env:SystemDrive; $envProgramData = $env:ProgramData
-                    $envAllUsersProfile = $env:ALLUSERSPROFILE; $envProgramFiles = $env:ProgramFiles; $envLocalAppData = $env:LOCALAPPDATA; $envTemp = $env:TEMP
-                    $custom = [System.Environment]::ExpandEnvironmentVariables($ExecutionContext.InvokeCommand.ExpandString([System.String]$config.logPath)).TrimEnd('\')
+                    $toolkitVars = [System.Collections.Hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    $toolkitVars['envWinDir'] = $env:WinDir
+                    $toolkitVars['envSystemRoot'] = $env:SystemRoot
+                    $toolkitVars['envSystemDrive'] = $env:SystemDrive
+                    $toolkitVars['envProgramData'] = $env:ProgramData
+                    $toolkitVars['envAllUsersProfile'] = $env:ALLUSERSPROFILE
+                    $toolkitVars['envProgramFiles'] = $env:ProgramFiles
+                    $toolkitVars['envProgramFilesX86'] = ${env:ProgramFiles(x86)}
+                    $toolkitVars['envCommonProgramFiles'] = $env:CommonProgramFiles
+                    $toolkitVars['envCommonProgramFilesX86'] = ${env:CommonProgramFiles(x86)}
+                    $toolkitVars['envLocalAppData'] = $env:LOCALAPPDATA
+                    $toolkitVars['envAppData'] = $env:APPDATA
+                    $toolkitVars['envTemp'] = $env:TEMP
+                    $toolkitVars['envPublic'] = $env:PUBLIC
+                    $expanded = [System.Text.RegularExpressions.Regex]::Replace([System.String]$config.logPath, '\$\{env:([^}]+)\}|\$env:([A-Za-z_][A-Za-z0-9_]*)|\$(env[A-Za-z0-9_]+)', {
+                        param($m)
+                        if ($m.Groups[1].Success) { $v = [System.Environment]::GetEnvironmentVariable($m.Groups[1].Value); if ($null -ne $v) { return $v } }
+                        elseif ($m.Groups[2].Success) { $v = [System.Environment]::GetEnvironmentVariable($m.Groups[2].Value); if ($null -ne $v) { return $v } }
+                        elseif ($m.Groups[3].Success -and $toolkitVars.ContainsKey($m.Groups[3].Value)) { $v = $toolkitVars[$m.Groups[3].Value]; if ($null -ne $v) { return [System.String]$v } }
+                        return $m.Value
+                    }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                    $custom = [System.Environment]::ExpandEnvironmentVariables($expanded).TrimEnd('\')
                     if ($custom -and -not ($folders -contains $custom)) { $folders.Add($custom) }
                 }
                 catch { }

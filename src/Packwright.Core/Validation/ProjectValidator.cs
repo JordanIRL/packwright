@@ -206,10 +206,30 @@ public static class ProjectValidator
                 $"Check the destination for {file.FileName}. Use a subfolder inside Files or SupportFiles, or leave it blank.", Target: file));
         }
 
-        var duplicates = project.Files.GroupBy(f => (f.Folder, f.RelativeTarget.ToLowerInvariant())).Where(g => g.Count() > 1);
+        var validFiles = project.Files.Where(PackageBuilder.IsValidTarget).ToList();
+        var duplicates = validFiles
+            .GroupBy(f => (f.Folder, Normalized: PackageBuilder.NormalizeRelativeTarget(f).ToLowerInvariant()))
+            .Where(g => g.Count() > 1);
         foreach (var dup in duplicates)
         {
-            issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{dup.Key.Item2} is added more than once to {dup.Key.Folder}."));
+            var last = dup.Last();
+            issues.Add(new(IssueSeverity.Error, IssueArea.Files, $"{last.RelativeTarget} is added more than once to {dup.Key.Folder}.", Target: last));
+        }
+
+        var validTargets = validFiles
+            .Select(f => (f.Folder, Target: PackageBuilder.NormalizeRelativeTarget(f), File: f))
+            .ToList();
+        foreach (var item in validTargets)
+        {
+            var blockingFile = validTargets.FirstOrDefault(other => !other.File.IsDirectory
+                && other.Folder == item.Folder
+                && item.Target.StartsWith(other.Target + "\\", StringComparison.OrdinalIgnoreCase));
+            if (blockingFile.File is not null)
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Files,
+                    $"{item.File.RelativeTarget} can't be placed inside {blockingFile.File.RelativeTarget} because {blockingFile.File.FileName} is a file, not a folder.",
+                    Target: item.File));
+            }
         }
 
         if (!onDisk)
@@ -320,6 +340,15 @@ public static class ProjectValidator
 
         if (ux.RestartPrompt.Enabled)
         {
+            if (!ux.RestartPrompt.NoCountdown
+                && ux.RestartPrompt.CountdownSeconds is > 0
+                && ux.RestartPrompt.CountdownNoHideSeconds is > 0
+                && ux.RestartPrompt.CountdownNoHideSeconds > ux.RestartPrompt.CountdownSeconds)
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Experience,
+                    "Restart prompt 'keep visible' time can't be longer than the restart countdown."));
+            }
+
             var (dialogParams, silentParams) = ScriptGenerator.RestartPromptParameters(ux.RestartPrompt);
             var checks = new List<List<(string Name, string Value)>>();
             if (silentParams is null || dialogParams.Count > 0)
@@ -664,7 +693,8 @@ public static class ProjectValidator
                 issues.Add(new(IssueSeverity.Error, area, $"{where}: choose an MSI file or enter a product code.", step));
             }
 
-            if (step.Type == "msi" && step.Get("Action") == "Install" && project.Intune.InstallExperience == "user"
+            if (step.Type == "msi" && step.Get("Action") == "Install"
+                && string.Equals(project.Intune.InstallExperience.Trim(), "user", StringComparison.OrdinalIgnoreCase)
                 && (step.Get("ArgumentList") + " " + step.Get("AdditionalArgumentList")).Split(' ')
                     .Contains("ALLUSERS=1", StringComparer.OrdinalIgnoreCase))
             {
@@ -801,11 +831,27 @@ public static class ProjectValidator
             }
 
             if (step.Condition.Kind == ConditionKind.ApplicationInstalled
-                && !string.IsNullOrWhiteSpace(step.Condition.Value2)
-                && !ValidNameMatchModes.Contains(step.Condition.Value2.Trim()))
+                && !string.IsNullOrWhiteSpace(step.Condition.Value2))
             {
-                issues.Add(new(IssueSeverity.Error, area,
-                    $"{where}: \"{summary}\" has an unsupported match mode '{step.Condition.Value2.Trim()}'. Choose Contains, Exact, Wildcard or Regex.", step));
+                var condMatch = step.Condition.Value2.Trim();
+                if (!ValidNameMatchModes.Contains(condMatch))
+                {
+                    issues.Add(new(IssueSeverity.Error, area,
+                        $"{where}: \"{summary}\" has an unsupported match mode '{condMatch}'. Choose Contains, Exact, Wildcard or Regex.", step));
+                }
+                else if (string.Equals(condMatch, "Regex", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(step.Condition.Value))
+                {
+                    try
+                    {
+                        _ = new Regex(step.Condition.Value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        issues.Add(new(IssueSeverity.Error, area,
+                            $"{where}: condition '{step.Condition.Value}' isn't a valid regular expression: {ex.Message}", step));
+                    }
+                }
             }
 
             if (step.Condition.Kind == ConditionKind.Expression && !string.IsNullOrWhiteSpace(step.Condition.Value))
@@ -856,8 +902,9 @@ public static class ProjectValidator
                 case DetectionKind.Msi when r.CheckProductVersion && !IsVersion(r.ProductVersion):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"MSI version '{r.ProductVersion}' must look like 1.2.3.", Target: r));
                     break;
-                case DetectionKind.File when r.Path.Contains('$'):
-                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Intune can't read toolkit variables such as $envProgramFiles in '{r.Path}'. Use Windows variables such as %ProgramFiles% instead.", Target: r));
+                case DetectionKind.File when r.Path.Contains('$') || r.Item.Contains('$'):
+                    var variableText = r.Path.Contains('$') ? r.Path : r.Item;
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Intune can't read toolkit variables such as $envProgramFiles in '{variableText}'. Use Windows variables such as %ProgramFiles% instead.", Target: r));
                     break;
                 case DetectionKind.File when string.IsNullOrWhiteSpace(r.Path) || string.IsNullOrWhiteSpace(r.Item):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "File rules need both a folder and a file or folder name.", Target: r));
@@ -865,7 +912,7 @@ public static class ProjectValidator
                 case DetectionKind.File when r.FileType == FileDetectionType.Version && !IsVersion(r.Value):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"File version '{r.Value}' must look like 1.2.3.", Target: r));
                     break;
-                case DetectionKind.File when r.FileType == FileDetectionType.Size && !IsWholeNumber(r.Value):
+                case DetectionKind.File when r.FileType == FileDetectionType.Size && !IsNonNegativeInt32(r.Value):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"File size '{r.Value}' must be a whole number of MB such as 12.", Target: r));
                     break;
                 case DetectionKind.File when r.FileType is FileDetectionType.DateModified or FileDetectionType.DateCreated
@@ -900,21 +947,45 @@ public static class ProjectValidator
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "The detection script is empty.", Target: r));
                     break;
                 case DetectionKind.Script:
+                {
                     foreach (var error in ScriptAnalyzer.SyntaxErrors(r.Script))
                     {
                         issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Detection script line {error.Line}: {error.Message}", Target: r));
                     }
 
+                    var scriptBytes = Encoding.UTF8.GetByteCount(r.Script);
+                    if (scriptBytes > RemovalRemediation.MaxScriptBytes)
+                    {
+                        issues.Add(new(IssueSeverity.Error, IssueArea.Detection,
+                            $"Detection script is {scriptBytes / 1024.0:0.0} KB, which exceeds Intune's 200 KB script size limit.", Target: r));
+                    }
+                    else if (scriptBytes >= RemovalRemediation.WarnScriptBytes)
+                    {
+                        issues.Add(new(IssueSeverity.Warning, IssueArea.Detection,
+                            $"Detection script is {scriptBytes / 1024.0:0.0} KB, close to Intune's 200 KB script size limit.", Target: r));
+                    }
+
                     break;
+                }
             }
         }
     }
 
-    private static bool IsWholeNumber(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+$");
+    private static bool IsNonNegativeInt32(string value) => int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out _);
 
-    private static bool IsVersion(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+(\.\d+){1,3}$");
+    private static bool IsWholeNumber(string value) => long.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out _);
 
-    private static bool IsDetectionVersion(string value) => System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"^\d+(\.\d+){0,3}$");
+    private static bool IsVersion(string value)
+    {
+        var trimmed = value.Trim();
+        return Regex.IsMatch(trimmed, @"^\d+(\.\d+){1,3}$") && Version.TryParse(trimmed, out _);
+    }
+
+    private static bool IsDetectionVersion(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.Contains('.') ? IsVersion(trimmed) : IsNonNegativeInt32(trimmed);
+    }
 
     private static void ValidateIntune(PackageProject project, List<ValidationIssue> issues)
     {
@@ -925,6 +996,36 @@ public static class ProjectValidator
                 || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)))
             {
                 issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"{label} must be a full URL starting with https://."));
+            }
+        }
+
+        if (!IntuneSettings.InstallExperiences.Contains(i.InstallExperience.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Install behaviour must be system or user."));
+        }
+
+        if (!IntuneSettings.RestartBehaviors.Contains(i.RestartBehavior.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Restart behaviour must be basedOnReturnCode, allow, suppress or force."));
+        }
+
+        if (!IntuneSettings.DeployModes.Contains(i.DeployMode.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Deploy mode must be Auto, Interactive, NonInteractive or Silent."));
+        }
+
+        var req = project.Detection.Requirements;
+        foreach (var (reqLabel, reqVal) in new (string, int?)[]
+        {
+            ("Minimum free disk space", req.MinimumFreeDiskSpaceMB),
+            ("Minimum memory", req.MinimumMemoryMB),
+            ("Minimum number of processors", req.MinimumProcessors),
+            ("Minimum CPU speed", req.MinimumCpuSpeedMHz),
+        })
+        {
+            if (reqVal is < 0)
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"{reqLabel} cannot be negative."));
             }
         }
 
@@ -944,7 +1045,7 @@ public static class ProjectValidator
             issues.Add(new(IssueSeverity.Warning, IssueArea.Intune, "Return code 0 isn't listed as success, so Intune reports successful installs as failed. Select Reset under Return codes."));
         }
 
-        if (i.InstallExperience == "user" && project.App.RequireAdmin)
+        if (string.Equals(i.InstallExperience.Trim(), "user", StringComparison.OrdinalIgnoreCase) && project.App.RequireAdmin)
         {
             issues.Add(new(IssueSeverity.Warning, IssueArea.Application, "The script requires admin rights for a user install. Turn off 'Needs administrator rights' under App details."));
         }

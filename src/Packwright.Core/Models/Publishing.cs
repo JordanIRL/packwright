@@ -39,9 +39,9 @@ public partial class PublishingSettings : ObservableObject
         LatestPerTenant(Remediations.Where(r => r.MatchesScope(scope)));
 
     /// <summary>The latest of <paramref name="published"/> in each tenant, newest first.</summary>
-    public static IReadOnlyList<PublishedRemediation> LatestPerTenant(IEnumerable<PublishedRemediation> published) => published
-        .Where(r => r.ScriptId.Length > 0)
-        .GroupBy(r => r.TenantId, StringComparer.OrdinalIgnoreCase)
+    public static IReadOnlyList<PublishedRemediation> LatestPerTenant(IEnumerable<PublishedRemediation> published) => (published ?? [])
+        .Where(r => r is not null && !string.IsNullOrWhiteSpace(r.ScriptId))
+        .GroupBy(r => (r.TenantId ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase)
         .Select(g => g.OrderBy(r => r.PublishedAt).Last())
         .OrderByDescending(r => r.PublishedAt)
         .ToList();
@@ -51,8 +51,8 @@ public partial class PublishingSettings : ObservableObject
     /// the tenant it signs in to.
     /// </summary>
     public IReadOnlyList<PublishedApp> PreviousVersions(Guid? currentBuild) => History
-        .Where(p => p.AppId.Length > 0 && (currentBuild is null || p.BuildId != currentBuild))
-        .GroupBy(p => p.TenantId, StringComparer.OrdinalIgnoreCase)
+        .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.AppId) && (currentBuild is null || p.BuildId != currentBuild))
+        .GroupBy(p => (p.TenantId ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase)
         .Select(g => g.OrderBy(p => p.PublishedAt).Last())
         .OrderByDescending(p => p.PublishedAt)
         .ToList();
@@ -126,4 +126,6 @@ public sealed class PublishedApp
 
     /// <summary>The name and version, such as "Contoso Agent 2.4.1".</summary>
     public string Title => string.IsNullOrWhiteSpace(Version) ? DisplayName : $"{DisplayName} {Version}".Trim();
+
+    internal void SupersededTypeFix() => SupersedenceType ??= string.Empty;
 }

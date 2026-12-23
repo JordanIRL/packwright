@@ -777,6 +777,10 @@ public static class PackwrightPreviewWorker
                 ForceClose(dialog);
                 frame.Continue = false;
             };
+            dialog.Closed += (s, e) =>
+            {
+                frame.Continue = false;
+            };
             safetyTimer.Start();
 
             try
@@ -796,6 +800,7 @@ public static class PackwrightPreviewWorker
             }
 
             if (captureError != null) throw captureError;
+            if (base64 == null) throw new InvalidOperationException("Dialog closed before rendering completed.");
             return base64;
         }
 

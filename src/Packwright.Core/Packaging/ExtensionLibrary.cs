@@ -36,6 +36,7 @@ public sealed partial class ExtensionLibrary
 
         var trimmed = name.Trim();
         return ExtensionNamePattern().IsMatch(trimmed)
+            && !trimmed.EndsWith('.')
             && trimmed.IndexOfAny(['\\', '/', ':']) < 0
             && trimmed.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0
             && !trimmed.Contains("..", StringComparison.Ordinal);

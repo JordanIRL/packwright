@@ -424,10 +424,12 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
     private readonly Dictionary<string, LinkedListNode<(string Key, byte[] Png)>> _cache = new(StringComparer.Ordinal);
     private readonly LinkedList<(string Key, byte[] Png)> _lru = [];
     private readonly Queue<string> _stderrTail = new();
     private readonly object _stderrLock = new();
+    private readonly object _workerLock = new();
 
     private Process? _worker;
     private string? _workerToolkitPath;
@@ -435,7 +437,10 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
     private int? _workerV41AccentColor;
     private string? _scriptPath;
     private int _nextRequestId;
-    private bool _disposed;
+    private int _activeUsers = 1;
+    private int _disposed;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <summary>Checks whether <paramref name="toolkitPath"/> ships real compiled PSADT 4.1 or 4.2 dialog assemblies.</summary>
     public static ToolkitUiLayout DetectLayout(string? toolkitPath)
@@ -473,51 +478,153 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
     /// </summary>
     public async Task<DialogPreviewResult> RenderAsync(DialogPreviewRequest request, CancellationToken ct = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        var layout = DetectLayout(request.ToolkitPath);
-        if (layout == ToolkitUiLayout.Unsupported)
-        {
-            return new DialogPreviewResult
-            {
-                ToolkitVersion = request.ToolkitVersion,
-                Layout = ToolkitUiLayout.Unsupported,
-                Error = "The selected toolkit doesn't include compiled Fluent dialog assemblies.",
-            };
-        }
-
-        if (!request.HasAnyDialog)
-        {
-            return new DialogPreviewResult
-            {
-                ToolkitVersion = request.ToolkitVersion,
-                Layout = layout,
-            };
-        }
-
-        var sharedHash = ComputeSharedFingerprint(request);
-        var welcomeKey = request.Welcome is null ? null : DialogCacheKey("welcome", sharedHash, request.Welcome);
-        var progressKey = request.Progress is null ? null : DialogCacheKey("progress", sharedHash, request.Progress);
-        var completionKey = request.Completion is null ? null : DialogCacheKey("completion", sharedHash, request.Completion);
-        var restartKey = request.Restart is null ? null : DialogCacheKey("restart", sharedHash, request.Restart);
-
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        Interlocked.Increment(ref _activeUsers);
+        var gateAcquired = false;
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-            byte[]? welcomePng = welcomeKey is not null ? TryGetCached(welcomeKey) : null;
-            byte[]? progressPng = progressKey is not null ? TryGetCached(progressKey) : null;
-            byte[]? completionPng = completionKey is not null ? TryGetCached(completionKey) : null;
-            byte[]? restartPng = restartKey is not null ? TryGetCached(restartKey) : null;
-
-            var needWelcome = request.Welcome is not null && welcomePng is null;
-            var needProgress = request.Progress is not null && progressPng is null;
-            var needCompletion = request.Completion is not null && completionPng is null;
-            var needRestart = request.Restart is not null && restartPng is null;
-
-            if (!needWelcome && !needProgress && !needCompletion && !needRestart)
+            var layout = DetectLayout(request.ToolkitPath);
+            if (layout == ToolkitUiLayout.Unsupported)
             {
+                return new DialogPreviewResult
+                {
+                    ToolkitVersion = request.ToolkitVersion,
+                    Layout = ToolkitUiLayout.Unsupported,
+                    Error = "The selected toolkit doesn't include compiled Fluent dialog assemblies.",
+                };
+            }
+
+            if (!request.HasAnyDialog)
+            {
+                return new DialogPreviewResult
+                {
+                    ToolkitVersion = request.ToolkitVersion,
+                    Layout = layout,
+                };
+            }
+
+            var sharedHash = ComputeSharedFingerprint(request);
+            var welcomeKey = request.Welcome is null ? null : DialogCacheKey("welcome", sharedHash, request.Welcome);
+            var progressKey = request.Progress is null ? null : DialogCacheKey("progress", sharedHash, request.Progress);
+            var completionKey = request.Completion is null ? null : DialogCacheKey("completion", sharedHash, request.Completion);
+            var restartKey = request.Restart is null ? null : DialogCacheKey("restart", sharedHash, request.Restart);
+
+            using (var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token))
+            {
+                try
+                {
+                    await _gate.WaitAsync(waitCts.Token).ConfigureAwait(false);
+                    gateAcquired = true;
+                }
+                catch (OperationCanceledException) when (IsDisposed && !ct.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(PsadtDialogPreviewRenderer));
+                }
+            }
+
+            try
+            {
+                ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+                byte[]? welcomePng = welcomeKey is not null ? TryGetCached(welcomeKey) : null;
+                byte[]? progressPng = progressKey is not null ? TryGetCached(progressKey) : null;
+                byte[]? completionPng = completionKey is not null ? TryGetCached(completionKey) : null;
+                byte[]? restartPng = restartKey is not null ? TryGetCached(restartKey) : null;
+
+                var needWelcome = request.Welcome is not null && welcomePng is null;
+                var needProgress = request.Progress is not null && progressPng is null;
+                var needCompletion = request.Completion is not null && completionPng is null;
+                var needRestart = request.Restart is not null && restartPng is null;
+
+                if (!needWelcome && !needProgress && !needCompletion && !needRestart)
+                {
+                    return new DialogPreviewResult
+                    {
+                        WelcomePng = welcomePng,
+                        ProgressPng = progressPng,
+                        CompletionPng = completionPng,
+                        RestartPng = restartPng,
+                        ToolkitVersion = request.ToolkitVersion,
+                        Layout = layout,
+                    };
+                }
+
+                // A newer edit may have replaced this request while it waited for the worker.
+                ct.ThrowIfCancellationRequested();
+
+                // Stopping mid-render would mean restarting Windows PowerShell and compiling the worker again.
+                await EnsureWorkerAsync(request.ToolkitPath, layout, request.AccentColor).ConfigureAwait(false);
+
+                var requestId = ++_nextRequestId;
+                var payload = new Dictionary<string, object?>
+                {
+                    ["id"] = requestId,
+                    ["deploymentType"] = request.DeploymentType.ToString(),
+                    ["darkMode"] = request.DarkMode,
+                    ["language"] = request.Language,
+                    ["appTitle"] = request.AppTitle,
+                    ["subtitle"] = request.Subtitle,
+                    ["appIconPath"] = request.AppIconPath,
+                    ["appDarkIconPath"] = request.AppDarkIconPath,
+                    ["appTaskbarIconPath"] = request.AppTaskbarIconPath,
+                    ["appBannerPath"] = request.AppBannerPath,
+                    ["accentColor"] = request.AccentColor,
+                    ["darkAccentColor"] = request.DarkAccentColor,
+                };
+
+                if (needWelcome)
+                {
+                    payload["welcome"] = SerializeWelcome(request.Welcome!);
+                }
+
+                if (needProgress)
+                {
+                    payload["progress"] = request.Progress;
+                }
+
+                if (needCompletion)
+                {
+                    payload["completion"] = request.Completion;
+                }
+
+                if (needRestart)
+                {
+                    payload["restart"] = SerializeRestart(request.Restart!);
+                }
+
+                var jsonLine = JsonSerializer.Serialize(payload, JsonOptions);
+                using var responseDoc = await SendAndReadAsync(jsonLine, requestId).ConfigureAwait(false);
+                var root = responseDoc.RootElement;
+
+                if (needWelcome && TryDecodeBase64(root, "welcome", out var wBytes))
+                {
+                    welcomePng = wBytes;
+                    PutCached(welcomeKey!, wBytes);
+                }
+
+                if (needProgress && TryDecodeBase64(root, "progress", out var pBytes))
+                {
+                    progressPng = pBytes;
+                    PutCached(progressKey!, pBytes);
+                }
+
+                if (needCompletion && TryDecodeBase64(root, "completion", out var cBytes))
+                {
+                    completionPng = cBytes;
+                    PutCached(completionKey!, cBytes);
+                }
+
+                if (needRestart && TryDecodeBase64(root, "restart", out var rBytes))
+                {
+                    restartPng = rBytes;
+                    PutCached(restartKey!, rBytes);
+                }
+
+                var error = root.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String
+                    ? errProp.GetString()
+                    : null;
+
                 return new DialogPreviewResult
                 {
                     WelcomePng = welcomePng,
@@ -526,152 +633,102 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                     RestartPng = restartPng,
                     ToolkitVersion = request.ToolkitVersion,
                     Layout = layout,
+                    Error = error,
                 };
             }
-
-            // A newer edit may have replaced this request while it waited for the worker.
-            ct.ThrowIfCancellationRequested();
-
-            // Stopping mid-render would mean restarting Windows PowerShell and compiling the worker again.
-            await EnsureWorkerAsync(request.ToolkitPath, layout, request.AccentColor).ConfigureAwait(false);
-
-            var requestId = ++_nextRequestId;
-            var payload = new Dictionary<string, object?>
+            catch (OperationCanceledException) when (IsDisposed && !ct.IsCancellationRequested)
             {
-                ["id"] = requestId,
-                ["deploymentType"] = request.DeploymentType.ToString(),
-                ["darkMode"] = request.DarkMode,
-                ["language"] = request.Language,
-                ["appTitle"] = request.AppTitle,
-                ["subtitle"] = request.Subtitle,
-                ["appIconPath"] = request.AppIconPath,
-                ["appDarkIconPath"] = request.AppDarkIconPath,
-                ["appTaskbarIconPath"] = request.AppTaskbarIconPath,
-                ["appBannerPath"] = request.AppBannerPath,
-                ["accentColor"] = request.AccentColor,
-                ["darkAccentColor"] = request.DarkAccentColor,
-            };
-
-            if (needWelcome)
-            {
-                payload["welcome"] = SerializeWelcome(request.Welcome!);
+                throw new ObjectDisposedException(nameof(PsadtDialogPreviewRenderer));
             }
-
-            if (needProgress)
+            catch (OperationCanceledException)
             {
-                payload["progress"] = request.Progress;
+                throw;
             }
-
-            if (needCompletion)
+            catch (Exception ex)
             {
-                payload["completion"] = request.Completion;
+                StopWorker(forceKill: true);
+                ObjectDisposedException.ThrowIf(IsDisposed, this);
+                return new DialogPreviewResult
+                {
+                    ToolkitVersion = request.ToolkitVersion,
+                    Layout = layout,
+                    Error = ex.Message,
+                };
             }
-
-            if (needRestart)
-            {
-                payload["restart"] = SerializeRestart(request.Restart!);
-            }
-
-            var jsonLine = JsonSerializer.Serialize(payload, JsonOptions);
-            using var responseDoc = await SendAndReadAsync(jsonLine, requestId).ConfigureAwait(false);
-            var root = responseDoc.RootElement;
-
-            if (needWelcome && TryDecodeBase64(root, "welcome", out var wBytes))
-            {
-                welcomePng = wBytes;
-                PutCached(welcomeKey!, wBytes);
-            }
-
-            if (needProgress && TryDecodeBase64(root, "progress", out var pBytes))
-            {
-                progressPng = pBytes;
-                PutCached(progressKey!, pBytes);
-            }
-
-            if (needCompletion && TryDecodeBase64(root, "completion", out var cBytes))
-            {
-                completionPng = cBytes;
-                PutCached(completionKey!, cBytes);
-            }
-
-            if (needRestart && TryDecodeBase64(root, "restart", out var rBytes))
-            {
-                restartPng = rBytes;
-                PutCached(restartKey!, rBytes);
-            }
-
-            var error = root.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String
-                ? errProp.GetString()
-                : null;
-
-            return new DialogPreviewResult
-            {
-                WelcomePng = welcomePng,
-                ProgressPng = progressPng,
-                CompletionPng = completionPng,
-                RestartPng = restartPng,
-                ToolkitVersion = request.ToolkitVersion,
-                Layout = layout,
-                Error = error,
-            };
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            StopWorker();
-            return new DialogPreviewResult
-            {
-                ToolkitVersion = request.ToolkitVersion,
-                Layout = layout,
-                Error = ex.Message,
-            };
         }
         finally
         {
-            _gate.Release();
+            if (gateAcquired)
+            {
+                _gate.Release();
+            }
+
+            ReleaseUser();
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-        StopWorker();
-        TryDeleteFile(_scriptPath);
-        _scriptPath = null;
-        _gate.Dispose();
+        _disposeCts.Cancel();
+        StopWorker(forceKill: false);
+        string? script;
+        lock (_workerLock)
+        {
+            script = _scriptPath;
+            _scriptPath = null;
+        }
+
+        TryDeleteFile(script);
+        ReleaseUser();
+    }
+
+    private void ReleaseUser()
+    {
+        if (Interlocked.Decrement(ref _activeUsers) == 0)
+        {
+            _disposeCts.Dispose();
+            _gate.Dispose();
+        }
     }
 
     private async Task EnsureWorkerAsync(string toolkitPath, ToolkitUiLayout layout, int? accentColor)
     {
-        var fullToolkit = Path.GetFullPath(toolkitPath);
+        var fullToolkit = Path.TrimEndingDirectorySeparator(Path.GetFullPath(toolkitPath));
         // PSADT 4.1 uses iNKORE.UI.WPF.Modern StaticColorExtension which caches the first accent colour
         // per process; recycle the worker only when the accent colour changes on 4.1.
         var v41AccentChanged = layout == ToolkitUiLayout.V41 && _workerV41AccentColor != accentColor;
-        if (_worker is { HasExited: false }
-            && string.Equals(_workerToolkitPath, fullToolkit, StringComparison.OrdinalIgnoreCase)
-            && _workerLayout == layout
-            && !v41AccentChanged)
+        lock (_workerLock)
         {
-            return;
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_worker is { HasExited: false }
+                && string.Equals(_workerToolkitPath, fullToolkit, StringComparison.OrdinalIgnoreCase)
+                && _workerLayout == layout
+                && !v41AccentChanged)
+            {
+                return;
+            }
         }
 
-        StopWorker();
+        StopWorker(forceKill: false);
 
-        _scriptPath ??= WriteWorkerScript();
+        string scriptPath;
+        lock (_workerLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            _scriptPath ??= WriteWorkerScript();
+            scriptPath = _scriptPath;
+        }
+
         var powershell = ResolveWindowsPowerShellPath();
 
         var psi = new ProcessStartInfo
         {
             FileName = powershell,
-            Arguments = $"-NoProfile -NonInteractive -STA -InputFormat None -ExecutionPolicy Bypass -File \"{EscapeArg(_scriptPath)}\" -ToolkitPath \"{EscapeArg(fullToolkit)}\" -Layout {layout}",
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
@@ -681,6 +738,10 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
             StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
         };
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-STA", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-ToolkitPath", fullToolkit, "-Layout", layout.ToString() })
+        {
+            psi.ArgumentList.Add(arg);
+        }
 
         lock (_stderrLock)
         {
@@ -713,10 +774,19 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         }
 
         proc.BeginErrorReadLine();
-        _worker = proc;
-        _workerToolkitPath = fullToolkit;
-        _workerLayout = layout;
-        _workerV41AccentColor = layout == ToolkitUiLayout.V41 ? accentColor : null;
+        lock (_workerLock)
+        {
+            if (IsDisposed)
+            {
+                KillAndDisposeProcess(proc, forceKill: true);
+                throw new ObjectDisposedException(nameof(PsadtDialogPreviewRenderer));
+            }
+
+            _worker = proc;
+            _workerToolkitPath = fullToolkit;
+            _workerLayout = layout;
+            _workerV41AccentColor = layout == ToolkitUiLayout.V41 ? accentColor : null;
+        }
 
         using var readyDoc = await ReadFromWorkerAsync(proc, StartupTimeout, expectedId: null).ConfigureAwait(false);
         var root = readyDoc.RootElement;
@@ -724,37 +794,63 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         if (!ready)
         {
             var err = root.TryGetProperty("error", out var eProp) ? eProp.GetString() : "Preview worker failed to start.";
-            StopWorker();
+            StopWorker(forceKill: true);
             throw new InvalidOperationException(err ?? "Preview worker failed to start.");
         }
     }
 
     private async Task<JsonDocument> SendAndReadAsync(string jsonLine, int requestId)
     {
-        var proc = _worker ?? throw new InvalidOperationException("Preview worker isn't running.");
-        await proc.StandardInput.WriteLineAsync(jsonLine).ConfigureAwait(false);
-        await proc.StandardInput.FlushAsync().ConfigureAwait(false);
+        Process? proc;
+        lock (_workerLock)
+        {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            proc = _worker;
+        }
+
+        if (proc is null)
+        {
+            throw new InvalidOperationException("Preview worker isn't running.");
+        }
+
+        using (var timeoutCts = new CancellationTokenSource(RenderTimeout))
+        using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, _disposeCts.Token))
+        {
+            try
+            {
+                await proc.StandardInput.WriteLineAsync(jsonLine.AsMemory(), linkedCts.Token).ConfigureAwait(false);
+                await proc.StandardInput.FlushAsync(linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!IsDisposed)
+            {
+                StopWorker(forceKill: true);
+                throw new TimeoutException("Timed out sending the dialog preview request to PSAppDeployToolkit.");
+            }
+        }
+
         return await ReadFromWorkerAsync(proc, RenderTimeout, requestId).ConfigureAwait(false);
     }
 
     private async Task<JsonDocument> ReadFromWorkerAsync(Process proc, TimeSpan timeout, int? expectedId)
     {
         using var timeoutCts = new CancellationTokenSource(timeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, _disposeCts.Token);
         JsonDocument? doc;
         try
         {
-            doc = await ReadResponseAsync(proc.StandardOutput, expectedId, timeoutCts.Token).ConfigureAwait(false);
+            doc = await ReadResponseAsync(proc.StandardOutput, expectedId, linkedCts.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!IsDisposed)
         {
-            StopWorker();
+            StopWorker(forceKill: true);
             throw new TimeoutException("Timed out waiting for PSAppDeployToolkit to render the dialog preview.");
         }
 
         if (doc is null)
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             var stderr = GetStderrSummary();
-            StopWorker();
+            StopWorker(forceKill: true);
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr)
                 ? "The dialog preview worker exited unexpectedly."
                 : $"The dialog preview worker exited: {stderr}");
@@ -810,39 +906,57 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
             || (idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt32(out var gotId) && gotId == id);
     }
 
-    private void StopWorker()
+    private void StopWorker(bool forceKill)
     {
-        var proc = _worker;
-        _worker = null;
-        _workerToolkitPath = null;
-        _workerLayout = ToolkitUiLayout.Unsupported;
-        _workerV41AccentColor = null;
-        if (proc is null)
+        Process? proc;
+        lock (_workerLock)
         {
-            return;
+            proc = _worker;
+            _worker = null;
+            _workerToolkitPath = null;
+            _workerLayout = ToolkitUiLayout.Unsupported;
+            _workerV41AccentColor = null;
         }
 
+        if (proc is not null)
+        {
+            KillAndDisposeProcess(proc, forceKill);
+        }
+    }
+
+    private static void KillAndDisposeProcess(Process proc, bool forceKill)
+    {
         try
         {
+            try
+            {
+                proc.CancelErrorRead();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
             if (!proc.HasExited)
             {
-                try
+                if (!forceKill)
                 {
-                    proc.StandardInput.WriteLine("""{"cmd":"exit"}""");
-                    proc.StandardInput.Flush();
-                    proc.StandardInput.Close();
-                }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
-                {
+                    try
+                    {
+                        proc.StandardInput.BaseStream.Close();
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+                    {
+                    }
                 }
 
-                if (!proc.WaitForExit(600))
+                if (forceKill || !proc.WaitForExit(500))
                 {
                     proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(2000);
                 }
             }
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException or SystemException)
         {
         }
         finally
@@ -939,7 +1053,7 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
     {
         var shared = new
         {
-            Toolkit = Path.GetFullPath(r.ToolkitPath).ToLowerInvariant(),
+            Toolkit = Path.TrimEndingDirectorySeparator(Path.GetFullPath(r.ToolkitPath)).ToLowerInvariant(),
             r.DeploymentType,
             r.DarkMode,
             r.Language,
@@ -991,8 +1105,6 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         var sys = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
         return File.Exists(sys) ? sys : "powershell.exe";
     }
-
-    private static string EscapeArg(string value) => value.Replace("\"", "\\\"");
 
     private static void TryDeleteFile(string? path)
     {

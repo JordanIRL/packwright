@@ -65,6 +65,18 @@ public static partial class Psd1Patcher
                     continue;
                 }
 
+                if (value.Length == 0 && TryFindNextHashtableBrace(lines, i + 1, limit, out var braceLine))
+                {
+                    stack.Add(key);
+                    for (var j = i; j <= braceLine; j++)
+                    {
+                        output.Add(lines[j]);
+                    }
+
+                    i = braceLine;
+                    continue;
+                }
+
                 var endLine = FindValueEndLine(lines, i, rawValue, limit);
                 var path = string.Join('.', stack.Skip(1).Append(key));
                 if (remaining.Remove(path, out var replacement))
@@ -182,7 +194,14 @@ public static partial class Psd1Patcher
                     }
                     else if (IsDoubleQuoteChar(c))
                     {
-                        inDouble = false;
+                        if (i + 1 < segment.Length && segment[i + 1] == c)
+                        {
+                            i++;
+                        }
+                        else
+                        {
+                            inDouble = false;
+                        }
                     }
                 }
                 else if (IsSingleQuoteChar(c))
@@ -685,6 +704,43 @@ public static partial class Psd1Patcher
         return notFound;
     }
 
+    private static bool TryFindNextHashtableBrace(string[] lines, int start, int limit, out int braceLine)
+    {
+        var inBlock = false;
+        for (var i = start; i < limit; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (inBlock)
+            {
+                inBlock = !trimmed.Contains("#>", StringComparison.Ordinal);
+                continue;
+            }
+
+            if (trimmed.StartsWith("<#", StringComparison.Ordinal))
+            {
+                inBlock = !trimmed.Contains("#>", StringComparison.Ordinal);
+                continue;
+            }
+
+            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var clean = StripComment(trimmed);
+            if (clean.StartsWith("@{", StringComparison.Ordinal) && !clean.EndsWith('}'))
+            {
+                braceLine = i;
+                return true;
+            }
+
+            break;
+        }
+
+        braceLine = -1;
+        return false;
+    }
+
     private static string StripComment(string value)
     {
         var inSingle = false;
@@ -714,7 +770,14 @@ public static partial class Psd1Patcher
                 }
                 else if (IsDoubleQuoteChar(c))
                 {
-                    inDouble = false;
+                    if (i + 1 < value.Length && value[i + 1] == c)
+                    {
+                        i++;
+                    }
+                    else
+                    {
+                        inDouble = false;
+                    }
                 }
             }
             else if (IsSingleQuoteChar(c))

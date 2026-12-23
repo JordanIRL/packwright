@@ -73,9 +73,9 @@ public static partial class PackageBuilder
         void CheckSource(string? source, bool directory = false)
         {
             if (!string.IsNullOrWhiteSpace(source)
-                && (ContainsPath(result.PackagePath, source) || (directory && ContainsPath(source, result.PackagePath))))
+                && (ContainsPath(result.PackagePath, source.Trim()) || (directory && ContainsPath(source.Trim(), result.PackagePath))))
             {
-                throw new InvalidOperationException($"The package output overlaps {source}. Choose an output folder separate from your source files.");
+                throw new InvalidOperationException($"The package output overlaps {source.Trim()}. Choose an output folder separate from your source files.");
             }
         }
 
@@ -128,6 +128,7 @@ public static partial class PackageBuilder
         }
 
         var seenTargets = new HashSet<(PackageFolder, string)>();
+        var fileTargets = new List<(PackageFolder Folder, string Target, PackageFile File)>();
         foreach (var file in project.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -136,7 +137,8 @@ public static partial class PackageBuilder
                 throw new InvalidOperationException($"Choose a relative destination inside {file.Folder} for {file.FileName} under Package files.");
             }
 
-            if (!seenTargets.Add((file.Folder, file.RelativeTarget.ToLowerInvariant())))
+            var normalizedTarget = NormalizeRelativeTarget(file);
+            if (!seenTargets.Add((file.Folder, normalizedTarget.ToLowerInvariant())))
             {
                 throw new InvalidOperationException($"{file.RelativeTarget} is added more than once to {file.Folder}. Remove the duplicate under Package files.");
             }
@@ -146,6 +148,19 @@ public static partial class PackageBuilder
             if (!file.ExistsAt(source))
             {
                 throw new FileNotFoundException($"Can't find {file.FileName} at {source}. Locate it under Package files and build again.", source);
+            }
+
+            fileTargets.Add((file.Folder, normalizedTarget, file));
+        }
+
+        foreach (var item in fileTargets)
+        {
+            var blockingFile = fileTargets.FirstOrDefault(other => !other.File.IsDirectory
+                && other.Folder == item.Folder
+                && item.Target.StartsWith(other.Target + "\\", StringComparison.OrdinalIgnoreCase));
+            if (blockingFile.File is not null)
+            {
+                throw new InvalidOperationException($"{item.File.RelativeTarget} can't be placed inside {blockingFile.File.RelativeTarget} because {blockingFile.File.FileName} is a file, not a folder.");
             }
         }
 
@@ -425,10 +440,30 @@ public static partial class PackageBuilder
     public static bool IsValidTarget(PackageFile file)
     {
         var target = file.RelativeTarget;
-        return Enum.IsDefined(file.Folder) && file.FileName is not ("" or "." or "..")
-            && !target.StartsWith('\\') && !target.StartsWith('/') && !target.Contains(':')
-            && !target.Split('\\', '/').Any(part => part.Trim() == "..");
+        if (!Enum.IsDefined(file.Folder) || string.IsNullOrWhiteSpace(file.FileName)
+            || target.StartsWith('\\') || target.StartsWith('/') || target.Contains(':'))
+        {
+            return false;
+        }
+
+        var invalidChars = Path.GetInvalidFileNameChars();
+        foreach (var part in target.Split('\\', '/'))
+        {
+            if (part.Length == 0 || string.IsNullOrWhiteSpace(part)
+                || part.Trim() is "." or ".."
+                || part.EndsWith('.') || part.EndsWith(' ')
+                || part.IndexOfAny(invalidChars) >= 0
+                || IsReservedDeviceName(part))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
+
+    internal static string NormalizeRelativeTarget(PackageFile file) =>
+        string.Join('\\', file.RelativeTarget.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries));
 
     private static bool ContainsPath(string folder, string path)
     {
@@ -677,8 +712,31 @@ public static partial class PackageBuilder
         return Directory.EnumerateFiles(dir, "*.psd1").FirstOrDefault(f => string.Equals(Path.GetFileName(f), file, StringComparison.OrdinalIgnoreCase));
     }
 
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM\u00B9", "COM\u00B2", "COM\u00B3",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT\u00B9", "LPT\u00B2", "LPT\u00B3",
+    };
+
+    internal static bool IsReservedDeviceName(string name)
+    {
+        var dot = name.IndexOf('.');
+        var stem = (dot >= 0 ? name[..dot] : name).Trim();
+        return stem.Length > 0 && ReservedDeviceNames.Contains(stem);
+    }
+
     [GeneratedRegex(@"[^\w\-\. ]")]
     private static partial Regex UnsafeChars();
 
-    public static string SafeFileName(string value) => UnsafeChars().Replace(value, string.Empty).Trim();
+    public static string SafeFileName(string value)
+    {
+        var cleaned = UnsafeChars().Replace(value ?? string.Empty, string.Empty).Trim().TrimEnd('.', ' ');
+        if (cleaned.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        return IsReservedDeviceName(cleaned) ? "_" + cleaned : cleaned;
+    }
 }

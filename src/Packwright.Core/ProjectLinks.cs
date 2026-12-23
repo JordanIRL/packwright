@@ -56,7 +56,8 @@ public static class ProjectLinks
     }
 
     /// <summary>The Intune architecture requirement that suits an app built for <paramref name="architecture"/>.</summary>
-    public static string RequirementFor(string architecture) => architecture == "arm64" ? "arm64" : "x64";
+    public static string RequirementFor(string architecture) =>
+        string.Equals(architecture?.Trim(), "arm64", StringComparison.OrdinalIgnoreCase) ? "arm64" : "x64";
 
     private static void FollowVersion(PackageProject project, string before, string after, ClearedValues cleared)
     {

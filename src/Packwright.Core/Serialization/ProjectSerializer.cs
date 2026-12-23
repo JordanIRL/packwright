@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Packwright.Core.Models;
@@ -29,6 +30,8 @@ public static class ProjectSerializer
         {
             throw new NotSupportedException($"This project was saved by a newer version of Packwright (schema {project.SchemaVersion}).");
         }
+
+        SanitizeDeserialized(project);
 
         // Earlier projects omitted the user-only scope. Keep it when removal was already enabled.
         // Earlier projects also stored separate icon paths on Intune and Toolkit. Carry one into Application.
@@ -87,9 +90,89 @@ public static class ProjectSerializer
             DetectionRules.Use64BitPaths(rule);
         }
 
-        project.Experience.Wording ??= new DialogWordingOptions();
-        project.Toolkit.Extensions ??= [];
         return project;
+    }
+
+    private static void SanitizeDeserialized(PackageProject project)
+    {
+        project.App ??= new AppInfo();
+        project.Files ??= [];
+        RemoveNulls(project.Files);
+        project.Experience ??= new UserExperience();
+        project.Experience.ProcessesToClose ??= [];
+        RemoveNulls(project.Experience.ProcessesToClose);
+        project.Experience.InstallWelcome ??= WelcomeOptions.InstallDefaults();
+        project.Experience.UninstallWelcome ??= WelcomeOptions.MaintenanceDefaults();
+        project.Experience.RepairWelcome ??= WelcomeOptions.MaintenanceDefaults();
+        project.Experience.InstallProgress ??= new ProgressOptions();
+        project.Experience.UninstallProgress ??= new ProgressOptions();
+        project.Experience.RepairProgress ??= new ProgressOptions();
+        project.Experience.CompletionPrompt ??= new CompletionPromptOptions();
+        project.Experience.RestartPrompt ??= new RestartPromptOptions();
+        project.Experience.Wording ??= new DialogWordingOptions();
+        project.Install ??= new DeploymentFlow();
+        SanitizeFlow(project.Install);
+        project.Uninstall ??= new DeploymentFlow();
+        SanitizeFlow(project.Uninstall);
+        project.Repair ??= new DeploymentFlow();
+        SanitizeFlow(project.Repair);
+        project.Detection ??= new DetectionSettings();
+        project.Detection.Rules ??= [];
+        RemoveNulls(project.Detection.Rules);
+        project.Detection.Requirements ??= new RequirementSettings();
+        project.Intune ??= new IntuneSettings();
+        project.Intune.ReturnCodes ??= new(ReturnCodeEntry.Defaults());
+        RemoveNulls(project.Intune.ReturnCodes);
+        project.Toolkit ??= new ToolkitOptions();
+        project.Toolkit.Extensions ??= [];
+        RemoveNulls(project.Toolkit.Extensions);
+        project.Notes ??= string.Empty;
+        project.Status ??= new ProjectStatus();
+        project.Publishing ??= new PublishingSettings();
+        RemoveNulls(project.Publishing.History);
+        foreach (var app in project.Publishing.History)
+        {
+            app.TenantId ??= string.Empty;
+            app.AppId ??= string.Empty;
+            app.DisplayName ??= string.Empty;
+            app.Version ??= string.Empty;
+            app.SupersededAppId ??= string.Empty;
+            app.SupersededDisplayName ??= string.Empty;
+            app.SupersededVersion ??= string.Empty;
+            app.SupersededTypeFix();
+        }
+
+        RemoveNulls(project.Publishing.Remediations);
+        foreach (var rem in project.Publishing.Remediations)
+        {
+            rem.TenantId ??= string.Empty;
+            rem.ScriptId ??= string.Empty;
+            rem.DisplayName ??= string.Empty;
+            rem.ScriptsHash ??= string.Empty;
+            rem.Scope ??= string.Empty;
+        }
+    }
+
+    private static void SanitizeFlow(DeploymentFlow flow)
+    {
+        flow.Pre ??= [];
+        flow.Main ??= [];
+        flow.Post ??= [];
+        RemoveNulls(flow.Pre);
+        RemoveNulls(flow.Main);
+        RemoveNulls(flow.Post);
+    }
+
+    private static void RemoveNulls<T>(ObservableCollection<T> list)
+        where T : class
+    {
+        for (var i = list.Count - 1; i >= 0; i--)
+        {
+            if (list[i] is null)
+            {
+                list.RemoveAt(i);
+            }
+        }
     }
 
     public static PackageProject Load(string path)
@@ -142,7 +225,7 @@ public static class ProjectSerializer
             }
         }
 
-        var tmp = Path.Combine(dir, Path.GetRandomFileName());
+        var tmp = Path.Combine(dir, $".packwright-{Guid.NewGuid():N}.tmp");
         var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write);
         try
         {
@@ -192,13 +275,19 @@ public static class ProjectSerializer
 
     public static string MakeRelative(string baseDir, string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path))
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(baseDir))
         {
             return path;
         }
 
-        var relative = Path.GetRelativePath(baseDir, path);
+        var trimmed = path.Trim();
+        if (!Path.IsPathFullyQualified(trimmed))
+        {
+            return path;
+        }
+
+        var relative = Path.GetRelativePath(baseDir.Trim(), trimmed);
         return relative is "." or ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-            || Path.IsPathRooted(relative) ? path : relative;
+            || Path.IsPathRooted(relative) ? trimmed : relative;
     }
 }

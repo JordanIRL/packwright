@@ -56,6 +56,11 @@ public sealed partial class ToolkitLibrary
 
     public IReadOnlyList<ToolkitInfo> List()
     {
+        if (!Directory.Exists(Root))
+        {
+            return [];
+        }
+
         var result = new List<ToolkitInfo>();
         foreach (var dir in Directory.EnumerateDirectories(Root))
         {
@@ -83,6 +88,11 @@ public sealed partial class ToolkitLibrary
     /// <summary>Checks that a folder is a v4 template and reads its module version.</summary>
     public static ToolkitInfo? Inspect(string dir)
     {
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+            return null;
+        }
+
         var psd1 = System.IO.Path.Combine(dir, "PSAppDeployToolkit", "PSAppDeployToolkit.psd1");
         var exe = System.IO.Path.Combine(dir, "Invoke-AppDeployToolkit.exe");
         if (!File.Exists(psd1) || !File.Exists(exe))
@@ -90,7 +100,15 @@ public sealed partial class ToolkitLibrary
             return null;
         }
 
-        var text = File.ReadAllText(psd1);
+        string text;
+        try
+        {
+            text = File.ReadAllText(psd1);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
         var data = Psd1Reader.Read(text);
         string version;
         string pre;
@@ -336,7 +354,21 @@ public sealed partial class ToolkitLibrary
         string SafePath(string entryKey)
         {
             var normalized = entryKey.Replace('/', System.IO.Path.DirectorySeparatorChar).TrimStart(System.IO.Path.DirectorySeparatorChar);
-            var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(destination, normalized));
+            if (normalized.Contains(':'))
+            {
+                throw new InvalidDataException($"The archive contains an unsafe path '{entryKey}'.");
+            }
+
+            string full;
+            try
+            {
+                full = System.IO.Path.GetFullPath(System.IO.Path.Combine(destination, normalized));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                throw new InvalidDataException($"The archive contains an invalid path '{entryKey}'.", ex);
+            }
+
             if (!full.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException($"The archive contains an unsafe path '{entryKey}'.");
@@ -345,12 +377,22 @@ public sealed partial class ToolkitLibrary
             return full;
         }
 
+        static bool HasLinkAttributes(uint attrib)
+        {
+            const uint winReparsePoint = 0x0400u;
+            const uint posixTypeMask = 0xF000u;
+            const uint posixSymlink = 0xA000u;
+            return (attrib & winReparsePoint) != 0 || ((attrib >> 16) & posixTypeMask) == posixSymlink;
+        }
+
         if (source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
             using var zip = ZipFile.OpenRead(source);
             foreach (var entry in zip.Entries)
             {
-                if (string.IsNullOrEmpty(entry.FullName) || IsRootDirectoryEntry(entry.FullName))
+                if (string.IsNullOrEmpty(entry.FullName)
+                    || IsRootDirectoryEntry(entry.FullName)
+                    || HasLinkAttributes(unchecked((uint)entry.ExternalAttributes)))
                 {
                     continue;
                 }
@@ -377,19 +419,7 @@ public sealed partial class ToolkitLibrary
             }
 
             var rawAttrib = (entry as SharpCompress.Common.SevenZip.SevenZipEntry)?.ExtendedAttrib ?? entry.Attrib;
-            if (rawAttrib is { } value)
-            {
-                var attrib = unchecked((uint)value);
-                const uint winReparsePoint = 0x0400u;
-                const uint posixTypeMask = 0xF000u;
-                const uint posixSymlink = 0xA000u;
-                if ((attrib & winReparsePoint) != 0 || ((attrib >> 16) & posixTypeMask) == posixSymlink)
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return rawAttrib is { } value && HasLinkAttributes(unchecked((uint)value));
         }
 
         if (source.EndsWith(".7z", StringComparison.OrdinalIgnoreCase))

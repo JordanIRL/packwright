@@ -7,21 +7,23 @@ public readonly record struct RegistryTarget(string Path, bool Is32Bit)
     private const string Redirected = MachineSoftware + @"WOW6432Node\";
     public const string Uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
 
-    public string ItemPath => Path[(Path.IndexOf('\\') + 1)..];
-    public bool IsMachine => Path.StartsWith(@"HKEY_LOCAL_MACHINE\", StringComparison.OrdinalIgnoreCase);
-    public bool IsUser => Path.StartsWith(@"HKEY_CURRENT_USER\", StringComparison.OrdinalIgnoreCase);
-    public bool IsValid => (IsMachine || IsUser || Path.StartsWith(@"HKEY_CLASSES_ROOT\", StringComparison.OrdinalIgnoreCase)
-        || Path.StartsWith(@"HKEY_USERS\", StringComparison.OrdinalIgnoreCase))
-        && !string.IsNullOrWhiteSpace(ItemPath) && !Path.Contains(@"\\") && !Path.Contains('\0');
+    private string SafePath => Path ?? string.Empty;
 
-    public string EditorPath => Is32Bit && Path.StartsWith(MachineSoftware, StringComparison.OrdinalIgnoreCase)
-        ? Redirected + Path[MachineSoftware.Length..] : Path;
+    public string ItemPath => SafePath.IndexOf('\\') is >= 0 and var slash ? SafePath[(slash + 1)..] : string.Empty;
+    public bool IsMachine => SafePath.StartsWith(@"HKEY_LOCAL_MACHINE\", StringComparison.OrdinalIgnoreCase);
+    public bool IsUser => SafePath.StartsWith(@"HKEY_CURRENT_USER\", StringComparison.OrdinalIgnoreCase);
+    public bool IsValid => (IsMachine || IsUser || SafePath.StartsWith(@"HKEY_CLASSES_ROOT\", StringComparison.OrdinalIgnoreCase)
+        || SafePath.StartsWith(@"HKEY_USERS\", StringComparison.OrdinalIgnoreCase))
+        && !string.IsNullOrWhiteSpace(ItemPath) && !SafePath.Contains(@"\\") && !SafePath.Contains('\0');
+
+    public string EditorPath => Is32Bit && SafePath.StartsWith(MachineSoftware, StringComparison.OrdinalIgnoreCase)
+        ? Redirected + SafePath[MachineSoftware.Length..] : SafePath;
 
     public static RegistryTarget For(DetectionRule rule) => Parse(rule.Path, rule.Check32BitOn64System);
 
     public static RegistryTarget Parse(string input, bool is32Bit = false)
     {
-        var path = input.Trim().TrimEnd('\\');
+        var path = (input ?? string.Empty).Trim().TrimEnd('\\');
         foreach (var prefix in new[] { @"Computer\", @"Microsoft.PowerShell.Core\", "Registry::" })
         {
             if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))

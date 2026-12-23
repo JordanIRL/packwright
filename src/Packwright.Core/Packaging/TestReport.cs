@@ -126,7 +126,13 @@ public sealed class TestReport
             .MaxBy(r => r.Finished);
 
     [JsonIgnore]
-    public TestScenario? ScenarioValue => Enum.TryParse<TestScenario>(Scenario, out var s) ? s : null;
+    public TestScenario? ScenarioValue =>
+        !string.IsNullOrWhiteSpace(Scenario)
+        && !int.TryParse(Scenario.Trim(), out _)
+        && Enum.TryParse<TestScenario>(Scenario.Trim(), ignoreCase: true, out var s)
+        && Enum.IsDefined(s)
+            ? s
+            : null;
 
     [JsonIgnore]
     public string Title => ScenarioValue is { } s ? SandboxConfig.Title(s) : Scenario;
@@ -158,6 +164,36 @@ public sealed class TestReport
                 || report.Logs is null || report.Logs.Any(l => l is null))
             {
                 return null;
+            }
+
+            report.Scenario ??= string.Empty;
+            report.AppName ??= string.Empty;
+            report.Computer ??= string.Empty;
+            report.Windows ??= string.Empty;
+            foreach (var check in report.Checks)
+            {
+                check.Id ??= string.Empty;
+                check.Title ??= string.Empty;
+                check.Status ??= string.Empty;
+                check.Detail ??= string.Empty;
+                check.Run ??= string.Empty;
+            }
+
+            foreach (var run in report.Runs)
+            {
+                run.Run ??= string.Empty;
+                run.DeploymentType ??= string.Empty;
+                run.DeployMode ??= string.Empty;
+                run.Result ??= string.Empty;
+            }
+
+            foreach (var app in report.Apps)
+            {
+                app.Key ??= string.Empty;
+                app.Name ??= string.Empty;
+                app.Version ??= string.Empty;
+                app.Publisher ??= string.Empty;
+                app.InstallLocation ??= string.Empty;
             }
 
             report.Folder = Path.GetDirectoryName(file) ?? string.Empty;

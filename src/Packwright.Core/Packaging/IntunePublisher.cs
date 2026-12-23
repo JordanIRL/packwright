@@ -69,7 +69,9 @@ public sealed class PublishResult
             }
 
             using var doc = JsonDocument.Parse(File.ReadAllText(path).TrimStart('\uFEFF'));
-            return doc.RootElement.ValueKind == JsonValueKind.Object ? From(doc.RootElement) : null;
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                ? From(doc.RootElement, new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero))
+                : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -77,7 +79,7 @@ public sealed class PublishResult
         }
     }
 
-    private static PublishResult From(JsonElement root)
+    private static PublishResult From(JsonElement root, DateTimeOffset fallbackPublished)
     {
         string Text(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : string.Empty;
 
@@ -97,7 +99,9 @@ public sealed class PublishResult
             Updated = root.TryGetProperty("updated", out var updated) && updated.ValueKind == JsonValueKind.True,
             DisplayName = Text("displayName"),
             Version = Text("version"),
-            Published = DateTimeOffset.TryParse(Text("published"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when) ? when : null,
+            Published = DateTimeOffset.TryParse(Text("published"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)
+                ? when
+                : fallbackPublished,
             SupersededAppId = Text("supersededAppId"),
             SupersededDisplayName = Text("supersededDisplayName"),
             SupersededVersion = Text("supersededVersion"),
@@ -146,15 +150,19 @@ public static class IntunePublisher
         var publishing = project.Publishing;
         if (publishing.SupersedePrevious && publishing.PreviousVersions(project.Status.LastBuildId) is { Count: > 0 } previous)
         {
-            parameters.Add(("SupersedeAppId", string.Join(",", previous.Select(p => p.AppId))));
-            if (publishing.UninstallPrevious)
+            var ids = previous.Select(p => p.AppId.Trim()).Where(id => id.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (ids.Count > 0)
             {
-                parameters.Add(("UninstallPreviousVersion", null));
-            }
+                parameters.Add(("SupersedeAppId", string.Join(",", ids)));
+                if (publishing.UninstallPrevious)
+                {
+                    parameters.Add(("UninstallPreviousVersion", null));
+                }
 
-            if (publishing.CopyAssignments)
-            {
-                parameters.Add(("CopyAssignments", null));
+                if (publishing.CopyAssignments)
+                {
+                    parameters.Add(("CopyAssignments", null));
+                }
             }
         }
 
@@ -173,8 +181,9 @@ public static class IntunePublisher
     /// <summary>The parameters that update the latest remediation in each tenant of <paramref name="published"/>.</summary>
     public static IReadOnlyList<(string Name, string? Value)> RemediationParameters(IEnumerable<PublishedRemediation> published) =>
         PublishingSettings.LatestPerTenant(published) is { Count: > 0 } previous
-            ? [("UpdateScriptId", string.Join(",", previous.Select(r => r.ScriptId)))]
-            : [];
+            && previous.Select(r => r.ScriptId.Trim()).Where(id => id.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList() is { Count: > 0 } ids
+                ? [("UpdateScriptId", string.Join(",", ids))]
+                : [];
 
     /// <summary>The command to run from the remediation's folder.</summary>
     public static string RemediationCommandText(PackageProject project) =>
@@ -223,11 +232,13 @@ public static class IntunePublisher
 
     internal static string WrapperScript(string scriptPath, string resultPath, IEnumerable<(string Name, string? Value)> parameters, string title) => $$"""
         $ErrorActionPreference = 'Stop'
+        $global:LASTEXITCODE = 0
         $resultPath = {{Ps.SingleQuote(resultPath)}}
         try { $Host.UI.RawUI.WindowTitle = {{Ps.SingleQuote(title)}} } catch { }
         try
         {
             & {{Ps.SingleQuote(scriptPath)}} -ResultPath $resultPath{{Arguments(parameters)}}
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
         }
         catch
         {
@@ -235,6 +246,8 @@ public static class IntunePublisher
             Write-Host $_.Exception.Message -ForegroundColor Red
             if (!(Test-Path -LiteralPath $resultPath))
             {
+                $resultDir = Split-Path -Path $resultPath -Parent
+                if ($resultDir) { $null = [System.IO.Directory]::CreateDirectory($resultDir) }
                 $failure = [ordered]@{ error = $_.Exception.Message }
                 [System.IO.File]::WriteAllText($resultPath, (ConvertTo-Json -InputObject $failure), [System.Text.UTF8Encoding]::new($false))
             }
@@ -269,18 +282,30 @@ public static class IntunePublisher
     private static async Task<PublishResult> RunAsync(string folder, Func<string, PublishLaunch> launch, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct)
     {
         var resultPath = Path.Combine(folder, ResultName);
+        var usingTemp = false;
         if (!TryDelete(resultPath))
         {
             resultPath = Path.Combine(Path.GetTempPath(), $"packwright-publish-{Guid.NewGuid():N}.json");
+            usingTemp = true;
         }
 
-        var exitCode = await run(launch(resultPath), ct).ConfigureAwait(false);
-        return PublishResult.Read(resultPath) ?? new PublishResult
+        try
         {
-            Error = exitCode == 0
-                ? "Publishing finished without saying which app it created. Check Intune for the new app."
-                : "The PowerShell window closed before publishing finished. If Intune shows an unfinished app, delete it.",
-        };
+            var exitCode = await run(launch(resultPath), ct).ConfigureAwait(false);
+            return PublishResult.Read(resultPath) ?? new PublishResult
+            {
+                Error = exitCode == 0
+                    ? "Publishing finished without saying which app it created. Check Intune for the new app."
+                    : "The PowerShell window closed before publishing finished. If Intune shows an unfinished app, delete it.",
+            };
+        }
+        finally
+        {
+            if (usingTemp)
+            {
+                TryDelete(resultPath);
+            }
+        }
     }
 
     private static bool TryDelete(string path)

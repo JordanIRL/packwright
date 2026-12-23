@@ -17,15 +17,19 @@ public static class PackageSources
         string? defaultTaskbarIconPath = null,
         string? extensionLibraryRoot = null)
     {
-        PackageSource Image(string? path, Func<string?, bool>? validator = null) =>
-            new(string.IsNullOrWhiteSpace(path) || (validator is not null && !validator(path)) ? null : project.ResolvePath(path), Optional: true);
+        PackageSource Image(string? path, bool projectRelative, Func<string?, bool>? validator = null) =>
+            new(string.IsNullOrWhiteSpace(path) || (validator is not null && !validator(path))
+                ? null
+                : (projectRelative ? project.ResolvePath(path) : path.Trim()), Optional: true);
 
         var hasOwnLightIcon = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var hasOwnDarkIcon = !string.IsNullOrWhiteSpace(project.App.DarkIconPath);
+        var hasOwnTaskbarIcon = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath);
         var effectiveIcon = hasOwnLightIcon ? project.App.IconPath : (defaultLogoPath ?? string.Empty);
-        var effectiveDarkIcon = !string.IsNullOrWhiteSpace(project.App.DarkIconPath)
+        var effectiveDarkIcon = hasOwnDarkIcon
             ? project.App.DarkIconPath
             : (!hasOwnLightIcon ? (defaultDarkLogoPath ?? string.Empty) : string.Empty);
-        var effectiveTaskbarIcon = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath)
+        var effectiveTaskbarIcon = hasOwnTaskbarIcon
             ? project.App.TaskbarIconPath
             : (defaultTaskbarIconPath ?? string.Empty);
 
@@ -35,10 +39,10 @@ public static class PackageSources
 
         return [
             .. project.Files.Select(f => new PackageSource(project.ResolvePath(f.SourcePath), f.IsDirectory)),
-            Image(effectiveIcon, AppIcon.IsSupportedPath),
-            Image(effectiveDarkIcon, AppIcon.IsSupportedPath),
-            Image(project.Toolkit.BannerPath),
-            Image(effectiveTaskbarIcon, AppIcon.IsSupportedTaskbarIconPath),
+            Image(effectiveIcon, hasOwnLightIcon, AppIcon.IsSupportedPath),
+            Image(effectiveDarkIcon, hasOwnDarkIcon, AppIcon.IsSupportedPath),
+            Image(project.Toolkit.BannerPath, projectRelative: true),
+            Image(effectiveTaskbarIcon, hasOwnTaskbarIcon, AppIcon.IsSupportedTaskbarIconPath),
             .. extensions,
         ];
     }
@@ -80,10 +84,15 @@ public static class PackageSources
             foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
             {
                 ct.ThrowIfCancellationRequested();
-                if (entry is DirectoryInfo)
+                if (entry is DirectoryInfo subDir)
                 {
-                    Append("dir/" + entry.Name);
-                    AddDirectory(entry.FullName);
+                    if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+
+                    Append("dir/" + subDir.Name);
+                    AddDirectory(subDir.FullName);
                 }
                 else
                 {

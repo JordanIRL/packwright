@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Packwright.Core.Packaging;
@@ -25,7 +26,7 @@ public static class IntuneWinPacker
     public static async Task<string> CreateAsync(string sourceFolder, string setupFile, string outputFolder, string? name = null, CancellationToken ct = default)
     {
         var setupName = Path.GetFileName(setupFile);
-        if (!File.Exists(Path.Combine(sourceFolder, setupName)))
+        if (string.IsNullOrWhiteSpace(setupName) || !File.Exists(Path.Combine(sourceFolder, setupName)))
         {
             throw new FileNotFoundException($"The setup file {setupName} isn't in {sourceFolder}.", setupName);
         }
@@ -44,7 +45,7 @@ public static class IntuneWinPacker
             var encryption = await EncryptAsync(contentZip, encrypted, ct).ConfigureAwait(false);
 
             var target = Path.Combine(outputFolder, Path.GetFileNameWithoutExtension(setupName) + ".intunewin");
-            var tempTarget = Path.Combine(outputFolder, Path.GetRandomFileName());
+            var tempTarget = Path.Combine(outputFolder, $".packwright-{Guid.NewGuid():N}.tmp");
             try
             {
                 await using (var stream = new FileStream(tempTarget, FileMode.CreateNew, FileAccess.Write))
@@ -153,16 +154,41 @@ public static class IntuneWinPacker
         using var archive = ZipFile.OpenRead(intunewinFile);
         var entry = archive.GetEntry(MetadataEntry) ?? throw new InvalidDataException("This file has no Detection.xml.");
         using var stream = entry.Open();
-        var root = XDocument.Load(stream).Root ?? throw new InvalidDataException("Detection.xml is empty.");
+        using var xmlReader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        var root = XDocument.Load(xmlReader).Root ?? throw new InvalidDataException("Detection.xml is empty.");
         var info = root.Element("EncryptionInfo") ?? throw new InvalidDataException("Detection.xml has no encryption details.");
-        byte[] B64(string element) => Convert.FromBase64String((string?)info.Element(element) ?? string.Empty);
+        byte[] B64(string element, int expectedLength)
+        {
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(((string?)info.Element(element) ?? string.Empty).Trim());
+            }
+            catch (FormatException ex)
+            {
+                throw new InvalidDataException($"Detection.xml has invalid base64 in {element}.", ex);
+            }
+
+            if (bytes.Length != expectedLength)
+            {
+                throw new InvalidDataException($"Detection.xml has invalid {element} length.");
+            }
+
+            return bytes;
+        }
+
+        if (!long.TryParse(((string?)root.Element("UnencryptedContentSize") ?? "0").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var contentSize))
+        {
+            throw new InvalidDataException("Detection.xml has an invalid UnencryptedContentSize.");
+        }
+
         var encryption = new IntuneWinEncryption(
-            B64("EncryptionKey"),
-            B64("MacKey"),
-            B64("InitializationVector"),
-            B64("Mac"),
-            B64("FileDigest"),
-            long.Parse((string?)root.Element("UnencryptedContentSize") ?? "0", CultureInfo.InvariantCulture));
+            B64("EncryptionKey", 32),
+            B64("MacKey", 32),
+            B64("InitializationVector", IvLength),
+            B64("Mac", MacLength),
+            B64("FileDigest", 32),
+            contentSize);
         return ((string?)root.Element("Name") ?? string.Empty, (string?)root.Element("SetupFile") ?? string.Empty, encryption);
     }
 
@@ -246,8 +272,7 @@ public static class IntuneWinPacker
             }
 
             Directory.CreateDirectory(destinationFolder);
-            using var content = ZipFile.OpenRead(plainZipPath);
-            content.ExtractToDirectory(destinationFolder, overwriteFiles: true);
+            ToolkitLibrary.ExtractArchive(plainZipPath, destinationFolder);
         }
         finally
         {

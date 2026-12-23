@@ -96,12 +96,29 @@ public partial class PackageProject : ObservableObject
         }
 
         var trimmed = path.Trim();
-        if (Path.IsPathRooted(trimmed) || ProjectDirectory is null)
+        if (Path.IsPathRooted(trimmed))
+        {
+            return Path.IsPathFullyQualified(trimmed) ? TryGetFullPath(trimmed) : trimmed;
+        }
+
+        if (ProjectDirectory is null)
         {
             return trimmed;
         }
 
-        return Path.GetFullPath(Path.Combine(ProjectDirectory, trimmed));
+        return TryGetFullPath(Path.Combine(ProjectDirectory, trimmed));
+    }
+
+    private static string TryGetFullPath(string candidate)
+    {
+        try
+        {
+            return Path.GetFullPath(candidate);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return candidate;
+        }
     }
 }
 

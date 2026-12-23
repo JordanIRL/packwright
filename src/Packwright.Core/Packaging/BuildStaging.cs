@@ -16,8 +16,7 @@ internal sealed class BuildStaging(string output) : IDisposable
     {
         // Two builds can prepare files independently, but their renames must never interleave.
         // OpenOrCreate with FileShare.None still blocks concurrent commits while recovering if a crash left the lock file.
-        using var guard = new FileStream(Path.Combine(output, ".packwright.lock"), FileMode.OpenOrCreate,
-            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        using var guard = AcquireLock(Path.Combine(output, ".packwright.lock"));
         var undo = new Stack<Action>();
 
         void Move(string from, string to, bool directory = false)
@@ -77,12 +76,17 @@ internal sealed class BuildStaging(string output) : IDisposable
         var package = Path.Combine(output, "Package");
         var intune = Path.Combine(output, "Intune");
         var sandbox = Path.Combine(output, "Sandbox");
+        var results = Path.Combine(sandbox, "Results");
         var remediation = Path.Combine(output, Generation.RemovalRemediation.FolderName);
-        foreach (var folder in new[] { package, intune, sandbox, remediation })
+        foreach (var folder in new[] { package, intune, sandbox, results, remediation })
         {
-            if (Directory.Exists(folder) && new DirectoryInfo(folder).LinkTarget is not null)
+            if (Directory.Exists(folder))
             {
-                throw new IOException($"The output folder '{folder}' is a link. Choose a separate folder for the build.");
+                var info = new DirectoryInfo(folder);
+                if (info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new IOException($"The output folder '{folder}' is a link. Choose a separate folder for the build.");
+                }
             }
         }
 
@@ -96,7 +100,6 @@ internal sealed class BuildStaging(string output) : IDisposable
             Move(Package, package, directory: true);
             PublishFiles(Intune, intune, Generation.DetectionTestGenerator.DetectionScriptFileName, "Icon.png", "Icon.jpg", "Icon.jpeg", IntunePublisher.ResultName);
             PublishFiles(Sandbox, sandbox, Generation.DetectionTestGenerator.DetectionScriptFileName);
-            var results = Path.Combine(sandbox, "Results");
             if (!Directory.Exists(results))
             {
                 Move(Path.Combine(Sandbox, "Results"), results, directory: true);
@@ -134,6 +137,21 @@ internal sealed class BuildStaging(string output) : IDisposable
 
             _keepForRecovery = false;
             throw;
+        }
+    }
+
+    private static FileStream AcquireLock(string lockPath)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            }
+            catch (IOException) when (attempt < 40)
+            {
+                Thread.Sleep(25);
+            }
         }
     }
 

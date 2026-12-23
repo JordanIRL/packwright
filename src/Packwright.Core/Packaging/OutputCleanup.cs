@@ -25,7 +25,11 @@ public static partial class OutputCleanup
 
         foreach (var folder in OldResults(project, sandboxDir, buildId))
         {
-            removed += TryDelete(() => Directory.Delete(folder, recursive: true));
+            removed += TryDelete(() =>
+            {
+                var info = new DirectoryInfo(folder);
+                Directory.Delete(folder, recursive: info.LinkTarget is null && (info.Attributes & FileAttributes.ReparsePoint) == 0);
+            });
         }
 
         return removed;
@@ -81,7 +85,7 @@ public static partial class OutputCleanup
             keep.Add(Path.GetFullPath(report.Folder));
         }
 
-        foreach (var newest in reports.Where(r => r.IsFinished).GroupBy(r => r.Scenario).Select(g => g.MaxBy(r => r.Finished)!))
+        foreach (var newest in reports.Where(r => r.IsFinished).GroupBy(r => r.Scenario, StringComparer.OrdinalIgnoreCase).Select(g => g.MaxBy(r => r.Finished)!))
         {
             keep.Add(Path.GetFullPath(newest.Folder));
         }

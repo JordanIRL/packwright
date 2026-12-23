@@ -67,11 +67,11 @@
                                             <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind MakeDefaultCommand}"
                                                     Visibility="{x:Bind local:Bind.Collapsed(IsDefault), Mode=OneWay}" Content="Make default" />
                                             <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
-                                                    ToolTipService.ToolTip="Show the files" AutomationProperties.Name="Show the files">
+                                                    ToolTipService.ToolTip="Show the files" AutomationProperties.Name="{x:Bind local:Bind.ShowFilesLabel(Version)}">
                                                 <c:GlyphIcon IconKey="folder-open" />
                                             </Button>
                                             <Button Grid.Column="4" Style="{StaticResource IconButtonStyle}" Command="{x:Bind RemoveCommand}"
-                                                    ToolTipService.ToolTip="Remove" AutomationProperties.Name="Remove toolkit">
+                                                    ToolTipService.ToolTip="Remove" AutomationProperties.Name="{x:Bind local:Bind.RemoveLabel(Version)}">
                                                 <c:GlyphIcon IconKey="trash" />
                                             </Button>
                                         </Grid>
@@ -547,11 +547,11 @@
                                                               Content="Include automatically in new packages" Margin="0,2,0,0" />
                                                 </StackPanel>
                                                 <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
-                                                        VerticalAlignment="Top" ToolTipService.ToolTip="Open folder" AutomationProperties.Name="Open extension folder">
+                                                        VerticalAlignment="Top" ToolTipService.ToolTip="Open folder" AutomationProperties.Name="{x:Bind local:Bind.OpenFolderLabel(Name)}">
                                                     <c:GlyphIcon IconKey="folder-open" />
                                                 </Button>
                                                 <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind RemoveCommand}"
-                                                        VerticalAlignment="Top" ToolTipService.ToolTip="Remove" AutomationProperties.Name="Remove extension">
+                                                        VerticalAlignment="Top" ToolTipService.ToolTip="Remove" AutomationProperties.Name="{x:Bind local:Bind.RemoveLabel(Name)}">
                                                     <c:GlyphIcon IconKey="trash" />
                                                 </Button>
                                             </Grid>

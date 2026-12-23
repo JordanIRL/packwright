@@ -635,7 +635,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(ReadInstallerButtonLabel));
     }
 
-    private bool CanReadInstaller() => !IsReadingInstaller && !IsExportingRemediation;
+    private bool CanReadInstaller() => !IsReadingInstaller && !IsExportingRemediation && !IsPublishingRemediation;
 
     [RelayCommand(CanExecute = nameof(CanReadInstaller))]
     private async Task ReadInstaller()
@@ -687,7 +687,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     [RelayCommand]
     private void ClearReadInstaller()
     {
-        if (Project.Files.Count == 0)
+        if (Project.Files.Count == 0 || IsReadingInstaller || IsExportingRemediation || IsPublishingRemediation)
         {
             return;
         }
@@ -733,7 +733,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public string ExportButtonLabel => HasExportedRemediation ? "Export scripts again…" : "Export scripts…";
 
-    public bool CanExportRemediation => !IsExportingRemediation && !IsReadingInstaller && !IsCheckingInstaller && RemovalCanFind
+    public bool CanExportRemediation => !IsExportingRemediation && !IsPublishingRemediation && !IsReadingInstaller && !IsCheckingInstaller && RemovalCanFind
         && (!IsRemediationOnly || (!string.IsNullOrWhiteSpace(Project.App.Name) && _session.ErrorCount == 0));
 
     partial void OnExportedRemediationPathChanged(string value) => RefreshExportState();
@@ -746,7 +746,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         RefreshExportState();
     }
 
-    private void RefreshExportState()
+    private void RefreshExportState(bool raisePublishing = true)
     {
         OnPropertyChanged(nameof(HasExportedRemediation));
         OnPropertyChanged(nameof(ExportedMatchesCurrent));
@@ -756,7 +756,10 @@ public sealed partial class IntunePageViewModel : PageViewModel
         ExportRemediationCommand.NotifyCanExecuteChanged();
         OpenExportedRemediationCommand.NotifyCanExecuteChanged();
         CopyRemediationPublishCommand.NotifyCanExecuteChanged();
-        RaiseRemediationPublishing();
+        if (raisePublishing)
+        {
+            RaiseRemediationPublishing();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanExportRemediation))]
@@ -778,7 +781,10 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
 
         if (RemovalRemediation.HasExistingFiles(folder)
-            && !string.Equals(Path.GetFullPath(folder), ExportedRemediationPath, StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
+                Path.TrimEndingDirectorySeparator(ExportedRemediationPath),
+                StringComparison.OrdinalIgnoreCase))
         {
             var answer = await _main.Dialogs.AskAsync("Replace existing remediation files?",
                 $"This folder already contains remediation scripts. Exporting here replaces Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt.\n\n{folder}",
@@ -804,7 +810,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
             _exportedFingerprint = ProjectFingerprint.Compute(snapshot, string.Empty);
             ExportedRemediationPath = exported.Folder;
             RefreshExportState();
-            _main.ShowToast($"Exported removal remediation to {Path.GetFileName(exported.Folder)}.");
+            var folderLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(exported.Folder));
+            _main.ShowToast($"Exported removal remediation to {(folderLabel.Length > 0 ? folderLabel : exported.Folder)}.");
             await AfterRemediationWrittenAsync(exported.Folder);
         }
         catch (Exception ex)
@@ -995,7 +1002,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
-    partial void OnIsPublishingRemediationChanged(bool value) => RaiseRemediationPublishing();
+    partial void OnIsPublishingRemediationChanged(bool value)
+    {
+        ReadInstallerCommand.NotifyCanExecuteChanged();
+        RefreshExportState(raisePublishing: false);
+        RaiseRemediationPublishing();
+    }
 
     partial void OnRemediationPublishErrorChanged(string? value) => OnPropertyChanged(nameof(HasRemediationPublishError));
 

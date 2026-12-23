@@ -236,7 +236,8 @@
                                     Padding="14,6"
                                     Command="{x:Bind Vm.PrimaryCtaCommand}"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.ShowPrimaryCta), Mode=OneWay}"
-                                    ToolTipService.ToolTip="{x:Bind Vm.PrimaryCtaTooltip, Mode=OneWay}">
+                                    ToolTipService.ToolTip="{x:Bind Vm.PrimaryCtaTooltip, Mode=OneWay}"
+                                    AutomationProperties.Name="{x:Bind Vm.PrimaryCtaLabel, Mode=OneWay}">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <c:GlyphIcon IconKey="{x:Bind Vm.PrimaryCtaIcon, Mode=OneWay}" GlyphSize="14"
                                                  Tone="{x:Bind local:Bind.OnAccentWhenTrue(Vm.PrimaryCtaAccent), Mode=OneWay}" />

@@ -523,7 +523,7 @@
                             <StackPanel Spacing="10">
                                 <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesEveryCopy), Mode=OneWay}"
                                               BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12">
-                                    <RadioButton GroupName="RemovalScope" HorizontalAlignment="Stretch"
+                                    <RadioButton GroupName="{x:Bind RemovalScopeGroup}" HorizontalAlignment="Stretch"
                                                  IsChecked="{x:Bind Vm.RemovesEveryCopy, Mode=TwoWay, Converter={StaticResource NullableBool}}">
                                         <StackPanel Spacing="2">
                                             <TextBlock Text="Every copy" FontWeight="SemiBold" />
@@ -535,7 +535,7 @@
 
                                 <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesUserCopies), Mode=OneWay}"
                                               BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12">
-                                    <RadioButton GroupName="RemovalScope" HorizontalAlignment="Stretch"
+                                    <RadioButton GroupName="{x:Bind RemovalScopeGroup}" HorizontalAlignment="Stretch"
                                                  IsChecked="{x:Bind Vm.RemovesUserCopies, Mode=TwoWay, Converter={StaticResource NullableBool}}">
                                         <StackPanel Spacing="2">
                                             <TextBlock Text="User profiles only" FontWeight="SemiBold" />

@@ -49,8 +49,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         _getDefaultTaskbarIcon = getDefaultTaskbarIcon;
         _getExtensionLibraryRoot = getExtensionLibraryRoot;
         Project = project;
-        Project.FilePath = path;
-        _savedSnapshot = path is null ? string.Empty : ProjectSerializer.Serialize(project);
+        Project.FilePath = NormalizeFilePath(path);
+        _savedSnapshot = Project.FilePath is null ? string.Empty : ProjectSerializer.Serialize(project);
         _lastSnapshot = string.Empty;
 
         // Values filled in from the app's details follow them when they change.
@@ -331,7 +331,37 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         return true;
     }
 
-    public void CancelSourceCheck() => _sourceCheck?.Cancel();
+    private static string? NormalizeFilePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Path.GetFullPath(path.Trim());
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return path.Trim();
+        }
+    }
+
+    public void CancelSourceCheck()
+    {
+        var check = _sourceCheck;
+        if (check is not null)
+        {
+            try
+            {
+                check.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
 
     /// <summary>
     /// Poll names, sizes and write times cheaply. Explicit checks always read the bytes,
@@ -340,6 +370,11 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     /// </summary>
     public async Task<bool> CheckSourcesAsync(bool full)
     {
+        if (_disposed)
+        {
+            return false;
+        }
+
         var build = Project.Status.LastBuildFingerprint;
         if (!ProjectFingerprint.TracksSources(build) || (!full && _sourceCheck is not null))
         {
@@ -355,7 +390,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         try
         {
             var metadata = await Task.Run(() => PackageSources.TryCompute(sources, metadataOnly: true, ct: check.Token));
-            if (!full && metadata == previous && (metadata.Length == 0 || _sourceHash.Length != 0))
+            if (_disposed || (!full && metadata == previous && (metadata.Length == 0 || _sourceHash.Length != 0)))
             {
                 return false;
             }
@@ -365,7 +400,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
             // If a file is missing, don't keep reading the other installers on every poll.
             var digest = metadata.Length == 0 ? string.Empty
                 : await Task.Run(() => PackageSources.TryCompute(sources, ct: check.Token));
-            if (check.IsCancellationRequested || build != Project.Status.LastBuildFingerprint
+            if (_disposed || check.IsCancellationRequested || build != Project.Status.LastBuildFingerprint
                 || !sources.SequenceEqual(CaptureSources()))
             {
                 return false;

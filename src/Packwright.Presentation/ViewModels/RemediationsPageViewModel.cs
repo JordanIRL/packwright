@@ -35,10 +35,15 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 
     public string CountText => Entries.Count switch
     {
+        0 when _all.Count > 0 && Filter.Trim().Length > 0 => "No matching remediations",
         0 => "No remediations yet",
         1 => "1 remediation",
         var n => $"{n} remediations",
     };
+
+    public string EmptyText => _all.Count > 0 && Filter.Trim().Length > 0
+        ? $"No remediations match \"{Filter.Trim()}\"."
+        : "Build a package or export its removal remediation, and the remediation appears here.";
 
     private IReadOnlyList<RemediationEntryViewModel> _all = [];
 
@@ -50,10 +55,100 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
     [RelayCommand]
     public void Refresh()
     {
-        _all = Root is { } root
-            ? RemediationLibrary.List(root).Select(e => new RemediationEntryViewModel(e, this)).ToList()
-            : [];
+        if (Root is not { } root)
+        {
+            _all = [];
+            ApplyFilter();
+            return;
+        }
+
+        var activeByFolder = _all
+            .Where(e => e.IsPublishing)
+            .ToDictionary(e => NormalizeFolder(e.Folder), StringComparer.OrdinalIgnoreCase);
+
+        IReadOnlyList<RemediationEntry> listed;
+        try
+        {
+            listed = RemediationLibrary.List(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            _all = [];
+            ApplyFilter();
+            _main.ShowToast($"Couldn't read the remediations folder: {ex.Message}");
+            return;
+        }
+
+        var next = new List<RemediationEntryViewModel>(listed.Count);
+        foreach (var item in listed)
+        {
+            var key = NormalizeFolder(item.Folder);
+            if (activeByFolder.TryGetValue(key, out var active))
+            {
+                active.Reload();
+                next.Add(active);
+                continue;
+            }
+
+            if (ImportManualResult(item.Folder))
+            {
+                next.Add(new RemediationEntryViewModel(new RemediationEntry(item.Folder, RemediationLibrary.ReadRecord(item.Folder)), this));
+            }
+            else
+            {
+                next.Add(new RemediationEntryViewModel(item, this));
+            }
+        }
+
+        _all = next;
         ApplyFilter();
+    }
+
+    private static string NormalizeFolder(string path)
+    {
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Path.TrimEndingDirectorySeparator(path);
+        }
+    }
+
+    private bool ImportManualResult(string folder)
+    {
+        if (IntunePublisher.ReadManualResult(folder) is not { Succeeded: true, ScriptId.Length: > 0 } manual)
+        {
+            return false;
+        }
+
+        try
+        {
+            var record = RemediationLibrary.ReadRecord(folder);
+            RemovalScope? fallbackScope = record.Scope.Contains("user", StringComparison.OrdinalIgnoreCase)
+                ? RemovalScope.InstalledByUsers
+                : record.Scope.Length > 0 ? RemovalScope.Everywhere : null;
+            var publication = manual.ToPublishedRemediation(string.IsNullOrWhiteSpace(manual.DisplayName) ? fallbackScope : null);
+            publication.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
+            RemediationLibrary.AddPublication(folder, publication);
+            SyncPublicationToOpenSession(folder, publication);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private void SyncPublicationToOpenSession(string entryFolder, PublishedRemediation publication)
+    {
+        if (_main.Session is { } session
+            && _main.LibraryFolderFor(session) is { } folder
+            && string.Equals(NormalizeFolder(folder), NormalizeFolder(entryFolder), StringComparison.OrdinalIgnoreCase))
+        {
+            _main.RecordRemediationPublication(session, publication);
+        }
     }
 
     private void ApplyFilter()
@@ -62,7 +157,8 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         Entries.Clear();
         foreach (var entry in _all.Where(e => filter.Length == 0
             || e.AppName.Contains(filter, StringComparison.OrdinalIgnoreCase)
-            || e.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+            || e.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || e.Record.Scope.Contains(filter, StringComparison.OrdinalIgnoreCase)))
         {
             Entries.Add(entry);
         }
@@ -72,6 +168,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         OnPropertyChanged(nameof(ShowEmpty));
         OnPropertyChanged(nameof(FolderText));
         OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(EmptyText));
     }
 
     [RelayCommand]
@@ -139,6 +236,11 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
             return;
         }
 
+        if (ImportManualResult(entry.Folder))
+        {
+            entry.Reload();
+        }
+
         entry.IsPublishing = true;
         entry.Error = null;
         entry.Warnings = string.Empty;
@@ -153,12 +255,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
                 RemediationLibrary.AddPublication(entry.Folder, publication);
 
                 // The open project for this app keeps the same record.
-                if (_main.Session is { } session
-                    && _main.LibraryFolderFor(session) is { } folder
-                    && string.Equals(Path.GetFullPath(folder), Path.GetFullPath(entry.Folder), StringComparison.OrdinalIgnoreCase))
-                {
-                    _main.RecordRemediationPublication(session, publication);
-                }
+                SyncPublicationToOpenSession(entry.Folder, publication);
 
                 entry.Warnings = string.Join(Environment.NewLine, result.Warnings);
                 entry.Reload();
@@ -182,7 +279,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
     [RelayCommand]
     private async Task Delete(RemediationEntryViewModel? entry)
     {
-        if (entry is null || Root is not { } root)
+        if (entry is null || entry.IsPublishing || Root is not { } root)
         {
             return;
         }
@@ -190,7 +287,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         var answer = await _main.Dialogs.AskAsync("Delete this remediation from the folder?",
             $"Deletes {entry.AppName} and its scripts from the remediations folder. It stays in Intune and in its project, and the next build or export adds it here again.\n\n{entry.Folder}",
             "Delete", "Cancel");
-        if (answer != 0)
+        if (answer != 0 || entry.IsPublishing)
         {
             return;
         }
@@ -260,6 +357,16 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
 
     public string PublishLabel => IsPublished ? "Update in Intune" : "Publish to Intune";
 
+    public string PublishAutomationName => $"{PublishLabel}: {DisplayName}";
+
+    public string OpenFolderAutomationName => $"Open folder for {DisplayName}";
+
+    public string OpenProjectAutomationName => $"Open project for {DisplayName}";
+
+    public string CopyAutomationName => $"Copy publish command for {DisplayName}";
+
+    public string DeleteAutomationName => $"Delete {DisplayName} from the remediations folder";
+
     public string CommandText => IntunePublisher.RemediationCommandText(Record.Published);
 
     public bool HasProject => Record.ProjectPath.Length > 0 && File.Exists(Record.ProjectPath);
@@ -285,11 +392,20 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
     {
         Record = RemediationLibrary.ReadRecord(Folder);
         OnPropertyChanged(nameof(Record));
+        OnPropertyChanged(nameof(AppName));
+        OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(IsPublished));
         OnPropertyChanged(nameof(PublishedText));
         OnPropertyChanged(nameof(HasUnpublishedChanges));
         OnPropertyChanged(nameof(PublishLabel));
+        OnPropertyChanged(nameof(PublishAutomationName));
+        OnPropertyChanged(nameof(OpenFolderAutomationName));
+        OnPropertyChanged(nameof(OpenProjectAutomationName));
+        OnPropertyChanged(nameof(CopyAutomationName));
+        OnPropertyChanged(nameof(DeleteAutomationName));
         OnPropertyChanged(nameof(CommandText));
+        OnPropertyChanged(nameof(HasProject));
+        OnPropertyChanged(nameof(ProjectPath));
         OnPropertyChanged(nameof(Details));
     }
 }

@@ -28,6 +28,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private readonly ProjectSession _session;
     private readonly IUiTimer _resultsTimer;
     private CancellationTokenSource? _cts;
+    private int _buildGeneration;
     private bool _pollingReports;
     private bool _disposed;
     private IReadOnlyList<ValidationIssueView> _errors = [];
@@ -59,7 +60,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         Intune.PropertyChanged -= OnIntunePropertyChanged;
         _session.PropertyChanged -= OnSessionPropertyChanged;
         Log.CollectionChanged -= OnLogCollectionChanged;
-        _cts?.Cancel();
+        CancelBuild();
     }
 
     private void OnIntunePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -67,16 +68,19 @@ public sealed partial class BuildPageViewModel : PageViewModel
         if (e.PropertyName is nameof(IntunePageViewModel.ExportedRemediationPath)
             or nameof(IntunePageViewModel.HasExportedRemediation)
             or nameof(IntunePageViewModel.ExportedMatchesCurrent)
-            or nameof(IntunePageViewModel.CanExportRemediation))
+            or nameof(IntunePageViewModel.CanExportRemediation)
+            or nameof(IntunePageViewModel.RemovalCanFind)
+            or nameof(IntunePageViewModel.IsPublishingRemediation))
         {
             OnPropertyChanged(nameof(HasRemediationFiles));
             OnPropertyChanged(nameof(CanPublishRemediation));
             OnPropertyChanged(nameof(CanExportRemediation));
+            OnPropertyChanged(nameof(RemediationPublishCommandText));
+            BuildCommand.NotifyCanExecuteChanged();
             CopyRemediationPublishCommand.NotifyCanExecuteChanged();
             PublishRemediationCommand.NotifyCanExecuteChanged();
         }
-        else if (e.PropertyName is nameof(IntunePageViewModel.IsPublishingRemediation)
-            or nameof(IntunePageViewModel.RemediationPublishCommandText))
+        else if (e.PropertyName == nameof(IntunePageViewModel.RemediationPublishCommandText))
         {
             OnPropertyChanged(nameof(RemediationPublishCommandText));
             BuildCommand.NotifyCanExecuteChanged();
@@ -326,7 +330,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool CanPublish => CanUseBuild && HasPublishFiles && !_session.IsCheckingSources && !IsPublishing;
 
-    public bool CanPublishRemediation => (CanUseBuild && _hasBuiltRemediationFiles && !_session.IsCheckingSources) || Intune.ExportedMatchesCurrent;
+    public bool CanPublishRemediation => Intune.RemovalCanFind
+        && ((CanUseBuild && _hasBuiltRemediationFiles && !_session.IsCheckingSources) || Intune.ExportedMatchesCurrent);
 
     public bool CanExportRemediation => Intune.CanExportRemediation;
 
@@ -647,7 +652,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         var logs = Path.Combine(SelectedReport.Folder, "Logs");
         var installers = Path.Combine(logs, "Installers") + Path.DirectorySeparatorChar;
         var newest = Directory.Exists(logs)
-            ? new DirectoryInfo(logs).EnumerateFiles("*.log", SearchOption.AllDirectories)
+            ? new DirectoryInfo(logs).EnumerateFiles("*.log", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
                 .Where(f => !f.FullName.StartsWith(installers, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => f.Name.Contains("PSAppDeployToolkit", StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(f => f.LastWriteTimeUtc)
@@ -1075,12 +1080,24 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 folder = "Output";
             }
 
-            if (Path.IsPathRooted(folder))
+            if (folder.Contains('\0'))
             {
-                return folder;
+                return null;
             }
 
-            return Project.ProjectDirectory is { } dir ? Path.GetFullPath(Path.Combine(dir, folder)) : null;
+            try
+            {
+                if (Path.IsPathRooted(folder))
+                {
+                    return Path.GetFullPath(folder);
+                }
+
+                return Project.ProjectDirectory is { } dir ? Path.GetFullPath(Path.Combine(dir, folder)) : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return null;
+            }
         }
     }
 
@@ -1133,6 +1150,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public override void OnShown()
     {
+        Intune.OnProjectChanged();
         RefreshToolkits();
         RefreshChecks();
         RefreshOutputs();
@@ -1148,6 +1166,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public override void OnProjectChanged()
     {
+        Intune.OnProjectChanged();
         RefreshChecks();
         RaiseWorkflow();
         RecordLatestTest();
@@ -1233,8 +1252,16 @@ public sealed partial class BuildPageViewModel : PageViewModel
         BuildError = null;
         TestResult = string.Empty;
         Log.Clear();
-        _cts = new CancellationTokenSource();
-        var progress = new Progress<string>(line => Log.Add(line));
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        var generation = ++_buildGeneration;
+        var progress = new UiProgress<string>(line =>
+        {
+            if (!_disposed && generation == _buildGeneration && !cts.IsCancellationRequested && _main.Session == _session)
+            {
+                Log.Add(line);
+            }
+        });
         try
         {
             var options = new BuildOptions
@@ -1246,7 +1273,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 DefaultTaskbarIconPath = _main.Settings.DefaultTaskbarIconPath,
                 ExtensionLibraryRoot = _main.Extensions.Root,
             };
-            var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, _cts.Token));
+            var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, cts.Token));
             if (_main.Session != _session)
             {
                 return;
@@ -1283,10 +1310,18 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
         finally
         {
-            RefreshOutputs();
+            if (ReferenceEquals(_cts, cts))
+            {
+                _cts = null;
+            }
+
+            cts.Dispose();
+            if (!_disposed && _main.Session == _session)
+            {
+                RefreshOutputs();
+            }
+
             IsBuilding = false;
-            _cts.Dispose();
-            _cts = null;
         }
 
         if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion && _main.CurrentPage == this)
@@ -1312,7 +1347,20 @@ public sealed partial class BuildPageViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private void CancelBuild() => _cts?.Cancel();
+    private void CancelBuild()
+    {
+        var cts = _cts;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
 
     private bool CanChooseOutputFolder() => !IsBuilding;
 
@@ -1364,7 +1412,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         var active = true;
         try
         {
-            var progress = new Progress<double>(p =>
+            var progress = new UiProgress<double>(p =>
             {
                 if (active && IsGettingToolkit)
                 {

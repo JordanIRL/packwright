@@ -169,13 +169,13 @@
                                     <StackPanel Spacing="16">
                                         <StackPanel Spacing="6">
                                             <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="When to show the welcome dialog" />
-                                            <RadioButton GroupName="WelcomeMode"
+                                            <RadioButton GroupName="{x:Bind WelcomeModeGroup}"
                                                          IsChecked="{x:Bind Vm.Welcome.IsAlways, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                          Content="Always show it before starting" />
-                                            <RadioButton GroupName="WelcomeMode"
+                                            <RadioButton GroupName="{x:Bind WelcomeModeGroup}"
                                                          IsChecked="{x:Bind Vm.Welcome.IsWhenAppsToClose, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                          Content="Only when one of the listed apps is running" />
-                                            <RadioButton GroupName="WelcomeMode"
+                                            <RadioButton GroupName="{x:Bind WelcomeModeGroup}"
                                                          IsChecked="{x:Bind Vm.Welcome.IsNever, Mode=TwoWay, Converter={StaticResource NullableBool}}">
                                                 <StackPanel Spacing="2">
                                                     <TextBlock Text="Never show it" />

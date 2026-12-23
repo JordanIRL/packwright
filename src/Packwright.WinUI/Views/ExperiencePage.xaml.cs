@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Packwright.App.ViewModels;
 using Packwright.Core.Models;
 using Packwright.WinUI.Controls;
+using Packwright.WinUI.Services;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using Windows.System;
@@ -44,6 +45,8 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
     }
 
     public ExperiencePageViewModel Vm { get; }
+
+    public string WelcomeModeGroup { get; } = $"WelcomeMode-{Guid.NewGuid():N}";
 
     public void StopTracking()
     {
@@ -161,7 +164,7 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
 
     private async void OnZoomPreview(object sender, RoutedEventArgs e)
     {
-        if (_zoomDialogOpen || XamlRoot is null || sender is not FrameworkElement { Tag: string kind })
+        if (_zoomDialogOpen || WinUIDialogs.IsModalActive || XamlRoot is null || sender is not FrameworkElement { Tag: string kind })
         {
             return;
         }
@@ -250,7 +253,7 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
                 DefaultButton = ContentDialogButton.Close,
             };
             dialog.Resources["ContentDialogMaxWidth"] = Math.Max(680.0, naturalWidth + 80.0);
-            await dialog.ShowAsync();
+            await WinUIDialogs.TryShowDialogAsync(dialog);
         }
         catch (Exception)
         {

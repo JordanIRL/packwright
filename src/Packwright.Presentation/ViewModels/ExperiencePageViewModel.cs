@@ -809,11 +809,29 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         }
         catch (OperationCanceledException)
         {
-            // A newer edit superseded this render or the page closed.
+            UiPlatform.Current.Post(() =>
+            {
+                if (!_disposed && generation == _previewGeneration && IsRenderingRealPreview)
+                {
+                    IsRenderingRealPreview = false;
+                    OnPropertyChanged(nameof(IsRenderingRealPreview));
+                    OnPropertyChanged(nameof(PreviewStyleSubtitle));
+                }
+            });
         }
         catch (ObjectDisposedException)
         {
             // The renderer was disposed during shutdown.
+        }
+        catch (Exception ex)
+        {
+            UiPlatform.Current.Post(() =>
+            {
+                if (!_disposed && generation == _previewGeneration)
+                {
+                    ClearRealPreview(ex.Message);
+                }
+            });
         }
     }
 
@@ -901,6 +919,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     private void CancelPendingPreview()
     {
+        _previewGeneration++;
         var cts = _previewCts;
         _previewCts = null;
         if (cts is not null)
@@ -914,6 +933,13 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
             }
 
             cts.Dispose();
+        }
+
+        if (IsRenderingRealPreview)
+        {
+            IsRenderingRealPreview = false;
+            OnPropertyChanged(nameof(IsRenderingRealPreview));
+            OnPropertyChanged(nameof(PreviewStyleSubtitle));
         }
     }
 
@@ -1398,9 +1424,15 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
         {
             deferral.Add($"Deferral Deadline: {deadline:g}");
         }
-        else if (canDefer && welcome.DeferDays is > 0)
+        else if (canDefer && welcome.DeferDays is { } days && double.IsFinite(days) && days > 0)
         {
-            deferral.Add($"Deferral Deadline: {DateTime.Now.AddDays(welcome.DeferDays.Value):g}");
+            try
+            {
+                deferral.Add($"Deferral Deadline: {DateTime.Now.AddDays(days):g}");
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+            }
         }
 
         DeferralText = string.Join("\n", deferral);

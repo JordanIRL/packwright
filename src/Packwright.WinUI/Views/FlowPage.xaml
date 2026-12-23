@@ -495,11 +495,11 @@
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="2" Margin="-6,0,0,0">
                                     <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.MoveUpCommand}"
-                                            ToolTipService.ToolTip="Move up (Alt+Up)" AutomationProperties.Name="Move step up">
+                                            ToolTipService.ToolTip="Move up" AutomationProperties.Name="Move step up">
                                         <c:GlyphIcon IconKey="arrow-up" />
                                     </Button>
                                     <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.MoveDownCommand}"
-                                            ToolTipService.ToolTip="Move down (Alt+Down)" AutomationProperties.Name="Move step down">
+                                            ToolTipService.ToolTip="Move down" AutomationProperties.Name="Move step down">
                                         <c:GlyphIcon IconKey="arrow-down" />
                                     </Button>
                                     <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.DuplicateCommand}"
@@ -585,7 +585,8 @@
                                                        Text="{x:Bind Vm.SelectedStep.SelectedCondition.ValueLabel, Mode=OneWay, FallbackValue=''}" />
                                             <TextBox Style="{StaticResource CodeTextBoxStyle}"
                                                      Text="{x:Bind Vm.SelectedStep.ConditionValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
-                                                     PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.ValuePlaceholder, Mode=OneWay, FallbackValue=''}" />
+                                                     PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.ValuePlaceholder, Mode=OneWay, FallbackValue=''}"
+                                                     AutomationProperties.Name="{x:Bind Vm.SelectedStep.SelectedCondition.ValueLabel, Mode=OneWay, FallbackValue='Condition value'}" />
                                         </StackPanel>
                                         <StackPanel Spacing="6"
                                                     Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.SelectedCondition.HasValue2), Mode=OneWay, FallbackValue=Collapsed}">
@@ -593,7 +594,8 @@
                                                        Text="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Label, Mode=OneWay, FallbackValue=''}" />
                                             <TextBox Style="{StaticResource CodeTextBoxStyle}"
                                                      Text="{x:Bind Vm.SelectedStep.ConditionValue2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, FallbackValue=''}"
-                                                     PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Placeholder, Mode=OneWay, FallbackValue=''}" />
+                                                     PlaceholderText="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Placeholder, Mode=OneWay, FallbackValue=''}"
+                                                     AutomationProperties.Name="{x:Bind Vm.SelectedStep.SelectedCondition.Value2Label, Mode=OneWay, FallbackValue='Second condition value'}" />
                                         </StackPanel>
                                         <CheckBox IsChecked="{x:Bind Vm.SelectedStep.ConditionNegate, Mode=TwoWay, Converter={StaticResource NullableBool}, FallbackValue=False}"
                                                   Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasCondition), Mode=OneWay, FallbackValue=Collapsed}"

@@ -55,6 +55,12 @@ public static class Bind
     public static string RemoveLabel(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "Remove" : $"Remove {value}";
 
+    public static string ShowFilesLabel(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "Show the files" : $"Show files for {value}";
+
+    public static string OpenFolderLabel(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "Open folder" : $"Open folder for {value}";
+
     public static string AccentOrWarning(bool attention) => attention ? "Warning" : "Accent";
 
     public static string WarningOrMuted(bool isWarning) => isWarning ? "Warning" : "Muted";

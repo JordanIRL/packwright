@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using Packwright.App.Services;
 using Packwright.Core;
@@ -14,67 +15,107 @@ namespace Packwright.WinUI.Services;
 /// <summary>File pickers and questions from WinUI, shown over the main window.</summary>
 public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
 {
-    private bool _dialogOpen;
+    private static bool s_dialogOpen;
+    private static bool s_pickerOpen;
+
+    /// <summary>True while a modal ContentDialog or file/folder picker is open.</summary>
+    public static bool IsModalActive => s_dialogOpen || s_pickerOpen;
 
     public async Task<string?> OpenFileAsync(string title, params FileType[] types)
     {
-        if (window() is not { } owner)
+        if (IsModalActive || window() is not { } owner || HasOpenContentDialog(owner))
         {
             return null;
         }
 
-        var picker = new FileOpenPicker(owner.AppWindow.Id) { Title = title };
-        foreach (var (name, extensions) in Choices(types))
+        s_pickerOpen = true;
+        try
         {
-            picker.FileTypeChoices.Add(name, extensions);
-        }
+            var picker = new FileOpenPicker(owner.AppWindow.Id) { Title = title };
+            foreach (var (name, extensions) in Choices(types))
+            {
+                picker.FileTypeChoices.Add(name, extensions);
+            }
 
-        var result = await picker.PickSingleFileAsync();
-        return result?.Path;
+            var result = await picker.PickSingleFileAsync();
+            return result?.Path;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        finally
+        {
+            s_pickerOpen = false;
+        }
     }
 
     public async Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types)
     {
-        if (window() is not { } owner)
+        if (IsModalActive || window() is not { } owner || HasOpenContentDialog(owner))
         {
             return null;
         }
 
-        var dotExtension = "." + extension.TrimStart('.');
-        var picker = new FileSavePicker(owner.AppWindow.Id)
+        s_pickerOpen = true;
+        try
         {
-            Title = title,
-            SuggestedFileName = string.Equals(Path.GetExtension(suggestedName), dotExtension, StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFileNameWithoutExtension(suggestedName)
-                : suggestedName,
-            DefaultFileExtension = dotExtension,
-            ShowOverwritePrompt = true,
-        };
+            var dotExtension = "." + extension.TrimStart('.');
+            var picker = new FileSavePicker(owner.AppWindow.Id)
+            {
+                Title = title,
+                SuggestedFileName = string.Equals(Path.GetExtension(suggestedName), dotExtension, StringComparison.OrdinalIgnoreCase)
+                    ? Path.GetFileNameWithoutExtension(suggestedName)
+                    : suggestedName,
+                DefaultFileExtension = dotExtension,
+                ShowOverwritePrompt = true,
+            };
 
-        // A save picker lists real extensions only, so "All files" is left out.
-        foreach (var (name, extensions) in Choices(types).Where(c => !c.Extensions.Contains("*")))
-        {
-            picker.FileTypeChoices.Add(name, extensions);
+            // A save picker lists real extensions only, so "All files" is left out.
+            foreach (var (name, extensions) in Choices(types).Where(c => !c.Extensions.Contains("*")))
+            {
+                picker.FileTypeChoices.Add(name, extensions);
+            }
+
+            if (picker.FileTypeChoices.Count == 0 && dotExtension.Length > 1)
+            {
+                picker.FileTypeChoices.Add($"{dotExtension.TrimStart('.').ToUpperInvariant()} files", [dotExtension]);
+            }
+
+            var result = await picker.PickSaveFileAsync();
+            return result?.Path;
         }
-
-        if (picker.FileTypeChoices.Count == 0 && dotExtension.Length > 1)
+        catch (COMException)
         {
-            picker.FileTypeChoices.Add($"{dotExtension.TrimStart('.').ToUpperInvariant()} files", [dotExtension]);
+            return null;
         }
-
-        var result = await picker.PickSaveFileAsync();
-        return result?.Path;
+        finally
+        {
+            s_pickerOpen = false;
+        }
     }
 
     public async Task<string?> PickFolderAsync(string title)
     {
-        if (window() is not { } owner)
+        if (IsModalActive || window() is not { } owner || HasOpenContentDialog(owner))
         {
             return null;
         }
 
-        var result = await new FolderPicker(owner.AppWindow.Id) { Title = title }.PickSingleFolderAsync();
-        return result?.Path;
+        s_pickerOpen = true;
+        try
+        {
+            var result = await new FolderPicker(owner.AppWindow.Id) { Title = title }.PickSingleFolderAsync();
+            return result?.Path;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        finally
+        {
+            s_pickerOpen = false;
+        }
     }
 
     /// <summary>The first button is the default. With two or more, the last one cancels.</summary>
@@ -97,8 +138,9 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             dialog.CloseButtonText = buttons[^1];
         }
 
-        return await ShowAsync(dialog) switch
+        return await TryShowDialogAsync(dialog) switch
         {
+            null => -1,
             ContentDialogResult.Primary => 0,
             ContentDialogResult.Secondary => 1,
             _ when buttons.Length >= 2 && dialog.CloseButtonText.Length > 0 => buttons.Length - 1,
@@ -218,7 +260,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         dialog.PrimaryButtonText = "Apply update";
         dialog.CloseButtonText = "Cancel";
-        return await ShowAsync(dialog) == ContentDialogResult.Primary;
+        return await TryShowDialogAsync(dialog) == ContentDialogResult.Primary;
     }
 
     public Task CopyTextAsync(string text)
@@ -255,22 +297,44 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         };
     }
 
-    /// <summary>WinUI shows one dialog at a time, so a second question while one is open counts as closed.</summary>
-    private async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+    /// <summary>
+    /// Shows <paramref name="dialog"/> only when no other WinUI ContentDialog or picker is open on its XamlRoot.
+    /// Returns null when suppressed so callers treat overlapping requests as unanswered rather than a button press.
+    /// </summary>
+    internal static async Task<ContentDialogResult?> TryShowDialogAsync(ContentDialog dialog)
     {
-        if (_dialogOpen)
+        if (IsModalActive || dialog.XamlRoot is null || HasOpenContentDialog(dialog.XamlRoot))
         {
-            return ContentDialogResult.None;
+            return null;
         }
 
-        _dialogOpen = true;
+        s_dialogOpen = true;
         try
         {
             return await dialog.ShowAsync();
         }
+        catch (COMException)
+        {
+            return null;
+        }
         finally
         {
-            _dialogOpen = false;
+            s_dialogOpen = false;
+        }
+    }
+
+    private static bool HasOpenContentDialog(Window owner) =>
+        owner.Content is FrameworkElement { XamlRoot: { } root } && HasOpenContentDialog(root);
+
+    private static bool HasOpenContentDialog(XamlRoot root)
+    {
+        try
+        {
+            return VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is ContentDialog);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

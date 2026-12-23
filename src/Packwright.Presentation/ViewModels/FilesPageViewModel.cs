@@ -76,6 +76,35 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
     private void RefreshFiles()
     {
+        if (!Files.Select(f => f.File).SequenceEqual(Session.Project.Files))
+        {
+            var selectedModel = SelectedFile?.File;
+            var existingByModel = new Dictionary<PackageFile, PackageFileViewModel>(Files.Count);
+            foreach (var existing in Files)
+            {
+                existingByModel[existing.File] = existing;
+            }
+
+            Files.Clear();
+            foreach (var file in Session.Project.Files)
+            {
+                if (existingByModel.TryGetValue(file, out var vm))
+                {
+                    vm.RefreshExists();
+                    Files.Add(vm);
+                }
+                else
+                {
+                    Files.Add(new PackageFileViewModel(file, Session));
+                }
+            }
+
+            SelectedFile = (selectedModel is null ? null : Files.FirstOrDefault(f => f.File == selectedModel))
+                ?? Files.FirstOrDefault();
+            RaiseCountProperties();
+            return;
+        }
+
         foreach (var file in Files)
         {
             file.RefreshExists();
@@ -170,7 +199,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
                 return;
             }
 
-            var path = Path.TrimEndingDirectorySeparator(raw);
+            var path = NormalizeCandidatePath(raw);
             if (path.Length == 0 || HasPath(path))
             {
                 continue;
@@ -214,9 +243,27 @@ public sealed partial class FilesPageViewModel : PageViewModel
         }
     }
 
+    private static string NormalizeCandidatePath(string raw)
+    {
+        var trimmed = Path.TrimEndingDirectorySeparator((raw ?? string.Empty).Trim());
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Path.IsPathRooted(trimmed) ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed)) : trimmed;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return trimmed;
+        }
+    }
+
     private bool HasPath(string path) =>
         Session.Project.Files.Any(f => string.Equals(
-            Session.Project.ResolvePath(f.SourcePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            NormalizeCandidatePath(Session.Project.ResolvePath(f.SourcePath)),
             path,
             StringComparison.OrdinalIgnoreCase));
 

@@ -122,8 +122,9 @@ public sealed partial class WrapPanel : Panel
                     x += hSpacing;
                 }
 
-                child.Arrange(new Rect(x, y, desired.Width, lineHeight));
-                x += desired.Width;
+                var width = x == 0 && !double.IsInfinity(maxWidth) ? Math.Min(desired.Width, maxWidth) : desired.Width;
+                child.Arrange(new Rect(x, y, width, lineHeight));
+                x += width;
             }
 
             if (lineHeight > 0)

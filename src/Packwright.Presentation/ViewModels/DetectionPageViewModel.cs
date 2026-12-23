@@ -21,6 +21,9 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     /// <summary>Above zero while the page changes the selection itself, so the lists' own selection changes are ignored.</summary>
     private int _quiet;
+    private CancellationTokenSource? _lookInsideCts;
+    private DetectionRuleViewModel? _lookInsideRule;
+    private bool _disposed;
 
     private IReadOnlyList<DetectionMethodViewModel> _visibleMethods = [];
 
@@ -166,6 +169,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     partial void OnSelectedRuleChanged(DetectionRuleViewModel? value)
     {
+        if (IsLookingInside && value != _lookInsideRule)
+        {
+            CancelLookInside();
+        }
+
         OnPropertyChanged(nameof(HasSelection));
         OnPropertyChanged(nameof(CanRefill));
         OnPropertyChanged(nameof(CanUseRecommended));
@@ -221,11 +229,37 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public override void Dispose()
     {
+        _disposed = true;
+        CancelLookInside();
         Requirements.PropertyChanged -= OnRequirementsPropertyChanged;
         ClearPrevious();
         foreach (var rule in Rules)
         {
             rule.Detach();
+        }
+    }
+
+    private void CancelLookInside()
+    {
+        var cts = _lookInsideCts;
+        _lookInsideCts = null;
+        _lookInsideRule = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            cts.Dispose();
+        }
+
+        if (IsLookingInside)
+        {
+            IsLookingInside = false;
         }
     }
 
@@ -250,6 +284,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             return;
         }
 
+        var selectedModel = SelectedRule?.Rule;
         ClearPrevious();
         foreach (var existing in Rules)
         {
@@ -265,7 +300,8 @@ public sealed partial class DetectionPageViewModel : PageViewModel
                 Rules.Add(Wrap(rule));
             }
 
-            SelectedRule = Rules.FirstOrDefault();
+            SelectedRule = (selectedModel is null ? null : Rules.FirstOrDefault(r => r.Rule == selectedModel))
+                ?? Rules.FirstOrDefault();
         }
         finally
         {
@@ -392,6 +428,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
         RefreshMethods();
         RefreshMsiCandidates();
+        _main.RefreshSession();
         Refresh();
     }
 
@@ -400,15 +437,18 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     {
         var installer = _main.NavItems.Select(n => n.Page).OfType<InstallerPageViewModel>().FirstOrDefault()
             ?? _main.NavItems.Select(n => n.Page).OfType<InstallerHubViewModel>().FirstOrDefault()?.Installer;
-        if (IsLookingInside || installer is null)
+        if (_disposed || IsLookingInside || installer is null)
         {
             return;
         }
 
-        var token = installer.CheckToken;
+        var localCts = CancellationTokenSource.CreateLinkedTokenSource(installer.CheckToken);
+        _lookInsideCts = localCts;
+        var token = localCts.Token;
         var file = installer.Installer;
         var analysis = installer.Analysis;
         var original = SelectedRule;
+        _lookInsideRule = original;
         IsLookingInside = true;
         LookInsideText = $"Looking inside {InstallerName} for an MSI it carries…";
         try
@@ -416,7 +456,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             var scan = installer.IsScanningOptions ? Task.CompletedTask : installer.ScanOptionsCommand.ExecuteAsync(null);
             while (!scan.IsCompleted || installer.IsScanningOptions)
             {
-                if (token.IsCancellationRequested)
+                if (_disposed || token.IsCancellationRequested || SelectedRule != original)
                 {
                     return;
                 }
@@ -444,10 +484,17 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         }
         finally
         {
-            IsLookingInside = false;
+            if (ReferenceEquals(_lookInsideCts, localCts))
+            {
+                _lookInsideCts = null;
+                _lookInsideRule = null;
+                IsLookingInside = false;
+            }
+
+            localCts.Dispose();
         }
 
-        if (token.IsCancellationRequested || _main.Session != _session || SelectedRule != original
+        if (_disposed || token.IsCancellationRequested || _main.Session != _session || SelectedRule != original
             || installer.Installer != file || installer.Analysis != analysis || analysis?.Options is null)
         {
             return;
@@ -481,6 +528,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         Detection.Rules.Add(vm.Rule);
         Rules.Add(vm);
         SelectedRule = vm;
+        _main.RefreshSession();
         Refresh();
     }
 
@@ -538,6 +586,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             ? $"Check that {candidate.Candidate.Title} is the name the app has in Installed apps, rather than one of its parts."
             : string.Empty);
         RefreshMsiCandidates();
+        _main.RefreshSession();
         Refresh();
     }
 
@@ -585,6 +634,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             RefreshMsiCandidates();
         }
 
+        _main.RefreshSession();
         Refresh();
     }
 

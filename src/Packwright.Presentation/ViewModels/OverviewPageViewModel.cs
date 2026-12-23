@@ -233,7 +233,9 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
         // 6. Toolkit & output
         var toolkitName = Build.DefaultToolkit?.Display;
-        var outputLabel = Build.OutputPath is { } outPath ? Path.GetFileName(outPath) : "Output beside project";
+        var outputLabel = Build.OutputPath is { } outPath
+            ? (Path.GetFileName(Path.TrimEndingDirectorySeparator(outPath)) is { Length: > 0 } leaf ? leaf : outPath)
+            : "Output beside project";
         var toolkitText = string.IsNullOrEmpty(toolkitName)
             ? "Download PSAppDeployToolkit to build"
             : $"PSADT {toolkitName} · {outputLabel}";

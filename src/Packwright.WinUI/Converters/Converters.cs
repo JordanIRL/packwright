@@ -69,7 +69,7 @@ public sealed partial class NullableDoubleConverter : IValueConverter
             return null;
         }
 
-        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var d)
+        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var d) && double.IsFinite(d)
             ? d
             : DependencyProperty.UnsetValue;
     }

@@ -46,6 +46,7 @@ public sealed partial class CodeView : UserControl
     /// <summary>Scrolls to a line, counted from 1, and highlights it.</summary>
     public void GoToLine(int line)
     {
+        RenderIfLoaded();
         var count = LineNumbers.Text.Count(c => c == '\n') + 1;
         if (line < 1 || line > count)
         {
@@ -202,11 +203,17 @@ public sealed partial class CodeView : UserControl
             return brush;
         }
 
-        /// <summary>Theme colours are #RRGGBB or #RRGGBBAA.</summary>
+        /// <summary>Theme colours are #RGB, #RGBA, #RRGGBB, or #RRGGBBAA.</summary>
         private static Color Parse(string hex)
         {
-            var value = uint.Parse(hex.TrimStart('#'), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            return hex.Length == 9
+            var digits = hex.TrimStart('#');
+            if (digits.Length is 3 or 4)
+            {
+                digits = string.Concat(digits.Select(c => $"{c}{c}"));
+            }
+
+            var value = uint.Parse(digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return digits.Length == 8
                 ? Color.FromArgb((byte)value, (byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8))
                 : Color.FromArgb(0xFF, (byte)(value >> 16), (byte)(value >> 8), (byte)value);
         }

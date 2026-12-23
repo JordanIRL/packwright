@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.App.Services;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 
@@ -547,7 +548,7 @@ public sealed partial class InstallerPageViewModel
         var token = scan.Token;
         OptionScanText = "Looking for files packed inside the installer...";
         OptionScanPercent = 0;
-        var progress = new Progress<OptionScanProgress>(p =>
+        var progress = new UiProgress<OptionScanProgress>(p =>
         {
             if (_optionScan != scan || token.IsCancellationRequested)
             {

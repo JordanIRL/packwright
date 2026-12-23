@@ -139,6 +139,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     public override void OnProjectChanged()
     {
+        SyncFromModel();
         RefreshToolkitActions();
         RefreshProblems();
         Palette.Refresh();

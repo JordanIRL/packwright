@@ -7,7 +7,16 @@ namespace Packwright.App.Services;
 /// <summary>Per-user preferences, stored as JSON next to the toolkit library.</summary>
 public sealed class AppSettings
 {
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        AllowTrailingCommas = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+    };
+
+    private readonly object _saveLock = new();
 
     public string Author { get; set; } = string.Empty;
 
@@ -142,9 +151,15 @@ public sealed class AppSettings
         project.Toolkit.LogDebugMessage = DefaultLogDebugMessage;
         project.Toolkit.BalloonNotifications = DefaultBalloonNotifications;
 
-        foreach (var ext in DefaultExtensions.Where(e => !string.IsNullOrWhiteSpace(e)))
+        foreach (var raw in DefaultExtensions)
         {
-            if (!project.Toolkit.Extensions.Any(existing => string.Equals(existing, ext, StringComparison.OrdinalIgnoreCase)))
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            var ext = raw.Trim();
+            if (!project.Toolkit.Extensions.Any(existing => string.Equals(existing.Trim(), ext, StringComparison.OrdinalIgnoreCase)))
             {
                 project.Toolkit.Extensions.Add(ext);
             }
@@ -202,7 +217,7 @@ public sealed class AppSettings
                 settings.DefaultLogoPath ??= string.Empty;
                 settings.DefaultDarkLogoPath ??= string.Empty;
                 settings.DefaultTaskbarIconPath ??= string.Empty;
-                settings.DefaultExtensions ??= [];
+                settings.DefaultExtensions = CleanDistinctList(settings.DefaultExtensions);
                 settings.DefaultAccentColor ??= string.Empty;
                 settings.DefaultAccentColorDark ??= string.Empty;
                 settings.DefaultLanguage ??= string.Empty;
@@ -213,7 +228,7 @@ public sealed class AppSettings
                 settings.DefaultFileCopyMode ??= string.Empty;
                 settings.Theme ??= "System";
                 settings.DefaultToolkitVersion ??= string.Empty;
-                settings.RecentProjects ??= [];
+                settings.RecentProjects = CleanDistinctList(settings.RecentProjects, normalizePaths: true);
                 return settings;
             }
         }
@@ -225,6 +240,50 @@ public sealed class AppSettings
         return new AppSettings { StorageFolder = targetFolder };
     }
 
+    private static List<string> CleanDistinctList(List<string>? items, bool normalizePaths = false)
+    {
+        if (items is null || items.Count == 0)
+        {
+            return [];
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cleaned = new List<string>(items.Count);
+        foreach (var item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item))
+            {
+                continue;
+            }
+
+            var value = normalizePaths ? NormalizePath(item) : item.Trim();
+            if (value.Length > 0 && seen.Add(value))
+            {
+                cleaned.Add(value);
+            }
+        }
+
+        return cleaned;
+    }
+
+    private static string NormalizePath(string path)
+    {
+        var trimmed = path.Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Path.IsPathRooted(trimmed) ? Path.GetFullPath(trimmed) : trimmed;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return trimmed;
+        }
+    }
+
     public void Save()
     {
         if (!PersistChanges)
@@ -232,21 +291,51 @@ public sealed class AppSettings
             return;
         }
 
-        try
+        lock (_saveLock)
         {
-            Directory.CreateDirectory(StorageFolder);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
-        }
-        catch (Exception)
-        {
-            // Settings are a convenience; failing to save them must not interrupt work.
+            string? tmp = null;
+            try
+            {
+                Directory.CreateDirectory(StorageFolder);
+                var json = JsonSerializer.Serialize(this, Options);
+                tmp = Path.Combine(StorageFolder, $".settings-{Guid.NewGuid():N}.tmp");
+                File.WriteAllText(tmp, json);
+                File.Move(tmp, FilePath, overwrite: true);
+                tmp = null;
+            }
+            catch (Exception)
+            {
+                if (tmp is not null)
+                {
+                    try
+                    {
+                        File.Delete(tmp);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+
+                // Settings are a convenience; failing to save them must not interrupt work.
+            }
         }
     }
 
     public void AddRecentProject(string path)
     {
-        RecentProjects.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
-        RecentProjects.Insert(0, path);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var normalized = NormalizePath(path);
+        if (normalized.Length == 0)
+        {
+            return;
+        }
+
+        RecentProjects.RemoveAll(p => string.Equals(NormalizePath(p), normalized, StringComparison.OrdinalIgnoreCase));
+        RecentProjects.Insert(0, normalized);
         if (RecentProjects.Count > 12)
         {
             RecentProjects.RemoveRange(12, RecentProjects.Count - 12);

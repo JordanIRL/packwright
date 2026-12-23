@@ -29,6 +29,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private AppIconViewModel? _appIcon;
     private bool _disposed;
     private bool _isOpeningProject;
+    private bool _isPickingProject;
 
     public MainWindowViewModel(IDialogs dialogs, AppSettings settings, ToolkitLibrary toolkits, ExtensionLibrary? extensions = null)
     {
@@ -153,6 +154,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (sender == _remediationPage && e.PropertyName is nameof(IntunePageViewModel.ExportedRemediationPath)
             or nameof(IntunePageViewModel.HasExportedRemediation) or nameof(IntunePageViewModel.ExportedMatchesCurrent)
             or nameof(IntunePageViewModel.ExportedOutOfDate) or nameof(IntunePageViewModel.IsExportingRemediation)
+            or nameof(IntunePageViewModel.IsPublishingRemediation)
             or nameof(IntunePageViewModel.IsReadingInstaller) or nameof(IntunePageViewModel.IsCheckingInstaller)
             or nameof(IntunePageViewModel.CanExportRemediation))
         {
@@ -165,10 +167,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    private bool IsPersistentPage(PageViewModel page) =>
+        page == Home || page == SettingsPage || page == RemediationsPage;
+
     private void DisposeSessionPages()
     {
         // Clearing SelectedNav invokes OnHidden() once via OnSelectedNavChanged before pages are disposed.
-        if (SelectedNav is { Page: var active } && active != Home && active != SettingsPage)
+        if (SelectedNav is { Page: var active } && !IsPersistentPage(active))
         {
             SelectedNav = null;
         }
@@ -209,7 +214,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         foreach (var item in NavItems)
         {
-            if (item.Page != Home && item.Page != SettingsPage)
+            if (!IsPersistentPage(item.Page))
             {
                 item.Page.Dispose();
             }
@@ -378,7 +383,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedNavChanged(NavItem? oldValue, NavItem? newValue)
     {
-        oldValue?.Page.OnHidden();
+        var pageChanged = oldValue?.Page != newValue?.Page;
+        if (pageChanged)
+        {
+            oldValue?.Page.OnHidden();
+        }
 
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(IsStart));
@@ -389,17 +398,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HeaderTitle));
         OnPropertyChanged(nameof(HeaderSubtitle));
 
-        if (Session is { } session && newValue?.Page is InstallerHubViewModel or OverviewPageViewModel or BuildPageViewModel)
+        if (pageChanged)
         {
-            // Files can move outside Packwright without changing the project snapshot.
-            RefreshSession(force: true);
-            if (ProjectFingerprint.TracksSources(session.Project.Status.LastBuildFingerprint))
+            if (Session is { } session && newValue?.Page is InstallerHubViewModel or OverviewPageViewModel or BuildPageViewModel)
             {
-                _ = VerifySourcesSafeAsync(session);
+                // Files can move outside Packwright without changing the project snapshot.
+                RefreshSession(force: true);
+                if (ProjectFingerprint.TracksSources(session.Project.Status.LastBuildFingerprint))
+                {
+                    _ = VerifySourcesSafeAsync(session);
+                }
             }
+
+            newValue?.Page.OnShown();
         }
 
-        newValue?.Page.OnShown();
         RefreshWorkspaceHeader();
     }
 
@@ -497,6 +510,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             NavItems.Add(new NavItem(Home, NavGroup.Start));
             NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
             NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
+        }
+
+        if (SelectedNav is { Page: var kept } && !NavItems.Contains(SelectedNav))
+        {
+            SelectedNav = NavItems.FirstOrDefault(n => n.Page == kept);
         }
 
         OnPropertyChanged(nameof(AppIcon));
@@ -1216,7 +1234,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             IsBuilding = rem.IsExportingRemediation;
             BuildingLabel = "Exporting…";
             OnPropertyChanged(nameof(HasActiveBuild));
-            IsBusyWorking = rem.IsExportingRemediation || rem.IsReadingInstaller || rem.IsCheckingInstaller;
+            IsBusyWorking = rem.IsExportingRemediation || rem.IsPublishingRemediation || rem.IsReadingInstaller || rem.IsCheckingInstaller;
             BuildProgressLine = rem.IsExportingRemediation ? "Exporting remediation scripts…" : string.Empty;
             ShowQuickArchive = rem.HasExportedRemediation;
 
@@ -1453,7 +1471,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task<bool> OpenSessionAsync(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
-        if (!await ConfirmDiscardAsync())
+        if (!await ConfirmCloseCurrentSessionAsync())
         {
             return false;
         }
@@ -1517,6 +1535,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Navigate<OverviewPageViewModel>();
         _installerHub?.Installer.StartChecks();
         ShowToast("Installer updated. Review the package before saving.");
+    }
+
+    /// <summary>Asks to stop any active build and save unsaved changes before closing or replacing the session.</summary>
+    private async Task<bool> ConfirmCloseCurrentSessionAsync()
+    {
+        if (HasActiveBuild)
+        {
+            var answer = await Dialogs.AskAsync("Stop the build?", "A package build is still running. Stop it and close this package?", "Stop and close", "Keep building");
+            if (answer != 0)
+            {
+                return false;
+            }
+
+            CancelActiveBuild();
+        }
+
+        return await ConfirmDiscardAsync();
     }
 
     /// <summary>Asks to save unsaved changes. Returns false when the user cancels.</summary>
@@ -1753,15 +1788,28 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ShowToast("Switched to a full Intune package.");
     }
 
+    private async Task<string?> PickOpenFileForProjectAsync(string title, params FileType[] types)
+    {
+        if (_isOpeningProject || _isPickingProject)
+        {
+            return null;
+        }
+
+        _isPickingProject = true;
+        try
+        {
+            return await Dialogs.OpenFileAsync(title, types);
+        }
+        finally
+        {
+            _isPickingProject = false;
+        }
+    }
+
     [RelayCommand]
     private async Task NewRemediationFromInstaller()
     {
-        if (_isOpeningProject)
-        {
-            return;
-        }
-
-        var path = await Dialogs.OpenFileAsync("Choose an installer for the removal remediation", FileTypes.Installers, FileTypes.AllFiles);
+        var path = await PickOpenFileForProjectAsync("Choose an installer for the removal remediation", FileTypes.Installers, FileTypes.AllFiles);
         if (path is not null)
         {
             await CreateRemediationFromInstallerAsync(path);
@@ -1828,12 +1876,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task NewFromInstaller()
     {
-        if (_isOpeningProject)
-        {
-            return;
-        }
-
-        var path = await Dialogs.OpenFileAsync("Choose an installer", FileTypes.Installers, FileTypes.AllFiles);
+        var path = await PickOpenFileForProjectAsync("Choose an installer", FileTypes.Installers, FileTypes.AllFiles);
         if (path is not null)
         {
             await Home.OpenDroppedAsync(path);
@@ -1872,12 +1915,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task OpenProject()
     {
-        if (_isOpeningProject)
-        {
-            return;
-        }
-
-        var path = await Dialogs.OpenFileAsync("Open a Packwright project", FileTypes.Projects);
+        var path = await PickOpenFileForProjectAsync("Open a Packwright project", FileTypes.Projects);
         if (path is not null)
         {
             await OpenProjectAsync(path);
@@ -1896,7 +1934,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             // Opening the current project from Recent may save it in this dialog.
-            if (await ConfirmDiscardAsync())
+            if (await ConfirmCloseCurrentSessionAsync())
             {
                 var project = await Task.Run(() => ProjectSerializer.Load(path));
                 OpenSession(project, path);
@@ -1916,12 +1954,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ImportPackage()
     {
-        if (_isOpeningProject)
-        {
-            return;
-        }
-
-        var path = await Dialogs.OpenFileAsync("Choose Invoke-AppDeployToolkit.ps1 or Deploy-Application.ps1", FileTypes.Scripts);
+        var path = await PickOpenFileForProjectAsync("Choose Invoke-AppDeployToolkit.ps1 or Deploy-Application.ps1", FileTypes.Scripts);
         if (path is not null)
         {
             await ImportPackageAsync(path);
@@ -2040,18 +2073,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task CloseProject()
     {
-        if (HasActiveBuild)
-        {
-            var answer = await Dialogs.AskAsync("Stop the build?", "A package build is still running. Stop it and close this package?", "Stop and close", "Keep building");
-            if (answer != 0)
-            {
-                return;
-            }
-
-            CancelActiveBuild();
-        }
-
-        if (!await ConfirmDiscardAsync())
+        if (!await ConfirmCloseCurrentSessionAsync())
         {
             return;
         }

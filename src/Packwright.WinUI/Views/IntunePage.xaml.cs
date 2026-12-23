@@ -33,6 +33,8 @@ public sealed partial class IntunePage : UserControl, IStoppableView
 
     public IntuneSection Section { get; }
 
+    public string RemovalScopeGroup { get; } = $"RemovalScope-{Guid.NewGuid():N}";
+
     public bool ShowCompanyPortal => Section is IntuneSection.All or IntuneSection.CompanyPortal;
 
     public bool ShowRemediation => Section is IntuneSection.All or IntuneSection.Remediation;

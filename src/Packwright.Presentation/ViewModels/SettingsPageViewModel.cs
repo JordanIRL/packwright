@@ -763,8 +763,18 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     public void RefreshExtensions()
     {
         Extensions.Clear();
+        IReadOnlyList<ExtensionInfo> listed;
+        try
+        {
+            listed = _main.Extensions.List();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            listed = [];
+        }
+
         var defaults = _main.Settings.DefaultExtensions;
-        foreach (var ext in _main.Extensions.List())
+        foreach (var ext in listed)
         {
             var include = defaults.Any(d => string.Equals(d, ext.Name, StringComparison.OrdinalIgnoreCase));
             Extensions.Add(new ExtensionRowViewModel(ext, this, include));
@@ -894,7 +904,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             Directory.CreateDirectory(ExtensionsFolder);
             Shell.OpenFolder(ExtensionsFolder);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             ExtensionMessage = $"Couldn't open the extensions folder: {ex.Message}";
         }
@@ -914,7 +924,17 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     internal void RefreshToolkits()
     {
         Toolkits.Clear();
-        foreach (var toolkit in _main.Toolkits.List())
+        IReadOnlyList<ToolkitInfo> listed;
+        try
+        {
+            listed = _main.Toolkits.List();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            listed = [];
+        }
+
+        foreach (var toolkit in listed)
         {
             Toolkits.Add(new ToolkitRowViewModel(toolkit, this, toolkit.Version == _main.Settings.DefaultToolkitVersion));
         }
@@ -1084,7 +1104,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         var active = true;
         try
         {
-            var progress = new Progress<double>(p =>
+            var progress = new UiProgress<double>(p =>
             {
                 if (active && IsBusy)
                 {
@@ -1117,7 +1137,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
             Directory.CreateDirectory(LibraryFolder);
             Shell.OpenFolder(LibraryFolder);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             LibraryMessage = $"Couldn't open the library folder: {ex.Message}";
         }

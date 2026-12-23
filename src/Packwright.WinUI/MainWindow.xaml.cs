@@ -31,7 +31,12 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         SystemBackdrop = new MicaBackdrop();
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "packwright.ico"));
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "packwright.ico");
+        if (File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+        }
+
         PlaceWindow(width: 1380, height: 880, minWidth: 1080, minHeight: 680);
 
         Root.ActualThemeChanged += OnActualThemeChanged;
@@ -302,7 +307,7 @@ public sealed partial class MainWindow : Window
 
     private static void Run(System.Windows.Input.ICommand command, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (command.CanExecute(null))
+        if (!WinUIDialogs.IsModalActive && command.CanExecute(null))
         {
             command.Execute(null);
         }
@@ -383,10 +388,14 @@ public sealed partial class MainWindow : Window
     private void PlaceWindow(int width, int height, int minWidth, int minHeight)
     {
         var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        var w = Math.Min((int)(width * scale), area.Width);
-        var h = Math.Min((int)(height * scale), area.Height);
-        AppWindow.MoveAndResize(new RectInt32(area.X + ((area.Width - w) / 2), area.Y + ((area.Height - h) / 2), w, h));
+        if (DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) is { } display)
+        {
+            var area = display.WorkArea;
+            var w = Math.Min((int)(width * scale), area.Width);
+            var h = Math.Min((int)(height * scale), area.Height);
+            AppWindow.MoveAndResize(new RectInt32(area.X + ((area.Width - w) / 2), area.Y + ((area.Height - h) / 2), w, h));
+        }
+
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.PreferredMinimumWidth = (int)(minWidth * scale);

@@ -28,3 +28,9 @@ public interface IUiTimer
 
     void Stop();
 }
+
+/// <summary>Dispatches background <see cref="IProgress{T}"/> updates onto <see cref="UiPlatform.Current"/>.</summary>
+internal sealed class UiProgress<T>(Action<T> handler) : IProgress<T>
+{
+    public void Report(T value) => UiPlatform.Current.Post(() => handler(value));
+}

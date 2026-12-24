@@ -42,10 +42,18 @@ public sealed class TestApp
     /// <summary>The Uninstall key's name: a product code, a bundle ID or a name.</summary>
     public string Key { get; set; } = string.Empty;
 
+    /// <summary>The whole registry path of the key. Empty in older tests.</summary>
+    public string Path { get; set; } = string.Empty;
+
     public string Name { get; set; } = string.Empty;
     public string Version { get; set; } = string.Empty;
     public string Publisher { get; set; } = string.Empty;
     public string InstallLocation { get; set; } = string.Empty;
+
+    /// <summary>The app's main program and its file version. Empty when the test couldn't tell, and in older tests.</summary>
+    public string MainFile { get; set; } = string.Empty;
+
+    public string MainFileVersion { get; set; } = string.Empty;
 
     /// <summary>True for a Windows Installer (MSI) entry; null when the test didn't say.</summary>
     public bool? Msi { get; set; }
@@ -194,6 +202,9 @@ public sealed class TestReport
                 app.Version ??= string.Empty;
                 app.Publisher ??= string.Empty;
                 app.InstallLocation ??= string.Empty;
+                app.Path ??= string.Empty;
+                app.MainFile ??= string.Empty;
+                app.MainFileVersion ??= string.Empty;
             }
 
             report.Folder = Path.GetDirectoryName(file) ?? string.Empty;

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -117,6 +118,29 @@ public partial class DetectionRule : ObservableObject
         _ => op.ToString(),
     };
 
+    /// <summary>Takes every detail of <paramref name="other"/>, so pages that show this rule keep showing it.</summary>
+    public void CopyFrom(DetectionRule other)
+    {
+        Kind = other.Kind;
+        ProductCode = other.ProductCode;
+        ProductVersion = other.ProductVersion;
+        CheckProductVersion = other.CheckProductVersion;
+        Path = other.Path;
+        Item = other.Item;
+        Check32BitOn64System = other.Check32BitOn64System;
+        FileType = other.FileType;
+        RegistryType = other.RegistryType;
+        RegistryMarkerId = other.RegistryMarkerId;
+        Operator = other.Operator;
+        Value = other.Value;
+        DisplayName = other.DisplayName;
+        MinimumVersion = other.MinimumVersion;
+        PublisherFilter = other.PublisherFilter;
+        Script = other.Script;
+        RunAs32Bit = other.RunAs32Bit;
+        EnforceSignatureCheck = other.EnforceSignatureCheck;
+    }
+
     private static string JoinPath(string folder, string item)
         => string.IsNullOrWhiteSpace(item) ? folder : folder.TrimEnd('\\') + "\\" + item;
 
@@ -181,6 +205,57 @@ public static class DetectionRules
     public static bool ComparesText(DetectionRule rule) => rule.Kind == DetectionKind.Registry && rule.RegistryType == RegistryDetectionType.String;
 
     public static bool IsTextOperator(ComparisonOperator op) => op is ComparisonOperator.Equal or ComparisonOperator.NotEqual;
+
+    /// <summary>True for two to four numbers separated by dots, which Intune compares as a version.</summary>
+    public static bool IsVersion(string? value)
+    {
+        var trimmed = value?.Trim() ?? string.Empty;
+        return Regex.IsMatch(trimmed, @"^[0-9]+(\.[0-9]+){1,3}$") && Version.TryParse(trimmed, out _);
+    }
+
+    /// <summary>True for a version an Installed apps rule accepts: the same, or one whole number.</summary>
+    public static bool IsEntryVersion(string? value)
+    {
+        var trimmed = value?.Trim() ?? string.Empty;
+        return trimmed.Contains('.') ? IsVersion(trimmed) : int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+    }
+
+    /// <summary>
+    /// The version without the zeros at its end, down to two numbers. An EXE often says 3.0.24.0 for an app Windows lists
+    /// as 3.0.24. The shorter version counts as older, so a rule for 3.0.24.0 or later would miss the app.
+    /// </summary>
+    public static string WithoutTrailingZeros(string version)
+    {
+        var trimmed = version.Trim();
+        if (!IsVersion(trimmed))
+        {
+            return trimmed;
+        }
+
+        var parts = trimmed.Split('.');
+        var count = parts.Length;
+        while (count > 2 && parts[count - 1].All(c => c == '0'))
+        {
+            count--;
+        }
+
+        return string.Join('.', parts.Take(count));
+    }
+
+    /// <summary>
+    /// Makes a registry rule compare an Installed apps entry's DisplayVersion: this version or later when it's a version,
+    /// the same text when it isn't, and only that the key exists when there is none.
+    /// </summary>
+    public static void CompareDisplayVersion(DetectionRule rule, string version)
+    {
+        var value = version.Trim();
+        var numeric = IsVersion(value);
+        rule.Item = value.Length > 0 ? RegistryTarget.DisplayVersion : string.Empty;
+        rule.RegistryType = value.Length == 0 ? RegistryDetectionType.Exists
+            : numeric ? RegistryDetectionType.Version : RegistryDetectionType.String;
+        rule.Operator = numeric ? ComparisonOperator.GreaterThanOrEqual : ComparisonOperator.Equal;
+        rule.Value = value;
+    }
 
     /// <summary>
     /// Names a 32-bit location in the rule's path, such as %ProgramFiles(x86)% or HKLM\SOFTWARE\WOW6432Node, in place of

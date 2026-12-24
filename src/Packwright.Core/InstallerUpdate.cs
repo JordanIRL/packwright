@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
@@ -6,7 +7,7 @@ using Packwright.Core.Serialization;
 namespace Packwright.Core;
 
 /// <summary>A proposed edit. Nothing in the open project changes while the user reviews it.</summary>
-public sealed class InstallerUpdate
+public sealed partial class InstallerUpdate
 {
     private InstallerUpdate(PackageProject updated) => Updated = updated;
 
@@ -35,6 +36,8 @@ public sealed class InstallerUpdate
         var oldName = file.FileName;
         var oldPath = project.ResolvePath(file.SourcePath);
         var wasDefault = DetectionSuggestions.HasDefaultRule(project);
+        var filledIn = project.Detection.Rules.Where(r => wasDefault || DetectionSuggestions.IsFilledIn(project, r)).ToHashSet();
+        var oldEntry = DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule;
         file.SourcePath = path;
         if (project.Files.Any(f => f != file && f.Folder == file.Folder && Same(f.RelativeTarget, file.RelativeTarget)))
         {
@@ -62,7 +65,7 @@ public sealed class InstallerUpdate
 
         update.UpdateDetails(old, fresh);
         update.UpdateSteps(file, previousTarget, old);
-        update.UpdateDetection(old, file, wasDefault, current.App.Version);
+        update.UpdateDetection(old, file, wasDefault, filledIn, oldEntry, current.App.Version);
         return update;
     }
 
@@ -222,7 +225,9 @@ public sealed class InstallerUpdate
         }
     }
 
-    private void UpdateDetection(InstallerAnalysis old, PackageFile file, bool wasDefault, string previousVersion)
+    /// <param name="filledIn">The rules nobody changed after Packwright filled them in.</param>
+    /// <param name="oldEntry">The Installed apps rule Packwright fills in for the old installer.</param>
+    private void UpdateDetection(InstallerAnalysis old, PackageFile file, bool wasDefault, HashSet<DetectionRule> filledIn, DetectionRule oldEntry, string previousVersion)
     {
         var fresh = file.Analysis!;
         var rules = Updated.Detection.Rules;
@@ -236,8 +241,19 @@ public sealed class InstallerUpdate
             return;
         }
 
-        foreach (var rule in rules)
+        var shown = DetectionSuggestions.ShownVersion(old);
+        foreach (var rule in rules.ToList())
         {
+            // What a Sandbox check saw, or a key the winget catalogue gave that is named after the app, is better than a
+            // new guess. Those rules only follow the version below, apart from a script, which has to be written again.
+            var tested = old.InstalledApp is not null;
+            var keepsKey = filledIn.Contains(rule) && !tested && HasCatalogueName(rule, old);
+            if (filledIn.Contains(rule) && !keepsKey && (!tested || rule.Kind == DetectionKind.Script)
+                && FillInAgain(rule, file, old, tested ? oldEntry : null))
+            {
+                continue;
+            }
+
             var changed = false;
             if (rule.Kind == DetectionKind.Msi)
             {
@@ -276,6 +292,7 @@ public sealed class InstallerUpdate
             }
             else
             {
+                var followed = false;
                 if (rule.Kind == DetectionKind.Registry
                     && old.Kind == InstallerKind.Msi
                     && DetectionSuggestions.IsProductCode(old.ProductCode)
@@ -295,14 +312,55 @@ public sealed class InstallerUpdate
 
                     if (old.ProductVersion.Length > 0 && old.ProductVersion != fresh.ProductVersion)
                     {
-                        changed |= ProjectLinks.UpdateVersion(rule, old.ProductVersion, fresh.ProductVersion);
+                        followed = ProjectLinks.UpdateVersion(rule, old.ProductVersion, fresh.ProductVersion);
                     }
                 }
 
-                if (previousVersion.Length > 0 && Updated.App.Version != previousVersion)
+                // The MSI's own version, when the app's details give another one.
+                if (rule.Kind == DetectionKind.UninstallEntry && old.Kind == InstallerKind.Msi && old.ProductVersion.Length > 0 && old.ProductVersion != fresh.ProductVersion)
                 {
-                    changed |= ProjectLinks.UpdateVersion(rule, previousVersion, Updated.App.Version);
+                    followed = ProjectLinks.UpdateVersion(rule, old.ProductVersion, fresh.ProductVersion);
                 }
+
+                var appChanged = previousVersion.Length > 0 && Updated.App.Version != previousVersion;
+                var version = appChanged ? Updated.App.Version : fresh.BestVersion;
+                var versionChanged = version.Length > 0 && old.BestVersion != fresh.BestVersion;
+                if (versionChanged && old.Kind == InstallerKind.Exe && rule is { Kind: DetectionKind.Registry, RegistryMarkerId: null })
+                {
+                    changed |= FollowKey(rule, old, version);
+                }
+
+                // The rule may hold the version Installed apps showed for the old installer rather than the app's own.
+                if (!followed && versionChanged && rule.Kind != DetectionKind.File && shown.Length > 0)
+                {
+                    followed = FollowShownVersion(rule, shown, old.BestVersion, version);
+                }
+
+                // A file's version isn't the one Installed apps shows, so a file rule always goes by the app's own.
+                if (!followed && appChanged && (rule.Kind == DetectionKind.File || !ProjectLinks.HoldsVersion(rule, shown)))
+                {
+                    followed = ProjectLinks.UpdateVersion(rule, previousVersion, Updated.App.Version);
+                }
+
+                var holdsVersion = rule.Kind == DetectionKind.UninstallEntry ? rule.MinimumVersion.Trim().Length > 0
+                    : rule.Kind == DetectionKind.File ? rule.FileType == FileDetectionType.Version
+                    : rule.RegistryType == RegistryDetectionType.Version || (rule.RegistryType == RegistryDetectionType.String && Same(rule.Item, RegistryTarget.DisplayVersion));
+                if (!followed && holdsVersion && old.BestVersion != fresh.BestVersion && !ProjectLinks.HoldsVersion(rule, Updated.App.Version))
+                {
+                    Warnings.Add($"Check the version in this detection rule, which stayed the same: {rule.Summary}.");
+                }
+
+                if (versionChanged && rule.Kind == DetectionKind.File && rule.RegistryMarkerId is null && DetectionSuggestions.NamesVersion($@"{rule.Path}\{rule.Item}"))
+                {
+                    Warnings.Add($@"The file rule for {rule.Path}\{rule.Item} names a version. Check the folder and file on a PC where the new one is installed.");
+                }
+
+                if (keepsKey)
+                {
+                    DetectionSuggestions.KeepForLookup(rule);
+                }
+
+                changed |= followed;
             }
 
             if (changed)
@@ -312,6 +370,174 @@ public sealed class InstallerUpdate
         }
     }
 
+    /// <summary>True for a rule on the key the winget catalogue gave for the old installer, unless that is a product code.</summary>
+    private static bool HasCatalogueName(DetectionRule rule, InstallerAnalysis old) =>
+        rule.Kind == DetectionKind.Registry && old is { Kind: InstallerKind.Exe, Winget: { Found: true, ProductCode.Length: > 0 } w }
+        && !DetectionSuggestions.IsCodeKey(w.ProductCode) && Same(KeyName(rule), w.ProductCode.Trim());
+
+    private static string KeyName(DetectionRule rule) => rule.Path.Trim()[(rule.Path.Trim().LastIndexOf('\\') + 1)..];
+
+    /// <summary>
+    /// Moves a version in the name of an EXE's Installed apps key to the new one. A product code there usually belongs to
+    /// the old version, and nothing says what the new one is.
+    /// </summary>
+    private bool FollowKey(DetectionRule rule, InstallerAnalysis old, string version)
+    {
+        if (!RegistryTarget.For(rule).IsUninstallEntry)
+        {
+            return false;
+        }
+
+        var key = KeyName(rule);
+        if (DetectionSuggestions.IsCodeKey(key))
+        {
+            Warnings.Add($"The registry key {key} is named after a product code, which usually changes with each version. Check it against the new installer.");
+            return false;
+        }
+
+        var named = new[] { old.Winget?.Version, DetectionSuggestions.ShownVersion(old), old.BestVersion }
+            .FirstOrDefault(v => DetectionRules.IsVersion(v) && key.Contains(v!.Trim(), StringComparison.OrdinalIgnoreCase))?.Trim();
+        if (named is null && !DetectionSuggestions.NamesVersion(key))
+        {
+            return false;
+        }
+
+        if (named is null || DetectionSuggestions.NextShown(named, old.BestVersion, version) is not { } next)
+        {
+            Warnings.Add($"The registry key {key} names a version. Check it on a PC where the new one is installed.");
+            return false;
+        }
+
+        rule.Path = rule.Path.Trim()[..^key.Length] + key.Replace(named, next, StringComparison.OrdinalIgnoreCase);
+        Warnings.Add($"Detection now looks for the registry key {KeyName(rule)}, as the old one named the old version. Check it on a PC where the app is installed.");
+        return true;
+    }
+
+    /// <summary>
+    /// Moves a rule that holds what Installed apps showed for the old version to what it should show for the new one.
+    /// False when it holds something else, or when nothing says what the app will show.
+    /// </summary>
+    private bool FollowShownVersion(DetectionRule rule, string shown, string itsVersion, string version)
+    {
+        if (DetectionRules.ComparesText(rule))
+        {
+            if (!ProjectLinks.HoldsVersion(rule, shown) || NextText(shown, itsVersion, version) is not { } text)
+            {
+                return false;
+            }
+
+            rule.Value = text;
+            if (text != version)
+            {
+                Warnings.Add($"Detection now looks for the version text {text}. Check it on a PC where the app is installed.");
+            }
+
+            return true;
+        }
+
+        if (DetectionSuggestions.NextShown(shown, itsVersion, version) is not { } next
+            || (rule.Kind == DetectionKind.Registry && !DetectionRules.IsVersion(next))
+            || !(ProjectLinks.UpdateVersion(rule, shown, next)
+                || (DetectionScriptGenerator.ReadVersion(shown) is { Length: > 0 } read && ProjectLinks.UpdateVersion(rule, read, next))))
+        {
+            return false;
+        }
+
+        // Only "this version or later" still finds an app that shows more of the version than its installer.
+        if (rule.Operator != ComparisonOperator.GreaterThanOrEqual && DetectionRules.WithoutTrailingZeros(shown) != DetectionRules.WithoutTrailingZeros(itsVersion))
+        {
+            Warnings.Add($"Installed apps showed {shown} for version {itsVersion}, so check what it shows for the new one: {rule.Summary}.");
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The text Installed apps should show for the new version. It's compared whole, so "v5.2 (x64)" has to become
+    /// "v5.3 (x64)". Null when the text has another number, such as a build, that the new version may change.
+    /// </summary>
+    private static string? NextText(string shown, string itsVersion, string version)
+    {
+        var read = DetectionScriptGenerator.ReadVersion(shown);
+        var named = read.Length > 0 ? read : itsVersion.Trim();
+        var start = named.Length == 0 ? -1 : shown.IndexOf(named, StringComparison.Ordinal);
+        if (start < 0 || DetectionSuggestions.NextShown(named, itsVersion, version) is not { } next)
+        {
+            return null;
+        }
+
+        string before = shown[..start], after = shown[(start + named.Length)..];
+        return Architecture().Replace(before + after, string.Empty).Any(char.IsDigit) ? null : before + next + after;
+    }
+
+    [GeneratedRegex(@"\b(x64|x86|amd64|arm64|(32|64)[- ]?bit)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Architecture();
+
+    /// <summary>
+    /// Fills in a rule nobody changed from the new installer. The name, key and version the winget catalogue gave were
+    /// for the old one, and a rule that matches what Packwright fills in can be improved by the next lookup.
+    /// </summary>
+    /// <param name="seen">The Installed apps rule for the name a Sandbox check saw, which stays the app's name.</param>
+    private bool FillInAgain(DetectionRule rule, PackageFile file, InstallerAnalysis old, DetectionRule? seen)
+    {
+        // An MSI's rules follow its product code below, and so does the script for an MSIX.
+        if (rule.Kind == DetectionKind.Msi || old.Kind == InstallerKind.Msix || (rule.Kind == DetectionKind.Registry && old.Kind == InstallerKind.Msi)
+            || DetectionSuggestions.Create(Updated, rule.Kind, file) is not { IsFilled: true, Rule: var next })
+        {
+            return false;
+        }
+
+        // The old installer says how Installed apps numbers the app, which the new one doesn't know yet.
+        var shown = old.Kind == InstallerKind.Exe ? DetectionSuggestions.ShownVersion(old) : string.Empty;
+        var fresh = file.Analysis!.BestVersion;
+        if (rule.Kind is DetectionKind.UninstallEntry or DetectionKind.Script && fresh.Length > 0 && (shown.Length > 0 || seen is not null))
+        {
+            var entry = DetectionSuggestions.Create(Updated, DetectionKind.UninstallEntry, file).Rule;
+            if (seen is not null)
+            {
+                entry.DisplayName = seen.DisplayName;
+                entry.PublisherFilter = seen.PublisherFilter;
+            }
+
+            if (shown.Length > 0)
+            {
+                var numbered = DetectionSuggestions.NextShown(shown, old.BestVersion, fresh);
+                entry.MinimumVersion = DetectionScriptGenerator.ReadVersion(numbered ?? shown);
+                if (numbered is null && entry.MinimumVersion.Length > 0)
+                {
+                    Warnings.Add($"Detection still looks for version {entry.MinimumVersion} or later, as Installed apps numbers the app differently from its installer. Check what it shows for the new one.");
+                }
+            }
+
+            var created = next;
+            next = rule.Kind == DetectionKind.Script ? DetectionSuggestions.ScriptFor(Updated, entry) : entry;
+            if (seen is null && !DetectionSuggestions.SameRule(created, next))
+            {
+                DetectionSuggestions.KeepForLookup(next);
+            }
+        }
+
+        if (DetectionSuggestions.SameRule(rule, next))
+        {
+            return true;
+        }
+
+        var looksFor = rule.Kind == DetectionKind.Registry && !Same(rule.Path, next.Path) ? $"the registry key {next.Path}"
+            : seen is null && (!Same(rule.DisplayName, next.DisplayName) || DetectionScriptGenerator.NameIn(rule.Script) != DetectionScriptGenerator.NameIn(next.Script))
+                ? DetectionSuggestions.Create(Updated, DetectionKind.UninstallEntry, file).Rule.DisplayName
+            : string.Empty;
+        if (looksFor.Length > 0)
+        {
+            // Only EXE installers are looked up. An MSI says its own name.
+            Warnings.Add(old.Kind == InstallerKind.Exe
+                ? $"Detection will look for {looksFor} until the winget catalogue is checked for this installer."
+                : $"Detection will look for {looksFor}, the name in the new installer.");
+        }
+
+        Updated.Detection.Rules[Updated.Detection.Rules.IndexOf(rule)] = next;
+        RulesChanged++;
+        return true;
+    }
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private static bool SameCode(string a, string b) => Guid.TryParse(a, out var x) && Guid.TryParse(b, out var y) && x == y;

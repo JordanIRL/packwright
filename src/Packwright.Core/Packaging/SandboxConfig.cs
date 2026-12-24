@@ -300,9 +300,12 @@ public static class SandboxConfig
                 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
                 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
             )
+
+            # Read only these values: one damaged value in any app's entry would otherwise stop the whole search.
+            $values = 'DisplayName', 'DisplayVersion', 'Publisher', 'InstallLocation', 'DisplayIcon', 'WindowsInstaller', 'SystemComponent', 'ParentKeyName'
             foreach ($path in $paths)
             {
-                Get-ItemProperty -Path $path -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object {
+                Get-ItemProperty -Path $path -Name $values -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object {
                     [pscustomobject]@{
                         key = $_.PSPath -replace '^.*::', ''
                         id = [System.String]$_.PSChildName
@@ -310,10 +313,28 @@ public static class SandboxConfig
                         version = [System.String]$_.DisplayVersion
                         publisher = [System.String]$_.Publisher
                         installLocation = [System.String]$_.InstallLocation
+                        icon = [System.String]$_.DisplayIcon
                         msi = ($_.WindowsInstaller -eq 1)
                         hidden = ($_.SystemComponent -eq 1 -or [System.Boolean]$_.ParentKeyName)
                     }
                 }
+            }
+        }
+
+        # The app's main program and its file version, going by the icon the app shows in Installed apps.
+        function Get-MainProgram([System.String]$Icon)
+        {
+            try
+            {
+                $path = [System.Environment]::ExpandEnvironmentVariables(($Icon -replace ',\s*-?\d+\s*$', '').Trim().Trim('"'))
+                $file = [System.IO.Path]::GetFileName($path)
+                if ($file -notlike '*.exe' -or $file -match '^(unins|uninst|unwise|setup|install)' -or $path -match '\\(Package Cache|Windows\\Installer)\\') { return $null }
+                $info = (Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo
+                return [pscustomobject]@{ path = $path; version = ('{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart) }
+            }
+            catch
+            {
+                return $null
             }
         }
 
@@ -720,7 +741,8 @@ public static class SandboxConfig
                 $addedEntries = @(Get-UninstallEntries | Where-Object { $entriesBefore -notcontains $_.key })
                 foreach ($entry in $addedEntries)
                 {
-                    $report.apps.Add([pscustomobject]@{ key = $entry.id; name = $entry.name; version = $entry.version; publisher = $entry.publisher; installLocation = $entry.installLocation; msi = $entry.msi; hidden = $entry.hidden; removed = $null })
+                    $program = Get-MainProgram -Icon $entry.icon
+                    $report.apps.Add([pscustomobject]@{ key = $entry.id; path = $entry.key; name = $entry.name; version = $entry.version; publisher = $entry.publisher; installLocation = $entry.installLocation; mainFile = [System.String]$program.path; mainFileVersion = [System.String]$program.version; msi = $entry.msi; hidden = $entry.hidden; removed = $null })
                 }
                 if ($added.Count -gt 0)
                 {

@@ -67,14 +67,16 @@ public class DetectionTests
         Assert.Equal("2.4.1", registry.Value);
 
         var file = DetectionSuggestions.Create(project, DetectionKind.File);
-        Assert.Equal(@"%ProgramFiles%\Contoso", file.Rule.Path);
-        Assert.Equal("Agent", file.Rule.Item);
+        Assert.Equal(@"%ProgramFiles%\Contoso\Agent", file.Rule.Path);
+        Assert.Equal("Agent.exe", file.Rule.Item);
+        Assert.Equal(FileDetectionType.Version, file.Rule.FileType);
+        Assert.Equal("2.4.1", file.Rule.Value);
         Assert.NotEmpty(file.Caution);
 
         var script = DetectionSuggestions.Create(project, DetectionKind.Script).Rule;
         Assert.Contains("'Contoso Agent*'", script.Script);
-        Assert.Contains("$requiredVersion = [System.Version]'2.4.1'", script.Script);
-        Assert.Contains("-ge $requiredVersion", script.Script);
+        Assert.Contains("$requiredVersion = '2.4.1'", script.Script);
+        Assert.Contains("$installed -ge $required", script.Script);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(script.Script));
 
         foreach (var rule in new[] { entry, registry, file.Rule, script })
@@ -193,7 +195,7 @@ public class DetectionTests
         Assert.Equal(DetectionKind.UninstallEntry, DetectionSuggestions.Recommended(project));
         var rule = DetectionSuggestions.Create(project, DetectionKind.Registry).Rule;
         Assert.Equal(DetectionSuggestions.UninstallKey + "FabrikamNotes", rule.Path);
-        Assert.Equal("5.2.0", rule.Value);
+        Assert.Equal("5.2", rule.Value);
     }
 
     [Fact]
@@ -366,7 +368,7 @@ public class DetectionTests
 
         var fill = DetectionSuggestions.Create(project, DetectionKind.Msi);
         Assert.True(fill.Rule.CheckProductVersion);
-        Assert.Equal("5.2.0", fill.Rule.ProductVersion);
+        Assert.Equal("5.2", fill.Rule.ProductVersion);
         Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
         Assert.Contains("winget catalogue", fill.Caution);
     }

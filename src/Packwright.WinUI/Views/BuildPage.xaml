@@ -535,6 +535,28 @@
                             </StackPanel>
                         </Grid>
 
+                        <!-- The exact registry rule, once a test saw the app's own key -->
+                        <Border Style="{StaticResource SunkenCardStyle}" Padding="14,12"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.HasSeenEntry), Mode=OneWay}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <c:GlyphIcon IconKey="list-tree" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Text="The test found the app's registry entry" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+                                    <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12.5"
+                                               Text="{x:Bind Vm.SeenEntryKey, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.SeenEntryText, Mode=OneWay}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="2" VerticalAlignment="Center" Command="{x:Bind Vm.UseSeenEntryCommand}">
+                                    <TextBlock Text="Use it for detection" />
+                                </Button>
+                            </Grid>
+                        </Border>
+
                         <!-- Run timing chips -->
                         <ItemsControl ItemsSource="{x:Bind Vm.SelectedRuns, Mode=OneWay}">
                             <ItemsControl.ItemsPanel>

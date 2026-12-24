@@ -56,6 +56,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         // Values filled in from the app's details follow them when they change.
         project.App.PropertyChanging += OnAppPropertyChanging;
         project.App.PropertyChanged += OnAppPropertyChanged;
+        project.Intune.PropertyChanging += OnAppPropertyChanging;
+        project.Intune.PropertyChanged += OnAppPropertyChanged;
         TrackProject(project);
     }
 
@@ -70,6 +72,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         CancelSourceCheck();
         Project.App.PropertyChanging -= OnAppPropertyChanging;
         Project.App.PropertyChanged -= OnAppPropertyChanged;
+        Project.Intune.PropertyChanging -= OnAppPropertyChanging;
+        Project.Intune.PropertyChanged -= OnAppPropertyChanged;
         foreach (var obj in _trackedObjects)
         {
             obj.PropertyChanged -= OnModelPropertyChanged;
@@ -235,6 +239,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         nameof(AppInfo.Name) => Project.App.Name,
         nameof(AppInfo.Vendor) => Project.App.Vendor,
         nameof(AppInfo.Architecture) => Project.App.Architecture,
+        nameof(IntuneSettings.InstallExperience) => Project.Intune.InstallExperience,
         _ => null,
     };
 

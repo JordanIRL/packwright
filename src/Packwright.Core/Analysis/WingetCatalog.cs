@@ -131,7 +131,11 @@ public sealed record WingetInstaller(string Architecture, string InstallerType, 
 }
 
 /// <summary>An entry of AppsAndFeaturesEntries: how the app shows in Installed apps.</summary>
-public sealed record WingetAppsEntry(string DisplayName, string Publisher, string ProductCode, string InstallerType);
+public sealed record WingetAppsEntry(string DisplayName, string Publisher, string ProductCode, string InstallerType)
+{
+    /// <summary>The version Installed apps shows. Manifests leave it out when it's the package's own version.</summary>
+    public string DisplayVersion { get; init; } = string.Empty;
+}
 
 /// <summary>The parts of a winget installer manifest Packwright uses.</summary>
 public sealed record WingetManifest(string Id, string Version, IReadOnlyList<WingetInstaller> Installers)
@@ -171,6 +175,9 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
         string Pick(string value, string? fallback) => string.IsNullOrWhiteSpace(value) ? fallback ?? string.Empty : value.Trim();
         var entry = Child(node, "AppsAndFeaturesEntries") is YamlSequenceNode entries && entries.Children.OfType<YamlMappingNode>().FirstOrDefault() is { } first
             ? new WingetAppsEntry(Scalar(first, "DisplayName").Trim(), Scalar(first, "Publisher").Trim(), Scalar(first, "ProductCode").Trim(), Scalar(first, "InstallerType").Trim().ToLowerInvariant())
+            {
+                DisplayVersion = Scalar(first, "DisplayVersion").Trim(),
+            }
             : shared?.Entry;
         return new WingetInstaller(
             Pick(Scalar(node, "Architecture"), shared?.Architecture).ToLowerInvariant(),
@@ -290,6 +297,7 @@ public static partial class WingetCatalog
                         finding.ProductCode = FirstNonEmpty(installer.Entry?.ProductCode, installer.ProductCode);
                         finding.EntryInstallerType = installer.Entry?.InstallerType ?? string.Empty;
                         finding.DisplayName = installer.Entry?.DisplayName ?? string.Empty;
+                        finding.DisplayVersion = installer.Entry?.DisplayVersion ?? string.Empty;
                         finding.Publisher = installer.Entry?.Publisher ?? string.Empty;
                     }
 
@@ -610,6 +618,10 @@ public static partial class WingetCatalog
     private static string IdOf(string packagePath) => string.Join('.', packagePath.Split('/').Skip(2));
 
     private static string TrimVersion(string v) => Regex.Replace((v ?? string.Empty).Trim().TrimStart('v', 'V'), @"(\.0)+$", string.Empty);
+
+    /// <summary>True when the catalogue entry is for the installer's own version, so its codes and versions are the installer's too.</summary>
+    public static bool IsForInstaller(WingetFinding finding, InstallerAnalysis analysis) =>
+        finding.Found && (finding.ExactFile || finding.VersionMatched || SameVersion(finding.Version, analysis.BestVersion));
 
     private static bool SameVersion(string a, string b) =>
         !string.IsNullOrWhiteSpace(b) && string.Equals(TrimVersion(a), TrimVersion(b), StringComparison.OrdinalIgnoreCase);

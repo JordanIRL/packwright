@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Packwright.Core.Models;
 
 namespace Packwright.Core.Generation;
@@ -61,7 +63,8 @@ public static class DetectionScriptGenerator
 
         sb.AppendLine(")");
         sb.AppendLine();
-        sb.AppendLine("$apps = Get-ItemProperty -Path $uninstallKeys | Where-Object {");
+        sb.AppendLine("# Read only these values: one damaged value in any app's entry would otherwise stop the whole search.");
+        sb.AppendLine("$apps = Get-ItemProperty -Path $uninstallKeys -Name DisplayName, DisplayVersion, Publisher | Where-Object {");
         sb.AppendLine("    $_.DisplayName -like $displayName -and (!$publisher -or $_.Publisher -like $publisher)");
         sb.AppendLine("}");
         sb.AppendLine();
@@ -120,6 +123,17 @@ public static class DetectionScriptGenerator
         sb.AppendLine();
         sb.AppendLine("exit 1");
         return sb.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n");
+    }
+
+    /// <summary>The name an Installed apps script looks for, as the script writes it. Empty for any other script.</summary>
+    internal static string NameIn(string script) => Regex.Match(script, @"^\$displayName = (.+?)\r?$", RegexOptions.Multiline).Groups[1].Value;
+
+    /// <summary>The version the scripts' ConvertTo-DetectionVersion finds in the text, such as 5.2 in "v5.2 (x64)". Empty when it finds none.</summary>
+    public static string ReadVersion(string text)
+    {
+        var clean = Regex.Match(text.Trim(), @"^(?:[vV](?=[0-9]))?([0-9.]*)").Groups[1].Value;
+        var parts = clean.Split('.', StringSplitOptions.RemoveEmptyEntries).Take(4).ToList();
+        return parts.All(p => int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out _)) ? string.Join('.', parts) : string.Empty;
     }
 
     private static void AppendConvertToDetectionVersion(StringBuilder sb)

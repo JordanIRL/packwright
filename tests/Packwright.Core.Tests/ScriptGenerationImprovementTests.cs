@@ -324,6 +324,8 @@ public class ScriptGenerationImprovementTests
             new DetectionRule { Kind = DetectionKind.File, Path = folder, Item = "plain.txt", FileType = FileDetectionType.Version, Operator = ComparisonOperator.LessThan, Value = "2.0.0.0" },
             new DetectionRule { Kind = DetectionKind.Registry, Path = $@"HKCU\{regRoot}", Item = "HighDword", RegistryType = RegistryDetectionType.Integer, Operator = ComparisonOperator.Equal, Value = "2147483648" },
             new DetectionRule { Kind = DetectionKind.Registry, Path = $@"HKCU\{regRoot}", Item = "PrefixedVersion", RegistryType = RegistryDetectionType.Version, Operator = ComparisonOperator.GreaterThanOrEqual, Value = "2.4.1" },
+            new DetectionRule { Kind = DetectionKind.Registry, Path = $@"HKCU\{regRoot}", Item = "ShortVersion", RegistryType = RegistryDetectionType.Version, Operator = ComparisonOperator.GreaterThanOrEqual, Value = "2.4.1.0" },
+            new DetectionRule { Kind = DetectionKind.Registry, Path = $@"HKCU\{regRoot}", Item = "ShortVersion", RegistryType = RegistryDetectionType.Version, Operator = ComparisonOperator.GreaterThanOrEqual, Value = "2.4.1" },
         ];
 
         var testDetectionScript = DetectionTestGenerator.Script(project);
@@ -339,6 +341,7 @@ public class ScriptGenerationImprovementTests
             {
                 $rk.SetValue('HighDword', [int]-2147483648, [Microsoft.Win32.RegistryValueKind]::DWord)
                 $rk.SetValue('PrefixedVersion', ' v2.4.2 ', [Microsoft.Win32.RegistryValueKind]::String)
+                $rk.SetValue('ShortVersion', '2.4.1', [Microsoft.Win32.RegistryValueKind]::String)
                 $rk.Dispose()
                 Test-PackwrightDetection | ConvertTo-Json -Depth 4 -Compress
             }
@@ -353,7 +356,7 @@ public class ScriptGenerationImprovementTests
 
         using var doc = JsonDocument.Parse(stdout.Trim());
         var rules = doc.RootElement.GetProperty("rules").EnumerateArray().ToList();
-        Assert.Equal(5, rules.Count);
+        Assert.Equal(7, rules.Count);
         Assert.False(rules[0].GetProperty("passed").GetBoolean());
         Assert.Contains("folder, not a file", rules[0].GetProperty("detail").GetString());
         Assert.False(rules[1].GetProperty("passed").GetBoolean());
@@ -362,6 +365,11 @@ public class ScriptGenerationImprovementTests
         Assert.Contains("no version information", rules[2].GetProperty("detail").GetString());
         Assert.True(rules[3].GetProperty("passed").GetBoolean());
         Assert.True(rules[4].GetProperty("passed").GetBoolean());
+        Assert.Contains("as text", rules[4].GetProperty("detail").GetString());
+
+        // Intune compares versions as they are, so 2.4.1 is older than 2.4.1.0.
+        Assert.False(rules[5].GetProperty("passed").GetBoolean());
+        Assert.True(rules[6].GetProperty("passed").GetBoolean());
     }
 
     [Fact]

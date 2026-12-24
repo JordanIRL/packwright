@@ -123,7 +123,7 @@ public sealed partial class LeftoverAnalysis
             var text = parts.Count switch
             {
                 0 => Total == 0 ? "Nothing is left behind." : "Nothing the app owns is left behind.",
-                _ => Capitalize(StepCatalog.JoinWords(parts)) + ". The fixes below remove them.",
+                _ => Capitalize(StepCatalog.JoinWords(parts)) + (LeftBehindCount + StillInstalledApps.Count == 1 ? ". The fix below removes it." : ". The fixes below remove them."),
             };
 
             if (KeptApps.Count > 0)
@@ -239,7 +239,19 @@ public sealed partial class LeftoverAnalysis
         analysis.StillInstalledApps = stillApps.Select(a => a.Name).ToList();
         analysis.RemovedApps = report.Checks.Any(c => c.Id == "uninstall-apps")
             ? apps.Where(a => a.Removed && !a.Hidden && !a.Runtime && !a.Noise)
-                .Select(a => new TestApp { Key = a.Key, Name = a.Name, Version = a.Version, Publisher = a.Publisher, InstallLocation = a.InstallLocation, Msi = a.Msi, Removed = true })
+                .Select(a => new TestApp
+                {
+                    Key = a.Key,
+                    Path = a.Entry?.Path ?? string.Empty,
+                    Name = a.Name,
+                    Version = a.Version,
+                    Publisher = a.Publisher,
+                    InstallLocation = a.InstallLocation,
+                    MainFile = a.Entry?.MainFile ?? string.Empty,
+                    MainFileVersion = a.Entry?.MainFileVersion ?? string.Empty,
+                    Msi = a.Msi,
+                    Removed = true,
+                })
                 .ToList()
             : [];
         analysis.KeptApps = keptApps.Select(a => a.Name).ToList();
@@ -665,6 +677,9 @@ public sealed partial class LeftoverAnalysis
         public bool Runtime { get; init; }
         public bool Noise { get; init; }
 
+        /// <summary>The entry as the test saved it.</summary>
+        public TestApp? Entry { get; set; }
+
         /// <summary>Runtime family, such as ".NET" or "VC++", for matching files to the runtime.</summary>
         public string Family { get; init; } = string.Empty;
 
@@ -680,7 +695,12 @@ public sealed partial class LeftoverAnalysis
         }
 
         var records = report.Apps.Where(a => !string.IsNullOrWhiteSpace(a.Name))
-            .Select(a => Record(a.Name.Trim(), a.Version, a.Key, a.Publisher, a.InstallLocation, a.Msi, a.Hidden, a.Removed != false))
+            .Select(a =>
+            {
+                var record = Record(a.Name.Trim(), a.Version, a.Key, a.Publisher, a.InstallLocation, a.Msi, a.Hidden, a.Removed != false);
+                record.Entry = a;
+                return record;
+            })
             .ToList();
 
         // Words that point to one app and not to the app being packaged or to the others.

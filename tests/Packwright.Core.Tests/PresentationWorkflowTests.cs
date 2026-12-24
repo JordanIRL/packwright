@@ -261,6 +261,7 @@ public sealed class PresentationWorkflowTests
             // The next version supersedes the app this project published, with the options chosen on the tab.
             overview.App.Description = "Second release";
             vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
             Assert.True(build.HasPreviousVersion);
             Assert.StartsWith("Last published from this project: Contoso Agent 2.4.1, on ", build.PreviousVersionText);
@@ -467,6 +468,7 @@ public sealed class PresentationWorkflowTests
             File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), RemediationResultJson("7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", true));
             overview.App.Description = "Second release";
             vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
             Assert.Equal(2, build.Project.Publishing.Remediations.Count);
             Assert.True(build.Project.Publishing.Remediations[1].Updated);
@@ -585,12 +587,14 @@ public sealed class PresentationWorkflowTests
             // A rebuild that leaves the scripts as they were doesn't publish them again.
             overview.App.Description = "Second release";
             vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
             Assert.Single(launches);
 
             // New scripts replace the central copy and the remediation in Intune, which keeps its assignments.
             build.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoAgent" });
             vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
             Assert.Equal(2, launches.Count);
             Assert.Contains($"-UpdateScriptId '{published}'", launches[^1].Command);
@@ -603,6 +607,7 @@ public sealed class PresentationWorkflowTests
             build.Intune.UpdateRemediationAfterBuild = false;
             build.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoHelper" });
             vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
             Assert.Equal(2, launches.Count);
             Assert.Contains("'ContosoHelper'", File.ReadAllText(Path.Combine(copy, Core.Generation.RemovalRemediation.RemediationFile)));
@@ -676,6 +681,7 @@ public sealed class PresentationWorkflowTests
             RemediationLibrary.AddPublication(entry.Folder, new PublishedRemediation { TenantId = "tenant-2", ScriptId = "7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", PublishedAt = DateTimeOffset.UtcNow, Updated = true, ScriptsHash = RemediationLibrary.ScriptsHash(entry.Folder) });
             overview.App.Description = "Second release";
             vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
             Assert.Equal(2, project.Publishing.Remediations.Count);
             Assert.Single(launches);
@@ -694,6 +700,7 @@ public sealed class PresentationWorkflowTests
             vm.Navigate<OverviewPageViewModel>();
             overview.App.Description = "Third release";
             vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
             vm.GoToSection("remediations");
             page.Filter = string.Empty;
@@ -705,6 +712,15 @@ public sealed class PresentationWorkflowTests
         {
             vm.Dispose();
             TryDelete(work);
+        }
+    }
+
+    /// <summary>The comparison with the source files runs in the background, and the next step isn't offered until it's done.</summary>
+    private static async Task SourcesCheckedAsync(OverviewPageViewModel overview)
+    {
+        for (var i = 0; i < 400 && overview.Next.Key == "verifying"; i++)
+        {
+            await Task.Delay(25);
         }
     }
 
@@ -1069,6 +1085,70 @@ public sealed class PresentationWorkflowTests
             var detectionPage = detectionHub.Detection;
             Assert.Equal(["x64", "arm64"], detectionPage.Architectures.Select(a => a.Value).ToArray());
             Assert.Equal("Windows 11 24H2 or later", detectionPage.MinimumWindows);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task ATestOffersTheRegistryEntryItFoundAndKeepsThePackageTested()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(exe), null);
+            vm.Navigate<OverviewPageViewModel>();
+            var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
+            dialogs.SavePath = Path.Combine(work, "Projects", "Notes.pwproj");
+            await overview.ContinueCommand.ExecuteAsync(null);
+            var built = overview.Build.Result!;
+
+            const string key = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FabNotes";
+            var folder = Path.Combine(built.SandboxPath, "Results", "20261224-101500-Lifecycle");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "results.json"), System.Text.Json.JsonSerializer.Serialize(new
+            {
+                buildId = built.BuildId,
+                scenario = "Lifecycle",
+                started = DateTimeOffset.Now.AddMinutes(-3),
+                finished = DateTimeOffset.Now,
+                runs = new[] { new { run = "Install", deploymentType = "Install", exitCode = 0, result = "success", seconds = 20 } },
+                checks = new[]
+                {
+                    new { id = "Install-detect", title = "Detection finds the app", status = "passed" },
+                    new { id = "uninstall-apps", title = "Removed from Installed apps", status = "passed" },
+                },
+                apps = new[] { new { key = "FabNotes", path = key, name = "Fabrikam Notes", version = "5.2.0", publisher = "Fabrikam, Inc.", msi = false, hidden = false, removed = true } },
+            }));
+
+            var build = overview.Build;
+            build.OnShown();
+            var project = overview.Session.Project;
+            Assert.Equal(DetectionKind.UninstallEntry, Assert.Single(project.Detection.Rules).Kind);
+            Assert.Equal(2, project.Status.LastTest!.Passed);
+            Assert.False(overview.Session.IsDirty);
+            Assert.Equal(key, ProjectSerializer.Load(dialogs.SavePath).Files[0].Analysis!.InstalledApp!.Key);
+            Assert.True(ProjectFingerprint.Matches(project, project.Status.LastTest.Fingerprint));
+
+            Assert.True(build.HasSeenEntry);
+            Assert.Equal(key, build.SeenEntryKey);
+            Assert.Contains("without a script", build.SeenEntryText);
+            build.UseSeenEntryCommand.Execute(null);
+            var rule = Assert.Single(project.Detection.Rules);
+            Assert.Equal((DetectionKind.Registry, key, "5.2.0"), (rule.Kind, rule.Path, rule.Value));
+            Assert.False(build.HasSeenEntry);
+            Assert.True(overview.Session.IsDirty);
+
+            vm.Navigate<DetectionPageViewModel>();
+            var detection = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            Assert.True(detection.Methods.Single(m => m.Kind == DetectionKind.Registry).IsRecommended);
+            Assert.Contains("Sandbox", detection.SelectedRule!.Source);
+            Assert.False(detection.SelectedRule.HasCaution);
         }
         finally
         {
@@ -1510,6 +1590,7 @@ public sealed class PresentationWorkflowTests
             var launcher = Path.Combine(overview.Build.OutputPath!, "Sandbox", SandboxConfig.FileName(TestScenario.Lifecycle));
             File.Delete(launcher);
             vm.Navigate<OverviewPageViewModel>();
+            await SourcesCheckedAsync(overview);
             Assert.Equal("build", overview.Next.Key);
             Assert.True(overview.Next.Attention);
 

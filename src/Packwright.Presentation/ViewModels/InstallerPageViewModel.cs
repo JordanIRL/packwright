@@ -388,11 +388,20 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         {
             var before = a.SwitchCandidates.FirstOrDefault();
             var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
+            var filledIn = DetectionSuggestions.FilledIn(Project);
             WingetCatalog.Apply(a, finding);
             AdoptBetterSuggestion(f, before, "the winget catalogue");
-            if (DetectionSuggestions.Improve(Project, defaultDetection) is { } detection)
+            var previousMethod = Project.Detection.Rules.FirstOrDefault()?.Kind;
+            if ((DetectionSuggestions.Improve(Project, defaultDetection) ?? DetectionSuggestions.Refill(Project, filledIn)) is { } detection)
             {
-                _main.ShowToast($"Detection now uses {RuleKindOption.For(detection.Rule.Kind).Title.ToLowerInvariant()}, from the winget catalogue.");
+                var method = RuleKindOption.For(detection.Rule.Kind).Title;
+                _main.ShowToast((detection.Rule.Kind == previousMethod || !defaultDetection, detection.FromCatalogue) switch
+                {
+                    (true, true) => $"Updated the {method} rule from the winget catalogue.",
+                    (true, false) => $"Updated the {method} rule.",
+                    (false, true) => $"Detection now uses {method}, from the winget catalogue.",
+                    _ => $"Detection now uses {method}.",
+                });
             }
         }
 
@@ -495,6 +504,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             InstallerContents.Apply(fresh, options);
         }
 
+        fresh.InstalledApp = old.InstalledApp;
         f.Analysis = fresh;
         AdoptBetterSuggestion(f, before, "the installer");
         _main.ShowToast($"Read {f.FileName} again.");

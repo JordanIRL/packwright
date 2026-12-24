@@ -653,7 +653,7 @@ public class AnalysisImportCatalogTests
         var regRule = DetectionSuggestions.Create(msiProject, DetectionKind.Registry).Rule;
         Assert.Contains(@"\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}", regRule.Path, StringComparison.OrdinalIgnoreCase);
 
-        // Per-user Sandbox paths map to %LocalAppData%, %AppData%, %UserProfile%, never WDAGUtilityAccount, and leave Public intact.
+        // Per-user Sandbox paths name the signed-in user, never WDAGUtilityAccount or the System account's %LocalAppData%, and leave Public intact.
         var exeProject = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
         exeProject.App.Version = "5.2.0.100";
         exeProject.Intune.InstallExperience = "user";
@@ -667,12 +667,12 @@ public class AnalysisImportCatalogTests
         exeProject.Files[0].Analysis!.InstalledApp = installedApp;
 
         var fileRule = DetectionSuggestions.Create(exeProject, DetectionKind.File).Rule;
-        Assert.Equal(@"%LocalAppData%\Programs", fileRule.Path);
+        Assert.Equal(@"C:\Users\%username%\AppData\Local\Programs", fileRule.Path);
         Assert.Equal("FabrikamNotes", fileRule.Item);
 
         installedApp.InstallLocation = @"C:\Users\WDAGUtilityAccount\AppData\Roaming\Fabrikam\Notes";
         var roamingRule = DetectionSuggestions.Create(exeProject, DetectionKind.File).Rule;
-        Assert.Equal(@"%AppData%\Fabrikam", roamingRule.Path);
+        Assert.Equal(@"C:\Users\%username%\AppData\Roaming\Fabrikam", roamingRule.Path);
 
         installedApp.InstallLocation = @"C:\Users\Public\Fabrikam\Notes";
         var publicRule = DetectionSuggestions.Create(exeProject, DetectionKind.File).Rule;
@@ -687,8 +687,8 @@ public class AnalysisImportCatalogTests
         installedApp.DisplayVersion = "2.4.1.0";
         var scriptRule = DetectionSuggestions.Create(exeProject, DetectionKind.Script).Rule;
         Assert.Contains("HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*", scriptRule.Script, StringComparison.Ordinal);
-        Assert.Contains("$_.Publisher -like 'Fabrikam, Inc.'", scriptRule.Script, StringComparison.Ordinal);
-        Assert.Contains("[System.Version]::new(", scriptRule.Script, StringComparison.Ordinal);
+        Assert.Contains("$publisher = 'Fabrikam, Inc.'", scriptRule.Script, StringComparison.Ordinal);
+        Assert.Contains("ConvertTo-DetectionVersion", scriptRule.Script, StringComparison.Ordinal);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(scriptRule.Script));
     }
 

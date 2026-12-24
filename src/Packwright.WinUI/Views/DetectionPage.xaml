@@ -41,7 +41,7 @@
                                 <StackPanel Spacing="2">
                                     <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Rules" />
                                     <TextBlock Style="{StaticResource CaptionStyle}"
-                                               Text="Intune matches only when every rule passes." TextWrapping="Wrap" />
+                                               Text="{x:Bind Vm.RulesHelp, Mode=OneWay}" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Top"
                                         Command="{x:Bind Vm.AddAnotherRuleCommand}"

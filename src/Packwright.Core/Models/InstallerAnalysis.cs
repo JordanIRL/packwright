@@ -311,6 +311,9 @@ public sealed class WingetFinding
     /// <summary>The app's name in Installed apps, when the manifest says.</summary>
     public string DisplayName { get; set; } = string.Empty;
 
+    /// <summary>The version in Installed apps, when the manifest says it differs from <see cref="Version"/>.</summary>
+    public string DisplayVersion { get; set; } = string.Empty;
+
     /// <summary>The publisher in Installed apps, when the manifest says.</summary>
     public string Publisher { get; set; } = string.Empty;
 
@@ -331,6 +334,11 @@ public sealed class InstalledAppRecord
     public string Publisher { get; set; } = string.Empty;
 
     public string InstallLocation { get; set; } = string.Empty;
+
+    /// <summary>The app's main program and its file version. Empty when the test couldn't tell.</summary>
+    public string MainFile { get; set; } = string.Empty;
+
+    public string MainFileVersion { get; set; } = string.Empty;
 
     /// <summary>True when Windows Installer installed the app, so <see cref="ProductCode"/> is its MSI product code.</summary>
     public bool WindowsInstaller { get; set; }

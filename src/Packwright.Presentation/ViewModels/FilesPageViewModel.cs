@@ -344,6 +344,9 @@ public sealed partial class PackageFileViewModel : ObservableObject
 
     public string Name => File.FileName;
 
+    /// <summary>What a screen reader says for the file in its list.</summary>
+    public override string ToString() => $"{Name}, {FolderBadge}";
+
     public string SourcePath => Session.Project.ResolvePath(File.SourcePath);
 
     public string Icon => File.IsDirectory ? "folder" : File.Analysis is null ? "file-text" : File.Analysis.Kind switch

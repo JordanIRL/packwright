@@ -251,4 +251,7 @@ public sealed record GeneratedFile(string Name, string Description, GeneratedFil
 public sealed record ScriptProblemViewModel(int Line, int Column, string Message)
 {
     public string Location => $"Line {Line}";
+
+    /// <summary>What a screen reader says for the problem in its list.</summary>
+    public override string ToString() => $"{Location}, {Message}";
 }

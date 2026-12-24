@@ -897,9 +897,10 @@ public static class ProjectValidator
             switch (r.Kind)
             {
                 case DetectionKind.Msi when !Guid.TryParse(r.ProductCode.Trim(), out _):
-                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"'{r.ProductCode}' isn't a valid MSI product code.", Target: r));
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection,
+                        string.IsNullOrWhiteSpace(r.ProductCode) ? "Enter the app's MSI product code." : $"'{r.ProductCode}' isn't a valid MSI product code.", Target: r));
                     break;
-                case DetectionKind.Msi when r.CheckProductVersion && !IsVersion(r.ProductVersion):
+                case DetectionKind.Msi when r.CheckProductVersion && !DetectionRules.IsVersion(r.ProductVersion):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"MSI version '{r.ProductVersion}' must look like 1.2.3.", Target: r));
                     break;
                 case DetectionKind.File when r.Path.Contains('$') || r.Item.Contains('$'):
@@ -909,7 +910,7 @@ public static class ProjectValidator
                 case DetectionKind.File when string.IsNullOrWhiteSpace(r.Path) || string.IsNullOrWhiteSpace(r.Item):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "File rules need both a folder and a file or folder name.", Target: r));
                     break;
-                case DetectionKind.File when r.FileType == FileDetectionType.Version && !IsVersion(r.Value):
+                case DetectionKind.File when r.FileType == FileDetectionType.Version && !DetectionRules.IsVersion(r.Value):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"File version '{r.Value}' must look like 1.2.3.", Target: r));
                     break;
                 case DetectionKind.File when r.FileType == FileDetectionType.Size && !IsNonNegativeInt32(r.Value):
@@ -934,13 +935,13 @@ public static class ProjectValidator
                 case DetectionKind.Registry when r.RegistryType == RegistryDetectionType.Integer && !IsWholeNumber(r.Value):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Registry value '{r.Value}' must be a whole number such as 1.", Target: r));
                     break;
-                case DetectionKind.Registry when r.RegistryType == RegistryDetectionType.Version && !IsVersion(r.Value):
+                case DetectionKind.Registry when r.RegistryType == RegistryDetectionType.Version && !DetectionRules.IsVersion(r.Value):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Registry version '{r.Value}' must look like 1.2.3.", Target: r));
                     break;
                 case DetectionKind.UninstallEntry when string.IsNullOrWhiteSpace(r.DisplayName):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Enter the name the app shows in Installed apps.", Target: r));
                     break;
-                case DetectionKind.UninstallEntry when !string.IsNullOrWhiteSpace(r.MinimumVersion) && !IsDetectionVersion(r.MinimumVersion):
+                case DetectionKind.UninstallEntry when !string.IsNullOrWhiteSpace(r.MinimumVersion) && !DetectionRules.IsEntryVersion(r.MinimumVersion):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Installed apps version '{r.MinimumVersion}' must look like 1.2.3.", Target: r));
                     break;
                 case DetectionKind.Script when string.IsNullOrWhiteSpace(r.Script):
@@ -975,17 +976,6 @@ public static class ProjectValidator
 
     private static bool IsWholeNumber(string value) => long.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out _);
 
-    private static bool IsVersion(string value)
-    {
-        var trimmed = value.Trim();
-        return Regex.IsMatch(trimmed, @"^\d+(\.\d+){1,3}$") && Version.TryParse(trimmed, out _);
-    }
-
-    private static bool IsDetectionVersion(string value)
-    {
-        var trimmed = value.Trim();
-        return trimmed.Contains('.') ? IsVersion(trimmed) : IsNonNegativeInt32(trimmed);
-    }
 
     private static void ValidateIntune(PackageProject project, List<ValidationIssue> issues)
     {

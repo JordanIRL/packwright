@@ -7,6 +7,9 @@ public readonly record struct RegistryTarget(string Path, bool Is32Bit)
     private const string Redirected = MachineSoftware + @"WOW6432Node\";
     public const string Uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
 
+    /// <summary>The value of an Installed apps entry that holds the app's version.</summary>
+    public const string DisplayVersion = "DisplayVersion";
+
     private string SafePath => Path ?? string.Empty;
 
     public string ItemPath => SafePath.IndexOf('\\') is >= 0 and var slash ? SafePath[(slash + 1)..] : string.Empty;
@@ -15,6 +18,9 @@ public readonly record struct RegistryTarget(string Path, bool Is32Bit)
     public bool IsValid => (IsMachine || IsUser || SafePath.StartsWith(@"HKEY_CLASSES_ROOT\", StringComparison.OrdinalIgnoreCase)
         || SafePath.StartsWith(@"HKEY_USERS\", StringComparison.OrdinalIgnoreCase))
         && !string.IsNullOrWhiteSpace(ItemPath) && !SafePath.Contains(@"\\") && !SafePath.Contains('\0');
+
+    /// <summary>True for a key below Uninstall, which an installer adds for Installed apps.</summary>
+    public bool IsUninstallEntry => ItemPath.StartsWith(Uninstall, StringComparison.OrdinalIgnoreCase) && ItemPath.Length > Uninstall.Length;
 
     public string EditorPath => Is32Bit && SafePath.StartsWith(MachineSoftware, StringComparison.OrdinalIgnoreCase)
         ? Redirected + SafePath[MachineSoftware.Length..] : SafePath;

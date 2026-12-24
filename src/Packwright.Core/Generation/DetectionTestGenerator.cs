@@ -132,10 +132,11 @@ public static class DetectionTestGenerator
                 yield return "try {";
                 if (rule.CheckProductVersion && !string.IsNullOrWhiteSpace(rule.ProductVersion))
                 {
-                    yield return "    $actual = ConvertTo-PwVersion -Value ([System.String]$key.GetValue('DisplayVersion'))";
+                    yield return "    $shown = [System.String]$key.GetValue('DisplayVersion')";
+                    yield return "    $actual = ConvertTo-PwVersion -Value $shown";
                     yield return $"    $expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.ProductVersion.Trim())}";
                     yield return $"    $passed = Compare-PwValue -Actual $actual -Operator {op} -Expected $expected";
-                    yield return "    return @{ passed = $passed; detail = \"Installed version is $actual.\" }";
+                    yield return "    return @{ passed = $passed; detail = \"Installed version is $shown.\" }";
                 }
                 else
                 {
@@ -220,6 +221,7 @@ public static class DetectionTestGenerator
                     default:
                         yield return "    if (-not $found) { return @{ passed = $false; detail = $missing } }";
                         yield return "    $raw = $key.GetValue($name)";
+                        yield return "    $note = ''";
                         switch (rule.RegistryType)
                         {
                             case RegistryDetectionType.Integer:
@@ -229,6 +231,12 @@ public static class DetectionTestGenerator
                             case RegistryDetectionType.Version:
                                 yield return "    $actual = ConvertTo-PwVersion -Value ([System.String]$raw)";
                                 yield return $"    $expected = ConvertTo-PwVersion -Value {Ps.SingleQuote(rule.Value.Trim())}";
+                                yield return "    if ($null -eq $actual)";
+                                yield return "    {";
+                                yield return "        $actual = ([System.String]$raw).Trim()";
+                                yield return $"        $expected = {Ps.SingleQuote(rule.Value.Trim())}";
+                                yield return "        $note = \" It isn't a version, so Intune compares it as text.\"";
+                                yield return "    }";
                                 break;
                             default:
                                 yield return "    $actual = [System.String]$raw";
@@ -236,7 +244,7 @@ public static class DetectionTestGenerator
                                 break;
                         }
 
-                        yield return $"    return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = \"The value at $where is $raw.\" }}";
+                        yield return $"    return @{{ passed = (Compare-PwValue -Actual $actual -Operator {op} -Expected $expected); detail = \"The value at $where is $raw.$note\" }}";
                         break;
                 }
 
@@ -252,15 +260,11 @@ public static class DetectionTestGenerator
 
     private const string Helpers =
         """
-        # Versions are compared with four parts, so 2.4.1 and 2.4.1.0 are the same version.
+        # Intune reads both values as versions and compares them as they are, so 2.4.1 is older than 2.4.1.0.
         function ConvertTo-PwVersion([System.String]$Value)
         {
-            $clean = (($Value.Trim() -replace '^[vV](?=\d)', '') -replace '[^0-9\.].*$', '').Trim('.')
-            $parts = @($clean -split '\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)
-            if ($parts.Count -eq 0) { return $null }
-            while ($parts.Count -lt 4) { $parts += '0' }
             $parsed = $null
-            if ([System.Version]::TryParse(($parts -join '.'), [ref]$parsed)) { return $parsed }
+            if ([System.Version]::TryParse($Value.Trim(), [ref]$parsed)) { return $parsed }
             return $null
         }
 

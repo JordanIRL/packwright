@@ -1,6 +1,7 @@
 using Packwright.App.Services;
 using Packwright.App.ViewModels;
 using Packwright.Core;
+using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
@@ -608,6 +609,367 @@ public sealed class PresentationUiImprovementTests
 
             exp.OnHidden();
             Assert.False(exp.IsRenderingRealPreview);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void AnotherRuleIsOnlyOfferedWhereIntuneCombinesRulesAndStartsWithKnownDetails()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            Assert.Contains("every rule", det.RulesHelp);
+
+            // The MSI's registry entry is known. The folder is a guess, so it comes last.
+            det.AddAnotherRuleCommand.Execute(null);
+            Assert.Equal(DetectionKind.Registry, det.SelectedRule!.Rule.Kind);
+            Assert.Contains("the installer adds", det.SelectedRule.RegistryHelp);
+            Assert.Equal(0, vm.Session!.ErrorCount);
+            det.AddAnotherRuleCommand.Execute(null);
+            Assert.Equal(DetectionKind.File, det.SelectedRule!.Rule.Kind);
+            Assert.True(det.SelectedRule.HasCaution);
+
+            det.RemoveRuleCommand.Execute(det.Rules[2]);
+            det.RemoveRuleCommand.Execute(det.Rules[1]);
+            var changes = 0;
+            det.AddAnotherRuleCommand.CanExecuteChanged += (_, _) => changes++;
+            det.SelectedMethod = det.Methods.Single(m => m.Kind == DetectionKind.UninstallEntry);
+            Assert.False(det.AddAnotherRuleCommand.CanExecute(null));
+            Assert.True(changes > 0);
+            Assert.Contains("on its own", det.RulesHelp);
+            det.SelectedMethod = det.Methods.Single(m => m.Kind == DetectionKind.Msi);
+            Assert.True(det.AddAnotherRuleCommand.CanExecute(null));
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void ListItemsTellScreenReadersWhatTheyShow()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+
+            Assert.Equal("MSI product code, recommended", det.Methods.Single(m => m.Kind == DetectionKind.Msi).ToString());
+            Assert.Equal("Registry", det.Methods.Single(m => m.Kind == DetectionKind.Registry).ToString());
+            var rule = det.Rules.Single();
+            Assert.Equal($"MSI product code, {rule.Detail}", rule.ToString());
+            Assert.Equal("ContosoAgent-2.4.1-x64.msi, Files", new PackageFileViewModel(vm.Session!.Project.Files.Single(), vm.Session).ToString());
+            Assert.Equal("Line 3, Missing closing brace.", new ScriptProblemViewModel(3, 1, "Missing closing brace.").ToString());
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void SwitchingMethodsFillsInUntouchedDetailsAgainAndKeepsEditedOnes()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            vm.OpenSession(project, null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            void Choose(DetectionKind kind) => det.SelectedMethod = det.Methods.Single(m => m.Kind == kind);
+
+            Choose(DetectionKind.Registry);
+            Assert.DoesNotContain("FabNotes", det.SelectedRule!.Rule.Path);
+            Choose(DetectionKind.File);
+            det.SelectedRule!.Rule.Item = "fabnotes64.exe";
+
+            project.Files[0].Analysis!.Winget = new WingetFinding { Found = true, Id = "Fabrikam.Notes", Version = "5.2.0", VersionMatched = true, ProductCode = "FabNotes" };
+            Choose(DetectionKind.Registry);
+            Assert.EndsWith(@"\FabNotes", det.SelectedRule!.Rule.Path);
+            Choose(DetectionKind.File);
+            Assert.Equal("fabnotes64.exe", det.SelectedRule!.Rule.Item);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void DetectionRulesSetAsideFollowTheVersionAndNewOnesDontRepeatAGuess()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            vm.OpenSession(project, null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            void Choose(DetectionKind kind) => det.SelectedMethod = det.Methods.Single(m => m.Kind == kind);
+
+            Assert.StartsWith("Installed apps entry \"Fabrikam Notes*\"", det.Rules.Single().ToString());
+            Choose(DetectionKind.File);
+            det.SelectedRule!.Rule.Item = "fabnotes64.exe";
+            Choose(DetectionKind.Registry);
+            project.App.Version = "5.3.0";
+            Assert.Equal("5.3", det.SelectedRule!.Rule.Value);
+            Choose(DetectionKind.File);
+            Assert.Equal("fabnotes64.exe", det.SelectedRule!.Rule.Item);
+            Assert.Equal("5.3", det.SelectedRule.Rule.Value);
+
+            // The caution about the version goes when the rule stops checking it.
+            Choose(DetectionKind.Registry);
+            var registry = det.SelectedRule!;
+            registry.Rule.RegistryType = RegistryDetectionType.Exists;
+            Assert.Contains("finds any version", registry.Caution);
+            registry.Rule.Path = @"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso";
+            Assert.Empty(registry.Caution);
+
+            det.AddAnotherRuleCommand.Execute(null);
+            Assert.Equal(DetectionKind.File, det.SelectedRule!.Rule.Kind);
+            Assert.NotEmpty(det.SelectedRule.Rule.Path);
+            det.AddAnotherRuleCommand.Execute(null);
+            Assert.Equal(DetectionKind.File, det.SelectedRule!.Rule.Kind);
+            Assert.Empty(det.SelectedRule.Rule.Path);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void ALookupKeepsRulesSetAsideAndTheSelectedRule()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            vm.OpenSession(project, null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            void Choose(DetectionKind kind) => det.SelectedMethod = det.Methods.Single(m => m.Kind == kind);
+            void Lookup(WingetFinding finding)
+            {
+                var wasDefault = DetectionSuggestions.HasDefaultRule(project);
+                var untouched = DetectionSuggestions.FilledIn(project);
+                project.Files[0].Analysis!.Winget = finding;
+                Assert.NotNull(DetectionSuggestions.Improve(project, wasDefault) ?? DetectionSuggestions.Refill(project, untouched));
+                vm.RefreshSession();
+            }
+
+            Choose(DetectionKind.File);
+            det.SelectedRule!.Rule.Item = "fabnotes64.exe";
+            Choose(DetectionKind.UninstallEntry);
+            Lookup(new WingetFinding { Found = true, Id = "Fabrikam.Notes", Version = "5.2.0", VersionMatched = true, DisplayVersion = "5.2.0.17" });
+            Assert.Equal("5.2.0.17", det.SelectedRule!.Rule.MinimumVersion);
+
+            // The lookup may also change the recommended method, which replaces the rule.
+            Lookup(new WingetFinding { Found = true, Id = "Fabrikam.Notes", Version = "5.2.0", VersionMatched = true, InstallerType = "msi", ProductCode = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}" });
+            Assert.Equal(DetectionKind.Msi, det.SelectedRule!.Rule.Kind);
+            Choose(DetectionKind.File);
+            Assert.Equal("fabnotes64.exe", det.SelectedRule!.Rule.Item);
+
+            det.AddAnotherRuleCommand.Execute(null);
+            Choose(DetectionKind.Registry);
+            var selected = det.SelectedRule!;
+            Lookup(new WingetFinding { Found = true, Id = "Fabrikam.Notes", Version = "5.2.0", VersionMatched = true, ProductCode = "FabNotes" });
+            Assert.Same(selected, det.SelectedRule);
+            Assert.EndsWith(@"\FabNotes", selected.Rule.Path);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void AnEmptyProductCodeIsFilledInOnceTheCatalogueHasOne()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            var analysis = project.Files[0].Analysis!;
+            analysis.Options = new OptionFinding();
+            vm.OpenSession(project, null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            det.SelectedMethod = det.Methods.Single(m => m.Kind == DetectionKind.Msi);
+            Assert.True(det.SelectedRule!.HasProblem);
+            Assert.DoesNotContain("catalogue", det.SelectedRule.Problem);
+
+            analysis.Winget = new WingetFinding { Found = false, Problem = "No entry." };
+            vm.RefreshSession(force: true);
+            Assert.Contains("or in the winget catalogue", det.SelectedRule.Problem);
+
+            analysis.Winget = new WingetFinding { Found = true, Id = "Fabrikam.Notes", Version = "5.2.0", VersionMatched = true, InstallerType = "msi", ProductCode = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}" };
+            vm.RefreshSession(force: true);
+            Assert.False(det.SelectedRule.HasProblem);
+            Assert.Equal("{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}", det.SelectedRule.Rule.ProductCode);
+            Assert.NotEmpty(det.SelectedRule.Source);
+
+            // The catalogue's registry key is known, so + adds that before a guessed folder.
+            det.AddAnotherRuleCommand.Execute(null);
+            Assert.Equal(DetectionKind.Registry, det.SelectedRule!.Rule.Kind);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void ChangingHowARuleComparesFitsItsValue()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(exe), null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            void Choose(DetectionKind kind) => det.SelectedMethod = det.Methods.Single(m => m.Kind == kind);
+
+            Choose(DetectionKind.Registry);
+            var registry = det.SelectedRule!;
+            Assert.Equal("5.2", registry.Rule.Value);
+            registry.SelectedRegistryType = registry.RegistryTypes.Single(t => t.Value == RegistryDetectionType.String);
+            Assert.Equal((ComparisonOperator.Equal, "5.2.0"), (registry.Rule.Operator, registry.Rule.Value));
+            registry.SelectedRegistryType = registry.RegistryTypes.Single(t => t.Value == RegistryDetectionType.Version);
+            Assert.Equal("5.2.0", registry.Rule.Value);
+            registry.SelectedOperator = registry.Operators.Single(o => o.Value == ComparisonOperator.GreaterThanOrEqual);
+            Assert.Equal("5.2", registry.Rule.Value);
+
+            Choose(DetectionKind.File);
+            var file = det.SelectedRule!;
+            file.SelectedOperator = file.Operators.Single(o => o.Value == ComparisonOperator.Equal);
+            Assert.Contains("exact version", file.Caution);
+            file.SelectedFileType = file.FileTypes.Single(t => t.Value == FileDetectionType.DateModified);
+            Assert.Empty(file.Rule.Value);
+            Assert.DoesNotContain("version", file.Caution);
+            file.Rule.Value = "2026-01-31 08:30";
+            file.SelectedFileType = file.FileTypes.Single(t => t.Value == FileDetectionType.DateCreated);
+            Assert.Equal("2026-01-31 08:30", file.Rule.Value);
+            file.SelectedFileType = file.FileTypes.Single(t => t.Value == FileDetectionType.Version);
+            Assert.Equal((ComparisonOperator.GreaterThanOrEqual, "5.2"), (file.Rule.Operator, file.Rule.Value));
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void ChoosingWhoTheAppInstallsForMovesAGuessedFolder()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            vm.OpenSession(project, null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            det.SelectedMethod = det.Methods.Single(m => m.Kind == DetectionKind.File);
+
+            project.Intune.InstallExperience = "user";
+            vm.RefreshSession();
+            Assert.StartsWith(@"C:\Users\%username%\", det.SelectedRule!.Rule.Path);
+            Assert.Contains("guesses", det.SelectedRule.Caution);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task ReadingTheInstallerAgainKeepsWhatATestSaw()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            var old = project.Files[0].Analysis!;
+            old.InstalledApp = new InstalledAppRecord { Key = DetectionSuggestions.UninstallKey + "FabNotes", DisplayName = "Fabrikam Notes", DisplayVersion = "5.2.0" };
+            old.Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow };
+            old.Options = new OptionFinding { CheckedUtc = DateTime.UtcNow };
+            vm.OpenSession(project, null);
+            vm.GoToSection("installer");
+            var page = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage).Installer;
+            await page.ReadInstallerAgainCommand.ExecuteAsync(null);
+
+            Assert.NotSame(old, project.Files[0].Analysis);
+            Assert.Same(old.InstalledApp, project.Files[0].Analysis!.InstalledApp);
+            Assert.Equal(DetectionKind.Registry, DetectionSuggestions.Recommended(project));
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public void ChoosingAnotherProductCodeAlsoTakesItsVersionAndCaution()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var exe = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+            File.Copy(TestPaths.NsisExe, exe);
+            var project = ProjectFactory.CreateFromInstaller(exe);
+            var analysis = project.Files[0].Analysis!;
+            analysis.Options = new OptionFinding { Msis = [new PackedMsi { File = "Notes.msi", ProductName = "Fabrikam Notes", ProductVersion = "5.2.0", ProductCode = "{99999999-2222-3333-4444-555555555555}" }] };
+            analysis.Winget = new WingetFinding { Found = true, Id = "Fabrikam.Notes", Version = "5.1.0", InstallerType = "msi", ProductCode = "{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}" };
+            vm.OpenSession(project, null);
+            vm.GoToSection("detection");
+            var det = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Detection;
+            det.SelectedMethod = det.Methods.Single(m => m.Kind == DetectionKind.Msi);
+            Assert.True(det.SelectedRule!.Rule.CheckProductVersion);
+
+            var other = Assert.Single(det.OtherMsiCandidates);
+            det.UseMsiCandidateCommand.Execute(other);
+            Assert.Equal("{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}", det.SelectedRule.Rule.ProductCode);
+            Assert.False(det.SelectedRule.Rule.CheckProductVersion);
+            Assert.Contains("5.1.0", det.SelectedRule.Caution);
+            Assert.True(Assert.Single(det.OtherMsiCandidates).Candidate.IsPacked);
         }
         finally
         {

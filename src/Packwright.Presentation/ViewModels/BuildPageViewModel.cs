@@ -4,6 +4,7 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
+using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -233,6 +234,62 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(AllLeftoversHeader));
         OnPropertyChanged(nameof(IsCleanupRebuild));
         OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
+        RefreshSeenEntry();
+    }
+
+    /// <summary>The registry rule for the entry the selected test saw the app add, when detection doesn't use it yet.</summary>
+    private DetectionFill? _seenEntry;
+
+    public bool HasSeenEntry => _seenEntry is not null;
+
+    public string SeenEntryKey => _seenEntry?.Rule.Path ?? string.Empty;
+
+    public string SeenEntryText => _seenEntry is { Rule: var rule }
+        ? $"The test saw the app add this key with version {rule.Value}. Intune can look for that version or later with a built-in registry rule{(Project.Detection.Rules.Any(r => r.IsScriptBased) ? ", without a script" : string.Empty)}. Build and test again after you switch."
+        : string.Empty;
+
+    private void RefreshSeenEntry()
+    {
+        DetectionFill? offer = null;
+        try
+        {
+            if (SelectedReport is { } report && DetectionSuggestions.BetterThanCurrent(Project) is { } fill
+                && TestedApp.Find(report, Project)?.Key == InstallerSwitches.MainInstaller(Project)?.Analysis?.InstalledApp?.Key)
+            {
+                offer = fill;
+            }
+        }
+        catch (Exception)
+        {
+            // The results still show what the test found, and Detection can still be changed by hand.
+        }
+
+        _seenEntry = offer;
+        OnPropertyChanged(nameof(HasSeenEntry));
+        OnPropertyChanged(nameof(SeenEntryKey));
+        OnPropertyChanged(nameof(SeenEntryText));
+    }
+
+    [RelayCommand]
+    private void UseSeenEntry()
+    {
+        if (_seenEntry is not { Rule: var rule } || DetectionSuggestions.BetterThanCurrent(Project) is null)
+        {
+            return;
+        }
+
+        if (Project.Detection.Rules.Count == 0)
+        {
+            Project.Detection.Rules.Add(rule);
+        }
+        else
+        {
+            Project.Detection.Rules[0] = rule;
+        }
+
+        _main.RefreshSession();
+        RefreshSeenEntry();
+        _main.ShowToast("Detection now checks the registry entry the test found. Build and test again to check it.");
     }
 
     [RelayCommand]
@@ -545,20 +602,41 @@ public sealed partial class BuildPageViewModel : PageViewModel
         var previous = Project.Status.LastTest;
         if (latest?.Finished is { } finished && (previous is null || previous.BuildId != latest.BuildId || previous.Finished < finished))
         {
-            _main.RecordStatus(_session, st => st.LastTest = new TestSummary
+            _main.RecordStatus(_session, st =>
             {
-                BuildId = latest.BuildId,
-                Scenario = latest.Scenario,
-                Finished = finished,
-                Passed = latest.PassedCount,
-                Warnings = latest.WarningCount,
-                Failed = latest.FailedCount,
-                Fingerprint = st.LastBuildFingerprint,
+                st.LastTest = new TestSummary
+                {
+                    BuildId = latest.BuildId,
+                    Scenario = latest.Scenario,
+                    Finished = finished,
+                    Passed = latest.PassedCount,
+                    Warnings = latest.WarningCount,
+                    Failed = latest.FailedCount,
+                    Fingerprint = st.LastBuildFingerprint,
+                };
+                RememberApp(latest);
             });
+            RefreshSeenEntry();
             if (!AddLeftoversToCleanup(latest))
             {
                 _main.ShowToast(latest.Succeeded ? $"{latest.Title} test passed." : $"{latest.Title} test: {latest.Summary}.");
             }
+        }
+    }
+
+    /// <summary>Keeps what the test saw the app add to Installed apps, which isn't part of the package.</summary>
+    private void RememberApp(TestReport report)
+    {
+        try
+        {
+            if (TestedApp.Remember(report, Project))
+            {
+                _session.MarkDirty();
+            }
+        }
+        catch (Exception)
+        {
+            // Detection keeps the details it has.
         }
     }
 
@@ -1159,6 +1237,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             group.Refresh();
         }
+
+        RefreshSeenEntry();
         _resultsTimer.Start();
     }
 
@@ -1170,6 +1250,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         RefreshChecks();
         RaiseWorkflow();
         RecordLatestTest();
+        RefreshSeenEntry();
     }
 
     private void RefreshChecks()

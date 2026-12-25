@@ -23,7 +23,7 @@ Commit every change to `main` and push it there. Don't work on other branches or
 
 | Path | Contents |
 | --- | --- |
-| `src/Packwright.Core` | Everything without UI: `Models`, `Analysis` (reading installers, silent switches, detection suggestions), `Generation` (deployment, detection, Intune and remediation scripts), `Import`, `Validation`, `Packaging` (builds, script signing, `.intunewin`, Windows Sandbox tests and their reports), `Library` (saved templates, step groups and snippets), `Serialization` |
+| `src/Packwright.Core` | Everything without UI: `Models`, `Analysis` (reading installers, silent switches, detection suggestions), `Generation` (deployment, detection, Intune and remediation scripts), `Import`, `Validation`, `Editing` (suggestions in the script editor), `Packaging` (builds, script signing, `.intunewin`, Windows Sandbox tests and their reports), `Library` (saved templates, step groups and snippets), `Serialization` |
 | `src/Packwright.Presentation` | View models (`ViewModels/*PageViewModel.cs`) and services. No UI framework: what they need from one goes through `UiPlatform` and `IDialogs` |
 | `src/Packwright.WinUI` | The WinUI 3 desktop app: a `Views/*Page.xaml` for each page, shared controls in `Controls/`, and Windows dialogs and platform adapters in `Services/` |
 | `tests/Packwright.Core.Tests` | xUnit tests of Core and Presentation workflows. The WinUI views have no UI tests |
@@ -39,6 +39,7 @@ Commit every change to `main` and push it there. Don't work on other branches or
 ## Conventions
 
 - The PowerShell Packwright writes lives in C# raw string literals, such as `SandboxPrep.Script`, `SandboxConfig.RunnerScript` and the methods of `RemovalRemediation`. Tests parse generated scripts with `ScriptAnalyzer.SyntaxErrors`.
+- Read PowerShell typed into the app with `ScriptSyntax.Parse`, not PowerShell's own `Parser`. That one looks up modules, loads assemblies and opens network paths when it meets `using module`, `using assembly` or `configuration`, which can freeze the window.
 - Project files (`.pwproj`) are JSON with enums saved by name. Keep enum values and saved properties that existing projects may hold. `ProjectsSavedWithRemovedSettingsStillOpen` checks that older projects still open.
 - Text people read in the app, in generated files and in the README is plain and short, with British spelling (recognise, catalogue, licence).
 - Test names are sentences that state the behaviour, such as `MissingSourceStopsTheBuildBeforeReplacingAnExistingPackage`.

@@ -60,8 +60,11 @@ internal static class UpgradeScript
         yield return ("Below", Ps.SingleQuote(rule.Below));
         yield return ("Older", Ps.SingleQuote(rule.IsApp && plan.Older == OlderVersionAction.Installer ? "Keep" : "Remove"));
         yield return ("Newer", Ps.SingleQuote(!rule.IsApp ? string.Empty : plan.Newer.ToString()));
-        yield return ("ArgumentList", Ps.SingleQuote(rule.Arguments));
-        yield return ("AdditionalArgumentList", Ps.SingleQuote(rule.AdditionalArguments));
+
+        // The uninstall step's arguments can hold toolkit variables, as they do in the step. Those of a replaced app are plain text.
+        Func<string, string> quote = rule.IsApp ? Ps.Quote : Ps.SingleQuote;
+        yield return ("ArgumentList", quote(rule.Arguments));
+        yield return ("AdditionalArgumentList", quote(rule.AdditionalArguments));
         yield return ("WaitForChildProcesses", rule.WaitForChildProcesses ? "$true" : "$false");
     }
 
@@ -203,6 +206,7 @@ internal static class UpgradeScript
                     if ($item.Rule.WaitForChildProcesses) { $uninstallParams.WaitForChildProcesses = $true }
                 }
                 $reason = ''
+                $exitCodeBefore = $adtSession.GetExitCode()
                 try { $item.App | Uninstall-ADTApplication @uninstallParams }
                 catch { $reason = " $($_.Exception.Message)" }
 
@@ -214,6 +218,12 @@ internal static class UpgradeScript
                     Write-ADTLogEntry -Message "[$($item.Text)] is still installed, so the new version wasn't installed.$reason" -Severity 3
                     Close-ADTSession -ExitCode 69003
                     return
+                }
+                if ($reason)
+                {
+                    # The app is gone, so the code its uninstaller ended with mustn't make the whole install fail.
+                    $adtSession.SetExitCode($exitCodeBefore)
+                    Write-ADTLogEntry -Message "[$($item.Text)] is gone, although its uninstaller reported a problem.$reason" -Severity 2
                 }
             }
         }

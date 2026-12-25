@@ -1,5 +1,6 @@
 using System.Management.Automation.Language;
 using System.Text;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Import;
 
@@ -9,8 +10,9 @@ public static class Psd1Reader
     /// <summary>Returns nested dictionaries of strings, longs, doubles, bools, nulls and object arrays.</summary>
     public static Dictionary<string, object?> Read(string content)
     {
-        var ast = Parser.ParseInput(content, out _, out var errors);
-        if (errors.Length > 0)
+        var parsed = ScriptSyntax.Parse(content);
+        var ast = parsed.Tree;
+        if (parsed.Errors.Count > 0)
         {
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         }
@@ -86,7 +88,8 @@ public static class Psd1Reader
     /// Unescapes PowerShell backtick sequences (`", `n, `t, ``) outside nested variable and subexpression spans
     /// of an expandable double-quoted string so values round-trip without double-escaping.
     /// </summary>
-    internal static string UnescapeExpandable(ExpandableStringExpressionAst x)
+    /// <param name="forField">True for a step's field, where a <c>$</c> that is only text keeps its backtick.</param>
+    internal static string UnescapeExpandable(ExpandableStringExpressionAst x, bool forField = false)
     {
         var raw = x.Extent.Text;
         if (!raw.Contains('`'))
@@ -130,17 +133,23 @@ public static class Psd1Reader
                 return x.Value;
             }
 
-            AppendUnescaped(sb, raw.AsSpan(cursor, nStart - cursor));
+            AppendUnescaped(sb, raw.AsSpan(cursor, nStart - cursor), forField);
+            if (forField)
+            {
+                sb.Append('`', Generation.Ps.TrailingBackticks(sb));
+            }
+
             sb.Append(raw, nStart, nEnd - nStart);
             cursor = nEnd;
         }
 
-        AppendUnescaped(sb, raw.AsSpan(cursor, innerEnd - cursor));
+        AppendUnescaped(sb, raw.AsSpan(cursor, innerEnd - cursor), forField);
         return sb.ToString();
     }
 
-    private static void AppendUnescaped(StringBuilder sb, ReadOnlySpan<char> span)
+    private static void AppendUnescaped(StringBuilder target, ReadOnlySpan<char> span, bool forField)
     {
+        var sb = new StringBuilder(span.Length);
         for (var i = 0; i < span.Length; i++)
         {
             var c = span[i];
@@ -164,6 +173,8 @@ public static class Psd1Reader
                 _ => next,
             });
         }
+
+        target.Append(forField ? Generation.Ps.EscapeVariables(sb.ToString()) : sb.ToString());
     }
 
     private static object?[] ReadArray(ArrayExpressionAst array)

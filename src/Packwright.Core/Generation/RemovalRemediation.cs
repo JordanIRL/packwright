@@ -753,7 +753,7 @@ public static class RemovalRemediation
             s.Line("$nameRules = @(");
             foreach (var rule in plan.Names)
             {
-                var arguments = rule.Arguments is null ? "$null" : Lit(rule.Arguments);
+                var arguments = rule.Arguments is null ? "$null" : Lit(Ps.UnescapeVariables(rule.Arguments));
                 s.Line($"    @{{ Pattern = {Lit(rule.Pattern)}; Publisher = {Lit(rule.Publisher)}; Type = {Lit(rule.Type)}; Arguments = {arguments}; AdditionalArguments = {Lit(rule.AdditionalArguments)} }}");
             }
 
@@ -813,6 +813,9 @@ public static class RemovalRemediation
         s.Line("# What the uninstall leaves in a user's profile and registry, as the package's cleanup lists it.");
         s.Line($"$profileLeftovers = {List(c.ProfilePaths)}");
         s.Line($"$userKeyLeftovers = {List(c.UserKeys)}");
+        s.Line("# Folders and keys other apps may share go only once they're empty.");
+        s.Line($"$sharedProfileFolders = {List(c.EmptyProfilePaths)}");
+        s.Line($"$sharedUserKeys = {List(c.EmptyUserKeys)}");
         s.Raw("""
 
             function Remove-ProfileLeftover($Hive)
@@ -826,6 +829,20 @@ public static class RemovalRemediation
                 foreach ($leftover in $userKeyLeftovers)
                 {
                     Remove-Leftover -Path "$($Hive.Root)\$leftover"
+                }
+
+                foreach ($leftover in $sharedProfileFolders)
+                {
+                    if ($leftover -match '(^|[\\/])\.\.([\\/]|$)|:|^[\\/]') { $cleanupProblems.Add('Invalid profile cleanup path.'); continue }
+                    Remove-EmptyDirectory -Path (Join-Path -Path $Hive.ProfilePath -ChildPath $leftover)
+                }
+
+                foreach ($leftover in $sharedUserKeys)
+                {
+                    $keyItem = Get-Item -LiteralPath "$($Hive.Root)\$leftover" -ErrorAction SilentlyContinue
+                    $isEmpty = $keyItem -and !$keyItem.SubKeyCount -and !$keyItem.ValueCount
+                    if ($keyItem -is [System.IDisposable]) { $keyItem.Dispose() }
+                    if ($isEmpty) { Remove-Leftover -Path "$($Hive.Root)\$leftover" }
                 }
             }
 

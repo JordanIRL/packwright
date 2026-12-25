@@ -18,7 +18,16 @@ internal static partial class ScriptSyntax
     private const string Using = "usin_";
     private const string Configuration = "configuratio_";
 
-    public static ParsedScript Parse(string script)
+    /// <summary>A shorter script is read again in less time than it takes to notice.</summary>
+    private const int WorthKeeping = 2_000;
+
+    private static readonly RecentResults<string, ParsedScript> Recent = new(capacity: 12, maxLength: 1_000_000);
+
+    /// <param name="remember">False for text that nobody will ask for again.</param>
+    public static ParsedScript Parse(string script, bool remember = true) =>
+        remember && script.Length >= WorthKeeping ? Recent.Get(script, script.Length, () => Read(script)) : Read(script);
+
+    private static ParsedScript Read(string script)
     {
         // With another last letter, the words mean nothing to the parser and everything stays in its place.
         var text = Keyword().Replace(script, match => match.Value[..^1] + "_").ToCharArray();
@@ -73,6 +82,8 @@ internal static partial class ScriptSyntax
                 problems.AddRange(hidden.Where(h => h.StartOffset > firstCode).Select(h => ScriptProblem.At(h, "A 'using' statement must appear before any other statements in a script.")));
             }
         }
+
+        problems.AddRange(WindowsPowerShell.NewerSyntax(tree, tokens));
 
         // Where both have something to say about one place, PowerShell's own words come first.
         return new ParsedScript(tree, tokens, errors, [.. usings.OrderBy(u => u.StartOffset)], [.. errors.Select(e => ScriptProblem.At(e.Extent, e.Message)).Concat(problems).OrderBy(p => p.Start)]);

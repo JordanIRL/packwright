@@ -39,7 +39,7 @@ internal sealed partial class Importer
     private ScriptFormat _format;
     private int _commentCursor;
 
-    public Importer(string text, ScriptBlockAst ast, Token[] tokens, ImportResult result, string? folder)
+    public Importer(string text, ScriptBlockAst ast, IReadOnlyList<Token> tokens, ImportResult result, string? folder)
     {
         _text = text;
         _ast = ast;
@@ -82,6 +82,7 @@ internal sealed partial class Importer
             ImportV3();
         }
 
+        CarryOverVariables();
         foreach (var (_, _, step) in _project.AllSteps())
         {
             _result.StepCount++;
@@ -91,6 +92,79 @@ internal sealed partial class Importer
             }
         }
     }
+
+    /// <summary>
+    /// Steps can use variables that the script sets at its top, such as a licence key. Each deployment that uses one gets a
+    /// step that sets it first. Without it, the value would be empty and nobody would notice.
+    /// </summary>
+    private void CarryOverVariables()
+    {
+        var assignments = _ast.FindAll(a => a is AssignmentStatementAst, searchNestedScriptBlocks: false).Cast<AssignmentStatementAst>()
+            .Where(a => IsAtTop(a))
+            .Select(a => (Name: VariableName(AssignedVariable(a.Left)), Statement: a))
+            .Where(a => a.Name.Length > 0 && !a.Name.Equals("adtSession", StringComparison.OrdinalIgnoreCase) && !(IsV3 && V3CommandMap.Variables.ContainsKey(a.Name)))
+            .ToList();
+        if (assignments.Count == 0)
+        {
+            return;
+        }
+
+        var carried = new List<string>();
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            var needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var texts = new Queue<string>(_project.AllSteps().Where(s => s.Type == type).SelectMany(s => s.Step.Values.Values.Append(s.Step.Condition.Value).Append(s.Step.Condition.Value2)));
+            while (texts.TryDequeue(out var text))
+            {
+                foreach (Match match in UsedVariable().Matches(text))
+                {
+                    // One variable can be made from another.
+                    if (needed.Add(match.Groups["name"].Value))
+                    {
+                        assignments.Where(a => a.Name.Equals(match.Groups["name"].Value, StringComparison.OrdinalIgnoreCase)).ToList().ForEach(a => texts.Enqueue(a.Statement.Right.Extent.Text));
+                    }
+                }
+            }
+
+            var used = assignments.Where(a => needed.Contains(a.Name)).ToList();
+            if (used.Count == 0)
+            {
+                continue;
+            }
+
+            var step = StepCatalog.Create("custom", new Dictionary<string, string>
+            {
+                ["Script"] = string.Join('\n', used.Select(a => Dedent(IsV3 ? RewriteV3(a.Statement.Extent) : a.Statement.Extent.Text, a.Statement.Extent.StartColumnNumber - 1))),
+            });
+            step.Note = "Variables the script set before the deployment started.";
+            _result.StepsToReview.Add(step.Id);
+            _project.GetFlow(type).Pre.Insert(0, step);
+            carried.AddRange(used.Select(a => "$" + a.Name).Where(n => !carried.Contains(n, StringComparer.OrdinalIgnoreCase)));
+        }
+
+        if (carried.Count > 0)
+        {
+            _result.Add(IssueSeverity.Info, $"The steps use variables that the script set at its top: {string.Join(", ", carried)}. A script step at the start of each deployment sets them now.");
+        }
+    }
+
+    private static bool IsAtTop(Ast statement)
+    {
+        for (var parent = statement.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is not (NamedBlockAst or StatementBlockAst or TryStatementAst or ScriptBlockAst))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string VariableName(string? path) => path is null ? string.Empty : path[(path.LastIndexOf(':') + 1)..];
+
+    [GeneratedRegex(@"(?<!`)[$@]\{?(?:(?:script|global|local|private):)?(?<name>\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UsedVariable();
 
     // ================================================================== v4
 
@@ -254,7 +328,7 @@ internal sealed partial class Importer
         {
             var key = keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text;
             var value = ScriptImporter.PureExpression(valueAst);
-            var text = value is null ? null : Scalar(value);
+            var text = value is null ? null : PlainText(value);
             switch (key.ToLowerInvariant())
             {
                 case "appvendor": SetIfValue(text, v => app.Vendor = v); break;
@@ -316,7 +390,7 @@ internal sealed partial class Importer
                     foreach (var (k, v) in h.KeyValuePairs)
                     {
                         var keyName = k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text;
-                        var keyValue = ScriptImporter.PureExpression(v) is { } ve ? Scalar(ve) : null;
+                        var keyValue = ScriptImporter.PureExpression(v) is { } ve ? PlainText(ve) : null;
                         if (keyName.Equals("Name", StringComparison.OrdinalIgnoreCase))
                         {
                             name = keyValue;
@@ -330,7 +404,7 @@ internal sealed partial class Importer
                     AddProcess(name, description);
                     break;
                 default:
-                    AddProcess(Scalar(element), null);
+                    AddProcess(PlainText(element), null);
                     break;
             }
         }
@@ -396,7 +470,7 @@ internal sealed partial class Importer
         }
 
         var extensions = _folder is null ? null : Path.Combine(_folder, "AppDeployToolkit", "AppDeployToolkitExtensions.ps1");
-        if (extensions is not null && File.Exists(extensions) && Regex.Matches(File.ReadAllText(extensions), @"^\s*function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 0)
+        if (extensions is not null && File.Exists(extensions) && Regex.Matches(TextFiles.Read(extensions), @"^\s*function\s", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count > 0)
         {
             _result.Add(IssueSeverity.Warning, "AppDeployToolkitExtensions.ps1 contains custom functions. Version 4 loads extensions from PSAppDeployToolkit.Extensions, so move them there if the script uses them.");
         }
@@ -418,7 +492,7 @@ internal sealed partial class Importer
             }
 
             var value = ScriptImporter.PureExpression(assignment.Right);
-            var text = value is null ? null : Scalar(value);
+            var text = value is null ? null : PlainText(value);
             switch (name.ToLowerInvariant())
             {
                 case "appvendor": SetIfValue(text, v => app.Vendor = v); break;
@@ -701,7 +775,7 @@ internal sealed partial class Importer
             return null;
         }
 
-        var catchBody = tryStatement.CatchClauses[0].Body.Statements;
+        var catchBody = WithoutExitCode(tryStatement.CatchClauses[0].Body.Statements);
         var onlyLogs = catchBody.All(s => s is PipelineAst { PipelineElements.Count: 1 } p && p.PipelineElements[0] is CommandAst c
             && c.GetCommandName() is { } n && (n.Equals("Write-ADTLogEntry", StringComparison.OrdinalIgnoreCase) || n.Equals("Write-Log", StringComparison.OrdinalIgnoreCase)));
         if (!onlyLogs)
@@ -709,7 +783,7 @@ internal sealed partial class Importer
             return null;
         }
 
-        var inner = tryStatement.Body.Statements;
+        var inner = WithoutExitCode(tryStatement.Body.Statements);
         var innerOutcome = inner.Count == 0 ? null : TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
         if (innerOutcome is null || innerOutcome.Consumed != inner.Count || innerOutcome.Steps.Count != 1)
         {
@@ -720,6 +794,10 @@ internal sealed partial class Importer
         innerOutcome.Consumed = 1;
         return innerOutcome;
     }
+
+    /// <summary>The statements without the ones that keep a step's exit code from counting, which every such step gets again.</summary>
+    private static List<StatementAst> WithoutExitCode(IEnumerable<StatementAst> statements) =>
+        statements.Where(s => s.Extent.Text is not (StepEmitter.SaveExitCode or StepEmitter.RestoreExitCode)).ToList();
 
     private Outcome? TryImportRetry(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
     {
@@ -744,13 +822,13 @@ internal sealed partial class Importer
             return null;
         }
 
-        var tryStatements = tryStmt.Body.Statements;
+        var tryStatements = WithoutExitCode(tryStmt.Body.Statements);
         if (tryStatements.Count < 2 || tryStatements[^1] is not BreakStatementAst { Label: null })
         {
             return null;
         }
 
-        var catchStatements = tryStmt.CatchClauses[0].Body.Statements;
+        var catchStatements = WithoutExitCode(tryStmt.CatchClauses[0].Body.Statements);
         int? maxRetries = null;
         var delaySeconds = 0;
         var sawIncrement = false;
@@ -1356,7 +1434,7 @@ internal sealed partial class Importer
                 var completion = _project.Experience.CompletionPrompt;
                 completion.Enabled = true;
                 completion.Message = message;
-                completion.ButtonText = ArgText(call, "ButtonRightText") ?? "OK";
+                completion.ButtonText = Ps.UnescapeVariables(ArgText(call, "ButtonRightText") ?? "OK");
                 completion.NoWait = SwitchOn(call, "NoWait");
                 return new Outcome();
             }
@@ -1705,7 +1783,7 @@ internal sealed partial class Importer
                 case "checkdiskspace": o.CheckDiskSpace = SwitchOn(arg); break;
                 case "requireddiskspace": o.RequiredDiskSpaceMB = IntOf(arg); break;
                 case "customtext" or "custommessage": break;
-                case "custommessagetext": SetIfValue(TextOf(arg), v => _project.Experience.WelcomeCustomMessage = v); break;
+                case "custommessagetext": SetIfValue(TextOf(arg), v => _project.Experience.WelcomeCustomMessage = Ps.UnescapeVariables(v)); break;
                 default:
                     _result.Add(IssueSeverity.Warning, $"The welcome option -{arg.Name} ({type}) isn't available in Packwright and was not imported.", arg.Value?.Extent.StartLineNumber ?? 0);
                     break;
@@ -2655,13 +2733,17 @@ internal sealed partial class Importer
         _ => null,
     };
 
+    /// <summary>The value for a setting that never holds variables, such as the app's name.</summary>
+    private string? PlainText(ExpressionAst value) => Scalar(value) is { } text ? Ps.UnescapeVariables(text) : null;
+
     /// <summary>The value of a literal, variable or simple member expression, written the way a user would type it into a field.</summary>
     private string? Scalar(ExpressionAst value)
     {
         string? text = Unwrap(value) switch
         {
-            StringConstantExpressionAst s => s.Value,
-            ExpandableStringExpressionAst x => Psd1Reader.UnescapeExpandable(x),
+            // PowerShell never looks for variables in these, so a $ in a password has to stay one.
+            StringConstantExpressionAst s => Ps.EscapeVariables(s.Value),
+            ExpandableStringExpressionAst x => Psd1Reader.UnescapeExpandable(x, forField: true),
             ConstantExpressionAst c => Convert.ToString(c.Value, CultureInfo.InvariantCulture),
             UnaryExpressionAst { TokenKind: TokenKind.Minus } u when Unwrap(u.Child) is ConstantExpressionAst { Value: int or long or double } neg =>
                 "-" + Convert.ToString(neg.Value, CultureInfo.InvariantCulture),

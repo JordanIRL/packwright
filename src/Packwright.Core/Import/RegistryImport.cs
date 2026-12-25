@@ -28,20 +28,23 @@ public sealed record RegistryEntry(string Key, string Name, string Type, string 
 public static class RegistryImport
 {
     private static readonly UnicodeEncoding Utf16 = new(false, false, true);
+    private const string OlderHeader = "REGEDIT4";
 
     public static IReadOnlyList<RegistryEntry> Read(string path)
     {
-        using var file = File.OpenRead(path);
-        if (file.Length > 2 * 1024 * 1024) throw new FormatException("Choose a registry export under 2 MB.");
-        using var reader = new StreamReader(file, new UTF8Encoding(false, true), true);
-        return Parse(reader.ReadToEnd());
+        if (new FileInfo(path).Length > 2 * 1024 * 1024) throw new FormatException("Choose a registry export under 2 MB.");
+        return Parse(TextFiles.Read(path));
     }
 
     public static IReadOnlyList<RegistryEntry> Parse(string text)
     {
         using var reader = new StringReader(text.TrimStart('\uFEFF'));
-        if (reader.ReadLine()?.Trim() is not ("Windows Registry Editor Version 5.00" or "REGEDIT4"))
+        var header = reader.ReadLine()?.Trim();
+        if (header is not ("Windows Registry Editor Version 5.00" or OlderHeader))
             throw new FormatException("Choose a Windows Registry Editor export (.reg).");
+
+        // The older format holds text in the PC's code page, also where it's written as bytes.
+        var encoding = header == OlderHeader ? TextFiles.Ansi : Utf16;
         var entries = new List<RegistryEntry>();
         var key = "";
         int number = 1;
@@ -81,7 +84,19 @@ public static class RegistryImport
                 var tail = line[offset..].TrimStart();
                 if (!tail.StartsWith('=')) throw new FormatException("Expected '=' after the name.");
                 var data = tail[1..].TrimStart();
-                if (data.EndsWith('\\'))
+                if (data.StartsWith('"'))
+                {
+                    // Text with line breaks goes on until the closing quote.
+                    data = raw[raw.IndexOf(data, StringComparison.Ordinal)..];
+                    while (!IsClosed(data) && reader.ReadLine() is { } next)
+                    {
+                        number++;
+                        data += "\n" + next;
+                    }
+
+                    data = data.TrimEnd();
+                }
+                else if (data.EndsWith('\\'))
                 {
                     var joined = new StringBuilder();
                     while (data.EndsWith('\\'))
@@ -93,7 +108,7 @@ public static class RegistryImport
                     data = joined.Append(data).ToString();
                 }
                 if (data.Length > 65536) throw new FormatException("This value is too large to edit as a step.");
-                var (type, value) = Decode(data);
+                var (type, value) = Decode(data, encoding);
                 if (entries.Count >= 500) throw new FormatException("Import up to 500 values at a time.");
                 entries.Add(new(key, name, type, value));
             }
@@ -104,6 +119,16 @@ public static class RegistryImport
         }
         if (entries.Count == 0) throw new FormatException("No values found. Empty keys are skipped.");
         return entries;
+    }
+
+    private static bool IsClosed(string text)
+    {
+        for (var i = 1; i < text.Length; i++)
+        {
+            if (text[i] == '"') return true;
+            if (text[i] == '\\') i++;
+        }
+        return false;
     }
 
     private static string Quoted(string text, ref int i)
@@ -120,7 +145,7 @@ public static class RegistryImport
         throw new FormatException("Unterminated string.");
     }
 
-    private static (string Type, string Value) Decode(string data)
+    private static (string Type, string Value) Decode(string data, Encoding encoding)
     {
         if (data == "-") throw new FormatException("Value deletion is not imported.");
         if (data.StartsWith('"'))
@@ -135,22 +160,26 @@ public static class RegistryImport
         var kind = parts[0].ToLowerInvariant();
         if (kind == "dword")
             return ("DWord", int.Parse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
-        var bytes = parts[1].Split(',').Select(b => byte.Parse(b, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToArray();
+        var bytes = parts[1].Split(',', parts[1].Length == 0 ? StringSplitOptions.RemoveEmptyEntries : StringSplitOptions.None).Select(b => byte.Parse(b, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToArray();
         switch (kind)
         {
             case "hex":
             case "hex(3)":
                 return ("Binary", BitConverter.ToString(bytes).Replace('-', ','));
+            case "hex(0)":
+                return ("None", BitConverter.ToString(bytes).Replace('-', ','));
             case "hex(4)" when bytes.Length == 4:
                 return ("DWord", BinaryPrimitives.ReadInt32LittleEndian(bytes).ToString(CultureInfo.InvariantCulture));
             case "hex(b)" when bytes.Length == 8:
                 return ("QWord", BinaryPrimitives.ReadInt64LittleEndian(bytes).ToString(CultureInfo.InvariantCulture));
             case "hex(1)" or "hex(2)" or "hex(7)":
-                var text = Utf16.GetString(bytes);
+                var text = encoding.GetString(bytes);
                 var multi = kind == "hex(7)";
-                if (!text.EndsWith(multi ? "\0\0" : "\0", StringComparison.Ordinal))
-                    throw new FormatException("Unterminated UTF-16 string.");
-                text = text[..^(multi ? 2 : 1)];
+                if (!text.EndsWith('\0'))
+                    throw new FormatException("Unterminated string.");
+
+                // A list without anything in it only has the null that ends it.
+                text = text[..^(multi && text.EndsWith("\0\0", StringComparison.Ordinal) ? 2 : 1)];
                 if ((!multi && text.Contains('\0')) || (multi && text.IndexOfAny(['\r', '\n']) >= 0))
                     throw new FormatException("Cannot represent this string as an editable value.");
                 return (multi ? "MultiString" : kind == "hex(2)" ? "ExpandString" : "String", text.Replace('\0', '\n'));

@@ -29,7 +29,7 @@ public class UpgradeRulesTests
 
     /// <summary>An entry in Installed apps, as Get-ADTApplication returns it.</summary>
     public sealed record Installed(string DisplayName, string DisplayVersion, string? Publisher = "Contoso Ltd.", string? ProductCode = null, bool SameFamily = false,
-        bool PerUser = false, bool Stuck = false)
+        bool PerUser = false, bool Stuck = false, bool Complains = false)
     {
         public bool WindowsInstaller => ProductCode is not null;
 
@@ -54,7 +54,9 @@ public class UpgradeRulesTests
         ps.AddScript(UpgradeScript.Functions + "\n" + install + "\n" + """
             Set-StrictMode -Version 1
             $ErrorActionPreference = 'Stop'
-            $adtSession = [pscustomobject]@{ InstallPhase = ''; DeploymentType = 'Install' }
+            $adtSession = [pscustomobject]@{ InstallPhase = ''; DeploymentType = 'Install'; Code = 0 }
+            $adtSession | Add-Member -MemberType ScriptMethod -Name GetExitCode -Value { $this.Code }
+            $adtSession | Add-Member -MemberType ScriptMethod -Name SetExitCode -Value { param([int]$Code) $this.Code = $Code }
             function Write-ADTLogEntry($Message, $Severity) { $log.Add($Message) }
             function Close-ADTSession($ExitCode) { $did.Add("exit $ExitCode"); throw 'closed' }
             function Start-Sleep {}
@@ -74,11 +76,13 @@ public class UpgradeRulesTests
                     $did.Add(("uninstall $($InstalledApplication.DisplayName) $($InstalledApplication.DisplayVersion) $ArgumentList").Trim())
                     if ($InstalledApplication.Stuck) { throw 'The uninstaller returned 1603.' }
                     $null = $device.Remove($InstalledApplication)
+                    if ($InstalledApplication.Complains) { $adtSession.SetExitCode(19); throw 'The uninstaller returned 19.' }
                 }
             }
             function Start-ADTMsiProcess { $did.Add('install') }
             function Start-ADTProcess { $did.Add('install') }
             try { Install-ADTDeployment } catch { if ("$_" -ne 'closed') { throw } }
+            if ($adtSession.GetExitCode()) { $did.Add("ended with $($adtSession.GetExitCode())") }
             $did
             """);
         var output = ps.Invoke<string>().ToList();
@@ -146,6 +150,15 @@ public class UpgradeRulesTests
         var (did, log) = Run(Agent(OlderVersionAction.Remove), new Installed("Contoso Agent 2.3.0 (x64)", "2.3.0", ProductCode: OldCode), new Installed("Contoso Agent 2.2.9", "v2.2.9"));
         Assert.Equal(["uninstall Contoso Agent 2.3.0 (x64) 2.3.0", "uninstall Contoso Agent 2.2.9 v2.2.9", "install"], did);
         Assert.Contains("Uninstalling [Contoso Agent 2.3.0 (x64)]", log);
+    }
+
+    [Fact]
+    public void AnUninstallerThatWorksButReportsAProblemDoesNotMakeTheInstallFail()
+    {
+        // Chrome's ends with 19 when it worked.
+        var (did, log) = Run(Agent(OlderVersionAction.Remove), new Installed("Contoso Agent 2.3.0", "2.3.0", Complains: true));
+        Assert.Equal(["uninstall Contoso Agent 2.3.0 2.3.0", "install"], did);
+        Assert.Contains("is gone, although its uninstaller reported a problem. The uninstaller returned 19.", log);
     }
 
     [Fact]

@@ -57,7 +57,7 @@ public static partial class ScriptImporter
     /// <summary>Imports a deployment script. Files next to it (Files, SupportFiles, Config, Assets) are picked up when present.</summary>
     public static ImportResult ImportFile(string scriptPath)
     {
-        var text = File.ReadAllText(scriptPath);
+        var text = TextFiles.Read(scriptPath);
         var result = ImportText(text, Path.GetDirectoryName(Path.GetFullPath(scriptPath)));
         result.ScriptPath = scriptPath;
         return result;
@@ -77,10 +77,11 @@ public static partial class ScriptImporter
             AddPackageFiles(project, packageFolder);
         }
 
-        var ast = Parser.ParseInput(script, out var tokens, out var errors);
-        if (errors.Length > 0)
+        // What the package runs in comes later. PowerShell 7 in a step is pointed out there, once the step can be changed.
+        var parsed = ScriptSyntax.Parse(script);
+        if (parsed.Errors.Count > 0)
         {
-            foreach (var e in errors.Take(5))
+            foreach (var e in parsed.Errors.Take(5))
             {
                 result.Add(IssueSeverity.Error, $"The script has a syntax error: {e.Message}", e.Extent.StartLineNumber);
             }
@@ -88,7 +89,7 @@ public static partial class ScriptImporter
             return result;
         }
 
-        var importer = new Importer(script, ast, tokens, result, packageFolder);
+        var importer = new Importer(script, parsed.Tree, parsed.Tokens, result, packageFolder);
         importer.Run();
         if (Packaging.ScriptSigning.HasSignature(script))
         {
@@ -193,7 +194,7 @@ public static partial class ScriptImporter
         var config = Path.Combine(folder, "Config", "config.psd1");
         if (File.Exists(config))
         {
-            var data = Psd1Reader.Read(File.ReadAllText(config));
+            var data = Psd1Reader.Read(TextFiles.Read(config));
             string? Str(string path) => Psd1Reader.GetString(data, path);
             bool? Bool(string path) => Psd1Reader.GetBool(data, path);
             int? Int(string path) => Psd1Reader.Get(data, path) is long n && n is >= int.MinValue and <= int.MaxValue ? (int)n : null;
@@ -416,7 +417,7 @@ public static partial class ScriptImporter
         var strings = Path.Combine(folder, "Strings", "strings.psd1");
         if (File.Exists(strings))
         {
-            var data = Psd1Reader.Read(File.ReadAllText(strings));
+            var data = Psd1Reader.Read(TextFiles.Read(strings));
             if (Psd1Reader.GetString(data, "CloseAppsPrompt.CustomMessage") is { Length: > 0 } message)
             {
                 project.Experience.WelcomeCustomMessage = message;
@@ -482,7 +483,7 @@ public static partial class ScriptImporter
 
             foreach (var psd1 in Directory.EnumerateFiles(extDir, "*.psd1", SearchOption.TopDirectoryOnly))
             {
-                var data = Psd1Reader.Read(File.ReadAllText(psd1));
+                var data = Psd1Reader.Read(TextFiles.Read(psd1));
                 var exports = Psd1Reader.Get(data, "FunctionsToExport");
                 if (exports is string single && !string.IsNullOrWhiteSpace(single) && single.Trim() != "*")
                 {
@@ -497,7 +498,7 @@ public static partial class ScriptImporter
 
             foreach (var psm1 in Directory.EnumerateFiles(extDir, "*.psm1", SearchOption.TopDirectoryOnly))
             {
-                var ast = Parser.ParseFile(psm1, out _, out _);
+                var ast = ScriptSyntax.Parse(TextFiles.Read(psm1)).Tree;
                 var functions = ast.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: true)
                     .Cast<FunctionDefinitionAst>()
                     .ToList();

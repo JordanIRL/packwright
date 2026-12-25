@@ -48,7 +48,7 @@ public static class ScriptSuggestions
         }
 
         var gap = typed.Length == 0 && to < script.Length && !char.IsWhiteSpace(script[to]) && !")}];,|&".Contains(script[to]) ? " " : string.Empty;
-        var parsed = ScriptSyntax.Parse(string.Concat(script.AsSpan(0, from), (typed.StartsWith('-') ? "-" : string.Empty) + Placeholder + gap, script.AsSpan(to)));
+        var parsed = ScriptSyntax.Parse(string.Concat(script.AsSpan(0, from), (typed.StartsWith('-') ? "-" : string.Empty) + Placeholder + gap, script.AsSpan(to)), remember: false);
         ct.ThrowIfCancellationRequested();
         if (parsed.Errors.Any(e => e.Extent.StartOffset == from && e.ErrorId == "UnexpectedToken"))
         {

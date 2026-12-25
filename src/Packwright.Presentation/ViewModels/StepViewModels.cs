@@ -51,6 +51,8 @@ public sealed partial class FieldViewModel : ObservableObject
 
     public FieldDefinition Definition { get; }
 
+    internal Step Step => _owner.Step;
+
     public string Label => Definition.Label;
 
     public string Help => Definition.Help;

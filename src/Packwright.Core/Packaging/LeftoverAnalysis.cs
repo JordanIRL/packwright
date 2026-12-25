@@ -155,8 +155,8 @@ public sealed partial class LeftoverAnalysis
         }
 
         var name = appName.Trim();
-        var company = Tokens(vendor ?? string.Empty).FirstOrDefault();
-        return company is null || name.Contains(company, StringComparison.OrdinalIgnoreCase) ? name : $"{company} {name}";
+        var company = CompanyWords(vendor ?? string.Empty);
+        return company.Count == 0 || name.Contains(company[0], StringComparison.OrdinalIgnoreCase) ? name : $"{string.Join(' ', company)} {name}";
     }
 
     /// <summary>Sorts the leftovers in <paramref name="report"/>.</summary>
@@ -198,7 +198,7 @@ public sealed partial class LeftoverAnalysis
 
         // 3. Decide who owns each one.
         var mainTokens = Tokens(name).Concat(Tokens(vendor ?? string.Empty)).Concat(apps.Where(a => a.Removed && !a.Runtime).SelectMany(a => Tokens(a.Name))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var vendorTokens = VendorTokens(vendor, name, apps);
+        var vendors = new VendorNames([vendor ?? string.Empty, .. apps.Where(a => !a.Runtime).Select(a => a.Publisher)], name);
         var stillApps = apps.Where(a => !a.Removed && !a.Hidden && !a.Runtime && !a.Noise).ToList();
         var keptApps = apps.Where(a => !a.Removed && !a.Hidden && a.Runtime).ToList();
         var owned = new Dictionary<AppInfoRecord, List<Entry>>();
@@ -274,7 +274,7 @@ public sealed partial class LeftoverAnalysis
                 group.Items.Add(entry.ToItem());
             }
 
-            group.Fix.Add(CleanupStep(leftBehind, vendorTokens, name, report));
+            group.Fix.Add(CleanupStep(leftBehind, vendors, name, report));
             analysis.Groups.Add(group);
         }
 
@@ -548,7 +548,7 @@ public sealed partial class LeftoverAnalysis
 
     // ------------------------------------------------------------------ steps
 
-    private static Step CleanupStep(List<Entry> leftBehind, HashSet<string> vendorTokens, string appName, TestReport report)
+    private static Step CleanupStep(List<Entry> leftBehind, VendorNames vendors, string appName, TestReport report)
     {
         var folders = new List<string>();
         var files = new List<string>();
@@ -559,55 +559,46 @@ public sealed partial class LeftoverAnalysis
         var tasks = new List<string>();
         var profilePaths = new List<string>();
         var userKeys = new List<string>();
+        var emptyProfilePaths = new List<string>();
+        var emptyUserKeys = new List<string>();
 
         foreach (var entry in Order(leftBehind))
         {
+            // A folder or key named after the vendor, such as Program Files\Citrix, can hold the vendor's other apps on a
+            // real PC, even when it's empty in the sandbox. What the app left in it is deleted one by one, and the folder
+            // or key itself only once it's empty.
+            var isShared = entry.Kind is LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey && vendors.IsNameOf(entry.Name)
+                && (entry.Children.Count > 0 || !IsSameName(entry.Name, appName));
             switch (entry.Kind)
             {
                 case LeftoverItemKind.Service:
-                    services.Add(entry.Path);
+                    services.Add(Generation.Ps.EscapeVariables(entry.Path));
                     break;
                 case LeftoverItemKind.ScheduledTask:
-                    tasks.Add(entry.Path);
+                    tasks.Add(Generation.Ps.EscapeVariables(entry.Path));
+                    break;
+                case LeftoverItemKind.RegistryKey when entry.PerUser && isShared:
+                    userKeys.AddRange(entry.Children.Select(c => c.ToolkitPath));
+                    emptyUserKeys.Add(entry.ToolkitPath);
                     break;
                 case LeftoverItemKind.RegistryKey when entry.PerUser:
-                    if (IsVendorContainer(entry, vendorTokens))
-                    {
-                        userKeys.AddRange(entry.Children.Select(c => c.ToolkitPath));
-                    }
-                    else
-                    {
-                        userKeys.Add(entry.ToolkitPath);
-                    }
-
+                    userKeys.Add(entry.ToolkitPath);
+                    break;
+                case LeftoverItemKind.RegistryKey when isShared:
+                    keys.AddRange(entry.Children.Select(c => c.ToolkitPath));
+                    emptyKeys.Add(entry.ToolkitPath);
                     break;
                 case LeftoverItemKind.RegistryKey:
-                    if (IsVendorContainer(entry, vendorTokens))
-                    {
-                        keys.AddRange(entry.Children.Select(c => c.ToolkitPath));
-                        emptyKeys.Add(entry.ToolkitPath);
-                    }
-                    else
-                    {
-                        keys.Add(entry.ToolkitPath);
-                    }
-
+                    keys.Add(entry.ToolkitPath);
                     break;
-                case LeftoverItemKind.Folder when entry.PerUser:
-                    if (IsVendorContainer(entry, vendorTokens) && entry.Children.Any(c => c.Kind == LeftoverItemKind.Folder))
-                    {
-                        profilePaths.AddRange(entry.Children.Select(c => c.ProfileRelative));
-                    }
-                    else
-                    {
-                        profilePaths.Add(entry.ProfileRelative);
-                    }
-
+                case LeftoverItemKind.Folder when entry.PerUser && isShared:
+                    profilePaths.AddRange(entry.Children.Select(c => c.ToolkitProfilePath));
+                    emptyProfilePaths.Add(entry.ToolkitProfilePath);
                     break;
-                case LeftoverItemKind.File when entry.PerUser:
-                    profilePaths.Add(entry.ProfileRelative);
+                case LeftoverItemKind.Folder or LeftoverItemKind.File when entry.PerUser:
+                    profilePaths.Add(entry.ToolkitProfilePath);
                     break;
-                case LeftoverItemKind.Folder when IsVendorContainer(entry, vendorTokens):
+                case LeftoverItemKind.Folder when isShared:
                     foreach (var child in entry.Children)
                     {
                         (child.Kind == LeftoverItemKind.File ? files : folders).Add(child.ToolkitPath);
@@ -641,6 +632,8 @@ public sealed partial class LeftoverAnalysis
         Put("UserKeys", userKeys);
         Put("EmptyFolders", emptyFolders);
         Put("EmptyKeys", emptyKeys);
+        Put("EmptyProfilePaths", emptyProfilePaths);
+        Put("EmptyUserKeys", emptyUserKeys);
         Put("Services", services);
         Put("Tasks", tasks);
 
@@ -652,7 +645,7 @@ public sealed partial class LeftoverAnalysis
 
     private static Step UninstallStep(AppInfoRecord app, string appName)
     {
-        var values = new Dictionary<string, string> { ["Name"] = app.Name, ["NameMatch"] = "Exact" };
+        var values = new Dictionary<string, string> { ["Name"] = Generation.Ps.EscapeVariables(app.Name), ["NameMatch"] = "Exact" };
         if (app.Msi is true)
         {
             values["ApplicationType"] = "MSI";
@@ -667,11 +660,54 @@ public sealed partial class LeftoverAnalysis
     }
 
     /// <summary>
-    /// A folder or key named after the vendor, such as Program Files\Citrix, can hold the vendor's other apps too.
-    /// Its contents are deleted one by one, and the folder itself only once it's empty.
+    /// The folder or key that <paramref name="path"/> names is the publisher's, such as Program Files\Citrix or
+    /// HKLM\SOFTWARE\SAP, so other apps may keep things in it too.
     /// </summary>
-    private static bool IsVendorContainer(Entry entry, HashSet<string> vendorTokens)
-        => entry.Children.Count > 0 && vendorTokens.Contains(entry.Name);
+    public static bool IsVendorFolder(string path, PackageProject project)
+    {
+        var name = path.Trim().Replace('/', '\\').TrimEnd('\\');
+        name = name[(name.LastIndexOf('\\') + 1)..];
+        return new VendorNames([project.App.Vendor], string.Empty).IsNameOf(name) && !IsSameName(name, project.App.Name);
+    }
+
+    /// <summary>A folder with the app's whole name, such as Zoom, is the app's own.</summary>
+    private static bool IsSameName(string folder, string appName) =>
+        string.Concat(CompanyWords(folder)).Equals(string.Concat(CompanyWords(appName)), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The names a vendor's shared folder can have.</summary>
+    private sealed class VendorNames
+    {
+        private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);
+
+        public VendorNames(IEnumerable<string> publishers, string appName)
+        {
+            foreach (var publisher in publishers)
+            {
+                _names.UnionWith(Tokens(publisher));
+
+                // "Palo Alto Networks" is called that in full, "Foxit Software Inc." can be Foxit or Foxit Software and
+                // "SAP SE" is SAP.
+                var words = CompanyWords(publisher);
+                for (var count = 1; count <= words.Count; count++)
+                {
+                    _names.Add(string.Concat(words.Take(count)));
+                }
+            }
+
+            if (Tokens(appName).FirstOrDefault() is { } first)
+            {
+                _names.Add(first);
+            }
+
+            // "HP Support Assistant" is in a folder called HP.
+            if (Words(appName) is [var brand, _, ..])
+            {
+                _names.Add(brand);
+            }
+        }
+
+        public bool IsNameOf(string folder) => string.Concat(CompanyWords(folder)) is { Length: > 0 } name && _names.Contains(name);
+    }
 
     // ------------------------------------------------------------------ apps
 
@@ -826,28 +862,24 @@ public sealed partial class LeftoverAnalysis
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    private static HashSet<string> VendorTokens(string? vendor, string appName, List<AppInfoRecord> apps)
+    private static readonly HashSet<string> LegalForms = new(StringComparer.OrdinalIgnoreCase)
     {
-        var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var word in Tokens(vendor ?? string.Empty))
+        "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "llc", "llp", "lp", "plc", "gmbh", "mbh", "ag", "kg", "ug",
+        "se", "sa", "sas", "sarl", "srl", "spa", "bv", "nv", "ab", "as", "aps", "oy", "oyj", "kk", "pty", "pte", "pvt", "pt",
+    };
+
+    private static List<string> Words(string text) => WordSplit().Split(text).Where(w => w.Length > 0).ToList();
+
+    /// <summary>The words of a company's name without its legal form: "SAP" for "SAP SE".</summary>
+    private static List<string> CompanyWords(string text)
+    {
+        var words = Words(text);
+        while (words.Count > 1 && LegalForms.Contains(words[^1]))
         {
-            tokens.Add(word);
+            words.RemoveAt(words.Count - 1);
         }
 
-        if (Tokens(appName).FirstOrDefault() is { } first)
-        {
-            tokens.Add(first);
-        }
-
-        foreach (var publisher in apps.Where(a => !a.Runtime).Select(a => a.Publisher).Where(p => p.Length > 0))
-        {
-            foreach (var word in Tokens(publisher))
-            {
-                tokens.Add(word);
-            }
-        }
-
-        return tokens;
+        return words;
     }
 
     /// <summary>Which app the install added owns this leftover, or null for the app being packaged.</summary>
@@ -1050,10 +1082,13 @@ public sealed partial class LeftoverAnalysis
         /// <summary>The path as the cleanup step writes it, with toolkit variables for well-known folders.</summary>
         public string ToolkitPath => Kind switch
         {
-            LeftoverItemKind.RegistryKey when PerUser => "HKCU" + Path["HKEY_CURRENT_USER".Length..],
-            LeftoverItemKind.RegistryKey => Generation.StepEmitter.NormalizeRegistryProviderPath(Path),
-            _ => ToolkitFolder(Path),
+            LeftoverItemKind.RegistryKey when PerUser => "HKCU" + Generation.Ps.EscapeVariables(Path)["HKEY_CURRENT_USER".Length..],
+            LeftoverItemKind.RegistryKey => Generation.StepEmitter.NormalizeRegistryProviderPath(Generation.Ps.EscapeVariables(Path)),
+            _ => ToolkitFolder(Generation.Ps.EscapeVariables(Path)),
         };
+
+        /// <summary>The path below the user's profile folder, as the cleanup step writes it.</summary>
+        public string ToolkitProfilePath => Generation.Ps.EscapeVariables(ProfileRelative);
 
         public LeftoverItem ToItem()
         {
@@ -1276,7 +1311,7 @@ public sealed partial class LeftoverAnalysis
     [GeneratedRegex(@"(?<=[^a-z0-9])(x64|x86|arm64)(?=[^a-z0-9]|$)", RegexOptions.IgnoreCase)]
     private static partial Regex Architecture();
 
-    [GeneratedRegex(@"[^A-Za-z0-9]+")]
+    [GeneratedRegex(@"[^\p{L}\p{M}\p{Nd}]+")]
     private static partial Regex WordSplit();
 
     [GeneratedRegex(@"\.(lnk|url|exe|dll|sys|ocx|json|txt|ico|png|jpg|bmp|msi|msp|mst|cab|log|xml|ini|dat|db|sqlite|rsm|config|ps1|psm1|psd1|bat|cmd|vbs|js|css|html?|chm|pdf|rtf|manifest|cat|inf|zip|tmp|mui|pak|bin|tlb|reg|cer|crt|pem|etl|evtx|lock|jar|md|cfg|xsd|dic|ttf|otf)$", RegexOptions.IgnoreCase)]

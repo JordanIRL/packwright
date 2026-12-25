@@ -1,13 +1,22 @@
+using System.Text.RegularExpressions;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 
 namespace Packwright.Core.Generation;
 
 /// <summary>Turns a single step into PowerShell lines (comment, optional condition and error handling).</summary>
-public static class StepEmitter
+public static partial class StepEmitter
 {
     /// <summary>Lines longer than this are written with a splatted hashtable instead.</summary>
     public const int MaxInlineLength = 150;
+
+    /// <summary>
+    /// The toolkit keeps the exit code of a process that failed for the whole deployment. A step that may fail, or is tried
+    /// again, puts back the code from before it. Otherwise Intune would call an install that worked a failed one.
+    /// </summary>
+    internal const string SaveExitCode = "$exitCodeBefore = $adtSession.GetExitCode()";
+
+    internal const string RestoreExitCode = "$adtSession.SetExitCode($exitCodeBefore)";
 
     public static IReadOnlyList<string> Emit(
         Step step,
@@ -39,6 +48,9 @@ public static class StepEmitter
 
         var body = Body(def, step, commandOverride, extraParameters).ToList();
         var label = Ps.DoubleQuote(def.GetSummary(step), literal: true)[1..^1];
+        var setsExitCode = step.Type == "custom" || body.Any(l => ProcessCommand().IsMatch(l));
+        string[] save = setsExitCode ? [SaveExitCode] : [];
+        string[] restore = setsExitCode ? [RestoreExitCode] : [];
         if (step.RetryCount > 0)
         {
             var maxRetries = Math.Clamp(step.RetryCount, 1, 20);
@@ -50,6 +62,7 @@ public static class StepEmitter
                 "{",
                 "    try",
                 "    {",
+                .. Ps.Indent(save, 2),
                 .. Ps.Indent(body, 2),
                 "        break",
                 "    }",
@@ -60,6 +73,7 @@ public static class StepEmitter
                 "        {",
                 "            throw",
                 "        }",
+                .. Ps.Indent(restore, 2),
                 delaySeconds > 0
                     ? $"        Write-ADTLogEntry -Message \"Step [{label}] failed (retry $retryAttempt of {maxRetries} in {delaySeconds}s): $($_.Exception.Message)\" -Severity 2"
                     : $"        Write-ADTLogEntry -Message \"Step [{label}] failed (retry $retryAttempt of {maxRetries}): $($_.Exception.Message)\" -Severity 2",
@@ -81,10 +95,12 @@ public static class StepEmitter
             [
                 "try",
                 "{",
+                .. Ps.Indent(save),
                 .. Ps.Indent(body),
                 "}",
                 "catch",
                 "{",
+                .. Ps.Indent(restore),
                 $"    Write-ADTLogEntry -Message \"Step [{label}] failed and was skipped: $($_.Exception.Message)\" -Severity 2",
                 "}",
             ];
@@ -105,6 +121,9 @@ public static class StepEmitter
         lines.AddRange(body);
         return lines;
     }
+
+    [GeneratedRegex(@"\b(?:Start-ADTMs[ip]Process|Start-ADTProcess|Uninstall-ADTApplication|Invoke-PackwrightMsi|Invoke-PackwrightProcess)(?:AsUser)?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ProcessCommand();
 
     /// <summary>The command and parameters a standard step passes, for validation.</summary>
     public static (string Command, List<(string Name, string Value)> Parameters)? GetInvocation(Step step)

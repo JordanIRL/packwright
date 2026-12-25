@@ -205,7 +205,7 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     /// <summary>The project or a setting changed. Another toolkit or extension means other commands.</summary>
     internal void Refresh()
     {
-        if (_isActive && _source is not null && _source != _page.Session.CommandSource)
+        if (_isActive && _source is not null && _source != Source())
         {
             Close();
             StartCheck(TimeSpan.Zero, reload: false);
@@ -332,10 +332,13 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(HasProblems));
     }
 
+    private CommandSource Source() =>
+        _page.Session.CommandSource with { Functions = string.Join('\n', ScriptAnalyzer.FunctionsBefore(_page.Session.Project, _field.Step).Order(StringComparer.OrdinalIgnoreCase)) };
+
     /// <summary>Reads the commands once for each toolkit and set of extensions, and again when the editor opens.</summary>
     private Task<ScriptCommands> LoadCommands(bool reload)
     {
-        var source = _page.Session.CommandSource;
+        var source = Source();
         if (reload || _commands is not { IsFaulted: false } || source != _source)
         {
             _source = source;
@@ -419,5 +422,9 @@ public sealed partial class ScriptMistakeViewModel : ObservableObject
 /// <summary>Where the commands come from that a step's PowerShell can use. Two that are equal have the same commands.</summary>
 internal sealed record CommandSource(string? ToolkitPath, string Extensions, string? ProjectDirectory, string? LibraryRoot)
 {
-    public ScriptCommands Load() => ScriptCommands.Load(ToolkitPath, Extensions.Split('\n'), ProjectDirectory, LibraryRoot);
+    /// <summary>The functions that the steps before this one define.</summary>
+    public string Functions { get; init; } = string.Empty;
+
+    public ScriptCommands Load() =>
+        ScriptCommands.Load(ToolkitPath, Extensions.Split('\n'), ProjectDirectory, LibraryRoot, Functions.Split('\n', StringSplitOptions.RemoveEmptyEntries));
 }

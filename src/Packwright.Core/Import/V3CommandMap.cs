@@ -50,7 +50,7 @@ public static partial class V3CommandMap
             return Variables.TryGetValue(name, out var replacement) ? $"$({"$" + replacement})" : m.Value;
         });
 
-    [GeneratedRegex(@"\$(?:\{(?<b>[A-Za-z]+)\}|(?<n>[A-Za-z]+)\b)(?!:)")]
+    [GeneratedRegex(@"(?<!`)\$(?:\{(?<b>[A-Za-z]+)\}|(?<n>[A-Za-z]+)\b)(?!:)")]
     private static partial Regex V3Variable();
 
     private static Dictionary<string, Mapping> Build()

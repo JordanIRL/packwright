@@ -11,7 +11,7 @@ public static class Ps
     /// Quotes a value. Values that reference variables (for example <c>$envProgramFiles\App</c> or
     /// <c>$($adtSession.DirFiles)\x</c>) become expandable double-quoted strings; multi-line values become
     /// single-line escaped double-quoted strings so indentation never corrupts them; everything else becomes a
-    /// literal single-quoted string.
+    /// literal single-quoted string. As in PowerShell, a backtick before a <c>$</c> keeps it as text.
     /// </summary>
     public static string Quote(string? value)
     {
@@ -21,6 +21,7 @@ public static class Ps
             return DoubleQuote(value, literal: false);
         }
 
+        value = UnescapeVariables(value);
         if (value.Contains('\n') || value.Contains('\r'))
         {
             return DoubleQuote(value, literal: true);
@@ -51,7 +52,11 @@ public static class Ps
 
         for (var i = 0; i < value.Length; i++)
         {
-            if (value[i] == '$' && TryMatchVariable(value, i, out _))
+            if (value[i] == '`' && BackticksBeforeVariable(value, i) is > 0 and var ticks)
+            {
+                i += ticks - (ticks % 2 == 0 ? 1 : 0);
+            }
+            else if (value[i] == '$' && TryMatchVariable(value, i, out _))
             {
                 return true;
             }
@@ -59,6 +64,87 @@ public static class Ps
 
         return false;
     }
+
+    /// <summary>
+    /// Text for a field where variables expand, written so it stays exactly as it is. A password such as P@$word gets a
+    /// backtick before the <c>$</c>, as it would in PowerShell.
+    /// </summary>
+    public static string EscapeVariables(string text)
+    {
+        if (!text.Contains('$'))
+        {
+            return text;
+        }
+
+        var sb = new StringBuilder(text.Length + 4);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '$' && StartsVariable(text, i))
+            {
+                sb.Append('`', TrailingBackticks(sb) + 1);
+            }
+
+            sb.Append(text[i]);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>How many backticks text ends with. Before a variable each of them needs another one to stay as it is.</summary>
+    internal static int TrailingBackticks(StringBuilder text)
+    {
+        var count = 0;
+        while (count < text.Length && text[text.Length - 1 - count] == '`')
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>The text that a value without variables stands for, once <see cref="EscapeVariables"/> is undone.</summary>
+    public static string UnescapeVariables(string value)
+    {
+        if (!value.Contains("`$", StringComparison.Ordinal))
+        {
+            return value;
+        }
+
+        var sb = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] == '`' && BackticksBeforeVariable(value, i) is > 0 and var ticks)
+            {
+                sb.Append('`', ticks / 2);
+                i += ticks - 1;
+            }
+            else
+            {
+                sb.Append(value[i]);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// How many backticks there are from here to the start of a variable, or 0 when none follows. As in PowerShell, two of
+    /// them are one backtick, and one that's left over keeps the variable as text. Elsewhere a backtick is only a character.
+    /// </summary>
+    private static int BackticksBeforeVariable(string value, int index)
+    {
+        var end = index;
+        while (end < value.Length && value[end] == '`')
+        {
+            end++;
+        }
+
+        return end < value.Length && value[end] == '$' && StartsVariable(value, end) ? end - index : 0;
+    }
+
+    /// <summary>True when what comes after a <c>$</c> can be the start of a variable or an expression.</summary>
+    private static bool StartsVariable(string value, int dollarIndex) =>
+        dollarIndex + 1 < value.Length && (value[dollarIndex + 1] is '_' or '{' or '(' || char.IsAsciiLetter(value[dollarIndex + 1]));
 
     public static string SingleQuote(string value)
     {
@@ -101,6 +187,17 @@ public static class Ps
             {
                 case '"' or '“' or '”' or '„':
                     sb.Append('`').Append(c);
+                    break;
+                case '`' when !literal && BackticksBeforeVariable(value, i) is > 0 and var ticks:
+                    // The value is already written the way PowerShell reads it.
+                    sb.Append('`', ticks);
+                    i += ticks - 1;
+                    if (ticks % 2 == 1)
+                    {
+                        sb.Append('$');
+                        i++;
+                    }
+
                     break;
                 case '`':
                     sb.Append("``");
@@ -372,7 +469,7 @@ public static class Ps
             return Quote(value);
         }
 
-        return DoubleQuote(value, literal: !ContainsVariable(value));
+        return ContainsVariable(value) ? DoubleQuote(value, literal: false) : DoubleQuote(UnescapeVariables(value), literal: true);
     }
 
     /// <summary>

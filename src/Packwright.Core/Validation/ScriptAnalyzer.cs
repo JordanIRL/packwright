@@ -1,5 +1,6 @@
 using System.Management.Automation.Language;
 using Packwright.Core.Catalog;
+using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Validation;
@@ -29,7 +30,34 @@ public sealed record ScriptProblem(int Line, int Column, string Message)
 /// </summary>
 public static class ScriptAnalyzer
 {
+    private static readonly RecentResults<(string Script, PsadtCommandCatalog Catalog, string Commands), IReadOnlyList<ScriptProblem>> RecentSteps = new(capacity: 40, maxLength: 2_000_000);
+
     public static IReadOnlyList<ScriptProblem> SyntaxErrors(string script) => ScriptSyntax.Parse(script).Problems;
+
+    /// <summary>
+    /// The functions with a toolkit command's name that the steps before this one define. All steps of a deployment run in
+    /// one function, so a step can use what an earlier one defined.
+    /// </summary>
+    public static HashSet<string> FunctionsBefore(PackageProject project, Step step)
+    {
+        var functions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var steps = project.AllSteps().ToList();
+        var type = steps.FirstOrDefault(s => ReferenceEquals(s.Step, step)).Type;
+        foreach (var earlier in steps.Where(s => s.Type == type).Select(s => s.Step).TakeWhile(s => !ReferenceEquals(s, step)))
+        {
+            var script = earlier.Type == "custom" && earlier.Enabled ? earlier.Get("Script") : string.Empty;
+            if (script.Contains("function", StringComparison.OrdinalIgnoreCase) && script.Contains("-ADT", StringComparison.OrdinalIgnoreCase))
+            {
+                functions.UnionWith(ScriptSyntax.Parse(OneCharacterLines(script)).Tree.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: false)
+                    .Select(a => StripScopePrefix(((FunctionDefinitionAst)a).Name)).Where(n => n.Contains("-ADT", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        return functions;
+    }
+
+    /// <summary>A text box puts a carriage return between lines. With a line feed there, every position stays the same and the script is only read once.</summary>
+    private static string OneCharacterLines(string script) => script.Contains("\r\n", StringComparison.Ordinal) ? script : script.Replace('\r', '\n');
 
     /// <summary>Checks PowerShell that goes into a step, where some things that are fine in a script of their own don't work.</summary>
     public static IReadOnlyList<ScriptProblem> AnalyzeStep(
@@ -37,6 +65,14 @@ public static class ScriptAnalyzer
         PsadtCommandCatalog? catalog = null,
         IReadOnlySet<string>? allowedCommands = null,
         CancellationToken ct = default)
+    {
+        script = OneCharacterLines(script);
+        catalog ??= PsadtCommandCatalog.Default;
+        var commands = allowedCommands is null ? string.Empty : string.Join('\n', allowedCommands.Order(StringComparer.OrdinalIgnoreCase));
+        return RecentSteps.Get((script, catalog, commands), script.Length, () => ReadStep(script, catalog, allowedCommands, ct));
+    }
+
+    private static IReadOnlyList<ScriptProblem> ReadStep(string script, PsadtCommandCatalog catalog, IReadOnlySet<string>? allowedCommands, CancellationToken ct)
     {
         var parsed = ScriptSyntax.Parse(script);
         var problems = NotInAStep(parsed).ToList();

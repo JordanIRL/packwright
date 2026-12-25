@@ -66,11 +66,13 @@ public static class ProjectValidator
             var version = string.IsNullOrWhiteSpace(toolkitVersion)
                 ? (activeCatalog.IsFromToolkit ? activeCatalog.ToolkitVersion : ScriptGeneratorOptions.DefaultToolkitVersion)
                 : toolkitVersion;
-            var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = version });
-            foreach (var problem in ScriptAnalyzer.SyntaxErrors(script))
+            var script = ScriptSyntax.Parse(ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = version }));
+            foreach (var problem in script.Problems)
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error, IssueArea.Script, $"Line {problem.Line}: {problem.Message}"));
             }
+
+            ValidateVariables(project, script, issues);
         }
 
         return issues
@@ -78,6 +80,33 @@ public static class ProjectValidator
             .ThenBy(i => i.Area)
             .ToList();
     }
+
+    /// <summary>Points out variables that would be left out of a value without a word.</summary>
+    private static void ValidateVariables(PackageProject project, ParsedScript script, List<ValidationIssue> issues)
+    {
+        // Extensions can set variables of their own.
+        if (project.Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e)))
+        {
+            return;
+        }
+
+        var set = new Lazy<HashSet<string>>(() => ScriptVariables.SetBy(script.Tree));
+        foreach (var (type, phase, step) in project.AllSteps().Where(s => s.Step.Enabled && StepCatalog.Find(s.Step.Type) is not null))
+        {
+            if (step.Values.Values.Append(step.Condition.Value).Append(step.Condition.Value2).Any(Ps.ContainsVariable) && ScriptVariables.FirstUnset(step, set.Value) is { } name)
+            {
+                issues.Add(new(IssueSeverity.Warning, AreaOf(type),
+                    $"{type} › {PhaseName(phase)}: nothing sets ${name}, so it will be empty. To use it as text, for example in a password, type a backtick before it: `${name}.", step));
+            }
+        }
+    }
+
+    private static IssueArea AreaOf(DeploymentType type) => type switch
+    {
+        DeploymentType.Install => IssueArea.Install,
+        DeploymentType.Uninstall => IssueArea.Uninstall,
+        _ => IssueArea.Repair,
+    };
 
     private static void ValidateSigning(PackageProject project, List<ValidationIssue> issues, IScriptSigner? signer)
     {
@@ -647,12 +676,7 @@ public static class ProjectValidator
 
         foreach (var (type, phase, step) in steps)
         {
-            var area = type switch
-            {
-                DeploymentType.Install => IssueArea.Install,
-                DeploymentType.Uninstall => IssueArea.Uninstall,
-                _ => IssueArea.Repair,
-            };
+            var area = AreaOf(type);
             var where = $"{type} › {PhaseName(phase)}";
             var def = StepCatalog.Find(step.Type);
             if (def is null)
@@ -840,9 +864,18 @@ public static class ProjectValidator
                 issues.Add(new(IssueSeverity.Warning, area, $"{where}: \"{summary}\" uses masked password input, so Default text will be ignored.", step));
             }
 
+            if (step.Type == "remove-leftovers"
+                && new[] { "Folders", "RegistryKeys", "ProfilePaths", "UserKeys" }.SelectMany(f => Ps.SplitList(step.Get(f))).FirstOrDefault(p => LeftoverAnalysis.IsVendorFolder(p, project)) is { } shared)
+            {
+                issues.Add(new(IssueSeverity.Warning, area,
+                    $"{where}: the cleanup deletes everything in {shared}, where other apps from {project.App.Vendor.Trim()} may keep their files or settings. Move it to the lists that are only deleted if they're empty.", step));
+            }
+
             foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
             {
-                foreach (var problem in ScriptAnalyzer.AnalyzeStep(step.Get(field.Name), catalog, extensionCommands))
+                var functions = ScriptAnalyzer.FunctionsBefore(project, step);
+                functions.UnionWith(extensionCommands ?? []);
+                foreach (var problem in ScriptAnalyzer.AnalyzeStep(step.Get(field.Name), catalog, functions))
                 {
                     var severity = problem.IsUnknownCommand && hasExtensions
                         ? IssueSeverity.Warning

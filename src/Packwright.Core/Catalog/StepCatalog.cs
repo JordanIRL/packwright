@@ -13,7 +13,7 @@ public static class StepCatalog
     private static readonly string[] WindowStyles = ["", "Normal", "Hidden", "Minimized", "Maximized"];
     private static readonly string[] DialogPositions = ["", "Default", "TopLeft", "Top", "TopRight", "TopCenter", "Center", "BottomLeft", "Bottom", "BottomRight", "BottomCenter"];
     private static readonly string[] Alignments = ["", "Left", "Center", "Right"];
-    private static readonly string[] RegistryTypes = ["", "String", "ExpandString", "DWord", "QWord", "MultiString", "Binary"];
+    private static readonly string[] RegistryTypes = ["", "String", "ExpandString", "DWord", "QWord", "MultiString", "Binary", "None"];
     private static readonly string[] EnvironmentTargets = ["Machine", "User", "Process"];
 
     private static readonly Dictionary<string, StepDefinition> ById;
@@ -526,6 +526,8 @@ public static class StepCatalog
                 List("UserKeys", "In each user's registry (HKCU)", parameter: null, placeholder: "HKCU\\Software\\Contoso", help: "One per line. Removed from every user on the PC."),
                 List("EmptyFolders", "Then delete these folders if they're empty", parameter: null, advanced: true, placeholder: "$envProgramFiles\\Contoso", help: "For a folder other apps may share, such as the vendor's folder in Program Files."),
                 List("EmptyKeys", "Then delete these registry keys if they're empty", parameter: null, advanced: true, placeholder: "HKLM:\\SOFTWARE\\Contoso"),
+                List("EmptyProfilePaths", "Then delete these folders in each user's profile if they're empty", parameter: null, advanced: true, placeholder: "AppData\\Roaming\\Contoso", help: "One per line, relative to the profile folder."),
+                List("EmptyUserKeys", "Then delete these keys in each user's registry if they're empty", parameter: null, advanced: true, placeholder: "HKCU\\Software\\Contoso"),
                 List("Services", "Services", parameter: null, advanced: true, placeholder: "ContosoUpdater", help: "Service names, one per line. Each is stopped and deleted."),
                 List("Tasks", "Scheduled tasks", parameter: null, advanced: true, placeholder: "\\Contoso\\Update", help: "Full task paths, one per line."),
             ],
@@ -556,6 +558,8 @@ public static class StepCatalog
                 {
                     Count("EmptyFolders", "empty folder", "empty folders");
                     Count("EmptyKeys", "empty registry key", "empty registry keys");
+                    Count("EmptyProfilePaths", "empty folder in each user's profile", "empty folders in each user's profile");
+                    Count("EmptyUserKeys", "empty key in each user's registry", "empty keys in each user's registry");
                 }
 
                 return parts.Count == 0 ? "Clean up leftovers (add what to delete)" : $"Clean up leftovers: {JoinWords(parts)}";
@@ -1703,6 +1707,8 @@ public static class StepCatalog
         var userKeys = Ps.SplitList(s.Get("UserKeys")).ToList();
         var emptyFolders = Ps.SplitList(s.Get("EmptyFolders")).ToList();
         var emptyKeys = Ps.SplitList(s.Get("EmptyKeys")).Select(StepEmitter.NormalizeRegistryProviderPath).ToList();
+        var emptyProfilePaths = Ps.SplitList(s.Get("EmptyProfilePaths")).Select(p => p.TrimStart('\\')).ToList();
+        var emptyUserKeys = Ps.SplitList(s.Get("EmptyUserKeys")).ToList();
 
         // Services and tasks first, so nothing still running holds the files.
         foreach (var service in services)
@@ -1732,21 +1738,27 @@ public static class StepCatalog
         lines.AddRange(ForEachLeftover(files, "if (Test-Path -LiteralPath $leftover -PathType Leaf) { Remove-ADTFile -LiteralPath $leftover }"));
         lines.AddRange(ForEachLeftover(keys, "if (Test-Path -LiteralPath $leftover) { Remove-ADTRegistryKey -LiteralPath $leftover -Recurse }"));
 
-        if (profilePaths.Count > 0)
+        if (profilePaths.Count + emptyProfilePaths.Count > 0)
         {
             lines.Add("foreach ($userProfile in Get-ADTUserProfiles)");
             lines.Add("{");
             lines.AddRange(Ps.Indent(ForEachLeftover(profilePaths,
                 "$leftoverPath = Join-Path -Path $userProfile.ProfilePath -ChildPath $leftover",
                 "if (Test-Path -LiteralPath $leftoverPath) { Remove-ADTFile -LiteralPath $leftoverPath -Recurse }")));
+            lines.AddRange(Ps.Indent(ForEachLeftover(emptyProfilePaths,
+                "$leftoverPath = Join-Path -Path $userProfile.ProfilePath -ChildPath $leftover",
+                "if ((Test-Path -LiteralPath $leftoverPath -PathType Container) -and !(Get-ChildItem -LiteralPath $leftoverPath -Force -ErrorAction Ignore)) { Remove-ADTFolder -LiteralPath $leftoverPath }")));
             lines.Add("}");
         }
 
-        if (userKeys.Count > 0)
+        if (userKeys.Count + emptyUserKeys.Count > 0)
         {
             lines.Add("Invoke-ADTAllUsersRegistryAction -ScriptBlock {");
             lines.AddRange(Ps.Indent(ForEachLeftover(userKeys,
                 "if (Test-Path -LiteralPath (Convert-ADTRegistryPath -Key $leftover -SID $_.SID)) { Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID -Recurse }")));
+            lines.AddRange(Ps.Indent(ForEachLeftover(emptyUserKeys,
+                "$leftoverKey = Get-Item -LiteralPath (Convert-ADTRegistryPath -Key $leftover -SID $_.SID) -ErrorAction Ignore",
+                "if ($leftoverKey -and !$leftoverKey.SubKeyCount -and !$leftoverKey.ValueCount) { Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID }")));
             lines.Add("}");
         }
 
@@ -1862,7 +1874,7 @@ public static class StepCatalog
     private static string FormatRegistryValue(string type, string value, bool literal)
     {
         if (literal && type == "MultiString")
-            return $"[string[]]@({string.Join(", ", value.ReplaceLineEndings("\n").Split('\n').Select(Ps.Literal))})";
+            return value.Length == 0 ? "([string[]]@())" : $"[string[]]@({string.Join(", ", value.ReplaceLineEndings("\n").Split('\n').Select(Ps.Literal))})";
         Func<string, string> quote = literal ? Ps.Literal : Ps.Quote;
         switch (type)
         {
@@ -1879,7 +1891,7 @@ public static class StepCatalog
             case "MultiString":
                 var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 return $"@({string.Join(", ", parts.Select(Ps.Quote))})";
-            case "Binary":
+            case "Binary" or "None":
                 var bytes = new List<string>();
                 foreach (var token in value.Split([',', ' ', '\t', '\r', '\n', '-'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {

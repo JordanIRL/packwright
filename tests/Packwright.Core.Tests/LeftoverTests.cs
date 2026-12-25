@@ -60,10 +60,10 @@ public class LeftoverTests
         Assert.Equal("remove-leftovers", step.Type);
         Assert.True(step.ContinueOnError);
         Assert.Equal(
-            [@"$envProgramFiles\Citrix\Citrix Workspace 26.10.0.31", @"$envProgramFiles\Citrix\ICA Client", @"$envProgramFiles\Citrix\Logs", @"$envProgramFiles\Citrix\Secure Access Endpoint Analysis", @"$envProgramData\Citrix", @"$envProgramData\deviceTRUST"],
+            [@"$envProgramFiles\Citrix\Citrix Workspace 26.10.0.31", @"$envProgramFiles\Citrix\ICA Client", @"$envProgramFiles\Citrix\Logs", @"$envProgramFiles\Citrix\Secure Access Endpoint Analysis", @"$envProgramData\deviceTRUST"],
             Lines(step, "Folders"));
         Assert.Equal([@"$envProgramFiles\Citrix\CitrixPluginInstallInfo.json", @"$envProgramFiles\Citrix\ClientInfo.json"], Lines(step, "Files"));
-        Assert.Equal([@"$envProgramFiles\Citrix"], Lines(step, "EmptyFolders"));
+        Assert.Equal([@"$envProgramFiles\Citrix", @"$envProgramData\Citrix"], Lines(step, "EmptyFolders"));
         Assert.Contains(@"HKLM:\SOFTWARE\Citrix\ICA Client", Lines(step, "RegistryKeys"));
         Assert.Contains(@"HKLM:\SOFTWARE\WOW6432Node\Citrix\Install", Lines(step, "RegistryKeys"));
         Assert.Equal([@"HKLM:\SOFTWARE\Citrix", @"HKLM:\SOFTWARE\WOW6432Node\Citrix"], Lines(step, "EmptyKeys"));
@@ -122,8 +122,10 @@ public class LeftoverTests
         Assert.Equal(4, group.Items.Count);
         Assert.Contains("every profile", group.Explanation);
         var step = Assert.Single(group.Fix);
-        Assert.Equal([@"AppData\Local\Contoso", @"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Contoso Tray.lnk"], Lines(step, "ProfilePaths"));
-        Assert.Equal([@"HKCU\Software\Contoso"], Lines(step, "UserKeys"));
+        Assert.Equal([@"AppData\Local\Contoso\cache.db", @"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Contoso Tray.lnk"], Lines(step, "ProfilePaths"));
+        Assert.Equal([@"AppData\Local\Contoso"], Lines(step, "EmptyProfilePaths"));
+        Assert.Empty(Lines(step, "UserKeys"));
+        Assert.Equal([@"HKCU\Software\Contoso"], Lines(step, "EmptyUserKeys"));
         Assert.Equal([@"$envCommonStartMenuPrograms\Contoso Agent.lnk"], Lines(step, "Files"));
         Assert.Empty(Lines(step, "Folders"));
     }
@@ -180,9 +182,89 @@ public class LeftoverTests
         Assert.Equal("MSI", still.Fix[0].Get("ApplicationType"));
 
         var step = Assert.Single(analysis.Group(LeftoverGroupKind.LeftBehind)!.Fix);
-        Assert.Equal([@"$envProgramFiles\Contoso"], Lines(step, "Folders"));
+        Assert.Empty(Lines(step, "Folders"));
+        Assert.Equal([@"$envProgramFiles\Contoso"], Lines(step, "EmptyFolders"));
         Assert.Equal(["ContosoUpdater"], Lines(step, "Services"));
         Assert.Equal([@"\Contoso\Update"], Lines(step, "Tasks"));
+    }
+
+    [Theory]
+    [InlineData("Palo Alto Networks", "GlobalProtect", "Palo Alto Networks")]
+    [InlineData("Palo Alto Networks", "GlobalProtect", "PaloAltoNetworks")]
+    [InlineData("SAP SE", "SAP Business Client", "SAP")]
+    [InlineData("SAP", "Business Client", "SAP")]
+    [InlineData("HP Inc.", "HP Support Assistant", "HP")]
+    [InlineData("", "HP Support Assistant", "HP")]
+    [InlineData("Müller GmbH", "Zeichner", "Müller")]
+    [InlineData("Яндекс", "Браузер", "Яндекс")]
+    [InlineData("Foxit Software Inc.", "Foxit PDF Editor", "Foxit Software")]
+    [InlineData("Contoso Ltd", "Agent", "Contoso")]
+    public void AVendorsSharedFolderIsOnlyDeletedOnceItIsEmpty(string vendor, string app, string folder)
+    {
+        string[] shared = [$@"C:\Program Files (x86)\{folder}\", $@"C:\Users\WDAGUtilityAccount\AppData\Local\{folder}\", $@"HKEY_LOCAL_MACHINE\SOFTWARE\{folder}", $@"HKEY_CURRENT_USER\Software\{folder}"];
+        foreach (var inside in new[] { @"\Tool 7", null })
+        {
+            var report = Report([.. shared, .. inside is null ? [] : shared.Select(s => s.TrimEnd('\\') + inside + (s.EndsWith('\\') ? "\\" : string.Empty))]);
+
+            var step = Assert.Single(LeftoverAnalysis.Analyze(report, app, vendor).Group(LeftoverGroupKind.LeftBehind)!.Fix);
+
+            // Everything else the vendor makes can be in these folders on a real PC, whatever the sandbox had in them.
+            Assert.Equal([$@"$envProgramFilesX86\{folder}"], Lines(step, "EmptyFolders"));
+            Assert.Equal([$@"AppData\Local\{folder}"], Lines(step, "EmptyProfilePaths"));
+            Assert.Equal([$@"HKLM:\SOFTWARE\{folder}"], Lines(step, "EmptyKeys"));
+            Assert.Equal([$@"HKCU\Software\{folder}"], Lines(step, "EmptyUserKeys"));
+            Assert.Equal(inside is null ? [] : [$@"$envProgramFilesX86\{folder}{inside}"], Lines(step, "Folders"));
+            Assert.Equal(inside is null ? [] : [$@"AppData\Local\{folder}{inside}"], Lines(step, "ProfilePaths"));
+            Assert.Equal(inside is null ? [] : [$@"HKLM:\SOFTWARE\{folder}{inside}"], Lines(step, "RegistryKeys"));
+            Assert.Equal(inside is null ? [] : [$@"HKCU\Software\{folder}{inside}"], Lines(step, "UserKeys"));
+        }
+    }
+
+    [Fact]
+    public void TheAppsOwnFolderIsStillDeletedWithEverythingInIt()
+    {
+        var report = Report(@"C:\Program Files\Zoom\", @"C:\Program Files\Fabrikam Notes\", @"C:\Program Files\Fabrikam Notes\Data\");
+
+        Assert.Equal([@"$envProgramFiles\Fabrikam Notes", @"$envProgramFiles\Zoom"],
+            Lines(Assert.Single(LeftoverAnalysis.Analyze(report, "Zoom", "Zoom Video Communications, Inc.").Group(LeftoverGroupKind.LeftBehind)!.Fix), "Folders"));
+    }
+
+    [Fact]
+    public void DollarSignsInLeftoverNamesStayAsTheyAre()
+    {
+        var report = Report("Service: MSSQL$CONTOSO", @"C:\Program Files\Tool $data\", @"HKEY_LOCAL_MACHINE\SOFTWARE\Tool\MSSQL$CONTOSO");
+        var project = new PackageProject();
+        project.App.Name = "Tool";
+        LeftoverAnalysis.Analyze(report, "Tool", "Contoso").ApplyLeftBehind(project);
+
+        var script = string.Join("\n", StepEmitter.Emit(Assert.Single(project.Uninstall.Post)));
+
+        Assert.Contains("Get-Service -Name 'MSSQL$CONTOSO'", script);
+        Assert.Contains("\"$envProgramFiles\\Tool `$data\"", script);
+        Assert.Contains(@"'HKLM:\SOFTWARE\Tool\MSSQL$CONTOSO'", script);
+        var plan = RemovalPlan.For(project);
+        Assert.Equal(["MSSQL$CONTOSO"], plan.Cleanup.Services);
+        Assert.Equal([@"HKLM:\SOFTWARE\Tool\MSSQL$CONTOSO"], plan.Cleanup.RegistryKeys);
+        Assert.Contains("\"$envProgramFiles\\Tool `$data\"", RemovalRemediation.RemediationScript(project, plan));
+    }
+
+    [Fact]
+    public void ACleanupThatDeletesTheVendorsFolderIsPointedOut()
+    {
+        var project = new PackageProject();
+        project.App.Name = "GlobalProtect";
+        project.App.Vendor = "Palo Alto Networks";
+        var step = new Step("remove-leftovers");
+        step.Set("Folders", "$envProgramFiles\\Palo Alto Networks\\GlobalProtect\n$envProgramFiles\\Palo Alto Networks");
+        project.Uninstall.Post.Add(step);
+
+        var issue = Assert.Single(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Step == step);
+        Assert.Equal(IssueSeverity.Warning, issue.Severity);
+        Assert.Contains(@"$envProgramFiles\Palo Alto Networks, where other apps", issue.Message);
+
+        step.Set("Folders", "$envProgramFiles\\Palo Alto Networks\\GlobalProtect");
+        step.Set("EmptyFolders", "$envProgramFiles\\Palo Alto Networks");
+        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Step == step);
     }
 
     [Fact]
@@ -197,6 +279,8 @@ public class LeftoverTests
             ["UserKeys"] = "HKCU\\Software\\Contoso",
             ["EmptyFolders"] = "$envProgramFiles\\Contoso",
             ["EmptyKeys"] = "HKLM:\\SOFTWARE\\Contoso",
+            ["EmptyProfilePaths"] = "AppData\\Local\\Contoso",
+            ["EmptyUserKeys"] = "HKCU\\Software\\Contoso",
             ["Services"] = "ContosoUpdater",
             ["Tasks"] = "\\Contoso\\Update\nContosoLogon",
         });
@@ -267,7 +351,8 @@ public class LeftoverTests
 
         var cleanup = Assert.Single(project.Uninstall.Post);
         Assert.True(added > 0);
-        Assert.Equal([@"$envProgramData\Contoso"], Lines(cleanup, "Folders"));
+        Assert.Equal([@"$envProgramData\Contoso\agent.log"], Lines(cleanup, "Files"));
+        Assert.Equal([@"$envProgramData\Contoso"], Lines(cleanup, "EmptyFolders"));
         Assert.Contains(Lines(cleanup, "RegistryKeys").Concat(Lines(cleanup, "EmptyKeys")), k => k.Contains("Contoso"));
     }
 

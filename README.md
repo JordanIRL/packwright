@@ -265,6 +265,12 @@ The build is the single Packwright program with its licences beside it.
 | `tests/Packwright.Core.Tests` | Tests that run against real toolkit files, test installers and presentation workflows |
 | `tools/SandboxCheck` | Source of the small package that checks Windows Sandbox can install apps |
 
+## Licence
+
+Packwright is under the MIT License with the Commons Clause. You can use, change and share it for free, but you can't sell it, or charge for a product or service whose value comes entirely or mostly from it. See [LICENSE](LICENSE).
+
+Third-party software keeps its own licences.
+
 ## Third-party software
 
 Packwright uses the Windows App SDK (WinUI 3), TextMateSharp and other open-source components. Packages it builds contain PSAppDeployToolkit, licensed under the GNU Lesser General Public License 3.0. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

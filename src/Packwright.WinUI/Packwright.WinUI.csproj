@@ -130,6 +130,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(WindowsPackageType)' == 'None'">
+    <None Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\..\licenses\**" LinkBase="licenses" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
@@ -140,6 +141,7 @@
     <Content Include="Assets\Square150x150Logo.*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\Wide310x150Logo.*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\SplashScreen.*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\licenses\**" LinkBase="licenses" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -5,8 +5,8 @@ namespace Packwright.Core.Library;
 /// <summary>A change to a script: replace <paramref name="Length"/> characters at <paramref name="Start"/> with <paramref name="Text"/>.</summary>
 public sealed record SnippetEdit(int Start, int Length, string Text)
 {
-    /// <summary>Where the caret goes: after the inserted text.</summary>
-    public int Caret => Start + Text.Length;
+    /// <summary>Where the caret goes: after the inserted text, unless something else is set.</summary>
+    public int Caret { get; init; } = Start + Text.Length;
 
     public string ApplyTo(string script) => string.Concat(script.AsSpan(0, Start), Text, script.AsSpan(Start + Length));
 }
@@ -45,8 +45,16 @@ public static class SnippetText
             }
         }
 
-        var indent = new string(script.AsSpan(lineStart, start - lineStart).ToArray().TakeWhile(c => c is ' ' or '\t').ToArray());
-        return new SnippetEdit(start, length, string.Join(LineEnding(script, newLine), Indent(Outdent(snippet.Script), indent)));
+        return new SnippetEdit(start, length, string.Join(LineEnding(script, newLine), Indent(Outdent(snippet.Script), IndentationAt(script, start))));
+    }
+
+    /// <summary>A line break in the script's own style, with the indentation of the line that a position is on.</summary>
+    internal static string LineBreakAt(string script, int position, string newLine) => LineEnding(script, newLine) + IndentationAt(script, position);
+
+    private static string IndentationAt(string script, int position)
+    {
+        var lineStart = position == 0 ? 0 : script.LastIndexOfAny(['\r', '\n'], position - 1) + 1;
+        return new string(script.AsSpan(lineStart, position - lineStart).ToArray().TakeWhile(c => c is ' ' or '\t').ToArray());
     }
 
     /// <summary>The word directly before the caret, such as a prefix someone typed, or nothing.</summary>

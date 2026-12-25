@@ -56,7 +56,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var ticks = 0;
         _timer = UiPlatform.Current.CreateTimer(TimeSpan.FromMilliseconds(900), () =>
         {
-            RefreshSession();
+            RefreshWhenPaused();
             if (++ticks % 6 == 0 && Session is { } session)
             {
                 _ = VerifySourcesSafeAsync(session, full: false);
@@ -1197,6 +1197,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         RefreshSession(force: true);
         return true;
+    }
+
+    /// <summary>Checks the open package for the changes since last time, unless it's a slow one that's still being typed in.</summary>
+    internal void RefreshWhenPaused()
+    {
+        if (Session?.WaitsForPause() == false)
+        {
+            RefreshSession();
+        }
     }
 
     public void RefreshSession(bool force = false)

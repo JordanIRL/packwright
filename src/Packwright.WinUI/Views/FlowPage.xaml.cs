@@ -144,34 +144,6 @@ public sealed partial class FlowPage : UserControl, IStoppableView
             Vm.ImportRegistry(entries, scope.SelectedIndex == 1, cleanup.IsChecked == true);
     }
 
-    private async void OnInsertSnippet(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: TextBox box })
-        {
-            return;
-        }
-
-        var text = box.Text;
-        if (await Vm.PickSnippetAsync(text, box.SelectionStart, box.SelectionLength) is not { } edit || !box.IsLoaded || box.Text != text)
-        {
-            return;
-        }
-
-        // Replacing the selection, rather than the whole text, keeps Undo.
-        box.Focus(FocusState.Programmatic);
-        box.Select(edit.Start, edit.Length);
-        box.SelectedText = edit.Text;
-        box.Select(edit.Caret, 0);
-    }
-
-    private async void OnSaveSnippet(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: TextBox box })
-        {
-            await Vm.SaveSnippetAsync(box.Text, box.SelectionStart, box.SelectionLength);
-        }
-    }
-
     private void OnPickPaletteItem(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: PaletteItem item })

@@ -61,6 +61,12 @@ Before anything is added, Packwright shows each step with its PowerShell, marks 
 
 Rename, duplicate, export or delete a group from its **More actions** menu, and use **Import group…** for a `.pwsteps` file. Nothing in a group runs while you look through it. A group keeps everything typed into its steps, so check for passwords and licence keys before you share one.
 
+**Write PowerShell with help.** In a **Custom PowerShell** step, start typing a toolkit command, one of its parameters or a snippet's prefix, and a list opens at the caret. Choose **Suggestions** to open it anywhere a command or parameter can go. It finds commands by any part of their name, so `Write-Log` leads to `Write-ADTLogEntry`, and shows what each one needs. Parameters the call already has, or can't take any more, are left out. Your own snippets and the examples are in the same list, and so are commands from the package's extensions.
+
+![Toolkit commands suggested while typing in a Custom PowerShell step, with two mistakes listed below the script](docs/images/script-editor.png)
+
+Mistakes are listed below the script as you type, such as a missing bracket or a parameter that a command doesn't have. Select one to go to it. Both the list and the mistakes use the commands of the toolkit version you build with, so they change when you make another version the default. Packwright only reads the script. It never runs it, looks up modules or needs a connection.
+
 **Keep PowerShell you use often.** In a **Custom PowerShell** step, **Insert snippet** puts saved PowerShell at the caret or in place of the selection, lined up with the code around it. Or choose **Add step → Snippets…** to start a new step from one. Search by name, tag, prefix or the code itself. If you type a snippet's prefix, such as `wait`, and then choose **Insert snippet**, the search starts there and the snippet replaces the word.
 
 ![Choosing a PowerShell snippet to insert, with its code on the right](docs/images/snippets.png)

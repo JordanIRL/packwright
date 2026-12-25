@@ -63,6 +63,11 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     [ObservableProperty] public partial ImportSummaryViewModel? ImportSummary { get; set; }
 
+    /// <summary>True while the generated PowerShell of the selected step is shown.</summary>
+    [ObservableProperty] public partial bool IsPreviewOpen { get; set; }
+
+    partial void OnIsPreviewOpenChanged(bool value) => SelectedStep?.RaisePreview();
+
     public bool HasSelection => SelectedStep is not null;
 
     public int StepCount => Phases.Sum(p => p.Steps.Count);
@@ -111,6 +116,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         foreach (var step in Phases.SelectMany(p => p.Steps))
         {
             step.OnValuesChanged();
+            step.Editor?.Refresh();
         }
     }
 
@@ -149,6 +155,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         foreach (var step in Phases.SelectMany(p => p.Steps))
         {
             step.OnValuesChanged();
+            step.Editor?.Refresh();
         }
     }
 
@@ -584,7 +591,7 @@ public sealed partial class PhaseViewModel : ObservableObject
         _page = page;
         _model = model;
         Phase = phase;
-        Steps = new ObservableCollection<StepViewModel>(model.Select(s => new StepViewModel(page.Session, s, phase)));
+        Steps = new ObservableCollection<StepViewModel>(model.Select(s => new StepViewModel(page.Session, s, phase, page)));
     }
 
     public Phase Phase { get; }
@@ -661,7 +668,7 @@ public sealed partial class PhaseViewModel : ObservableObject
     {
         index = Math.Clamp(index, 0, Steps.Count);
         _model.Insert(index, step);
-        var vm = existing ?? new StepViewModel(_page.Session, step, Phase);
+        var vm = existing ?? new StepViewModel(_page.Session, step, Phase, _page);
         vm.Phase = Phase;
         Steps.Insert(index, vm);
         RaiseStepsChanged();
@@ -711,7 +718,7 @@ public sealed partial class PhaseViewModel : ObservableObject
             }
             else
             {
-                Steps.Add(new StepViewModel(_page.Session, step, Phase));
+                Steps.Add(new StepViewModel(_page.Session, step, Phase, _page));
             }
         }
 

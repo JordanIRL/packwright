@@ -74,7 +74,8 @@ public sealed partial class ScriptPageViewModel : PageViewModel
 
             if (SelectedFile.Kind != GeneratedFileKind.Settings)
             {
-                problems.AddRange(ScriptAnalyzer.Analyze(text).Select(p => new ScriptProblemViewModel(p.Line, p.Column, p.Message)));
+                var commands = _session.CommandSource.Load();
+                problems.AddRange(ScriptAnalyzer.Analyze(text, commands.Catalog, commands.Extensions).Select(p => new ScriptProblemViewModel(p.Line, p.Column, p.Message)));
             }
         }
         catch (Exception ex)

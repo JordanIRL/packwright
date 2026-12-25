@@ -12,6 +12,7 @@ public sealed partial class FieldTemplateSelector : DataTemplateSelector
     public DataTemplate? Number { get; set; }
     public DataTemplate? MultiLine { get; set; }
     public DataTemplate? Code { get; set; }
+    public DataTemplate? Script { get; set; }
     public DataTemplate? Switch { get; set; }
     public DataTemplate? Choice { get; set; }
     public DataTemplate? PackageFile { get; set; }
@@ -33,6 +34,7 @@ public sealed partial class FieldTemplateSelector : DataTemplateSelector
             "Number" => Number ?? Text,
             "MultiLine" => MultiLine ?? Text,
             "Code" => Code ?? Text,
+            "Script" => Script ?? Text,
             "Switch" => Switch ?? Text,
             "Choice" => Choice ?? Text,
             "PackageFile" => PackageFile ?? Text,

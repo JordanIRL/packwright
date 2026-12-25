@@ -1,5 +1,6 @@
 using System.Management.Automation.Language;
 using System.Text.RegularExpressions;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Packaging;
 
@@ -182,6 +183,28 @@ public sealed partial class ExtensionLibrary
         return names;
     }
 
+    /// <summary>The commands of the extensions a project lists. Extensions that aren't there or can't be read add none.</summary>
+    public static HashSet<string> ReadCommands(IEnumerable<string> extensions, string? projectDirectory, string? libraryRoot)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
+        {
+            try
+            {
+                if (ResolvePath(entry, projectDirectory, libraryRoot) is { } folder && ValidateFolder(folder) is null)
+                {
+                    names.UnionWith(GetExportedFunctions(folder));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Its commands may then be pointed out as unknown.
+            }
+        }
+
+        return names;
+    }
+
     private static void CollectScriptFunctions(DirectoryInfo directory, HashSet<string> names)
     {
         foreach (var entry in directory.EnumerateFileSystemInfos())
@@ -200,7 +223,7 @@ public sealed partial class ExtensionLibrary
             {
                 try
                 {
-                    var ast = Parser.ParseInput(File.ReadAllText(file.FullName), out _, out _);
+                    var ast = ScriptSyntax.Parse(File.ReadAllText(file.FullName)).Tree;
                     foreach (var fn in ast.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: true).Cast<FunctionDefinitionAst>())
                     {
                         if (!string.IsNullOrWhiteSpace(fn.Name))

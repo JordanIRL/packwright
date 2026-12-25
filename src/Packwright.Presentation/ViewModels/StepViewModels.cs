@@ -46,6 +46,7 @@ public sealed partial class FieldViewModel : ObservableObject
         Definition = definition;
         _choices = new ObservableCollection<ChoiceItem>(definition.Choices.Select(c => new ChoiceItem(c, c.Length == 0 ? "Toolkit default" : c)));
         EnsureChoice(owner.Step.Get(definition.Name));
+        Editor = TakesSnippets && owner.Page is { } page ? new ScriptEditorViewModel(page, this) : null;
     }
 
     public FieldDefinition Definition { get; }
@@ -75,7 +76,10 @@ public sealed partial class FieldViewModel : ObservableObject
     /// <summary>True for the field that holds a whole script, where snippets can go.</summary>
     public bool TakesSnippets => _owner.IsCustom && Definition.Kind == FieldKind.Code;
 
-    public string TemplateKey => Definition.Kind switch
+    /// <summary>Suggestions and mistakes for the field that holds a whole script.</summary>
+    public ScriptEditorViewModel? Editor { get; }
+
+    public string TemplateKey => Editor is not null ? "Script" : Definition.Kind switch
     {
         FieldKind.Switch => "Switch",
         FieldKind.Choice => "Choice",
@@ -107,6 +111,7 @@ public sealed partial class FieldViewModel : ObservableObject
             _owner.Step.Set(Definition.Name, value);
             OnPropertyChanged();
             _owner.OnValuesChanged(this);
+            Editor?.OnScriptChanged();
         }
     }
 
@@ -211,6 +216,10 @@ public sealed partial class FieldViewModel : ObservableObject
 
         OnPropertyChanged(nameof(IsOn));
         OnPropertyChanged(nameof(SelectedChoice));
+        if (notifyValue)
+        {
+            Editor?.OnScriptChanged();
+        }
     }
 }
 
@@ -258,9 +267,10 @@ public sealed partial class StepViewModel : ObservableObject
 {
     private bool _refreshing;
 
-    public StepViewModel(ProjectSession session, Step step, Phase phase)
+    public StepViewModel(ProjectSession session, Step step, Phase phase, FlowPageViewModel? page = null)
     {
         Session = session;
+        Page = page;
         Step = step;
         Phase = phase;
         Definition = StepCatalog.Find(step.Type);
@@ -273,11 +283,20 @@ public sealed partial class StepViewModel : ObservableObject
         step.Condition.PropertyChanged += OnConditionPropertyChanged;
     }
 
-    internal void Detach() => Step.Condition.PropertyChanged -= OnConditionPropertyChanged;
+    internal void Detach()
+    {
+        Step.Condition.PropertyChanged -= OnConditionPropertyChanged;
+        Editor?.Stop();
+    }
 
     private void OnConditionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => OnConditionChanged();
 
     public ProjectSession Session { get; }
+
+    internal FlowPageViewModel? Page { get; }
+
+    /// <summary>The editor of a Custom PowerShell step.</summary>
+    internal ScriptEditorViewModel? Editor => Fields.FirstOrDefault(f => f.Editor is not null)?.Editor;
 
     public Step Step { get; }
 
@@ -362,6 +381,15 @@ public sealed partial class StepViewModel : ObservableObject
 
     public bool HasErrors => Problems.Any(p => p.Severity == IssueSeverity.Error);
 
+    /// <summary>What to show above the form. The script editor points out mistakes in the script itself, with their place.</summary>
+    private IEnumerable<ValidationIssue> FormProblems => Problems.Where(p => Editor is null || !p.IsInScript);
+
+    public bool HasFormProblems => FormProblems.Any();
+
+    public bool HasFormErrors => FormProblems.Any(p => p.Severity == IssueSeverity.Error);
+
+    public string FormProblemText => string.Join("\n", FormProblems.Select(p => p.Message));
+
     public string ProblemText => string.Join("\n", Problems.Select(p => p.Message));
 
     public bool Enabled
@@ -377,7 +405,7 @@ public sealed partial class StepViewModel : ObservableObject
             Step.Enabled = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsDisabled));
-            OnPropertyChanged(nameof(Preview));
+            RaisePreview();
         }
     }
 
@@ -395,7 +423,7 @@ public sealed partial class StepViewModel : ObservableObject
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasFailureCustomization));
             OnPropertyChanged(nameof(FailureHeaderSummary));
-            OnPropertyChanged(nameof(Preview));
+            RaisePreview();
         }
     }
 
@@ -421,7 +449,7 @@ public sealed partial class StepViewModel : ObservableObject
             OnPropertyChanged(nameof(RetryDelaySeconds));
             OnPropertyChanged(nameof(HasFailureCustomization));
             OnPropertyChanged(nameof(FailureHeaderSummary));
-            OnPropertyChanged(nameof(Preview));
+            RaisePreview();
         }
     }
 
@@ -446,7 +474,7 @@ public sealed partial class StepViewModel : ObservableObject
             OnPropertyChanged(nameof(RetryEnabled));
             OnPropertyChanged(nameof(HasFailureCustomization));
             OnPropertyChanged(nameof(FailureHeaderSummary));
-            OnPropertyChanged(nameof(Preview));
+            RaisePreview();
         }
     }
 
@@ -469,7 +497,7 @@ public sealed partial class StepViewModel : ObservableObject
             Step.RetryDelaySeconds = clamped;
             OnPropertyChanged();
             OnPropertyChanged(nameof(FailureHeaderSummary));
-            OnPropertyChanged(nameof(Preview));
+            RaisePreview();
         }
     }
 
@@ -486,7 +514,7 @@ public sealed partial class StepViewModel : ObservableObject
 
             Step.Note = normalized;
             OnPropertyChanged();
-            OnPropertyChanged(nameof(Preview));
+            RaisePreview();
         }
     }
 
@@ -530,6 +558,15 @@ public sealed partial class StepViewModel : ObservableObject
 
     public string Preview => string.Join(Environment.NewLine, StepEmitter.Emit(Step));
 
+    /// <summary>Writing out a long script takes longer than a key press, so it waits until someone looks at the result.</summary>
+    internal void RaisePreview()
+    {
+        if (Page is not { IsPreviewOpen: false })
+        {
+            OnPropertyChanged(nameof(Preview));
+        }
+    }
+
     internal void OnValuesChanged(FieldViewModel? source = null)
     {
         if (_refreshing)
@@ -543,7 +580,7 @@ public sealed partial class StepViewModel : ObservableObject
         OnPropertyChanged(nameof(MoreOptionsLabel));
         OnPropertyChanged(nameof(AdvancedToggleLabel));
         OnPropertyChanged(nameof(Summary));
-        OnPropertyChanged(nameof(Preview));
+        RaisePreview();
     }
 
     private void OnConditionChanged()
@@ -555,7 +592,7 @@ public sealed partial class StepViewModel : ObservableObject
         OnPropertyChanged(nameof(HasCondition));
         OnPropertyChanged(nameof(ConditionSummary));
         OnPropertyChanged(nameof(ConditionHeaderSummary));
-        OnPropertyChanged(nameof(Preview));
+        RaisePreview();
     }
 
     partial void OnShowAdvancedChanged(bool value)
@@ -570,6 +607,9 @@ public sealed partial class StepViewModel : ObservableObject
         OnPropertyChanged(nameof(HasProblems));
         OnPropertyChanged(nameof(HasErrors));
         OnPropertyChanged(nameof(HasWarningsOnly));
+        OnPropertyChanged(nameof(HasFormProblems));
+        OnPropertyChanged(nameof(HasFormErrors));
+        OnPropertyChanged(nameof(FormProblemText));
         OnPropertyChanged(nameof(ProblemText));
     }
 

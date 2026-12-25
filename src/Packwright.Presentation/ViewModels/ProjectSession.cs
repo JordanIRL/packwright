@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Packwright.Core;
 using Packwright.Core.Catalog;
@@ -33,6 +34,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private string? _sourceMetadata;
     private CancellationTokenSource? _sourceCheck;
     private bool _modelDirty = true;
+    private int _changes;
+    private int _changesSeen;
     private bool _disposed;
 
     public ProjectSession(
@@ -206,6 +209,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         _modelDirty = true;
+        _changes++;
         if (sender is Step step && e.PropertyName == nameof(Step.Condition))
         {
             TrackObject(step.Condition);
@@ -219,6 +223,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private void OnModelCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         _modelDirty = true;
+        _changes++;
         if (e.OldItems is not null)
         {
             foreach (var item in e.OldItems.OfType<INotifyPropertyChanged>())
@@ -253,6 +258,9 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
     /// <summary>The active toolkit template currently selected in Settings, if any.</summary>
     public ToolkitInfo? ActiveToolkit => _getToolkit?.Invoke();
+
+    /// <summary>Where the commands come from that a step's PowerShell can use now.</summary>
+    internal CommandSource CommandSource => new(ActiveToolkit?.Path, string.Join('\n', Project.Toolkit.Extensions), Project.ProjectDirectory, _getExtensionLibraryRoot?.Invoke());
 
     public string ActiveToolkitVersion => ActiveToolkit?.Version ?? Core.Generation.ScriptGeneratorOptions.DefaultToolkitVersion;
 
@@ -304,6 +312,20 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
     public int WarningCount => Volatile.Read(ref _warningCount);
 
+    /// <summary>How long the last check of the whole package took.</summary>
+    internal TimeSpan CheckTime { get; private set; }
+
+    /// <summary>
+    /// True when the project has changed again since this was last asked and checking it takes long enough to notice, as it
+    /// does with a very long script. The check then waits for a pause instead of getting in the way of the typing.
+    /// </summary>
+    internal bool WaitsForPause()
+    {
+        var isChanging = _changes != _changesSeen;
+        _changesSeen = _changes;
+        return isChanging && CheckTime > TimeSpan.FromMilliseconds(100);
+    }
+
     /// <summary>Compares the project with the last check and refreshes problems when it changed. Returns true when it changed.</summary>
     public bool Refresh(bool force = false)
     {
@@ -313,6 +335,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         }
 
         _modelDirty = false;
+        var started = Stopwatch.GetTimestamp();
         var snapshot = ProjectSerializer.Serialize(Project);
         if (!force && snapshot == _lastSnapshot)
         {
@@ -322,6 +345,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         _lastSnapshot = snapshot;
         IsDirty = snapshot != _savedSnapshot;
         var issues = Validate(Project);
+        CheckTime = Stopwatch.GetElapsedTime(started);
         var ordered = issues.OrderByDescending(i => i.Severity).ToList();
         Volatile.Write(ref _errorCount, ordered.Count(i => i.Severity == IssueSeverity.Error));
         Volatile.Write(ref _warningCount, ordered.Count(i => i.Severity == IssueSeverity.Warning));

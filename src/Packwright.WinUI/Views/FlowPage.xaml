@@ -120,23 +120,7 @@
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
                                        Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
-                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="6" Margin="0,0,0,8" Visibility="{x:Bind local:Bind.Visible(TakesSnippets)}">
-                            <Button Tag="{Binding ElementName=CodeBox}" Click="OnInsertSnippet" Padding="10,5" AutomationProperties.Name="Insert snippet"
-                                    ToolTipService.ToolTip="Put saved PowerShell at the caret or in place of the selection">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="code" GlyphSize="13" />
-                                    <TextBlock Text="Insert snippet" FontSize="12.5" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource SubtleButtonStyle}" Tag="{Binding ElementName=CodeBox}" Click="OnSaveSnippet" Padding="10,5" AutomationProperties.Name="Save as snippet"
-                                    ToolTipService.ToolTip="Save the selected PowerShell, or all of it, to use again">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <c:GlyphIcon IconKey="save" GlyphSize="13" />
-                                    <TextBlock Text="Save as snippet" FontSize="12.5" />
-                                </StackPanel>
-                            </Button>
-                        </c:WrapPanel>
-                        <TextBox x:Name="CodeBox" Style="{StaticResource CodeTextBoxStyle}" AcceptsReturn="True" TextWrapping="NoWrap"
+                        <TextBox Style="{StaticResource CodeTextBoxStyle}" AcceptsReturn="True" TextWrapping="NoWrap"
                                  MinHeight="180" MaxHeight="420" ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                  Text="{x:Bind Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  PlaceholderText="{x:Bind Placeholder}"
@@ -146,6 +130,12 @@
                     </StackPanel>
                 </DataTemplate>
             </c:FieldTemplateSelector.Code>
+
+            <c:FieldTemplateSelector.Script>
+                <DataTemplate x:DataType="vm:FieldViewModel">
+                    <c:ScriptEditor Field="{x:Bind}" Visibility="{x:Bind local:Bind.Visible(IsVisible), Mode=OneWay}" />
+                </DataTemplate>
+            </c:FieldTemplateSelector.Script>
 
             <c:FieldTemplateSelector.Switch>
                 <DataTemplate x:DataType="vm:FieldViewModel">
@@ -564,9 +554,9 @@
                                 </InfoBar>
 
                                 <InfoBar IsOpen="True" IsClosable="False"
-                                         Severity="{x:Bind local:Bind.SeverityOf(Vm.SelectedStep.HasErrors, Vm.SelectedStep.HasWarningsOnly), Mode=OneWay, FallbackValue=Error}"
-                                         Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasProblems), Mode=OneWay, FallbackValue=Collapsed}"
-                                         Message="{x:Bind Vm.SelectedStep.ProblemText, Mode=OneWay, FallbackValue=''}" />
+                                         Severity="{x:Bind local:Bind.SeverityOf(Vm.SelectedStep.HasFormErrors, Vm.SelectedStep.HasFormProblems), Mode=OneWay, FallbackValue=Error}"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasFormProblems), Mode=OneWay, FallbackValue=Collapsed}"
+                                         Message="{x:Bind Vm.SelectedStep.FormProblemText, Mode=OneWay, FallbackValue=''}" />
 
                                 <ItemsControl ItemsSource="{x:Bind Vm.SelectedStep.Fields, Mode=OneWay, FallbackValue={x:Null}}"
                                               ItemTemplateSelector="{StaticResource FieldTemplates}">
@@ -707,7 +697,7 @@
                                 </StackPanel>
 
                                 <!-- Generated PowerShell disclosure (always accessible in 1 click) -->
-                                <Expander Header="Generated PowerShell" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                <Expander Header="Generated PowerShell" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsExpanded="{x:Bind Vm.IsPreviewOpen, Mode=TwoWay}">
                                     <StackPanel Spacing="10">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyPreviewCommand}" AutomationProperties.Name="Copy">

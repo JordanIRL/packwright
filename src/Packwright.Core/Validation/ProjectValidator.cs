@@ -33,7 +33,11 @@ public enum IssueArea
     Signing,
 }
 
-public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, string Message, Step? Step = null, object? Target = null);
+public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, string Message, Step? Step = null, object? Target = null)
+{
+    /// <summary>True for a mistake in the PowerShell typed into the step. The editor for it points these out itself.</summary>
+    public bool IsInScript { get; init; }
+}
 
 /// <summary>Checks a project for problems before it is built.</summary>
 public static class ProjectValidator
@@ -604,19 +608,9 @@ public static class ProjectValidator
             .ToList();
 
         var hasExtensions = project.Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e));
-        HashSet<string>? extensionCommands = null;
-        if (hasExtensions && checkFilesOnDisk)
-        {
-            extensionCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
-            {
-                if (ExtensionLibrary.ResolvePath(entry, project.ProjectDirectory, extensionLibraryRoot) is { } extPath
-                    && ExtensionLibrary.ValidateFolder(extPath) is null)
-                {
-                    extensionCommands.UnionWith(ExtensionLibrary.GetExportedFunctions(extPath));
-                }
-            }
-        }
+        var extensionCommands = hasExtensions && checkFilesOnDisk
+            ? ExtensionLibrary.ReadCommands(project.Toolkit.Extensions, project.ProjectDirectory, extensionLibraryRoot)
+            : null;
 
         bool IsInFilesFolder(string normalized)
         {
@@ -848,12 +842,12 @@ public static class ProjectValidator
 
             foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
             {
-                foreach (var problem in ScriptAnalyzer.Analyze(step.Get(field.Name), catalog, extensionCommands))
+                foreach (var problem in ScriptAnalyzer.AnalyzeStep(step.Get(field.Name), catalog, extensionCommands))
                 {
                     var severity = problem.IsUnknownCommand && hasExtensions
                         ? IssueSeverity.Warning
                         : IssueSeverity.Error;
-                    issues.Add(new(severity, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step));
+                    issues.Add(new(severity, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step) { IsInScript = true });
                 }
             }
 

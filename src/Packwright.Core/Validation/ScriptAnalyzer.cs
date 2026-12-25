@@ -1,11 +1,26 @@
 using System.Management.Automation.Language;
 using Packwright.Core.Catalog;
+using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Validation;
 
 public sealed record ScriptProblem(int Line, int Column, string Message)
 {
     public bool IsUnknownCommand { get; init; }
+
+    /// <summary>Where the problem starts in the script, counted in characters.</summary>
+    public int Start { get; init; }
+
+    /// <summary>How many characters it covers.</summary>
+    public int Length { get; init; }
+
+    internal static ScriptProblem At(IScriptExtent extent, string message)
+    {
+        // Something that's missing at the end is said to be after the last character.
+        var end = extent.StartScriptPosition?.GetFullScript()?.Length ?? 0;
+        var start = Math.Clamp(extent.StartOffset, 0, end);
+        return new(extent.StartLineNumber, extent.StartColumnNumber, ScriptSyntax.Restore(message)) { Start = start, Length = Math.Clamp(extent.EndOffset, start, end) - start };
+    }
 }
 
 /// <summary>
@@ -14,21 +29,54 @@ public sealed record ScriptProblem(int Line, int Column, string Message)
 /// </summary>
 public static class ScriptAnalyzer
 {
-    public static IReadOnlyList<ScriptProblem> SyntaxErrors(string script)
+    public static IReadOnlyList<ScriptProblem> SyntaxErrors(string script) => ScriptSyntax.Parse(script).Problems;
+
+    /// <summary>Checks PowerShell that goes into a step, where some things that are fine in a script of their own don't work.</summary>
+    public static IReadOnlyList<ScriptProblem> AnalyzeStep(
+        string script,
+        PsadtCommandCatalog? catalog = null,
+        IReadOnlySet<string>? allowedCommands = null,
+        CancellationToken ct = default)
     {
-        Parser.ParseInput(script, out _, out var errors);
-        return errors.Select(e => new ScriptProblem(e.Extent.StartLineNumber, e.Extent.StartColumnNumber, e.Message)).ToList();
+        var parsed = ScriptSyntax.Parse(script);
+        var problems = NotInAStep(parsed).ToList();
+
+        // These say what's wrong better than the errors they lead to.
+        return problems.Count > 0 ? problems : Analyze(parsed, catalog, allowedCommands, ct);
+    }
+
+    /// <summary>What only works in a script of its own. A step's PowerShell ends up in the middle of the deployment script.</summary>
+    private static IEnumerable<ScriptProblem> NotInAStep(ParsedScript parsed)
+    {
+        ScriptProblem? AtComment(Func<string, bool> matches, string message) =>
+            parsed.Tokens.FirstOrDefault(t => t.Kind == TokenKind.Comment && matches(t.Text)) is { } comment ? ScriptProblem.At(comment.Extent, message) : null;
+
+        var tree = parsed.Tree;
+        NamedBlockAst?[] blocks = [tree.DynamicParamBlock, tree.BeginBlock, tree.ProcessBlock, tree.EndBlock is { Unnamed: false } end ? end : null, tree.CleanBlock];
+        return new[]
+        {
+            parsed.Usings is [var first, ..] ? ScriptProblem.At(first, "A using statement only works at the very top of a script, so it can't go in a step.") : null,
+            tree.ParamBlock is { } param ? ScriptProblem.At(param.Extent, "A param block only works at the start of a script or function, so it can't go in a step. Set the values as variables instead.") : null,
+            blocks.FirstOrDefault(b => b is not null) is { } block ? ScriptProblem.At(block.Extent, $"A {block.BlockKind.ToString().ToLowerInvariant()} block only works in a script or function of its own, so it can't go in a step.") : null,
+            tree.ScriptRequirements is { } needs && (needs.RequiredPSVersion > new Version(5, 1) || needs.RequiredPSEditions is { Count: > 0 } editions && !editions.Contains("Desktop", StringComparer.OrdinalIgnoreCase))
+                ? AtComment(c => c.StartsWith("#requires", StringComparison.OrdinalIgnoreCase), "This stops the whole package, because it runs in Windows PowerShell 5.1 and this asks for a newer PowerShell.") : null,
+            AtComment(ScriptSigning.HasSignature, "PowerShell refuses to run anything after a signature block. Take the block out of the step."),
+        }.OfType<ScriptProblem>();
     }
 
     public static IReadOnlyList<ScriptProblem> Analyze(
         string script,
         PsadtCommandCatalog? catalog = null,
-        IReadOnlySet<string>? allowedCommands = null)
+        IReadOnlySet<string>? allowedCommands = null,
+        CancellationToken ct = default) => Analyze(ScriptSyntax.Parse(script), catalog, allowedCommands, ct);
+
+    private static List<ScriptProblem> Analyze(ParsedScript parsed, PsadtCommandCatalog? catalog, IReadOnlySet<string>? allowedCommands, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         catalog ??= PsadtCommandCatalog.Default;
-        var ast = Parser.ParseInput(script, out _, out var errors);
-        var problems = errors.Select(e => new ScriptProblem(e.Extent.StartLineNumber, e.Extent.StartColumnNumber, e.Message)).ToList();
-        if (errors.Length > 0)
+        var ast = parsed.Tree;
+        var problems = parsed.Problems.ToList();
+        if (problems.Count > 0)
         {
             return problems;
         }
@@ -43,8 +91,10 @@ public static class ScriptAnalyzer
             }
         }
 
+        var variables = new Lazy<IReadOnlyDictionary<string, VariableExpressionAst[]>>(() => VariablesByName(ast));
         foreach (var command in ast.FindAll(a => a is CommandAst, searchNestedScriptBlocks: true).Cast<CommandAst>())
         {
+            ct.ThrowIfCancellationRequested();
             var rawName = command.GetCommandName();
             if (rawName is null || !rawName.Contains("-ADT", StringComparison.OrdinalIgnoreCase))
             {
@@ -68,13 +118,7 @@ public static class ScriptAnalyzer
 
             if (!catalog.Contains(name))
             {
-                problems.Add(new ScriptProblem(
-                    command.Extent.StartLineNumber,
-                    command.Extent.StartColumnNumber,
-                    $"{name} isn't a PSAppDeployToolkit {catalog.ToolkitVersion} command.")
-                {
-                    IsUnknownCommand = true,
-                });
+                problems.Add(ScriptProblem.At(command.CommandElements[0].Extent, $"{name} isn't a PSAppDeployToolkit {catalog.ToolkitVersion} command.") with { IsUnknownCommand = true });
                 continue;
             }
 
@@ -86,8 +130,9 @@ public static class ScriptAnalyzer
             var resolvedByAst = new Dictionary<CommandParameterAst, string>(paramAsts.Count);
             var seenByCanonical = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-            void RecordParameter(string rawParam, int line, int column, CommandParameterAst? sourceAst = null)
+            void RecordParameter(string rawParam, IScriptExtent extent, CommandParameterAst? sourceAst = null)
             {
+                rawParam = ScriptSyntax.Restore(rawParam);
                 if (ResolveParameterOrCommon(info, rawParam, out var isCommon, out var ambiguous) is { } canonicalName)
                 {
                     if (seenByCanonical.TryGetValue(canonicalName, out var firstUsed))
@@ -95,7 +140,7 @@ public static class ScriptAnalyzer
                         var message = firstUsed.Equals(rawParam, StringComparison.OrdinalIgnoreCase)
                             ? $"{name} specifies -{rawParam} more than once."
                             : $"{name} can't specify -{firstUsed} and -{rawParam} together (they refer to the same parameter -{canonicalName}).";
-                        problems.Add(new ScriptProblem(line, column, message));
+                        problems.Add(ScriptProblem.At(extent, message));
                         return;
                     }
 
@@ -112,27 +157,27 @@ public static class ScriptAnalyzer
                 }
                 else if (ambiguous)
                 {
-                    problems.Add(new ScriptProblem(line, column, $"{name} parameter -{rawParam} is ambiguous."));
+                    problems.Add(ScriptProblem.At(extent, $"{name} parameter -{rawParam} is ambiguous."));
                 }
                 else
                 {
-                    problems.Add(new ScriptProblem(line, column, $"{name} has no parameter -{rawParam}."));
+                    problems.Add(ScriptProblem.At(extent, $"{name} has no parameter -{rawParam}."));
                 }
             }
 
             foreach (var paramAst in paramAsts)
             {
-                RecordParameter(paramAst.ParameterName, command.Extent.StartLineNumber, command.Extent.StartColumnNumber, paramAst);
+                RecordParameter(paramAst.ParameterName, paramAst.Extent, paramAst);
             }
 
             var allSplatsStatic = true;
             foreach (var splatAst in splatAsts)
             {
-                if (TryResolveStaticSplatKeys(command, splatAst) is { } splatKeys)
+                if (TryResolveStaticSplatKeys(command, splatAst, variables.Value) is { } splatKeys)
                 {
-                    foreach (var (key, line, column) in splatKeys)
+                    foreach (var key in splatKeys)
                     {
-                        RecordParameter(key, line, column);
+                        RecordParameter(key.Value, key.Extent);
                     }
                 }
                 else
@@ -144,12 +189,12 @@ public static class ScriptAnalyzer
             if (allSplatsStatic && problems.Count == before && !IsPipelineTarget(command))
             {
                 // Positional arguments make the combination ambiguous, so only check fully named calls.
-                if (!HasPositionalArguments(command, info, resolvedByAst))
+                if (!HasPositionalArguments(command.CommandElements.Skip(1), info, resolvedByAst))
                 {
                     var check = catalog.Check(name, resolved);
                     if (!check.IsValid)
                     {
-                        problems.Add(new ScriptProblem(command.Extent.StartLineNumber, command.Extent.StartColumnNumber, check.Message!));
+                        problems.Add(ScriptProblem.At(command.CommandElements[0].Extent, check.Message!));
                     }
                 }
             }
@@ -171,7 +216,7 @@ public static class ScriptAnalyzer
         return name;
     }
 
-    private static string NormalizeCommandName(string rawName, out bool hasForeignModulePrefix)
+    internal static string NormalizeCommandName(string rawName, out bool hasForeignModulePrefix)
     {
         hasForeignModulePrefix = false;
         var stripped = StripScopePrefix(rawName);
@@ -194,13 +239,13 @@ public static class ScriptAnalyzer
     private static bool IsPipelineTarget(CommandAst command) =>
         command.Parent is PipelineAst pipeline && pipeline.PipelineElements.Count > 1 && !ReferenceEquals(pipeline.PipelineElements[0], command);
 
-    private static bool HasPositionalArguments(
-        CommandAst command,
+    internal static bool HasPositionalArguments(
+        IEnumerable<CommandElementAst> elements,
         CommandInfo info,
-        Dictionary<CommandParameterAst, string> resolvedByAst)
+        IReadOnlyDictionary<CommandParameterAst, string> resolvedByAst)
     {
         var expectingArgument = false;
-        foreach (var element in command.CommandElements.Skip(1))
+        foreach (var element in elements)
         {
             if (element is VariableExpressionAst { Splatted: true })
             {
@@ -227,7 +272,28 @@ public static class ScriptAnalyzer
         return false;
     }
 
-    private static List<(string Key, int Line, int Column)>? TryResolveStaticSplatKeys(CommandAst command, VariableExpressionAst splatAst)
+    /// <summary>Where each variable is used, in the order of the script.</summary>
+    internal static IReadOnlyDictionary<string, VariableExpressionAst[]> VariablesByName(Ast tree) =>
+        tree.FindAll(a => a is VariableExpressionAst, searchNestedScriptBlocks: true).Cast<VariableExpressionAst>()
+            .GroupBy(v => v.VariablePath.UserPath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderBy(v => v.Extent.StartOffset).ToArray(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The index of the first item that starts at a position or after it. A long script can have thousands, one for every call.</summary>
+    private static int FirstFrom(IReadOnlyList<Ast> items, int position)
+    {
+        var (low, high) = (0, items.Count);
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            (low, high) = items[middle].Extent.StartOffset < position ? (middle + 1, high) : (low, middle);
+        }
+
+        return low;
+    }
+
+    /// <summary>The keys a splatted hashtable has for certain, or null when it can't be told without running the script.</summary>
+    /// <param name="variables">All variables in the script, from <see cref="VariablesByName"/>.</param>
+    internal static List<StringConstantExpressionAst>? TryResolveStaticSplatKeys(CommandAst command, VariableExpressionAst splatAst, IReadOnlyDictionary<string, VariableExpressionAst[]> variables)
     {
         var varName = splatAst.VariablePath.UserPath;
         if (string.IsNullOrWhiteSpace(varName))
@@ -236,7 +302,6 @@ public static class ScriptAnalyzer
         }
 
         Ast? current = command;
-        Ast? enclosingContainer = null;
         IReadOnlyList<StatementAst>? enclosingStatements = null;
         StatementAst? commandStatement = null;
         while (current is not null)
@@ -246,7 +311,6 @@ public static class ScriptAnalyzer
                 if (current.Parent is StatementBlockAst block)
                 {
                     commandStatement = stmt;
-                    enclosingContainer = block;
                     enclosingStatements = block.Statements;
                     break;
                 }
@@ -254,7 +318,6 @@ public static class ScriptAnalyzer
                 if (current.Parent is NamedBlockAst namedBlock)
                 {
                     commandStatement = stmt;
-                    enclosingContainer = namedBlock;
                     enclosingStatements = namedBlock.Statements;
                     break;
                 }
@@ -263,20 +326,15 @@ public static class ScriptAnalyzer
             current = current.Parent;
         }
 
-        if (enclosingContainer is null || enclosingStatements is null || commandStatement is null)
+        if (enclosingStatements is null || commandStatement is null)
         {
             return null;
         }
 
         AssignmentStatementAst? lastAssign = null;
-        foreach (var stmt in enclosingStatements)
+        for (var i = FirstFrom(enclosingStatements, commandStatement.Extent.StartOffset) - 1; i >= 0 && lastAssign is null; i--)
         {
-            if (stmt.Extent.StartOffset >= commandStatement.Extent.StartOffset)
-            {
-                break;
-            }
-
-            if (stmt is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst lhs } assign
+            if (enclosingStatements[i] is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst lhs } assign
                 && lhs.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase))
             {
                 lastAssign = assign;
@@ -300,19 +358,15 @@ public static class ScriptAnalyzer
         }
 
         // Disqualify if the variable is referenced anywhere between the assignment and the command call (mutations/reassignments).
-        var mutatedOrReferenced = enclosingContainer.FindAll(
-            a => a is VariableExpressionAst v
-                && a.Extent.StartOffset >= lastAssign.Extent.EndOffset
-                && a.Extent.EndOffset <= command.Extent.StartOffset
-                && !ReferenceEquals(a, splatAst)
-                && v.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase),
-            searchNestedScriptBlocks: true).Any();
+        var uses = variables[varName];
+        var next = FirstFrom(uses, lastAssign.Extent.EndOffset);
+        var mutatedOrReferenced = next < uses.Length && uses[next].Extent.EndOffset <= command.Extent.StartOffset;
         if (mutatedOrReferenced)
         {
             return null;
         }
 
-        var keys = new List<(string Key, int Line, int Column)>(table.KeyValuePairs.Count);
+        var keys = new List<StringConstantExpressionAst>(table.KeyValuePairs.Count);
         foreach (var (keyAst, _) in table.KeyValuePairs)
         {
             if (keyAst is not StringConstantExpressionAst constantKey)
@@ -320,13 +374,13 @@ public static class ScriptAnalyzer
                 return null;
             }
 
-            keys.Add((constantKey.Value, keyAst.Extent.StartLineNumber, keyAst.Extent.StartColumnNumber));
+            keys.Add(constantKey);
         }
 
         return keys;
     }
 
-    private static string? ResolveParameterOrCommon(CommandInfo info, string name, out bool isCommon, out bool ambiguous)
+    internal static string? ResolveParameterOrCommon(CommandInfo info, string name, out bool isCommon, out bool ambiguous)
     {
         isCommon = false;
         ambiguous = false;
@@ -369,7 +423,7 @@ public static class ScriptAnalyzer
         return null;
     }
 
-    private static readonly (string Name, string[] Aliases, bool IsSwitch)[] CommonParameterDefinitions =
+    internal static readonly (string Name, string[] Aliases, bool IsSwitch)[] CommonParameterDefinitions =
     [
         ("Verbose", ["vb"], true),
         ("Debug", ["db"], true),

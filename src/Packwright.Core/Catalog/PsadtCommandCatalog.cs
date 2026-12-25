@@ -13,7 +13,7 @@ namespace Packwright.Core.Catalog;
 /// </summary>
 public sealed class PsadtCommandCatalog
 {
-    private const string AllSets = "__AllParameterSets";
+    internal const string AllSets = "__AllParameterSets";
 
     private static readonly Lazy<PsadtCommandCatalog> DefaultInstance = new(LoadEmbedded);
     private static readonly ConcurrentDictionary<string, CachedCatalog> ToolkitCache = new(StringComparer.OrdinalIgnoreCase);
@@ -42,6 +42,8 @@ public sealed class PsadtCommandCatalog
     public bool IsFromToolkit { get; }
 
     public IEnumerable<string> CommandNames => _commands.Keys.Order(StringComparer.OrdinalIgnoreCase);
+
+    public IEnumerable<CommandInfo> Commands => _commands.Values;
 
     public bool Contains(string command) => _commands.ContainsKey(command);
 
@@ -736,8 +738,40 @@ public sealed record CommandInfo(string Name, string? DefaultParameterSet, IRead
     public ParameterInfo? Find(string name) =>
         Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
         ?? Parameters.FirstOrDefault(p => p.Aliases.Contains(name, StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The parameters that can still be added to a call, and how much it needs each. Those that only belong to parameter
+    /// sets the call has already ruled out are left out.
+    /// </summary>
+    /// <param name="used">Parameters the call has.</param>
+    public IReadOnlyList<(ParameterInfo Parameter, ParameterNeed Need)> Remaining(IReadOnlyCollection<ParameterInfo> used)
+    {
+        static bool InEverySet(ParameterInfo p) => p.Sets.ContainsKey(PsadtCommandCatalog.AllSets);
+        var sets = Parameters.SelectMany(p => p.Sets.Keys).Where(s => s != PsadtCommandCatalog.AllSets).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var open = sets.Where(s => used.All(p => InEverySet(p) || p.Sets.ContainsKey(s))).ToList();
+
+        // The parameters already there don't go together, so nothing is ruled out until that's put right.
+        open = open.Count == 0 ? sets : open;
+
+        // Once a set has everything it needs, the call works without the parameters that others would need.
+        var isComplete = open.Any(s => Parameters.All(p => !p.Sets.GetValueOrDefault(s) || used.Contains(p)));
+        return Parameters
+            .Where(p => !used.Contains(p) && (InEverySet(p) || open.Any(p.Sets.ContainsKey)))
+            .Select(p => (p, p.Sets.GetValueOrDefault(PsadtCommandCatalog.AllSets) || (open.Count > 0 && open.All(s => p.Sets.GetValueOrDefault(s))) ? ParameterNeed.Required
+                : !isComplete && open.Any(s => p.Sets.GetValueOrDefault(s)) ? ParameterNeed.OneOfSeveral
+                : ParameterNeed.Optional))
+            .ToList();
+    }
 }
 
+public enum ParameterNeed
+{
+    Required,
+
+    /// <summary>The call needs this parameter or another one like it.</summary>
+    OneOfSeveral,
+    Optional,
+}
 public sealed record ParameterInfo(string Name, string Type, IReadOnlyDictionary<string, bool> Sets, IReadOnlyList<string> ValidValues, IReadOnlyList<string> Aliases)
 {
     public bool IsSwitch => Type == "switch";

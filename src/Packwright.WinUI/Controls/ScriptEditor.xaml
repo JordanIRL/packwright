@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Controls.ScriptEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:vm="using:Packwright.App.ViewModels">
+    <StackPanel>
+        <TextBlock Style="{StaticResource FieldLabelStyle}" Text="{x:Bind Field.Label, Mode=OneWay}" TextWrapping="Wrap" />
+        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="6" Margin="0,0,0,8">
+            <!-- These leave the caret and the open list alone when they're clicked. -->
+            <Button x:Name="SuggestButton" Click="OnSuggest" AllowFocusOnInteraction="False" Padding="10,5" AutomationProperties.Name="Suggestions"
+                    ToolTipService.ToolTip="List the toolkit commands, parameters and snippets that can go in at the caret">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:GlyphIcon IconKey="list-tree" GlyphSize="13" />
+                    <TextBlock Text="Suggestions" FontSize="12.5" />
+                </StackPanel>
+            </Button>
+            <Button Click="OnInsertSnippet" Padding="10,5" AutomationProperties.Name="Insert snippet"
+                    ToolTipService.ToolTip="Put saved PowerShell at the caret or in place of the selection">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:GlyphIcon IconKey="code" GlyphSize="13" />
+                    <TextBlock Text="Insert snippet" FontSize="12.5" />
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource SubtleButtonStyle}" Click="OnSaveSnippet" Padding="10,5" AutomationProperties.Name="Save as snippet"
+                    ToolTipService.ToolTip="Save the selected PowerShell, or all of it, to use again">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:GlyphIcon IconKey="save" GlyphSize="13" />
+                    <TextBlock Text="Save as snippet" FontSize="12.5" />
+                </StackPanel>
+            </Button>
+        </c:WrapPanel>
+
+        <Grid>
+            <TextBox x:Name="Box" Style="{StaticResource CodeTextBoxStyle}" AcceptsReturn="True" TextWrapping="NoWrap" IsSpellCheckEnabled="False"
+                     MinHeight="180" MaxHeight="420" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                     Text="{x:Bind Field.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     PlaceholderText="{x:Bind Field.Placeholder, Mode=OneWay}"
+                     AutomationProperties.Name="{x:Bind Field.Label, Mode=OneWay}"
+                     PreviewKeyDown="OnKeyDown" TextChanging="OnTextChanging" SelectionChanged="OnSelectionChanged" LostFocus="OnLostFocus"
+                     EffectiveViewportChanged="OnViewportChanged" />
+            <Popup x:Name="SuggestionPopup" ShouldConstrainToRootBounds="True">
+                <Border x:Name="SuggestionCard" Width="460" MaxHeight="264" Padding="0,4"
+                        Background="{ThemeResource SolidBackgroundFillColorQuarternaryBrush}"
+                        BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1"
+                        CornerRadius="{StaticResource OverlayCornerRadius}" SizeChanged="OnSuggestionsSized">
+                    <Grid>
+                        <ListView x:Name="SuggestionRows" ItemsSource="{x:Bind Field.Editor.Suggestions, Mode=OneWay}"
+                                  SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OnSuggestionClick"
+                                  IsTabStop="False" AllowFocusOnInteraction="False" SingleSelectionFollowsFocus="False"
+                                  Visibility="{x:Bind local:Bind.Collapsed(Field.Editor.HasMessage), Mode=OneWay}"
+                                  AutomationProperties.Name="Suggestions">
+                            <ListView.ItemContainerTransitions>
+                                <TransitionCollection />
+                            </ListView.ItemContainerTransitions>
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="12,0" />
+                                    <Setter Property="MinHeight" Value="30" />
+                                    <Setter Property="IsTabStop" Value="False" />
+                                    <Setter Property="AllowFocusOnInteraction" Value="False" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SuggestionViewModel">
+                                    <Grid ColumnSpacing="10" AutomationProperties.Name="{x:Bind Name}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" MaxWidth="290" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="13" Tone="Muted" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind Label}" FontFamily="{x:Bind local:Bind.CodeFont(IsCode)}" FontSize="13"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" HorizontalAlignment="Right"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5" Margin="14,8" Text="{x:Bind Field.Editor.Message, Mode=OneWay}" TextWrapping="Wrap"
+                                   Visibility="{x:Bind local:Bind.Visible(Field.Editor.HasMessage), Mode=OneWay}" />
+                    </Grid>
+                </Border>
+            </Popup>
+        </Grid>
+
+        <TextBlock Style="{StaticResource HelpTextStyle}" Text="{x:Bind Field.Help, Mode=OneWay}"
+                   Visibility="{x:Bind local:Bind.Visible(Field.HasHelp), Mode=OneWay}" />
+
+        <!-- Below the script, so it stays where it is while mistakes come and go. -->
+        <ItemsControl ItemsSource="{x:Bind Field.Editor.Problems, Mode=OneWay}" Margin="0,6,0,0" IsTabStop="False"
+                      Visibility="{x:Bind local:Bind.Visible(Field.Editor.HasProblems), Mode=OneWay}" AutomationProperties.Name="Mistakes in the script">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ScriptMistakeViewModel">
+                    <Button Style="{StaticResource SubtleButtonStyle}" Click="OnShowMistake" Tag="{x:Bind}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            Padding="6,5" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" ToolTipService.ToolTip="Show it in the script">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <c:GlyphIcon IconKey="{x:Bind Icon, Mode=OneWay}" GlyphSize="14" Tone="{x:Bind Tone, Mode=OneWay}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind Text, Mode=OneWay}" FontSize="12.5" TextWrapping="Wrap" />
+                        </Grid>
+                    </Button>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0,6,0,0" Text="{x:Bind Field.Editor.Status, Mode=OneWay}"
+                   Visibility="{x:Bind local:Bind.Visible(Field.Editor.HasStatus), Mode=OneWay}" />
+    </StackPanel>
+</UserControl>

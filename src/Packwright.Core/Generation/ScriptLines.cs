@@ -1,4 +1,5 @@
 using System.Management.Automation.Language;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Generation;
 
@@ -11,8 +12,7 @@ public static class ScriptLines
     /// </summary>
     public static HashSet<int> InsideText(string script)
     {
-        Parser.ParseInput(script, out var tokens, out _);
-        return tokens
+        return ScriptSyntax.Parse(script).Tokens
             .Where(t => t is StringToken && t.Extent.EndLineNumber > t.Extent.StartLineNumber)
             .SelectMany(t => Enumerable.Range(t.Extent.StartLineNumber, t.Extent.EndLineNumber - t.Extent.StartLineNumber))
             .ToHashSet();

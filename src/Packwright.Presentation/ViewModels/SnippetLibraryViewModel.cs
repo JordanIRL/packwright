@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
 using Packwright.Core.Catalog;
+using Packwright.Core.Editing;
 using Packwright.Core.Library;
 using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
@@ -17,6 +18,10 @@ public sealed class SnippetLibraryViewModel : SavedLibraryViewModel<Snippet>
     protected override FileType FileType => FileTypes.Snippets;
 
     protected override string DeleteMessage => "Steps that already use this PowerShell keep it. The snippet can't be brought back unless you exported it.";
+
+    /// <summary>People's own snippets and the examples, for the list in the script editor.</summary>
+    internal IReadOnlyList<Suggestion> ToSuggestions() =>
+        [.. Items.Select(s => Suggestion.ForSnippet(s, isExample: false)), .. SnippetExamples.All.Select(s => Suggestion.ForSnippet(s, isExample: true))];
 
     /// <summary>True when the word is the whole prefix of a snippet or example.</summary>
     internal bool IsPrefix(string word)
@@ -107,7 +112,7 @@ public sealed class SnippetLibraryViewModel : SavedLibraryViewModel<Snippet>
             }
         }
 
-        return script => ScriptAnalyzer.Analyze(script.ReplaceLineEndings("\n"), catalog, commands).Select(p => $"Line {p.Line}: {p.Message}").Distinct().ToList();
+        return script => ScriptAnalyzer.AnalyzeStep(script.ReplaceLineEndings("\n"), catalog, commands).Select(p => $"Line {p.Line}: {p.Message}").Distinct().ToList();
     }
 
     private async Task<Snippet?> EditAsync(string title, Snippet snippet)

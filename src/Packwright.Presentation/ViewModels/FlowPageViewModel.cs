@@ -188,6 +188,12 @@ public sealed partial class FlowPageViewModel : PageViewModel
         var welcome = ux.GetWelcome(Type);
         var hasProcesses = ux.ProcessesToClose.Any(p => !string.IsNullOrWhiteSpace(p.Name));
         var before = new List<ToolkitAction>();
+        var upgrade = Type == DeploymentType.Install && project.Upgrade.IsActive ? UpgradePlan.For(project) : null;
+        if (upgrade is not null)
+        {
+            before.Add(new ToolkitAction("Check installed versions", Capitalise(string.Join(" and ", UpgradeSummary(upgrade))) + ".", "scan-search", Upgrade: true));
+        }
+
         if (welcome.Mode == WelcomeMode.Always || (welcome.Mode == WelcomeMode.WhenAppsToClose && hasProcesses))
         {
             var parts = new List<string>();
@@ -221,6 +227,17 @@ public sealed partial class FlowPageViewModel : PageViewModel
             before.Add(new ToolkitAction("Progress window", summary, "loader-circle", ExperienceTab: ExperienceTab.Progress));
         }
 
+        if (upgrade is { RemovesApps: true })
+        {
+            var apps = upgrade.LegacyApps.Select(a => a.Label).ToList();
+            if (upgrade.Older == OlderVersionAction.Remove)
+            {
+                apps.Insert(0, $"{upgrade.App.Label} before {upgrade.App.Below}");
+            }
+
+            before.Add(new ToolkitAction("Uninstall what it replaces", $"{string.Join(", ", apps)}, when installed.", "trash", Upgrade: true));
+        }
+
         var after = new List<ToolkitAction>();
         foreach (var marker in RegistryTarget.Markers(project, Type))
         {
@@ -243,6 +260,23 @@ public sealed partial class FlowPageViewModel : PageViewModel
         Phases[2].ToolkitAfter = after;
     }
 
+    private static IEnumerable<string> UpgradeSummary(UpgradePlan plan)
+    {
+        if (plan.Newer == NewerVersionAction.Skip)
+        {
+            yield return "finishes when a newer version is installed";
+        }
+        else if (plan.Newer == NewerVersionAction.Stop)
+        {
+            yield return "stops when a newer version is installed";
+        }
+
+        if (plan.RemovesApps)
+        {
+            yield return "finds what to uninstall first";
+        }
+    }
+
     private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     [RelayCommand]
@@ -263,7 +297,11 @@ public sealed partial class FlowPageViewModel : PageViewModel
     [RelayCommand]
     private void EditToolkitAction(ToolkitAction action)
     {
-        if (action.Marker is { } marker)
+        if (action.Upgrade)
+        {
+            _main.GoToSection("upgrade");
+        }
+        else if (action.Marker is { } marker)
         {
             _main.Navigate<DetectionPageViewModel>();
             var detection = _main.CurrentPage as DetectionPageViewModel
@@ -700,9 +738,9 @@ public sealed partial class PhaseViewModel : ObservableObject
     private Task SaveGroup() => _page.Main.StepGroups.SaveFromAsync(_page.Session.Project, this);
 }
 
-public sealed record ToolkitAction(string Title, string Detail, string Icon, DetectionRule? Marker = null, ExperienceTab? ExperienceTab = null)
+public sealed record ToolkitAction(string Title, string Detail, string Icon, DetectionRule? Marker = null, ExperienceTab? ExperienceTab = null, bool Upgrade = false)
 {
-    public string Origin => Marker is null ? "   toolkit" : "   Detection";
+    public string Origin => Upgrade ? "   Upgrade" : Marker is null ? "   toolkit" : "   Detection";
 
     public string ChangeActionLabel => $"Change {Title}";
 }

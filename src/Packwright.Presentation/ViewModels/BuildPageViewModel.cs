@@ -45,7 +45,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         intune.PropertyChanged += OnIntunePropertyChanged;
         _session.PropertyChanged += OnSessionPropertyChanged;
         Log.CollectionChanged += OnLogCollectionChanged;
-        Scenarios = SandboxConfig.Scenarios.Select(s => new TestScenarioOption(s)).ToList();
+        Scenarios = SandboxConfig.Scenarios.Append(TestScenario.Upgrade).Select(s => new TestScenarioOption(s)).ToList();
         SelectedScenario = Scenarios[0];
         SelectedScenario.IsSelected = true;
         _resultsTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(3), () => _ = RefreshReportsAsync());
@@ -167,7 +167,95 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             option.IsSelected = ReferenceEquals(option, value);
         }
+
+        OnPropertyChanged(nameof(IsUpgradeScenario));
+        OnPropertyChanged(nameof(CanRunTest));
+        RunTestCommand.NotifyCanExecuteChanged();
     }
+
+    public void SelectScenario(TestScenario scenario) => SelectedScenario = Scenarios.First(s => s.Scenario == scenario);
+
+    // ------------------------------------------------------------------ upgrade test
+
+    private PreviousPackage? _previous;
+
+    public bool IsUpgradeScenario => SelectedScenario.Scenario == TestScenario.Upgrade;
+
+    public bool HasPrevious => _previous is not null;
+
+    /// <summary>The package that's installed first, such as "Contoso Agent 2.3.0".</summary>
+    public string PreviousTitle => _previous?.Title ?? "No previous package chosen";
+
+    public string PreviousDetail => _previous?.Folder ?? "Choose the output folder of an earlier build. A project saved with Save as… before you updated the installer still has one.";
+
+    /// <summary>Why the chosen folder can't be used.</summary>
+    [ObservableProperty] public partial string PreviousProblem { get; private set; } = string.Empty;
+
+    public bool HasPreviousProblem => PreviousProblem.Length > 0;
+
+    partial void OnPreviousProblemChanged(string value) => OnPropertyChanged(nameof(HasPreviousProblem));
+
+    /// <summary>What the test should show, going by both versions and the upgrade rules.</summary>
+    public string ExpectationText => _previous is { } previous ? UpgradeTest.Describe(Project, previous) : string.Empty;
+
+    /// <summary>Which two packages the selected report is about. Empty for tests of this package on its own.</summary>
+    public string SelectedReportInputs => SelectedReport?.InputsText ?? string.Empty;
+
+    public bool HasSelectedReportInputs => SelectedReportInputs.Length > 0;
+
+    [RelayCommand]
+    private async Task ChoosePrevious()
+    {
+        var folder = await _main.Dialogs.PickFolderAsync("Choose the output folder of an earlier build");
+        if (folder is null || _main.Session != _session)
+        {
+            return;
+        }
+
+        // Keep the package that works when the new choice doesn't.
+        if (await ReadPreviousAsync(folder) is { } previous)
+        {
+            _previous = previous;
+            _main.RecordStatus(_session, st => st.PreviousPackage = previous.Folder);
+            RaisePrevious();
+        }
+    }
+
+    /// <summary>Reads the chosen package again, as it may have been rebuilt or moved since.</summary>
+    internal async Task RefreshPreviousAsync()
+    {
+        var folder = Project.Status.PreviousPackage;
+        _previous = string.IsNullOrWhiteSpace(folder) ? null : await ReadPreviousAsync(folder);
+        RaisePrevious();
+    }
+
+    private async Task<PreviousPackage?> ReadPreviousAsync(string folder)
+    {
+        try
+        {
+            var previous = await Task.Run(() => PreviousPackage.Read(folder));
+            PreviousProblem = UpgradeTest.Problem(Project, previous, Project.Status.LastBuildOutput) ?? string.Empty;
+            return HasPreviousProblem ? null : previous;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            PreviousProblem = ex.Message;
+            return null;
+        }
+    }
+
+    private void RaisePrevious()
+    {
+        OnPropertyChanged(nameof(HasPrevious));
+        OnPropertyChanged(nameof(PreviousTitle));
+        OnPropertyChanged(nameof(PreviousDetail));
+        OnPropertyChanged(nameof(ExpectationText));
+        OnPropertyChanged(nameof(CanRunTest));
+        RunTestCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand]
+    private void OpenUpgradeRules() => _main.GoToSection("upgrade");
 
     public ObservableCollection<TestReport> Reports { get; } = [];
 
@@ -458,6 +546,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsHistoricalReport));
         OnPropertyChanged(nameof(IsCleanupRebuild));
         OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
+        OnPropertyChanged(nameof(SelectedReportInputs));
+        OnPropertyChanged(nameof(HasSelectedReportInputs));
         OnPropertyChanged(nameof(SelectedChecks));
         OnPropertyChanged(nameof(SelectedRuns));
         OnPropertyChanged(nameof(SelectedHasLeftovers));
@@ -530,6 +620,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
+        // Once the test that was started has results, they say how it's going.
+        if (_reportsBeforeTest is { } before && reports.Any(r => !before.Contains(r.Folder)))
+        {
+            _reportsBeforeTest = null;
+            TestResult = string.Empty;
+        }
+
         var selectedFolder = SelectedReport?.Folder;
         var changed = reports.Count != Reports.Count
             || reports.Zip(Reports).Any(p => ReportsDiffer(p.First, p.Second));
@@ -598,6 +695,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
+        RecordLatestUpgradeTest();
         var latest = TestReport.LatestForBuild(Reports, Project.Status);
         var previous = Project.Status.LastTest;
         if (latest?.Finished is { } finished && (previous is null || previous.BuildId != latest.BuildId || previous.Finished < finished))
@@ -622,6 +720,30 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 _main.ShowToast(latest.Succeeded ? $"{latest.Title} test passed." : $"{latest.Title} test: {latest.Summary}.");
             }
         }
+    }
+
+    /// <summary>Keeps the result of an upgrade test apart, as it doesn't show that the package works on its own.</summary>
+    private void RecordLatestUpgradeTest()
+    {
+        var latest = TestReport.LatestUpgradeForBuild(Reports, Project.Status);
+        var recorded = Project.Status.LastUpgradeTest;
+        if (latest is not { Finished: { } finished, Previous: { } previous } || (recorded?.BuildId == latest.BuildId && recorded?.Finished >= finished))
+        {
+            return;
+        }
+
+        _main.RecordStatus(_session, st => st.LastUpgradeTest = new UpgradeTestSummary
+        {
+            BuildId = latest.BuildId,
+            Previous = previous.App,
+            PreviousFingerprint = previous.Fingerprint,
+            Target = latest.Target?.App ?? Project.App.NameWithVersion,
+            Finished = finished,
+            Passed = latest.PassedCount,
+            Warnings = latest.WarningCount,
+            Failed = latest.FailedCount,
+        });
+        _main.ShowToast(latest.Succeeded ? $"Upgrade from {previous.App} passed." : $"Upgrade from {previous.App}: {latest.Summary}.");
     }
 
     /// <summary>Keeps what the test saw the app add to Installed apps, which isn't part of the package.</summary>
@@ -687,10 +809,18 @@ public sealed partial class BuildPageViewModel : PageViewModel
         return true;
     }
 
-    [RelayCommand(CanExecute = nameof(CanUseSandbox))]
+    /// <summary>An upgrade test also needs a package to upgrade from.</summary>
+    public bool CanRunTest => CanUseSandbox && (!IsUpgradeScenario || HasPrevious);
+
+    [RelayCommand(CanExecute = nameof(CanRunTest))]
     private async Task RunTest()
     {
-        if (!await VerifyBuildAsync() || _main.Session != _session || !CanUseSandbox || SandboxPath is not { } sandbox)
+        if (!await VerifyBuildAsync() || _main.Session != _session || !CanRunTest || SandboxPath is not { } sandbox)
+        {
+            return;
+        }
+
+        if (IsUpgradeScenario && !await PrepareUpgradeTestAsync(sandbox))
         {
             return;
         }
@@ -702,10 +832,37 @@ public sealed partial class BuildPageViewModel : PageViewModel
             return;
         }
 
-        TestResult = "Windows Sandbox is starting. Results appear here as each check finishes.";
+        NoteTestStarted();
         if (_main.CurrentPage == this)
         {
             _resultsTimer.Start();
+        }
+    }
+
+    /// <summary>The results that were there when a test was started. Null when none is starting.</summary>
+    private HashSet<string>? _reportsBeforeTest;
+
+    internal void NoteTestStarted()
+    {
+        _reportsBeforeTest = Reports.Select(r => r.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        TestResult = "Windows Sandbox is starting. Results appear here as each check finishes.";
+    }
+
+    /// <summary>Writes the test for the chosen package. It isn't part of the build, so choosing another package needs no rebuild.</summary>
+    internal async Task<bool> PrepareUpgradeTestAsync(string sandbox)
+    {
+        try
+        {
+            var project = ProjectSerializer.Snapshot(Project);
+            var package = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(sandbox))!, "Package");
+            await Task.Run(() => UpgradeTest.Prepare(project, project.Status.PreviousPackage, package, sandbox));
+            return _main.Session == _session;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            TestResult = ex.Message;
+            await RefreshPreviousAsync();
+            return false;
         }
     }
 
@@ -857,6 +1014,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
     public string PreviousVersionText => PreviousVersion is { } previous
         ? $"Last published from this project: {previous.Title}, on {previous.PublishedAt.ToLocalTime():d MMM yyyy}."
         : string.Empty;
+
+    /// <summary>Says when Intune and the package would both uninstall the previous version. Empty when only one does.</summary>
+    public string DuplicateRemovalText => UpgradePlan.RemovedByIntune(Project) is { } name
+        ? $"This package uninstalls {name} itself, under Deployment → Upgrade. Leave one of the two on."
+        : string.Empty;
+
+    public bool HasDuplicateRemoval => DuplicateRemovalText.Length > 0;
 
     /// <summary>Supersedence does nothing on a device until the new version is assigned to it.</summary>
     public bool ShowAssignmentReminder => HasPreviousVersion && SupersedePrevious && !CopyAssignments;
@@ -1042,6 +1206,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasPreviousVersion));
         OnPropertyChanged(nameof(PreviousVersionText));
         OnPropertyChanged(nameof(ShowAssignmentReminder));
+        OnPropertyChanged(nameof(DuplicateRemovalText));
+        OnPropertyChanged(nameof(HasDuplicateRemoval));
         OnPropertyChanged(nameof(IsPublished));
         OnPropertyChanged(nameof(PublishedAppId));
         OnPropertyChanged(nameof(PublishedText));
@@ -1092,6 +1258,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(SandboxPath));
         OnPropertyChanged(nameof(IntuneFolder));
         OnPropertyChanged(nameof(CanUseSandbox));
+        OnPropertyChanged(nameof(CanRunTest));
+        OnPropertyChanged(nameof(ExpectationText));
         OnPropertyChanged(nameof(ShowTestCard));
         OnPropertyChanged(nameof(ShowPublishCard));
     }
@@ -1233,6 +1401,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         RefreshChecks();
         RefreshOutputs();
         RefreshReports();
+        _ = RefreshPreviousAsync();
         foreach (var group in LeftoverGroups)
         {
             group.Refresh();

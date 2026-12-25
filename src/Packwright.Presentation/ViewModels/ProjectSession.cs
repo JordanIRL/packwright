@@ -123,6 +123,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         TrackFlow(project.Install);
         TrackFlow(project.Uninstall);
         TrackFlow(project.Repair);
+        TrackObject(project.Upgrade);
+        TrackCollection(project.Upgrade.LegacyApps);
         TrackObject(project.Detection);
         TrackObject(project.Detection.Requirements);
         TrackCollection(project.Detection.Rules);

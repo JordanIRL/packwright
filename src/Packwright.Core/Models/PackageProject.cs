@@ -37,6 +37,10 @@ public partial class PackageProject : ObservableObject
     [ObservableProperty]
     public partial DeploymentFlow Repair { get; set; } = new();
 
+    /// <summary>What the install does with other versions of the app, and with apps this one replaces.</summary>
+    [ObservableProperty]
+    public partial UpgradeSettings Upgrade { get; set; } = new();
+
     [ObservableProperty]
     public partial DetectionSettings Detection { get; set; } = new();
 

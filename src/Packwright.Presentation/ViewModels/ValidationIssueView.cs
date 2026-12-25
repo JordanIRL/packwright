@@ -21,6 +21,7 @@ public sealed record ValidationIssueView(ValidationIssue Issue)
         IssueArea.Install => "Install",
         IssueArea.Uninstall => "Uninstall",
         IssueArea.Repair => "Repair",
+        IssueArea.Upgrade => "Upgrade",
         IssueArea.Detection => "Detection",
         IssueArea.Intune => "Intune",
         IssueArea.Toolkit => "Toolkit",

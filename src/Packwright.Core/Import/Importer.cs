@@ -367,6 +367,7 @@ internal sealed partial class Importer
             "Update-PackwrightRegistryEntry",
         };
         standard.UnionWith(LiveProgress.HelperFunctionNames);
+        standard.UnionWith(UpgradeScript.FunctionNames);
         foreach (var fn in _ast.EndBlock.Statements.OfType<FunctionDefinitionAst>().Where(f => !standard.Contains(f.Name)))
         {
             _result.Add(IssueSeverity.Warning, $"The script defines its own function {fn.Name}. Move it into PSAppDeployToolkit.Extensions or a script step so the steps that use it keep working.", fn.Extent.StartLineNumber);
@@ -571,6 +572,17 @@ internal sealed partial class Importer
     private Outcome? TryImport(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
     {
         var statement = statements[index];
+
+        // Packwright's own upgrade rules. They hold patterns rather than what someone typed, so they're chosen again.
+        if (statement is AssignmentStatementAst { Left: var left } && AssignedVariable(left) is UpgradeScript.RulesVariable or UpgradeScript.AppsVariable)
+        {
+            if (AssignedVariable(left) == UpgradeScript.RulesVariable)
+            {
+                _result.Add(IssueSeverity.Warning, "The package's upgrade rules weren't imported. Choose them again under Deployment → Upgrade.", statement.Extent.StartLineNumber);
+            }
+
+            return new Outcome();
+        }
 
         // Packwright's generated retry wrapper ($retryAttempt = 0; while ($true) { try { ...; break } catch { ... } }).
         if (TryImportRetry(type, phase, statements, index, remaining) is { } retryOutcome)
@@ -1278,6 +1290,11 @@ internal sealed partial class Importer
         if (command.Equals("Update-PackwrightProgress", StringComparison.OrdinalIgnoreCase))
         {
             _project.Experience.GetProgress(type).LiveProgress = true;
+            return new Outcome();
+        }
+
+        if (command.Equals("Remove-PackwrightUpgradeApp", StringComparison.OrdinalIgnoreCase))
+        {
             return new Outcome();
         }
 

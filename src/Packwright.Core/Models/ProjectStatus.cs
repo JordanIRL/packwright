@@ -20,6 +20,12 @@ public partial class ProjectStatus : ObservableObject
     [ObservableProperty] public partial string LastBuildOutput { get; set; } = string.Empty;
 
     [ObservableProperty] public partial TestSummary? LastTest { get; set; }
+
+    /// <summary>The built package of an earlier version, chosen to test an upgrade from. It never goes into this package.</summary>
+    [ObservableProperty] public partial string PreviousPackage { get; set; } = string.Empty;
+
+    /// <summary>The latest upgrade test. Kept apart from <see cref="LastTest"/>, as it says nothing about a clean install.</summary>
+    [ObservableProperty] public partial UpgradeTestSummary? LastUpgradeTest { get; set; }
 }
 
 /// <summary>The outcome of the latest package test.</summary>
@@ -34,6 +40,26 @@ public sealed class TestSummary
 
     /// <summary>Fingerprint of the build that was tested.</summary>
     public string Fingerprint { get; set; } = string.Empty;
+}
+
+/// <summary>The outcome of the latest upgrade test, and the two packages it used.</summary>
+public sealed class UpgradeTestSummary
+{
+    public Guid? BuildId { get; set; }
+
+    /// <summary>The name and version of the package that was installed first.</summary>
+    public string Previous { get; set; } = string.Empty;
+
+    /// <summary>Identifies the files of the package that was installed first.</summary>
+    public string PreviousFingerprint { get; set; } = string.Empty;
+
+    /// <summary>The name and version of the package that was installed over it.</summary>
+    public string Target { get; set; } = string.Empty;
+
+    public DateTimeOffset Finished { get; set; }
+    public int Passed { get; set; }
+    public int Warnings { get; set; }
+    public int Failed { get; set; }
 }
 
 public static class ProjectFingerprint
@@ -109,6 +135,12 @@ public static class ProjectFingerprint
         node.Remove("status");
         node.Remove("notes");
         node.Remove("publishing");
+
+        // Upgrade rules that do nothing leave the package as it was, so builds from before they existed still count.
+        if (!project.Upgrade.IsActive)
+        {
+            node.Remove("upgrade");
+        }
 
         // Match existing build hashes when the retired Company Portal overrides were empty.
         // A project with custom overrides will need to rebuild using its application details.

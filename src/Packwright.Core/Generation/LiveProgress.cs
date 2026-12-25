@@ -137,7 +137,7 @@ public static class LiveProgress
         var hasExe = workSteps.Any(IsLiveProcessStep);
 
         var phasesWithWork = 0;
-        if (preSteps.Any(s => !IsManualProgressStep(s)))
+        if (preSteps.Any(s => !IsManualProgressStep(s)) || (type == DeploymentType.Install && project.Upgrade.RemovesApps))
         {
             phasesWithWork++;
         }

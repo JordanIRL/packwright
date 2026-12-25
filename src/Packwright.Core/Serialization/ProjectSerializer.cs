@@ -116,6 +116,19 @@ public static class ProjectSerializer
         SanitizeFlow(project.Uninstall);
         project.Repair ??= new DeploymentFlow();
         SanitizeFlow(project.Repair);
+        project.Upgrade ??= new UpgradeSettings();
+        project.Upgrade.LegacyApps ??= [];
+        RemoveNulls(project.Upgrade.LegacyApps);
+        foreach (var app in project.Upgrade.LegacyApps)
+        {
+            app.Name ??= string.Empty;
+            app.Publisher ??= string.Empty;
+            app.ProductCode ??= string.Empty;
+            app.FromVersion ??= string.Empty;
+            app.BelowVersion ??= string.Empty;
+            app.Arguments ??= string.Empty;
+        }
+
         project.Detection ??= new DetectionSettings();
         project.Detection.Rules ??= [];
         RemoveNulls(project.Detection.Rules);

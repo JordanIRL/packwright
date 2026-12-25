@@ -15,6 +15,9 @@ public enum TestScenario
 
     /// <summary>Install showing every dialog, as people will see it.</summary>
     Interactive,
+
+    /// <summary>Install a previous package first and this one over it.</summary>
+    Upgrade,
 }
 
 /// <summary>
@@ -26,24 +29,29 @@ public static class SandboxConfig
 {
     public const string SandboxPackageFolder = @"C:\Package";
     public const string SandboxToolsFolder = @"C:\Packwright";
+    public const string SandboxPreviousFolder = @"C:\PreviousPackage";
 
-    public static readonly IReadOnlyList<TestScenario> Scenarios = Enum.GetValues<TestScenario>();
+    /// <summary>The tests every build has a launcher for. An upgrade also needs a previous package: see <see cref="UpgradeTest"/>.</summary>
+    public static readonly IReadOnlyList<TestScenario> Scenarios = [TestScenario.Lifecycle, TestScenario.Interactive];
 
     public static string FileName(TestScenario scenario) => scenario switch
     {
         TestScenario.Lifecycle => "Test-Lifecycle.wsb",
+        TestScenario.Upgrade => "Test-Upgrade.wsb",
         _ => "Test-Interactive.wsb",
     };
 
     public static string Title(TestScenario scenario) => scenario switch
     {
         TestScenario.Lifecycle => "Full lifecycle",
+        TestScenario.Upgrade => "Upgrade from a previous version",
         _ => "Install as people see it",
     };
 
     public static string Description(TestScenario scenario) => scenario switch
     {
         TestScenario.Lifecycle => "Installs, installs again over itself, repairs and uninstalls, checking detection, Installed apps, run time and leftovers.",
+        TestScenario.Upgrade => "Installs a previous package first and this one over it, checking detection, the version, what's left of the old one and the uninstall.",
         _ => "Installs with every dialog showing, so you can see the welcome, progress and restart prompts.",
     };
 
@@ -172,23 +180,29 @@ public static class SandboxConfig
     public static string Wsb(string packageDir, string sandboxDir, TestScenario scenario) =>
         Configuration(packageDir, sandboxDir, scenario.ToString());
 
-    private static string Configuration(string packageDir, string sandboxDir, string scenario)
+    private static string Configuration(string packageDir, string sandboxDir, string scenario) =>
+        Configuration(packageDir, sandboxDir, null, $"Run-Test.ps1 -Scenario {scenario}");
+
+    /// <summary>The upgrade test's configuration, which also shares the previous package read-only.</summary>
+    internal static string UpgradeWsb(string packageDir, string sandboxDir, string previousPackageDir) =>
+        Configuration(packageDir, sandboxDir, previousPackageDir, "Run-UpgradeTest.ps1");
+
+    private static string Configuration(string packageDir, string sandboxDir, string? previousPackageDir, string command)
     {
+        static XElement Mapped(string host, string sandbox, bool readOnly) => new("MappedFolder",
+            new XElement("HostFolder", Path.GetFullPath(host)),
+            new XElement("SandboxFolder", sandbox),
+            new XElement("ReadOnly", readOnly ? "true" : "false"));
         var doc = new XElement("Configuration",
             new XElement("VGpu", "Enable"),
             new XElement("Networking", "Enable"),
             new XElement("MemoryInMB", MemoryInMB()),
             new XElement("MappedFolders",
-                new XElement("MappedFolder",
-                    new XElement("HostFolder", Path.GetFullPath(packageDir)),
-                    new XElement("SandboxFolder", SandboxPackageFolder),
-                    new XElement("ReadOnly", "true")),
-                new XElement("MappedFolder",
-                    new XElement("HostFolder", Path.GetFullPath(sandboxDir)),
-                    new XElement("SandboxFolder", SandboxToolsFolder),
-                    new XElement("ReadOnly", "false"))),
+                Mapped(packageDir, SandboxPackageFolder, readOnly: true),
+                previousPackageDir is null ? null : Mapped(previousPackageDir, SandboxPreviousFolder, readOnly: true),
+                Mapped(sandboxDir, SandboxToolsFolder, readOnly: false)),
             new XElement("LogonCommand",
-                new XElement("Command", $"powershell.exe -ExecutionPolicy Bypass -NoProfile -File {SandboxToolsFolder}\\Run-Test.ps1 -Scenario {scenario}")));
+                new XElement("Command", $"powershell.exe -ExecutionPolicy Bypass -NoProfile -File {SandboxToolsFolder}\\{command}")));
         return doc.ToString();
     }
 
@@ -203,7 +217,11 @@ public static class SandboxConfig
         return (int)Math.Clamp(half, 4096, 8192);
     }
 
-    public const string RunnerScript =
+    /// <summary>Run-Test.ps1, for the full lifecycle and for an install as people see it.</summary>
+    public const string RunnerScript = LifecycleStart + "\n" + RunnerFunctions + "\n" + RunnerSetup + "\n" + LifecycleBody + "\n" + RunnerEnd;
+
+    /// <summary>The lifecycle runner's own start: its help, scenario and empty report.</summary>
+    private const string LifecycleStart =
         """
         <#
         .SYNOPSIS
@@ -251,6 +269,11 @@ public static class SandboxConfig
             sandbox = $null
         }
 
+        """;
+
+    /// <summary>What every runner uses to run a package, check it and compare the sandbox before and after.</summary>
+    internal const string RunnerFunctions =
+        """
         # The heartbeat tells Packwright the test is still going; a report that stops changing was cut short.
         function Save-Report
         {
@@ -481,10 +504,10 @@ public static class SandboxConfig
 
         # Intune copies a package to the device before it runs it, so the test does too. Running it from the folder
         # shared with the PC reads every file across that share again in each run.
-        function Copy-PackageToSandbox
+        function Copy-PackageToSandbox([System.String]$Folder = 'Packwright')
         {
             $source = Split-Path -Path $package -Parent
-            $target = Join-Path -Path $env:SystemRoot -ChildPath 'IMECache\Packwright'
+            $target = Join-Path -Path $env:SystemRoot -ChildPath "IMECache\$Folder"
             Write-Host 'Copying the package into Windows Sandbox' -ForegroundColor Cyan
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             $null = & robocopy.exe $source $target /E /MT:16 /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
@@ -685,6 +708,11 @@ public static class SandboxConfig
             }
         }
 
+        """;
+
+    /// <summary>Gets Windows Sandbox ready and checks it can install apps. A runner's body goes inside its last block.</summary>
+    internal const string RunnerSetup =
+        """
         $logTarget = Join-Path -Path $resultsDir -ChildPath 'Logs'
         $installerLogs = Join-Path -Path $logTarget -ChildPath 'Installers'
         $null = New-Item -Path $logTarget -ItemType Directory -Force
@@ -728,6 +756,11 @@ public static class SandboxConfig
 
             if ($sandboxReady)
             {
+        """;
+
+    /// <summary>Installs, installs again, repairs and uninstalls the package.</summary>
+    private const string LifecycleBody =
+        """
                 $package = Copy-PackageToSandbox
                 $before = Get-Snapshot
                 $appsBefore = @(Get-InstalledApps | ForEach-Object { $_.key })
@@ -817,6 +850,11 @@ public static class SandboxConfig
                         Add-Check -Id 'uninstall-leftovers' -Title 'Uninstall leaves nothing behind' -Status 'warning' -Detail "$($leftovers.Count) items remain, for example $($leftovers[0])." -Run 'Uninstall'
                     }
                 }
+        """;
+
+    /// <summary>Closes the last block, collects the logs and finishes the report.</summary>
+    internal const string RunnerEnd =
+        """
             }
         }
         catch

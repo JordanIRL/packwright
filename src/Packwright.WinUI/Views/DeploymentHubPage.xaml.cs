@@ -5,13 +5,14 @@ using Packwright.WinUI.Controls;
 
 namespace Packwright.WinUI.Views;
 
-/// <summary>Four-tab deployment workspace hub combining Install, Uninstall, Repair flows and generated Script.</summary>
+/// <summary>Deployment workspace hub combining the Install, Uninstall and Repair flows, the upgrade rules and the generated Script.</summary>
 public sealed partial class DeploymentHubPage : UserControl, IStoppableView
 {
     private bool _syncingTab = true;
     private FlowPage? _installView;
     private FlowPage? _uninstallView;
     private FlowPage? _repairView;
+    private UpgradePage? _upgradeView;
     private ScriptPage? _scriptView;
 
     public DeploymentHubPage(DeploymentHubViewModel vm)
@@ -37,6 +38,7 @@ public sealed partial class DeploymentHubPage : UserControl, IStoppableView
         _installView?.StopTracking();
         _uninstallView?.StopTracking();
         _repairView?.StopTracking();
+        _upgradeView?.StopTracking();
         _scriptView?.StopTracking();
         Bindings.StopTracking();
     }
@@ -100,6 +102,14 @@ public sealed partial class DeploymentHubPage : UserControl, IStoppableView
                 if (_repairView is null || !ReferenceEquals(_repairView.Vm, Vm.Repair))
                 {
                     ReplaceFlow(ref _repairView, RepairSlot, Vm.Repair, createNow: true);
+                }
+
+                break;
+            case DeploymentHubTab.Upgrade:
+                if (_upgradeView is null)
+                {
+                    _upgradeView = new UpgradePage(Vm.Upgrade);
+                    UpgradeSlot.Content = _upgradeView;
                 }
 
                 break;

@@ -25,6 +25,7 @@ public enum IssueArea
     Install,
     Uninstall,
     Repair,
+    Upgrade,
     Detection,
     Intune,
     Toolkit,
@@ -49,6 +50,7 @@ public static class ProjectValidator
         ValidateFiles(project, issues, checkFilesOnDisk);
         ValidateExperience(project, issues, activeCatalog);
         ValidateSteps(project, issues, activeCatalog, checkFilesOnDisk, extensionLibraryRoot);
+        UpgradeChecks.Validate(project, issues);
         ValidateDetection(project, issues);
         ValidateIntune(project, issues);
         ValidateRemediationOutput(project, RemovalPlan.For(project), issues, checkScripts: checkGeneratedScript);

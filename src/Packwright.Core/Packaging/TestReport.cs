@@ -65,7 +65,31 @@ public sealed class TestApp
     public bool? Removed { get; set; }
 }
 
-/// <summary>Results written by Run-Test.ps1 in Windows Sandbox.</summary>
+/// <summary>One of the two packages an upgrade test used.</summary>
+public sealed class TestInput
+{
+    /// <summary>The app's name and version.</summary>
+    public string App { get; set; } = string.Empty;
+
+    public string Version { get; set; } = string.Empty;
+    public Guid? BuildId { get; set; }
+
+    /// <summary>Identifies the package's files, also for a package that Packwright didn't build.</summary>
+    public string Fingerprint { get; set; } = string.Empty;
+
+    public string Folder { get; set; } = string.Empty;
+
+    internal static TestInput Clean(TestInput input)
+    {
+        input.App ??= string.Empty;
+        input.Version ??= string.Empty;
+        input.Fingerprint ??= string.Empty;
+        input.Folder ??= string.Empty;
+        return input;
+    }
+}
+
+/// <summary>Results written by Run-Test.ps1 or Run-UpgradeTest.ps1 in Windows Sandbox.</summary>
 public sealed class TestReport
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -84,6 +108,18 @@ public sealed class TestReport
     public List<TestRun> Runs { get; set; } = [];
     public List<TestCheck> Checks { get; set; } = [];
     public List<string> Leftovers { get; set; } = [];
+
+    /// <summary>In an upgrade test, the package installed first. Null in every other test.</summary>
+    public TestInput? Previous { get; set; }
+
+    /// <summary>In an upgrade test, the package installed over it.</summary>
+    public TestInput? Target { get; set; }
+
+    /// <summary>In an upgrade test, what should have happened. See <see cref="UpgradeExpectation"/>.</summary>
+    public string Expected { get; set; } = string.Empty;
+
+    /// <summary>In an upgrade test, the leftovers that came with the previous package.</summary>
+    public List<string> PreviousLeftovers { get; set; } = [];
 
     /// <summary>Everything the install added to Installed apps. Older tests only have the names in the checks.</summary>
     public List<TestApp> Apps { get; set; } = [];
@@ -124,12 +160,26 @@ public sealed class TestReport
     [JsonIgnore] public int FailedCount => Checks.Count(c => c.IsFailed);
     [JsonIgnore] public bool Succeeded => IsFinished && FailedCount == 0 && PassedCount > 0;
 
+    [JsonIgnore] public bool IsUpgrade => ScenarioValue == TestScenario.Upgrade;
+
+    /// <summary>"Contoso Agent 2.3.0 → Contoso Agent 2.4.1", for an upgrade test.</summary>
+    [JsonIgnore]
+    public string InputsText => IsUpgrade && Previous is { } from && Target is { } to ? $"{from.App} → {to.App}" : string.Empty;
+
     /// <summary>Old reports have no build ID. Only accept those for an older build they postdate.</summary>
     public bool MatchesBuild(ProjectStatus status) => status.LastBuilt is { } built
         && BuildId == status.LastBuildId
         && (BuildId is not null || (Started ?? Finished) >= built);
 
+    /// <summary>The latest test of the package on its own. An upgrade test says nothing about a clean install.</summary>
     public static TestReport? LatestForBuild(IEnumerable<TestReport> reports, ProjectStatus status) =>
+        Latest(reports.Where(r => !r.IsUpgrade), status);
+
+    /// <summary>The latest upgrade test that installed this build over a previous package.</summary>
+    public static TestReport? LatestUpgradeForBuild(IEnumerable<TestReport> reports, ProjectStatus status) =>
+        Latest(reports.Where(r => r is { IsUpgrade: true, Previous: not null }), status);
+
+    private static TestReport? Latest(IEnumerable<TestReport> reports, ProjectStatus status) =>
         reports.Where(r => r.IsFinished && r.MatchesBuild(status) && (r.PassedCount > 0 || r.FailedCount > 0))
             .MaxBy(r => r.Finished);
 
@@ -169,6 +219,7 @@ public sealed class TestReport
                 || report.Runs is null || report.Runs.Any(r => r is null)
                 || report.Leftovers is null || report.Leftovers.Any(l => l is null)
                 || report.Apps is null || report.Apps.Any(a => a is null)
+                || report.PreviousLeftovers is null || report.PreviousLeftovers.Any(l => l is null)
                 || report.Logs is null || report.Logs.Any(l => l is null))
             {
                 return null;
@@ -178,6 +229,12 @@ public sealed class TestReport
             report.AppName ??= string.Empty;
             report.Computer ??= string.Empty;
             report.Windows ??= string.Empty;
+            report.Expected ??= string.Empty;
+            foreach (var input in new[] { report.Previous, report.Target }.OfType<TestInput>())
+            {
+                TestInput.Clean(input);
+            }
+
             foreach (var check in report.Checks)
             {
                 check.Id ??= string.Empty;

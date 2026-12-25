@@ -391,6 +391,17 @@ public sealed partial class LeftoverAnalysis
             leftovers.Title = analysis.LeftBehindCount > 0 ? "Uninstall leaves things behind" : "Uninstall leaves nothing behind";
         }
 
+        // What came with the previous version counts the same way: changes Windows made say nothing about the app.
+        if (report.Checks.FirstOrDefault(c => c.Id == "upgrade-leftovers") is { } old)
+        {
+            var previous = Analyze(new TestReport { AppName = report.AppName, Apps = report.Apps, Checks = report.Checks, Leftovers = report.PreviousLeftovers }, "The previous version")
+                .Group(LeftoverGroupKind.LeftBehind)?.Items ?? [];
+            old.Status = previous.Count > 0 ? "warning" : "passed";
+            old.Title = previous.Count > 0 ? "The previous version left things behind" : "Nothing is left of the previous version";
+            old.Detail = previous.Count == 0 ? "Everything the previous version added is gone."
+                : $"{(previous.Count == 1 ? "1 thing" : $"{previous.Count} things")} came with the previous version and stayed: {string.Join(", ", previous.Take(3).Select(i => i.Text))}{(previous.Count > 3 ? ", and more" : string.Empty)}.";
+        }
+
         if (apps is not null && apps.Status != "passed")
         {
             var gone = report.Checks.FirstOrDefault(c => c.Id == "Uninstall-detect") is not { IsFailed: true };

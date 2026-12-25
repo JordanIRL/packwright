@@ -41,6 +41,16 @@ public static class ScriptGenerator
             w.Line();
         }
 
+        if (project.Upgrade.IsActive)
+        {
+            foreach (var line in UpgradeScript.Functions.Split('\n'))
+            {
+                w.Line(line.TrimEnd('\r'));
+            }
+
+            w.Line();
+        }
+
         foreach (var helper in LiveProgress.HelperFunctionsFor(project))
         {
             foreach (var line in helper.Split('\n'))
@@ -300,6 +310,7 @@ public static class ScriptGenerator
         var flow = project.GetFlow(type);
         var progress = project.Experience.GetProgress(type);
         var plan = LiveProgress.PlanFor(project, type);
+        var upgrade = type == DeploymentType.Install && project.Upgrade.IsActive ? UpgradePlan.For(project) : null;
         var postMarkers = RegistryTarget.Markers(project, type).ToList();
         var lastWorkWasMsi = false;
         w.Line($"function {type}-ADTDeployment");
@@ -324,17 +335,29 @@ public static class ScriptGenerator
             var wroteSomething = false;
             if (phase == Phase.Pre)
             {
+                if (upgrade is not null)
+                {
+                    WriteLines(w, UpgradeScript.CheckLines(project, upgrade));
+                }
+
+                wroteSomething |= upgrade is not null;
                 wroteSomething |= WriteWelcome(w, project, type);
                 wroteSomething |= WriteProgress(w, progress, plan);
             }
 
+            var removesApps = phase == Phase.Pre && upgrade is { RemovesApps: true };
             var enabledSteps = flow.Get(phase).Where(s => s.Enabled).ToList();
-            var phaseHasWork = enabledSteps.Any(s => !LiveProgress.IsManualProgressStep(s))
+            var phaseHasWork = removesApps || enabledSteps.Any(s => !LiveProgress.IsManualProgressStep(s))
                 || (phase == Phase.Post && postMarkers.Count > 0);
             if (plan.UsesStages && phaseHasWork)
             {
                 WriteProgressUpdate(w, progress, percent: null, stageMessage: LiveProgress.PhaseStageMessage(type, phase));
                 wroteSomething = true;
+            }
+
+            if (removesApps)
+            {
+                WriteLines(w, UpgradeScript.RemoveLines());
             }
 
             foreach (var step in enabledSteps)
@@ -434,6 +457,16 @@ public static class ScriptGenerator
 
         w.TrimTrailingBlankLines();
         w.Line("}");
+    }
+
+    private static void WriteLines(ScriptWriter w, IEnumerable<string> lines)
+    {
+        foreach (var line in lines)
+        {
+            w.Line("    " + line);
+        }
+
+        w.Line();
     }
 
     private static List<(string Name, string Value)> LiveWrapperParams(

@@ -20,6 +20,7 @@
                     <SelectorBarItem Text="{x:Bind Vm.InstallTabLabel, Mode=OneWay}" Tag="Install" />
                     <SelectorBarItem Text="{x:Bind Vm.UninstallTabLabel, Mode=OneWay}" Tag="Uninstall" />
                     <SelectorBarItem Text="{x:Bind Vm.RepairTabLabel, Mode=OneWay}" Tag="Repair" />
+                    <SelectorBarItem Text="Upgrade" Tag="Upgrade" />
                     <SelectorBarItem Text="Script" Tag="Script" />
                 </SelectorBar>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -35,6 +36,10 @@
                                    Visibility="{x:Bind local:Bind.Visible(Vm.RepairHasErrors), Mode=OneWay}" />
                     <c:StatusBadge Text="Repair" Tone="Warning"
                                    Visibility="{x:Bind local:Bind.Visible(Vm.RepairHasWarningsOnly), Mode=OneWay}" />
+                    <c:StatusBadge Text="Upgrade" Tone="Error"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.UpgradeHasErrors), Mode=OneWay}" />
+                    <c:StatusBadge Text="Upgrade" Tone="Warning"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.UpgradeHasWarningsOnly), Mode=OneWay}" />
                     <c:StatusBadge Text="Script" Tone="Error"
                                    Visibility="{x:Bind local:Bind.Visible(Vm.ScriptHasErrors), Mode=OneWay}" />
                 </StackPanel>
@@ -52,6 +57,10 @@
                             IsTabStop="False" />
             <ContentControl x:Name="RepairSlot"
                             Visibility="{x:Bind local:Bind.Visible(Vm.IsRepairTab), Mode=OneWay}"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                            IsTabStop="False" />
+            <ContentControl x:Name="UpgradeSlot"
+                            Visibility="{x:Bind local:Bind.Visible(Vm.IsUpgradeTab), Mode=OneWay}"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                             IsTabStop="False" />
             <ContentControl x:Name="ScriptSlot"

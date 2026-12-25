@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Views.UpgradePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:core="using:Packwright.Core.Generation"
+             xmlns:vm="using:Packwright.App.ViewModels">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ChoiceTemplate" x:DataType="vm:UpgradeChoice">
+            <StackPanel Spacing="2">
+                <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap" />
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <ScrollViewer>
+        <StackPanel Margin="28,16,28,36" MaxWidth="1220" HorizontalAlignment="Stretch" Spacing="16">
+
+            <ItemsRepeater ItemsSource="{x:Bind Vm.Issues, Mode=OneWay}"
+                           Visibility="{x:Bind local:Bind.Visible(Vm.HasIssues), Mode=OneWay}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Spacing="6" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ValidationIssueView">
+                        <InfoBar IsOpen="True" IsClosable="False"
+                                 Severity="{x:Bind local:Bind.SeverityOf(IsError, IsWarning)}"
+                                 Message="{x:Bind Message}" />
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+
+            <!-- Three things are called an upgrade. Only the middle one is on this page. -->
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource SunkenCardStyle}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="In this project" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                   Text="Update installer… swaps the installer for a new release. It changes nothing on devices." />
+                        <HyperlinkButton Padding="0" Command="{x:Bind Vm.UpdateInstallerCommand}" Content="Update installer…" />
+                    </StackPanel>
+                </Border>
+                <c:ToneBorder Grid.Column="1" Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="On the device" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                   Text="The rules below run when the package installs. They never apply to repair or uninstall, and the removal remediation doesn't use them." />
+                    </StackPanel>
+                </c:ToneBorder>
+                <Border Grid.Column="2" Style="{StaticResource SunkenCardStyle}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="In Intune" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Text="{x:Bind Vm.IntuneText, Mode=OneWay}" />
+                        <HyperlinkButton Padding="0" Command="{x:Bind Vm.OpenPublishCommand}" Content="Open supersedence under Publish" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                     Visibility="{x:Bind local:Bind.Collapsed(Vm.CanCheckVersions), Mode=OneWay}"
+                     Message="Windows compares the versions of MSIX packages and patches itself, so there's nothing to choose here." />
+
+            <Grid ColumnSpacing="16" Visibility="{x:Bind local:Bind.Visible(Vm.CanCheckVersions), Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource CardStyle}" Padding="16,14">
+                    <StackPanel Spacing="8">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="When an older version is installed" />
+                        <ListView ItemsSource="{x:Bind Vm.OlderChoices}" SelectedItem="{x:Bind Vm.SelectedOlder, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ChoiceTemplate}"
+                                  AutomationProperties.Name="When an older version is installed"
+                                  ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource ChoiceListItemStyle}" />
+                            </ListView.ItemContainerStyle>
+                        </ListView>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Style="{StaticResource CardStyle}" Padding="16,14">
+                    <StackPanel Spacing="8">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="When a newer version is installed" />
+                        <ListView ItemsSource="{x:Bind Vm.NewerChoices}" SelectedItem="{x:Bind Vm.SelectedNewer, Mode=TwoWay}"
+                                  ItemTemplate="{StaticResource ChoiceTemplate}"
+                                  AutomationProperties.Name="When a newer version is installed"
+                                  ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource ChoiceListItemStyle}" />
+                            </ListView.ItemContainerStyle>
+                        </ListView>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Style="{StaticResource CardStyle}" Padding="16,14">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Apps this one replaces" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                       Text="Uninstall other apps before this one installs, such as an earlier product with another name. Only an app with this exact name and publisher, or this product code, is removed." />
+                        </StackPanel>
+                        <Button Grid.Column="1" VerticalAlignment="Top" Command="{x:Bind Vm.AddLegacyAppCommand}" AutomationProperties.Name="Add an app to replace">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="plus" GlyphSize="14" />
+                                <TextBlock Text="Add an app" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.LegacyApps}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasLegacyApps), Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="10" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:LegacyAppViewModel">
+                                <Border Style="{StaticResource SunkenCardStyle}">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="3*" />
+                                                <ColumnDefinition Width="2*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Header="Name in Installed apps" PlaceholderText="Fabrikam Agent"
+                                                     Text="{x:Bind Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBox Grid.Column="1" Header="Publisher" PlaceholderText="Fabrikam"
+                                                     Text="{x:Bind Publisher, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Bottom"
+                                                    Command="{x:Bind RemoveCommand}" ToolTipService.ToolTip="{x:Bind RemoveLabel, Mode=OneWay}"
+                                                    AutomationProperties.Name="{x:Bind RemoveLabel, Mode=OneWay}">
+                                                <c:GlyphIcon IconKey="trash" GlyphSize="14" />
+                                            </Button>
+                                        </Grid>
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="2*" />
+                                                <ColumnDefinition Width="2*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Header="From version" PlaceholderText="Any"
+                                                     Text="{x:Bind FromVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBox Grid.Column="1" Header="Older than" PlaceholderText="Any"
+                                                     Text="{x:Bind BelowVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBox Grid.Column="2" Header="MSI product code (instead of the name)" PlaceholderText="{}{00000000-0000-0000-0000-000000000000}"
+                                                     Text="{x:Bind ProductCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBox Grid.Column="3" Header="Silent switches for an EXE uninstaller" PlaceholderText="/S"
+                                                     Text="{x:Bind Arguments, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        </Grid>
+                                        <TextBlock Style="{StaticResource ErrorTextStyle}" Margin="0" Text="{x:Bind Problems, Mode=OneWay}"
+                                                   AutomationProperties.LiveSetting="Polite"
+                                                   Visibility="{x:Bind local:Bind.Visible(HasProblems), Mode=OneWay}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </Border>
+
+            <!-- Below everything that can be edited, as it grows while someone types -->
+            <Border Style="{StaticResource CardStyle}" Padding="16,14">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="What the package will do" />
+                        <HyperlinkButton Grid.Column="1" Padding="0" Command="{x:Bind Vm.OpenScriptCommand}" Content="Show the script"
+                                         Visibility="{x:Bind local:Bind.Visible(Vm.HasActions), Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                               Visibility="{x:Bind local:Bind.Collapsed(Vm.HasActions), Mode=OneWay}"
+                               Text="Run the installer, whatever version is there. Installing the same version again always works like this." />
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Actions, Mode=OneWay}"
+                                   Visibility="{x:Bind local:Bind.Visible(Vm.HasActions), Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="10" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="core:UpgradeAction">
+                                <Border Style="{StaticResource SunkenCardStyle}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <Grid ColumnSpacing="12" RowSpacing="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="72" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Publisher" />
+                                            <TextBlock Grid.Column="1" FontSize="12.5" Text="{x:Bind Publisher}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Row="1" Style="{StaticResource CaptionStyle}" Text="Identity" />
+                                            <TextBlock Grid.Row="1" Grid.Column="1" FontSize="12.5" Text="{x:Bind Identity}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                            <TextBlock Grid.Row="2" Style="{StaticResource CaptionStyle}" Text="Versions" />
+                                            <TextBlock Grid.Row="2" Grid.Column="1" FontSize="12.5" Text="{x:Bind Versions}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Row="3" Style="{StaticResource CaptionStyle}" Text="Runs" />
+                                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource CodeTextBlockStyle}" FontSize="12"
+                                                       Text="{x:Bind CommandText}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                               Visibility="{x:Bind local:Bind.Visible(Vm.HasActions), Mode=OneWay}"
+                               Text="The package checks everything before it shows a dialog. If two apps can't be told apart, or a version can't be read, it stops with exit code 69002 and changes nothing. If an app is still there after its uninstall, it stops with 69003." />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardStyle}" Padding="16,14">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <c:GlyphIcon IconKey="{x:Bind Vm.TestIcon, Mode=OneWay}" Tone="{x:Bind Vm.TestTone, Mode=OneWay}" GlyphSize="18" Margin="0,2,0,0" VerticalAlignment="Top" />
+                    <StackPanel Grid.Column="1" Spacing="2">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Upgrade test" />
+                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.TestText, Mode=OneWay}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="2" VerticalAlignment="Center" Command="{x:Bind Vm.OpenTestCommand}" Content="Test an upgrade" />
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

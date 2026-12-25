@@ -443,7 +443,7 @@
                         <ItemsRepeater ItemsSource="{x:Bind Vm.Scenarios}">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MinColumnSpacing="12" MinRowSpacing="10"
-                                                   ItemsStretch="Fill" MaximumRowsOrColumns="2" MinItemWidth="260" />
+                                                   ItemsStretch="Fill" MaximumRowsOrColumns="3" MinItemWidth="260" />
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:TestScenarioOption">
@@ -460,6 +460,33 @@
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
+
+                        <!-- The package an upgrade test installs first -->
+                        <Border Style="{StaticResource SunkenCardStyle}" Visibility="{x:Bind local:Bind.Visible(Vm.IsUpgradeScenario), Mode=OneWay}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="package" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="{x:Bind Vm.PreviousTitle, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.PreviousDetail, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" VerticalAlignment="Top" Command="{x:Bind Vm.ChoosePreviousCommand}" Content="Choose previous package…" />
+                                </Grid>
+                                <TextBlock Style="{StaticResource ErrorTextStyle}" Margin="0" Text="{x:Bind Vm.PreviousProblem, Mode=OneWay}"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasPreviousProblem), Mode=OneWay}" />
+                                <StackPanel Spacing="4" Visibility="{x:Bind local:Bind.Visible(Vm.HasPrevious), Mode=OneWay}">
+                                    <TextBlock FontSize="13.5" Text="{x:Bind Vm.ExpectationText, Mode=OneWay}" TextWrapping="Wrap" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                               Text="The previous package is shared with Windows Sandbox read-only from its own folder. It never goes into this package." />
+                                    <HyperlinkButton Padding="0" Command="{x:Bind Vm.OpenUpgradeRulesCommand}" Content="Change the upgrade rules" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
 
                         <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
                                  Message="{x:Bind Vm.TestResult, Mode=OneWay}"
@@ -515,6 +542,8 @@
                             <StackPanel Grid.Column="1" Spacing="2">
                                 <TextBlock Style="{StaticResource SectionHeadingStyle}"
                                            Text="{x:Bind Vm.SelectedReportHeadline, Mode=OneWay}" TextWrapping="Wrap" />
+                                <TextBlock FontSize="13.5" TextWrapping="Wrap" Text="{x:Bind Vm.SelectedReportInputs, Mode=OneWay}"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasSelectedReportInputs), Mode=OneWay}" />
                                 <TextBlock Style="{StaticResource CaptionStyle}"
                                            Text="{x:Bind Vm.SelectedReportWhen, Mode=OneWay}" TextWrapping="Wrap" />
                             </StackPanel>
@@ -820,6 +849,8 @@
                                     <CheckBox IsChecked="{x:Bind Vm.UninstallPrevious, Mode=TwoWay, Converter={StaticResource NullableBool}}">
                                         <TextBlock TextWrapping="Wrap" Text="Uninstall it first. Leave this off when this installer updates it in place." />
                                     </CheckBox>
+                                    <TextBlock Style="{StaticResource WarningTextStyle}" Margin="28,0,0,4" Text="{x:Bind Vm.DuplicateRemovalText, Mode=OneWay}"
+                                               Visibility="{x:Bind local:Bind.Visible(Vm.HasDuplicateRemoval), Mode=OneWay}" />
                                     <CheckBox IsChecked="{x:Bind Vm.CopyAssignments, Mode=TwoWay, Converter={StaticResource NullableBool}}">
                                         <TextBlock TextWrapping="Wrap" Text="Copy its assignments. This version starts deploying to the same groups, and copies people installed from Company Portal update automatically." />
                                     </CheckBox>

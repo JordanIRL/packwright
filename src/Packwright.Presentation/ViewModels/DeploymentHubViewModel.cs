@@ -11,6 +11,7 @@ public enum DeploymentHubTab
     Install,
     Uninstall,
     Repair,
+    Upgrade,
     Script,
 }
 
@@ -27,13 +28,14 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         Install = CreateFlow(DeploymentType.Install);
         Uninstall = CreateFlow(DeploymentType.Uninstall);
         Repair = CreateFlow(DeploymentType.Repair);
+        Upgrade = new UpgradePageViewModel(main, session);
         Script = new ScriptPageViewModel(main, session);
         _session.PropertyChanged += OnSessionPropertyChanged;
     }
 
     public override string Title => "Deployment";
 
-    public override string Subtitle => "Steps for install, uninstall and repair, plus the generated PowerShell script.";
+    public override string Subtitle => "Steps for install, uninstall and repair, upgrade rules and the generated PowerShell script.";
 
     public override string Icon => "play";
 
@@ -42,6 +44,8 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
     [ObservableProperty] public partial FlowPageViewModel Uninstall { get; private set; }
 
     [ObservableProperty] public partial FlowPageViewModel Repair { get; private set; }
+
+    public UpgradePageViewModel Upgrade { get; }
 
     public ScriptPageViewModel Script { get; }
 
@@ -52,6 +56,8 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
     public bool IsUninstallTab => SelectedTab == DeploymentHubTab.Uninstall;
 
     public bool IsRepairTab => SelectedTab == DeploymentHubTab.Repair;
+
+    public bool IsUpgradeTab => SelectedTab == DeploymentHubTab.Upgrade;
 
     public bool IsScriptTab => SelectedTab == DeploymentHubTab.Script;
 
@@ -73,6 +79,10 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
 
     public bool RepairHasWarningsOnly => !RepairHasErrors && HasIssue(IssueArea.Repair, IssueSeverity.Warning);
 
+    public bool UpgradeHasErrors => HasIssue(IssueArea.Upgrade, IssueSeverity.Error);
+
+    public bool UpgradeHasWarningsOnly => !UpgradeHasErrors && HasIssue(IssueArea.Upgrade, IssueSeverity.Warning);
+
     public bool ScriptHasErrors => HasIssue(IssueArea.Script, IssueSeverity.Error);
 
     partial void OnSelectedTabChanged(DeploymentHubTab oldValue, DeploymentHubTab newValue)
@@ -81,6 +91,7 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         OnPropertyChanged(nameof(IsInstallTab));
         OnPropertyChanged(nameof(IsUninstallTab));
         OnPropertyChanged(nameof(IsRepairTab));
+        OnPropertyChanged(nameof(IsUpgradeTab));
         OnPropertyChanged(nameof(IsScriptTab));
         ActivePage(newValue).OnShown();
     }
@@ -105,6 +116,8 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
             FlowFor(type).Select(step);
         }
     }
+
+    public void SelectUpgrade() => SelectedTab = DeploymentHubTab.Upgrade;
 
     public void SelectScript() => SelectedTab = DeploymentHubTab.Script;
 
@@ -156,6 +169,7 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         Install.OnHidden();
         Uninstall.OnHidden();
         Repair.OnHidden();
+        Upgrade.OnHidden();
         Script.OnHidden();
     }
 
@@ -164,7 +178,11 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         Install.OnProjectChanged();
         Uninstall.OnProjectChanged();
         Repair.OnProjectChanged();
-        if (SelectedTab == DeploymentHubTab.Script)
+        if (SelectedTab == DeploymentHubTab.Upgrade)
+        {
+            Upgrade.OnProjectChanged();
+        }
+        else if (SelectedTab == DeploymentHubTab.Script)
         {
             Script.OnProjectChanged();
         }
@@ -181,6 +199,7 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         Install.Dispose();
         Uninstall.Dispose();
         Repair.Dispose();
+        Upgrade.Dispose();
         Script.Dispose();
     }
 
@@ -196,6 +215,7 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         DeploymentHubTab.Install => Install,
         DeploymentHubTab.Uninstall => Uninstall,
         DeploymentHubTab.Repair => Repair,
+        DeploymentHubTab.Upgrade => Upgrade,
         _ => Script,
     };
 
@@ -229,6 +249,8 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         OnPropertyChanged(nameof(UninstallHasWarningsOnly));
         OnPropertyChanged(nameof(RepairHasErrors));
         OnPropertyChanged(nameof(RepairHasWarningsOnly));
+        OnPropertyChanged(nameof(UpgradeHasErrors));
+        OnPropertyChanged(nameof(UpgradeHasWarningsOnly));
         OnPropertyChanged(nameof(ScriptHasErrors));
     }
 }

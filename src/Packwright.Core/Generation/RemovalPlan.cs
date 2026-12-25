@@ -995,6 +995,13 @@ public sealed partial class RemovalPlan
         Names.Add(new RemovalNameRule(pattern, label, publisher, type, type == "MSI" ? null : arguments.Arguments, arguments.Additional));
     }
 
+    /// <summary>
+    /// A pattern for the same product in any version, as the removal remediation recognises it. Empty for a name that's
+    /// too short to tell apps apart.
+    /// </summary>
+    internal static string ProductPattern(string vendor, string name, string match, params string?[] versions) =>
+        Meaningful(name) ? new RemovalPlan { Vendor = vendor }.DisplayNamePattern(name, match, versions).Pattern : string.Empty;
+
     /// <summary>Vary the release in a display name without turning "Agent 2.4" into a match for "Agent Viewer".</summary>
     private (string Pattern, string Label) DisplayNamePattern(string name, string match, string?[] versions)
     {

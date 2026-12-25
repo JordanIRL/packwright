@@ -508,7 +508,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 // Fixed 6-Hub Workspace (Package: 5, Deliver: 1, Footer: Start + Settings)
                 NavItems.Add(new NavItem(overview, NavGroup.Package, IssueArea.Application, IssueArea.Toolkit));
                 NavItems.Add(new NavItem(installerHub, NavGroup.Package, IssueArea.Files));
-                NavItems.Add(new NavItem(deploymentHub, NavGroup.Package, IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script));
+                NavItems.Add(new NavItem(deploymentHub, NavGroup.Package, IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Upgrade, IssueArea.Script));
                 NavItems.Add(new NavItem(experience, NavGroup.Package, IssueArea.Experience));
                 NavItems.Add(new NavItem(intuneHub, NavGroup.Package, IssueArea.Detection, IssueArea.Intune));
                 NavItems.Add(new NavItem(build, NavGroup.Output));
@@ -643,6 +643,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     Navigate(_deploymentHub);
                 }
                 break;
+            case "upgrade":
+                if (_deploymentHub is not null)
+                {
+                    _deploymentHub.SelectUpgrade();
+                    Navigate(_deploymentHub);
+                }
+                break;
             case "script":
                 if (_deploymentHub is not null)
                 {
@@ -679,6 +686,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 {
                     _intuneHub.SelectRemediation();
                     Navigate(_intuneHub);
+                }
+                break;
+            case "upgrade-test":
+                if (_buildPage is not null)
+                {
+                    _buildPage.SelectScenario(TestScenario.Upgrade);
+                    GoToSection("test");
                 }
                 break;
             case "build":
@@ -947,6 +961,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     _deploymentHub.SelectFlow(DeploymentType.Repair, issue.Step);
                     Navigate(_deploymentHub);
                 }
+                return;
+            case IssueArea.Upgrade:
+                GoToSection("upgrade");
                 return;
             case IssueArea.Script:
                 if (_deploymentHub is not null)

@@ -170,7 +170,7 @@ public static class PackageWorkflow
 
     private static GuideStep StepsStep(PackageProject project, List<ValidationIssue> errors)
     {
-        var areas = new[] { IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script };
+        var areas = new[] { IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Upgrade, IssueArea.Script };
         var problem = errors.FirstOrDefault(e => areas.Contains(e.Area));
         if (problem is not null)
         {
@@ -178,6 +178,7 @@ public static class PackageWorkflow
             {
                 IssueArea.Uninstall => ("uninstall", "Uninstall steps"),
                 IssueArea.Repair => ("repair", "Repair steps"),
+                IssueArea.Upgrade => ("upgrade", "Upgrade rules"),
                 IssueArea.Script => ("script", "Deployment script"),
                 _ => ("install", "Install steps"),
             };

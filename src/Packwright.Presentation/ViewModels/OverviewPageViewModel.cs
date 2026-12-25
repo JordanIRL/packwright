@@ -211,7 +211,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
         // 2. Deployment steps
         var deployText = $"{Steps(project.Install)} · {Steps(project.Uninstall)}";
-        var deployTone = AreaTone(StepState("install", "uninstall", "repair", "script"), IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Script);
+        var deployTone = AreaTone(StepState("install", "uninstall", "repair", "upgrade", "script"), IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Upgrade, IssueArea.Script);
         _deploymentRow.Update(deployText, deployTone, StatusWord(deployTone, "Ready"));
 
         // 3. User experience

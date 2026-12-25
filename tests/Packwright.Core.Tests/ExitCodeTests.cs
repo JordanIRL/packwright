@@ -144,7 +144,8 @@ public class ExitCodeTests
         Assert.Contains(StepEmitter.SaveExitCode, script);
 
         // Packages built before this don't have the lines yet.
-        foreach (var text in new[] { script, string.Join("\n", script.Split('\n').Where(l => !l.Contains("exitCodeBefore"))) })
+        // One version put the code back without looking for a restart.
+        foreach (var text in new[] { script, string.Join("\n", script.Split('\n').Where(l => !l.Contains("exitCodeBefore"))), script.Replace(StepEmitter.RestoreExitCode, "$adtSession.SetExitCode($exitCodeBefore)") })
         {
             Assert.Empty(ScriptAnalyzer.Analyze(text));
             var step = Assert.Single(ScriptImporter.ImportText(text).Project.Install.Main);

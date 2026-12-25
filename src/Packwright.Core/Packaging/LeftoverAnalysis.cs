@@ -198,7 +198,7 @@ public sealed partial class LeftoverAnalysis
 
         // 3. Decide who owns each one.
         var mainTokens = Tokens(name).Concat(Tokens(vendor ?? string.Empty)).Concat(apps.Where(a => a.Removed && !a.Runtime).SelectMany(a => Tokens(a.Name))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var vendors = new VendorNames([vendor ?? string.Empty, .. apps.Where(a => !a.Runtime).Select(a => a.Publisher)], name);
+        var vendors = new VendorNames([vendor ?? string.Empty, .. apps.Where(a => !a.Runtime).Select(a => a.Publisher)], name, appName, report.AppName);
         var stillApps = apps.Where(a => !a.Removed && !a.Hidden && !a.Runtime && !a.Noise).ToList();
         var keptApps = apps.Where(a => !a.Removed && !a.Hidden && a.Runtime).ToList();
         var owned = new Dictionary<AppInfoRecord, List<Entry>>();
@@ -569,7 +569,7 @@ public sealed partial class LeftoverAnalysis
             // A folder or key named after the vendor, such as Program Files\Citrix, can hold the vendor's other apps on a
             // real PC, even when it's empty in the sandbox. What the app left in it is deleted one by one, and the folder
             // or key itself only once it's empty.
-            var isShared = entry.Kind is LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey && vendors.IsNameOf(entry.Name) && !IsAppsOwn(entry, appName, report.AppName);
+            var isShared = entry.Kind is LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey && vendors.IsNameOf(entry.Name) && !vendors.IsOnlyTheApps(entry.Name);
             switch (entry.Kind)
             {
                 case LeftoverItemKind.Service:
@@ -677,14 +677,6 @@ public sealed partial class LeftoverAnalysis
         return new VendorNames([project.App.Vendor], string.Empty).IsNameOf(name) && !IsSameName(name, project.App.Name);
     }
 
-    /// <summary>
-    /// True for a folder or key that has the app's name, even though it also sounds like the vendor: one that was empty, or
-    /// one that's called Notepad++ to the letter. A plain word such as Zoom can be the name of either.
-    /// </summary>
-    private static bool IsAppsOwn(Entry entry, params string[] appNames) => appNames.Any(name =>
-        entry.Children.Count == 0
-            ? IsSameName(entry.Name, name)
-            : entry.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase) && !entry.Name.All(char.IsLetterOrDigit));
 
     /// <summary>A folder with the app's whole name, such as Zoom, is the app's own.</summary>
     private static bool IsSameName(string folder, string appName) =>
@@ -694,11 +686,15 @@ public sealed partial class LeftoverAnalysis
     private sealed class VendorNames
     {
         private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _companies = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _ownNames;
 
-        public VendorNames(IEnumerable<string> publishers, string appName)
+        public VendorNames(IEnumerable<string> publishers, string appName, params string?[] ownNames)
         {
+            _ownNames = ownNames.OfType<string>().Select(n => n.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var publisher in publishers)
             {
+                _companies.Add(string.Concat(CompanyWords(publisher)));
                 _names.UnionWith(Tokens(publisher));
 
                 // "Palo Alto Networks" is called that in full, "Foxit Software Inc." can be Foxit or Foxit Software and
@@ -723,6 +719,13 @@ public sealed partial class LeftoverAnalysis
         }
 
         public bool IsNameOf(string folder) => string.Concat(CompanyWords(folder)) is { Length: > 0 } name && _names.Contains(name);
+
+        /// <summary>
+        /// True for a folder that's called Notepad++ to the letter, when the app is and its publisher is Notepad++ Team. With
+        /// a plain word such as Zoom, or a company with the same name such as F-Secure, it can hold other apps.
+        /// </summary>
+        public bool IsOnlyTheApps(string folder) =>
+            _ownNames.Contains(folder) && Words(folder) is [var word] && word.Length < folder.Length && !_companies.Contains(word);
     }
 
     // ------------------------------------------------------------------ apps

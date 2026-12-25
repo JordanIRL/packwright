@@ -78,7 +78,7 @@ public static partial class ScriptImporter
         }
 
         // What the package runs in comes later. PowerShell 7 in a step is pointed out there, once the step can be changed.
-        var parsed = ScriptSyntax.ParseOriginal(script);
+        var parsed = ScriptSyntax.Parse(script);
         if (parsed.Errors.Count > 0)
         {
             foreach (var e in parsed.Errors.Take(5))

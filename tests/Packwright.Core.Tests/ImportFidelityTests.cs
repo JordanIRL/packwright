@@ -137,9 +137,104 @@ public class ImportFidelityTests
             Assert.DoesNotContain(result.Messages, m => m.Message.Contains("at its top"));
         }
 
+        // An environment variable with the same name is something else.
+        Assert.Single(Import(TestPaths.V4Template, "$env:KEY = 'server'\nInvoke-Contoso $key", "$key = 'top'").Project.Install.Pre);
+
         // A script that gives the variable a value of its own doesn't need the one from the top.
         Assert.Empty(Import(TestPaths.V4Template, "$key = 'mine'\nInvoke-Contoso $key", "$key = 'top'").Project.Install.Pre);
         Assert.Single(Import(TestPaths.V4Template, "$key = \"$key-mine\"\nInvoke-Contoso $key", "$key = 'top'").Project.Install.Pre);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ATryAtTheTopComesAlongWithItsCatch(bool isVersion3)
+    {
+        const string top = "try { $old = (Get-Item 'HKLM:\\SOFTWARE\\Contoso' -ErrorAction Stop).Name } catch { $old = '0' }";
+        var result = isVersion3 ? Import(TestPaths.V3Template, "Execute-Process -Path 'a.exe' -Parameters \"/old=$old\"", top)
+            : Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"/old=$old\"", top);
+        Assert.Equal(top, result.Project.Install.Pre[0].Get("Script"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatChangesTheAppsDetailsStaysBehindWithAWarning(bool isVersion3)
+    {
+        // The session is open by the time a step runs, and its details can't be set any more.
+        var details = isVersion3 ? "$appArch" : "$adtSession.AppArch";
+        var top = $"if ([Environment]::Is64BitOperatingSystem) {{ {details} = 'x64'; $setup = 'setup64.exe' }} else {{ $setup = 'setup32.exe' }}\r\n$key = 'ABC'";
+        var result = isVersion3 ? Import(TestPaths.V3Template, "Execute-Process -Path $setup -Parameters \"/key=$key\"", top)
+            : Import(TestPaths.V4Template, "Start-ADTProcess -FilePath $setup -ArgumentList \"/key=$key\"", top);
+
+        Assert.Equal("$key = 'ABC'", result.Project.Install.Pre[0].Get("Script"));
+        Assert.Contains(result.Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("The script sets $setup together with the app's details") && m.Line > 0);
+        Assert.Contains(ProjectValidator.Validate(result.Project, checkFilesOnDisk: false), i => i.Message.Contains("nothing sets $setup"));
+    }
+
+    [Fact]
+    public void AVariableThatIsReadWithItsScopeIsSetThereToo()
+    {
+        var script = Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"/key=$script:LicenceKey\"", "$LicenceKey = 'ABC'").Project.Install.Pre[0].Get("Script");
+        Assert.Equal("$LicenceKey = 'ABC'\n$script:LicenceKey = $LicenceKey", script);
+    }
+
+    [Theory]
+    [InlineData("([string[]]@('a;b', 'c'))", "([string[]]@('a;b', 'c'))")]
+    [InlineData("([string[]]@('a', '', ' b'))", "([string[]]@('a', '', ' b'))")]
+    [InlineData("@('a;b', 'c')", "([string[]]@('a;b', 'c'))")]
+    [InlineData("([string[]]@('$a', 'b'))", "([string[]]@('$a', 'b'))")]
+    [InlineData("@('a', 'b')", "@('a', 'b')")]
+    [InlineData("([string[]]@())", "([string[]]@())")]
+    [InlineData("([string[]]@(''))", null)]
+    [InlineData("@('')", null)]
+    [InlineData("([string[]]$list)", null)]
+    [InlineData("([string[]]@(\"$list\", 'b'))", null)]
+    [InlineData("@(\"$list;x\", 'b')", null)]
+    public void AListForTheRegistryStaysTheSameList(string value, string? emitted)
+    {
+        var step = Assert.Single(Import(TestPaths.V4Template, $"Set-ADTRegistryKey -LiteralPath 'HKLM:\\SOFTWARE\\Con$toso' -Name 'List' -Value {value} -Type MultiString").Project.Install.Main);
+        Assert.Equal(emitted is null ? "custom" : "set-reg", step.Type);
+        Assert.Contains($"-Value {emitted ?? value} -Type MultiString", string.Join("\n", StepEmitter.Emit(step)));
+        Assert.Contains("'HKLM:\\SOFTWARE\\Con$toso'", string.Join("\n", StepEmitter.Emit(step)));
+    }
+
+    [Theory]
+    [InlineData("$m = \"$(\"$(foo \"\"\"$(using module \\\\192.0.2.1\\share\\m.dll)\"\"\")\")\"")]
+    [InlineData("$m = { using module \\\\192.0.2.1\\share\\m.psd1 }")]
+    [InlineData("function f { \"$(using assembly \\\\192.0.2.1\\share\\m.dll)\" }")]
+    public void HoweverDeepItIsHiddenNothingIsLookedUp(string statement)
+    {
+        var watch = Stopwatch.StartNew();
+        ScriptImporter.ImportText(statement + "\r\n" + File.ReadAllText(TestPaths.V4Template));
+        Psd1Reader.Read("@{ A = 1 }\n" + statement);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The import took {watch.Elapsed}.");
+    }
+
+    [Fact]
+    public void NoFieldOfAnyStepComesBackWithAHiddenWord()
+    {
+        foreach (var definition in StepCatalog.All)
+        {
+            var step = StepCatalog.Create(definition.Id);
+            foreach (var field in definition.Fields.Where(f => f.Kind is FieldKind.Text or FieldKind.MultiLine or FieldKind.List or FieldKind.Path or FieldKind.RegistryPath))
+            {
+                step.Set(field.Name, "C:\\Contoso\\configuration using $configuration.xml");
+            }
+
+            step.Note = "Before using this configuration";
+            var project = ProjectFactory.CreateEmpty();
+            project.App.Name = "Contoso configuration";
+            project.App.Vendor = "Using Ltd";
+            project.Install.Main.Add(step);
+            var result = ScriptImporter.ImportText(ScriptGenerator.Generate(project));
+
+            Assert.Equal("Contoso configuration", result.Project.App.Name);
+            Assert.Equal("Using Ltd", result.Project.App.Vendor);
+            var texts = result.Project.AllSteps().SelectMany(s => s.Step.Values.Values.Append(s.Step.Note).Append(s.Step.Condition.Value).Append(s.Step.Condition.Value2))
+                .Concat(result.Messages.Select(m => m.Message)).ToList();
+            Assert.DoesNotContain(texts, t => t.Contains("usin_", StringComparison.OrdinalIgnoreCase) || t.Contains("configuratio_", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Fact]

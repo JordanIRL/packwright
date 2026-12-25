@@ -301,10 +301,10 @@ public class LeftoverTests
     [Fact]
     public void TheAppsOwnFolderIsStillDeletedWithEverythingInIt()
     {
-        var report = Report(@"C:\Program Files\Zoom\", @"C:\Program Files\Fabrikam Notes\", @"C:\Program Files\Fabrikam Notes\Data\");
+        var report = Report(@"C:\Program Files\Zoom Workplace\", @"C:\Program Files\Fabrikam Notes\", @"C:\Program Files\Fabrikam Notes\Data\");
 
-        Assert.Equal([@"$envProgramFiles\Fabrikam Notes", @"$envProgramFiles\Zoom"],
-            Lines(Assert.Single(LeftoverAnalysis.Analyze(report, "Zoom", "Zoom Video Communications, Inc.").Group(LeftoverGroupKind.LeftBehind)!.Fix), "Folders"));
+        Assert.Equal([@"$envProgramFiles\Fabrikam Notes", @"$envProgramFiles\Zoom Workplace"],
+            Lines(Assert.Single(LeftoverAnalysis.Analyze(report, "Zoom Workplace", "Zoom Video Communications, Inc.").Group(LeftoverGroupKind.LeftBehind)!.Fix), "Folders"));
     }
 
     [Fact]
@@ -315,6 +315,17 @@ public class LeftoverTests
         var step = Assert.Single(LeftoverAnalysis.Analyze(report, "Notepad++", "Notepad++ Team").Group(LeftoverGroupKind.LeftBehind)!.Fix);
         Assert.Equal([@"AppData\Roaming\Notepad++"], Lines(step, "ProfilePaths"));
         Assert.Equal([@"$envProgramFiles\Notepad++"], Lines(step, "Folders"));
+
+        // F-Secure and Check Point make other apps too.
+        foreach (var (app, vendor) in new[] { ("F-Secure", "F-Secure Corporation"), ("Check Point", "Check Point Software Technologies"), ("Yahoo!", "Yahoo! Inc.") })
+        {
+            foreach (var inside in new[] { @"\Total\", @"\" })
+            {
+                step = Assert.Single(LeftoverAnalysis.Analyze(Report([$@"C:\Program Files\{app}\", $@"C:\Program Files\{app}{inside}"]), app, vendor).Group(LeftoverGroupKind.LeftBehind)!.Fix);
+                Assert.Equal([$@"$envProgramFiles\{app}"], Lines(step, "EmptyFolders"));
+                Assert.DoesNotContain($@"$envProgramFiles\{app}", Lines(step, "Folders"));
+            }
+        }
 
         // Zoom by Zoom can hold Zoom Rooms too.
         report = Report(@"C:\Program Files\Zoom\", @"C:\Program Files\Zoom\bin\");

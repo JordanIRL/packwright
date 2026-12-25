@@ -10,7 +10,7 @@ public static class Psd1Reader
     /// <summary>Returns nested dictionaries of strings, longs, doubles, bools, nulls and object arrays.</summary>
     public static Dictionary<string, object?> Read(string content)
     {
-        var parsed = ScriptSyntax.ParseOriginal(content);
+        var parsed = ScriptSyntax.Parse(content);
         var ast = parsed.Tree;
         if (parsed.Errors.Count > 0)
         {
@@ -49,7 +49,7 @@ public static class Psd1Reader
                 StringConstantExpressionAst s => s.Value,
                 _ => keyAst.Extent.Text,
             };
-            result[key] = ReadValue(ScriptImporter.PureExpression(valueAst));
+            result[ScriptSyntax.Restore(key)] = ReadValue(ScriptImporter.PureExpression(valueAst));
         }
 
         return result;
@@ -59,7 +59,7 @@ public static class Psd1Reader
     {
         null => null,
         HashtableAst h => ReadTable(h),
-        StringConstantExpressionAst s => s.Value,
+        StringConstantExpressionAst s => ScriptSyntax.Restore(s.Value),
         ExpandableStringExpressionAst x => UnescapeExpandable(x),
         ConstantExpressionAst { Value: int i } => (long)i,
         ConstantExpressionAst { Value: long l } => l,
@@ -73,7 +73,7 @@ public static class Psd1Reader
         ArrayLiteralAst a => a.Elements.Select(ReadValue).ToArray(),
         ArrayExpressionAst a => ReadArray(a),
         ParenExpressionAst p => ReadValue((p.Pipeline as PipelineAst)?.GetPureExpression()),
-        _ => e.Extent.Text,
+        _ => ScriptSyntax.Restore(e.Extent.Text),
     };
 
     private static object? Negate(object? value, string fallback) => value switch
@@ -91,10 +91,11 @@ public static class Psd1Reader
     /// <param name="forField">True for a step's field, where a <c>$</c> that is only text keeps its backtick.</param>
     internal static string UnescapeExpandable(ExpandableStringExpressionAst x, bool forField = false)
     {
-        var raw = x.Extent.Text;
+        var raw = ScriptSyntax.Restore(x.Extent.Text);
+        var value = ScriptSyntax.Restore(x.Value);
         if (!raw.Contains('`'))
         {
-            return x.Value;
+            return value;
         }
 
         int innerStart;
@@ -110,7 +111,7 @@ public static class Psd1Reader
             var lastNewline = raw.LastIndexOf('\n');
             if (firstNewline < 0 || lastNewline <= firstNewline)
             {
-                return x.Value;
+                return value;
             }
 
             innerStart = firstNewline + 1;
@@ -118,7 +119,7 @@ public static class Psd1Reader
         }
         else
         {
-            return x.Value;
+            return value;
         }
 
         var baseOffset = x.Extent.StartOffset;
@@ -130,7 +131,7 @@ public static class Psd1Reader
             var nEnd = nested.Extent.EndOffset - baseOffset;
             if (nStart < cursor || nEnd > innerEnd || nEnd < nStart)
             {
-                return x.Value;
+                return value;
             }
 
             AppendUnescaped(sb, raw.AsSpan(cursor, nStart - cursor), forField);

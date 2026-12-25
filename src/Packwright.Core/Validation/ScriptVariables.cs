@@ -65,7 +65,8 @@ internal static class ScriptVariables
             switch (ast)
             {
                 case AssignmentStatementAst assignment:
-                    names.UnionWith(assignment.Left.FindAll(a => a is VariableExpressionAst, searchNestedScriptBlocks: false).Select(a => Name(((VariableExpressionAst)a).VariablePath)));
+                    // $env:NAME is something else than $NAME.
+                    names.UnionWith(assignment.Left.FindAll(a => a is VariableExpressionAst { VariablePath.IsDriveQualified: false }, searchNestedScriptBlocks: false).Select(a => Name(((VariableExpressionAst)a).VariablePath)));
                     break;
                 case ForEachStatementAst loop:
                     names.Add(Name(loop.Variable.VariablePath));

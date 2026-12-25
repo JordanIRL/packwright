@@ -374,7 +374,7 @@ public static class IntuneArtifacts
                         $settings['@odata.type'] = '#microsoft.graph.win32LobAppAssignmentSettings'
                     }
 
-                    $settings['autoUpdateSettings'] = @{ '@odata.type' = '#microsoft.graph.win32LobAppAutoUpdateSettings'; autoUpdateSupersededApps = 'enabled' }
+                    $settings['autoUpdateSettings'] = @{ '@odata.type' = '#microsoft.graph.win32LobAppAutoUpdateSettings'; autoUpdateSupersededAppsState = 'enabled' }
                 }
 
                 if ($settings)
@@ -785,7 +785,15 @@ public static class IntuneArtifacts
                 }
                 catch
                 {
-                    Add-PublishWarning "Couldn't link it to '$($previous.displayName)': $(Format-PublishError $_)"
+                    # Intune links 11 apps at most: this version, the earlier one and the 9 before that.
+                    if ([int]$previous.supersededAppCount -ge 9)
+                    {
+                        Add-PublishWarning "Couldn't link it to '$($previous.displayName)', which already supersedes $($previous.supersededAppCount) earlier versions. Intune links 11 apps at most. In the Intune admin center, delete the oldest versions or remove them under Supersedence. Then open this version's properties, add '$($previous.displayName)' $($previous.displayVersion) under Supersedence and assign it. Intune's answer: $(Format-PublishError $_)"
+                    }
+                    else
+                    {
+                        Add-PublishWarning "Couldn't link it to '$($previous.displayName)': $(Format-PublishError $_)"
+                    }
                     $previous = $null
                 }
             }

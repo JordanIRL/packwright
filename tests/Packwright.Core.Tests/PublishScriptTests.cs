@@ -412,7 +412,7 @@ public class PublishScriptTests
         Assert.Equal("hideAll", copies[0].GetProperty("settings").GetProperty("notifications").GetString());
         Assert.False(copies[0].GetProperty("settings").TryGetProperty("autoUpdateSettings", out _));
         Assert.Equal("f-1", copies[1].GetProperty("target").GetProperty("deviceAndAppManagementAssignmentFilterId").GetString());
-        Assert.Equal("enabled", copies[1].GetProperty("settings").GetProperty("autoUpdateSettings").GetProperty("autoUpdateSupersededApps").GetString());
+        Assert.Equal("enabled", copies[1].GetProperty("settings").GetProperty("autoUpdateSettings").GetProperty("autoUpdateSupersededAppsState").GetString());
         Assert.False(copies[2].TryGetProperty("settings", out _));
 
         var result = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
@@ -457,6 +457,33 @@ public class PublishScriptTests
         Assert.True(result.Succeeded);
         Assert.Equal(string.Empty, result.SupersededAppId);
         Assert.Contains("isn't in this tenant", Assert.Single(result.Warnings));
+    }
+
+    [Theory]
+    [InlineData(9, true)]
+    [InlineData(10, false)]
+    public async Task AFullChainOfVersionsSaysWhatToDoInIntune(int superseded, bool isLinked)
+    {
+        const string earlier = "5aebf22d-5389-427e-b2a2-a47f3947287a";
+        var folder = await IntuneFolder(GeneratorTests.RichProject());
+        var graph = new FakeGraph { SupersededAppCount = superseded };
+        graph.Existing[earlier] = ("Contoso Agent", "2.4.0", []);
+
+        Run(graph, Path.Combine(folder, "Publish-IntuneApp.ps1"), $"-SupersedeAppId '{earlier}'");
+
+        var result = PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!;
+        Assert.True(result.Succeeded);
+        Assert.Equal(isLinked ? earlier : string.Empty, result.SupersededAppId);
+        if (isLinked)
+        {
+            Assert.Empty(result.Warnings);
+        }
+        else
+        {
+            var warning = Assert.Single(result.Warnings);
+            Assert.Contains("already supersedes 10 earlier versions. Intune links 11 apps at most.", warning);
+            Assert.Contains("add 'Contoso Agent' 2.4.0 under Supersedence", warning);
+        }
     }
 
     [Fact]
@@ -689,6 +716,9 @@ public class PublishScriptTests
         /// <summary>Refuses assignments that turn on auto-update, as an older service might.</summary>
         public bool RejectAutoUpdate { get; init; }
 
+        /// <summary>How many versions each existing app supersedes. Intune links 11 apps at most.</summary>
+        public int SupersededAppCount { get; init; }
+
         public JsonElement? Relationships { get; private set; }
         public List<JsonElement> AssignCalls { get; } = [];
 
@@ -742,12 +772,24 @@ public class PublishScriptTests
                     Deleted = true;
                     return null;
                 case ("POST", AppPath + "/updateRelationships"):
+                    if (SupersededAppCount + 2 > 11)
+                    {
+                        throw new InvalidOperationException("BadRequest: The app relationship graph exceeds the maximum size.");
+                    }
+
                     Relationships = Json();
                     return null;
                 case ("POST", AppPath + "/assign"):
                     if (RejectAutoUpdate && body!.Contains("autoUpdateSettings", StringComparison.Ordinal))
                     {
                         throw new InvalidOperationException("BadRequest: autoUpdateSettings isn't supported.");
+                    }
+
+                    // The only property this type has in the published schema of Microsoft Graph.
+                    foreach (var update in Json().GetProperty("mobileAppAssignments").EnumerateArray()
+                        .Where(a => a.TryGetProperty("settings", out var s) && s.TryGetProperty("autoUpdateSettings", out _)).Select(a => a.GetProperty("settings").GetProperty("autoUpdateSettings")))
+                    {
+                        Assert.Equal(["@odata.type", "autoUpdateSupersededAppsState"], update.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
                     }
 
                     AssignCalls.Add(Json());
@@ -761,7 +803,7 @@ public class PublishScriptTests
 
                     return parts.Length == 2 && parts[1] == "assignments"
                         ? new Hashtable { ["value"] = existing.Assignments }
-                        : new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobApp", ["id"] = parts[0], ["displayName"] = existing.Name, ["displayVersion"] = existing.Version };
+                        : new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobApp", ["id"] = parts[0], ["displayName"] = existing.Name, ["displayVersion"] = existing.Version, ["supersededAppCount"] = SupersededAppCount };
                 case ("GET", var scriptPath) when scriptPath.StartsWith("deviceManagement/deviceHealthScripts/", StringComparison.Ordinal):
                     if (GetScriptError is not null)
                     {

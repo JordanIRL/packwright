@@ -202,13 +202,20 @@ public static partial class PackageBuilder
         // Keep the staged paths in the same order as PackageSources.Capture. Reading the
         // copies means a source replaced mid-build can't be mistaken for what we packaged.
         var staged = new List<PackageSource>();
-        foreach (var file in project.Files)
+        var items = project.Files.Select(f => (File: f, Source: project.ResolvePath(f.SourcePath),
+            Target: Path.Combine(packageDir, f.Folder.ToString(), f.RelativeTarget.Replace('\\', Path.DirectorySeparatorChar)))).ToList();
+        foreach (var (file, source, target) in items)
+        {
+            // Something else that goes into a folder isn't part of that folder's source, so then the source itself is read.
+            var isShared = file.IsDirectory && items.Any(i => i.Target.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+            staged.Add(new(isShared ? source : target, file.IsDirectory));
+        }
+
+        // Folders go first, so a file added to one replaces the file of that name in it, in whichever order they were added.
+        foreach (var (file, source, target) in items.OrderByDescending(i => i.File.IsDirectory).ThenBy(i => i.File.IsDirectory ? i.Target.Length : 0))
         {
             ct.ThrowIfCancellationRequested();
-            var source = project.ResolvePath(file.SourcePath);
-            var target = Path.Combine(packageDir, file.Folder.ToString(), file.RelativeTarget.Replace('\\', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            staged.Add(new(target, file.IsDirectory));
             if (file.IsDirectory)
             {
                 ToolkitLibrary.CopyDirectory(source, target, ct: ct);
@@ -216,7 +223,7 @@ public static partial class PackageBuilder
             }
             else
             {
-                File.Copy(source, target, overwrite: true);
+                FileTree.Copy(source, target);
                 Report($"Copied {file.FileName} to {file.Folder}");
             }
         }
@@ -261,7 +268,7 @@ public static partial class PackageBuilder
             var targetDir = Path.Combine(packageDir, extName);
             if (Directory.Exists(targetDir))
             {
-                Directory.Delete(targetDir, recursive: true);
+                FileTree.Delete(targetDir);
             }
 
             ToolkitLibrary.CopyDirectory(extSource, targetDir, ct: ct);
@@ -641,7 +648,7 @@ public static partial class PackageBuilder
         Directory.CreateDirectory(assets);
         var name = "Logo" + Path.GetExtension(source).ToLowerInvariant();
         var destination = Path.Combine(assets, name);
-        File.Copy(source, destination, overwrite: true);
+        FileTree.Copy(source, destination);
         names["Logo"] = name;
         names["LogoDark"] = name;
         return destination;
@@ -678,7 +685,7 @@ public static partial class PackageBuilder
         Directory.CreateDirectory(assets);
         var name = "LogoDark" + Path.GetExtension(source).ToLowerInvariant();
         var destination = Path.Combine(assets, name);
-        File.Copy(source, destination, overwrite: true);
+        FileTree.Copy(source, destination);
         names["LogoDark"] = name;
         return destination;
     }
@@ -713,7 +720,7 @@ public static partial class PackageBuilder
         Directory.CreateDirectory(assets);
         var name = "TaskbarIcon" + Path.GetExtension(source).ToLowerInvariant();
         var destination = Path.Combine(assets, name);
-        File.Copy(source, destination, overwrite: true);
+        FileTree.Copy(source, destination);
         optionalNames["TaskbarIcon"] = name;
         return destination;
     }
@@ -735,7 +742,7 @@ public static partial class PackageBuilder
         var assets = Path.Combine(packageDir, "Assets");
         Directory.CreateDirectory(assets);
         var name = $"{key}{Path.GetExtension(source).ToLowerInvariant()}";
-        File.Copy(source, Path.Combine(assets, name), overwrite: true);
+        FileTree.Copy(source, Path.Combine(assets, name));
         names[key] = name;
         return Path.Combine(assets, name);
     }

@@ -321,7 +321,7 @@ public static class UpgradeTest
             var target = Path.Combine(folder, name);
             if (previous.SandboxFolder is { } source && File.Exists(Path.Combine(source, name)))
             {
-                File.Copy(Path.Combine(source, name), target, overwrite: true);
+                FileTree.Copy(Path.Combine(source, name), target);
             }
             else
             {

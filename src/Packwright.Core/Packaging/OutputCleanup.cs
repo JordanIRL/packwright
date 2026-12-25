@@ -25,11 +25,7 @@ public static partial class OutputCleanup
 
         foreach (var folder in OldResults(project, sandboxDir, buildId))
         {
-            removed += TryDelete(() =>
-            {
-                var info = new DirectoryInfo(folder);
-                Directory.Delete(folder, recursive: info.LinkTarget is null && (info.Attributes & FileAttributes.ReparsePoint) == 0);
-            });
+            removed += TryDelete(() => FileTree.Delete(folder));
         }
 
         return removed;

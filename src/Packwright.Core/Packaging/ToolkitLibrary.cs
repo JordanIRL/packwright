@@ -465,7 +465,7 @@ public sealed partial class ToolkitLibrary
         {
             if (Directory.Exists(path))
             {
-                Directory.Delete(path, recursive: true);
+                FileTree.Delete(path);
             }
         }
         catch (IOException)
@@ -480,7 +480,7 @@ public sealed partial class ToolkitLibrary
     {
         if (IsChildOfRoot(toolkit.Path) && Directory.Exists(toolkit.Path))
         {
-            Directory.Delete(toolkit.Path, recursive: true);
+            FileTree.Delete(toolkit.Path);
         }
     }
 
@@ -666,7 +666,7 @@ public sealed partial class ToolkitLibrary
 
                     var dest = System.IO.Path.Combine(target, rel);
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
-                    file.CopyTo(dest, overwrite: true);
+                    FileTree.Copy(file.FullName, dest);
                 }
             }
         }

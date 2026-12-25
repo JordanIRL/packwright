@@ -174,7 +174,7 @@ internal sealed class BuildStaging(string output) : IDisposable
 
         try
         {
-            Directory.Delete(_root, recursive: true);
+            FileTree.Delete(_root);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

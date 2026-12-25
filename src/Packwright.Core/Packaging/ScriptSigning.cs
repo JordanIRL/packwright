@@ -12,15 +12,21 @@ public static partial class ScriptSigning
 {
     private const string BlockStart = "# SIG # Begin signature block";
 
+    /// <summary>The start of the block in a .ps1xml file, where comments look different.</summary>
+    private const string XmlBlockStart = "<!-- SIG # Begin signature block -->";
+
+    /// <summary>Windows can't sign a file with fewer characters than this.</summary>
+    private const int ShortestFile = 4;
+
     /// <summary>What Windows adds to a script: one block of comments at the very end.</summary>
-    [GeneratedRegex(@"\A(\r\n?|\n)?# SIG # Begin signature block(\r\n?|\n)(# [A-Za-z0-9+/=]+(\r\n?|\n))+# SIG # End signature block\s*\z")]
+    [GeneratedRegex(@"\A(\r\n?|\n)?(?:# SIG # Begin signature block(\r\n?|\n)(# [A-Za-z0-9+/=]+(\r\n?|\n))+# SIG # End signature block|<!-- SIG # Begin signature block -->(\r\n?|\n)(<!-- [A-Za-z0-9+/=]+ -->(\r\n?|\n))+<!-- SIG # End signature block -->)\s*\z")]
     private static partial Regex SignatureBlock();
 
     /// <summary>
     /// The start of a signature block anywhere in a script, also inside a step, which the script indents. Windows accepts
     /// the signature of such a file, but PowerShell then refuses to run it, because code follows a signature block.
     /// </summary>
-    [GeneratedRegex(@"^[ \t]*# SIG # Begin signature block", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*(?:#|<!--) SIG # Begin signature block", RegexOptions.Multiline)]
     private static partial Regex StrayBlock();
 
     /// <summary>True when the text has a signature block, valid or not.</summary>
@@ -44,11 +50,13 @@ public static partial class ScriptSigning
         return SignatureBlock().IsMatch(text[start..]) ? text[..start] : text;
     }
 
-    private static int BlockIndex(string text)
+    private static int BlockIndex(string text) => BlockIndex(text, BlockStart) is >= 0 and var index ? index : BlockIndex(text, XmlBlockStart);
+
+    private static int BlockIndex(string text, string start)
     {
         for (var from = 0; from < text.Length;)
         {
-            var found = text.IndexOf(BlockStart, from, StringComparison.Ordinal);
+            var found = text.IndexOf(start, from, StringComparison.Ordinal);
             if (found <= 0 || text[found - 1] is '\n' or '\r' or '\uFEFF')
             {
                 return found;
@@ -178,22 +186,45 @@ public static partial class ScriptSigning
     private static byte[] Prepare(SigningFile file, string path)
     {
         var content = File.ReadAllBytes(path);
-        var text = Encoding.UTF8.GetString(content);
+        var encoding = EncodingOf(content);
+        var text = encoding.GetString(content);
         var bare = WithoutSignature(text);
         if (StrayBlock().IsMatch(bare))
         {
             throw new SigningException($"{file.Path} already has a signature block with more text after it, so it can't be signed. Remove the lines from \"{BlockStart}\" to \"# SIG # End signature block\" in the step or script they came from.");
         }
 
-        if (bare.Length == text.Length)
+        if (bare.Length < ShortestFile)
+        {
+            // An extension can have an empty module file. Line breaks don't change what it does.
+            bare += "\r\n\r\n";
+        }
+
+        // Windows PowerShell can't sign this kind of UTF-16, which hardly anything writes.
+        if (encoding.CodePage == Encoding.BigEndianUnicode.CodePage)
+        {
+            encoding = new UTF8Encoding(false);
+        }
+        else if (bare == text)
         {
             return content;
         }
 
-        content = new UTF8Encoding(false).GetBytes(bare);
+        content = encoding.GetBytes(bare);
         File.WriteAllBytes(path, content);
         return content;
     }
+
+    /// <summary>
+    /// UTF-16 for a file that starts with its byte order mark, as New-ModuleManifest in Windows PowerShell writes, and
+    /// otherwise UTF-8. The mark stays part of the text, so writing it back gives the same bytes.
+    /// </summary>
+    private static Encoding EncodingOf(ReadOnlySpan<byte> content) => content switch
+    {
+        [0xFF, 0xFE, ..] => new UnicodeEncoding(bigEndian: false, byteOrderMark: false),
+        [0xFE, 0xFF, ..] => new UnicodeEncoding(bigEndian: true, byteOrderMark: false),
+        _ => new UTF8Encoding(false),
+    };
 
     private static void CheckContent(SigningFile file, byte[] original, byte[] signed)
     {
@@ -207,7 +238,7 @@ public static partial class ScriptSigning
             throw new SigningException($"{file.Path} wasn't signed. Check that you can use the certificate's private key.");
         }
 
-        if (!SignatureBlock().IsMatch(Encoding.UTF8.GetString(signed, original.Length, signed.Length - original.Length)))
+        if (!SignatureBlock().IsMatch(EncodingOf(original).GetString(signed, original.Length, signed.Length - original.Length)))
         {
             throw new SigningException($"Signing added something other than a signature to {file.Path}, so it wasn't used.");
         }

@@ -270,8 +270,7 @@ public static class RemediationLibrary
             return;
         }
 
-        var info = new DirectoryInfo(fullFolder);
-        Directory.Delete(fullFolder, recursive: !IsReparsePoint(info));
+        FileTree.Delete(fullFolder);
     }
 
     private static bool IsReparsePoint(DirectoryInfo info) =>
@@ -336,7 +335,7 @@ public static class RemediationLibrary
         {
             foreach (var name in RemovalRemediation.OutputFiles)
             {
-                File.Copy(Path.Combine(source, name), Path.Combine(stage, name), overwrite: true);
+                FileTree.Copy(Path.Combine(source, name), Path.Combine(stage, name));
             }
 
             foreach (var name in RemovalRemediation.OutputFiles)

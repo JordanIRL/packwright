@@ -333,7 +333,7 @@ public sealed partial class ExtensionLibrary
 
         if (Directory.Exists(path))
         {
-            Directory.Delete(path, recursive: true);
+            FileTree.Delete(path);
         }
     }
 
@@ -350,7 +350,7 @@ public sealed partial class ExtensionLibrary
         {
             if (Directory.Exists(path))
             {
-                Directory.Delete(path, recursive: true);
+                FileTree.Delete(path);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

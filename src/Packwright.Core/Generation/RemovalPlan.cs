@@ -160,6 +160,7 @@ public sealed partial class RemovalPlan
 
     /// <summary>Process names without .exe, closed before the uninstall.</summary>
     public List<string> Processes { get; } = [];
+    public List<string> ExcludedProcesses { get; } = [];
 
     public RemovalCleanup Cleanup { get; } = new();
 
@@ -356,6 +357,7 @@ public sealed partial class RemovalPlan
             }
         }
 
+        plan.ExcludedProcesses.AddRange(ProcessSuggestions.Exclusions(project));
         foreach (var process in project.Experience.ProcessesToClose)
         {
             plan.AddProcess(process.Name);
@@ -436,6 +438,11 @@ public sealed partial class RemovalPlan
         if (Processes.Count > 0)
         {
             lines.Add("Closes " + StepCatalog.JoinWords(Processes.Select(p => p + ".exe").ToList()) + " first");
+        }
+
+        if (ExcludedProcesses.Count > 0)
+        {
+            lines.Add("Never stops " + StepCatalog.JoinWords(ExcludedProcesses.Select(p => p + ".exe").ToList()));
         }
 
         var cleanup = new List<string>();
@@ -586,7 +593,9 @@ public sealed partial class RemovalPlan
             name = name[..^4];
         }
 
-        if (name.Length > 0 && !Processes.Contains(name, StringComparer.OrdinalIgnoreCase))
+        if (name.Length > 0 && !Processes.Contains(name, StringComparer.OrdinalIgnoreCase)
+            && !ProcessSuggestions.Protected.Contains(name, StringComparer.OrdinalIgnoreCase)
+            && !ExcludedProcesses.Contains(name, StringComparer.OrdinalIgnoreCase))
         {
             Processes.Add(name);
         }

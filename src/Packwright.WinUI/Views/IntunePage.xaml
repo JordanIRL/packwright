@@ -511,6 +511,16 @@
                         </StackPanel>
                     </Border>
 
+                    <Border Style="{StaticResource CardStyle}" Padding="22,18">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Processes during removal" />
+                            <TextBox Header="Never close during removal" Margin="0,10,0,6"
+                                     Text="{x:Bind Vm.RemovalExclusions, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="Process names separated by commas" />
+                            <TextBlock Text="{x:Bind Vm.EffectiveProcesses, Mode=OneWay}" TextWrapping="Wrap" Style="{StaticResource CaptionStyle}" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Scope & warnings -->
                     <Border Style="{StaticResource CardStyle}" Padding="22,18">
                         <StackPanel Spacing="16">

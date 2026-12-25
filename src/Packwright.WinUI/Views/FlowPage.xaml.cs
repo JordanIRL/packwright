@@ -4,6 +4,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Packwright.App.ViewModels;
+using Packwright.Core.Import;
+using Packwright.Core.Models;
+using Packwright.WinUI.Services;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Packwright.WinUI.Views;
 
@@ -64,6 +68,80 @@ public sealed partial class FlowPage : UserControl, IStoppableView
         {
             Vm.EditToolkitActionCommand.Execute(action);
         }
+    }
+
+    private void OnRegistryDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.Handled = true;
+    }
+
+    private async void OnRegistryDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        await ReviewRegistry(async () =>
+        {
+            var files = await e.DataView.GetStorageItemsAsync();
+            return files.Count == 1 ? files[0].Path : throw new FormatException("Drop one .reg file here.");
+        });
+    }
+
+    private async void OnImportRegistry(object sender, RoutedEventArgs e) => await ReviewRegistry(Vm.PickRegistryFileAsync);
+
+    private async Task ReviewRegistry(Func<Task<string?>> pick)
+    {
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Import registry values", CloseButtonText = "Cancel" };
+        IReadOnlyList<RegistryEntry> entries;
+        try
+        {
+            if (await pick() is not { } path) return;
+            if (!path.EndsWith(".reg", StringComparison.OrdinalIgnoreCase)) throw new FormatException("Choose a .reg file.");
+            entries = await Task.Run(() => RegistryImport.Read(path));
+        }
+        catch (Exception ex)
+        {
+            dialog.Content = ex.Message;
+            dialog.CloseButtonText = "Close";
+            await WinUIDialogs.TryShowDialogAsync(dialog);
+            return;
+        }
+
+        if (!IsLoaded || !Vm.Palette.IsOpen) return;
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{entries.Count} values. Each becomes an editable step. Existing values will be overwritten. Empty keys are skipped.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var preview = new TextBlock
+        {
+            Text = string.Join("\n\n", entries.Select(v => $"{v.Key}\n{v.Name}  ·  {v.Type}  ·  {v.Value}")),
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 13,
+        };
+        panel.Children.Add(new ScrollViewer { Content = preview, MaxHeight = 225 });
+        bool system = Vm.Session.Project.Intune.InstallExperience != "user";
+        var scope = new ComboBox { Header = "Apply HKEY_CURRENT_USER values to", HorizontalAlignment = HorizontalAlignment.Stretch };
+        if (entries.Any(v => v.User))
+        {
+            scope.Items.Add(system ? "SYSTEM account only" : "Current user");
+            if (system) scope.Items.Add("Every user, including new profiles");
+            scope.SelectedIndex = system ? -1 : 0;
+            scope.PlaceholderText = "Choose who receives these settings";
+            scope.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = scope.SelectedIndex >= 0;
+            dialog.IsPrimaryButtonEnabled = scope.SelectedIndex >= 0;
+            panel.Children.Add(scope);
+        }
+        var cleanup = new CheckBox { Content = "Delete these values after uninstall" };
+        if (Vm.Type == DeploymentType.Install)
+        {
+            panel.Children.Add(cleanup);
+            panel.Children.Add(new TextBlock { Text = "Cleanup also deletes pre-existing or changed values. It cannot restore their previous data.", TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+        }
+        dialog.Content = panel;
+        dialog.PrimaryButtonText = "Add steps";
+        if (await WinUIDialogs.TryShowDialogAsync(dialog) == ContentDialogResult.Primary)
+            Vm.ImportRegistry(entries, scope.SelectedIndex == 1, cleanup.IsChecked == true);
     }
 
     private void OnPickPaletteItem(object sender, RoutedEventArgs e)

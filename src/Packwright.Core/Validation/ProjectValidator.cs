@@ -378,12 +378,6 @@ public static class ProjectValidator
         }
     }
 
-    private static readonly HashSet<string> DangerousProcesses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "powershell", "pwsh", "intunemanagementextension", "agentexecutor",
-        "csrss", "lsass", "svchost", "winlogon", "services", "smss", "explorer",
-    };
-
     private static void ValidateProcessToClose(ProcessToClose process, IssueArea area, List<ValidationIssue> issues)
     {
         if (string.IsNullOrWhiteSpace(process.Name))
@@ -406,7 +400,7 @@ public static class ProjectValidator
         }
 
         var bare = trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed[..^4] : trimmed;
-        if (DangerousProcesses.Contains(bare))
+        if (ProcessSuggestions.Protected.Contains(bare, StringComparer.OrdinalIgnoreCase))
         {
             issues.Add(new(IssueSeverity.Error, area, $"'{process.Name}' is a Windows or Intune system process and must not be closed.", Target: process));
         }
@@ -477,6 +471,12 @@ public static class ProjectValidator
 
     private static void ValidateRemediationOutput(PackageProject project, RemovalPlan plan, List<ValidationIssue> issues, bool checkScripts)
     {
+        foreach (var name in plan.ExcludedProcesses)
+        {
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.IndexOfAny(['[', ']']) >= 0)
+                issues.Add(new(IssueSeverity.Error, IssueArea.Intune, $"Enter a process name without paths or wildcards for the removal exclusion '{name}'."));
+        }
+
         if (plan.LeftOut.Count > 0)
         {
             var text = plan.LeftOut.Count == 1
@@ -638,6 +638,15 @@ public static class ProjectValidator
             }
 
             var summary = def.GetSummary(step);
+            if (step.Type is "firewall-set" or "firewall-remove")
+            {
+                if (project.Intune.InstallExperience.Equals("user", StringComparison.OrdinalIgnoreCase))
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: Windows Firewall steps require a System installation.", step));
+                foreach (var error in FirewallRule.Errors(step))
+                    issues.Add(new(IssueSeverity.Error, area, $"{where}: {error}", step));
+            }
+            if (step.GetBool("LiteralData") && step.Type is ("set-reg" or "set-reg-allusers" or "remove-reg" or "remove-reg-allusers") && !step.Has("Name"))
+                issues.Add(new(IssueSeverity.Error, area, $"{where}: imported registry values need a name. Use (Default) for the unnamed value.", step));
             foreach (var field in def.Fields.Where(f => f.Required && f.IsVisible(step.Get) && f.Kind != FieldKind.Switch))
             {
                 if (!step.Has(field.Name))

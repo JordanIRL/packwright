@@ -15,6 +15,8 @@ public sealed class MsiReader
 
     public Dictionary<int, object> SummaryInformation { get; } = [];
 
+    public List<string> ShortcutPrograms { get; } = [];
+
     public int Codepage { get; private set; }
 
     /// <summary>Raw names of the tables found in the database.</summary>
@@ -69,6 +71,17 @@ public sealed class MsiReader
             var data = ReadAll(root, dataName);
             var (strings, longRefs, codepage) = LoadStringTable(pool, data);
             reader.Codepage = codepage;
+            if (streams.ContainsKey("Shortcut") && streams.ContainsKey("_Columns"))
+            {
+                try
+                {
+                    reader.ShortcutPrograms.AddRange(ReadShortcutPrograms(root, streams, strings, longRefs ? 3 : 2));
+                }
+                catch (Exception)
+                {
+                    // Optional shortcut metadata must never prevent reading the installer properties.
+                }
+            }
 
             if (streams.TryGetValue("Property", out var propName))
             {
@@ -101,6 +114,51 @@ public sealed class MsiReader
         }
 
         return reader;
+    }
+
+    // MSI streams are column-major. Use the actual schema for optional columns and long string references.
+    private static IEnumerable<string> ReadShortcutPrograms(RootStorage root, Dictionary<string, string> streams,
+        List<string?> strings, int size)
+    {
+        string Lookup(int id) => id < strings.Count ? strings[id] ?? "" : "";
+        var schema = ReadAll(root, streams["_Columns"]);
+        int count = schema.Length / (size * 2 + 4);
+        var widths = new Dictionary<string, SortedDictionary<int, int>>();
+        for (var i = 0; i < count; i++)
+        {
+            var table = Lookup(ReadRef(schema, i * size, size));
+            if (table is not ("Shortcut" or "Component" or "File")) continue;
+            var index = ReadRef(schema, count * size + i * 2, 2) ^ 0x8000;
+            var type = ReadRef(schema, count * (size * 2 + 2) + i * 2, 2) ^ 0x8000;
+            if (!widths.TryGetValue(table, out var columns)) widths[table] = columns = [];
+            columns[index] = (type & 0x800) != 0 ? size : type & 0xff;
+        }
+
+        IEnumerable<(string, string)> Pairs(string table, int first, int second)
+        {
+            if (!streams.TryGetValue(table, out var stream) || !widths.TryGetValue(table, out var columns)
+                || columns.Count <= second || columns.Values.Any(w => w is < 2 or > 4)) yield break;
+            var data = ReadAll(root, stream);
+            var stride = columns.Values.Sum();
+            if (data.Length % stride != 0) yield break;
+            var rows = data.Length / stride;
+            var a = columns.Values.Take(first).Sum() * rows;
+            var b = columns.Values.Take(second).Sum() * rows;
+            for (int i = 0; i < rows; i++)
+                yield return (Lookup(ReadRef(data, a + i * size, size)), Lookup(ReadRef(data, b + i * size, size)));
+        }
+
+        var files = Pairs("File", 0, 2).ToDictionary(p => p.Item1, p => p.Item2.Split('|')[^1]);
+        var components = Pairs("Component", 0, 5).ToDictionary(p => p.Item1, p => p.Item2);
+        foreach (var (component, target) in Pairs("Shortcut", 3, 4))
+        {
+            // Advertised shortcuts target a feature and launch the component's key file.
+            var id = (target.StartsWith("[#") || target.StartsWith("[!")) && target.EndsWith(']') ? target[2..^1]
+                : target.Length > 0 && !target.Contains('[') ? components.GetValueOrDefault(component) : null;
+            var program = id != null ? files.GetValueOrDefault(id) : target[(target.LastIndexOf(']') + 1)..].Split('\\')[^1];
+            if (program?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true)
+                yield return program;
+        }
     }
 
     private static int ReadRef(byte[] table, int offset, int size)

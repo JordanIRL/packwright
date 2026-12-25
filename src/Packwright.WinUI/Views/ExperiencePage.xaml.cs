@@ -138,6 +138,38 @@ public sealed partial class ExperiencePage : UserControl, IStoppableView
         }
     }
 
+    private async void OnSuggestProcesses(object sender, RoutedEventArgs e)
+    {
+        var items = Packwright.Core.Analysis.ProcessSuggestions.For(Vm.Project);
+        var panel = new StackPanel { Spacing = 6 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = items.Count == 0
+                ? "No more candidates found. Add names manually or run a full Sandbox test to identify the installed program."
+                : "Tick only the apps that need to close. Removal scripts also use these names. Check exclusions under Removal remediation.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var boxes = items.Select(p => new CheckBox { Content = $"{p.Name}   ·   {p.Source}", Tag = p.Name }).ToList();
+        foreach (var box in boxes) panel.Children.Add(box);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = "Suggested processes", CloseButtonText = "Close",
+            PrimaryButtonText = items.Count > 0 ? "Add selected" : "",
+            Content = new ScrollViewer { MaxHeight = 360, Content = panel },
+        };
+        dialog.IsPrimaryButtonEnabled = false;
+        foreach (var option in boxes)
+        {
+            option.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = true;
+            option.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = boxes.Any(b => b.IsChecked == true);
+        }
+        if (await WinUIDialogs.TryShowDialogAsync(dialog) == ContentDialogResult.Primary)
+        {
+            foreach (var box in boxes.Where(b => b.IsChecked == true))
+                Vm.Processes.Add(new ProcessToClose { Name = (string)box.Tag });
+        }
+    }
+
     private void OnRemoveProcess(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: ProcessToClose process })

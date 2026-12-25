@@ -741,11 +741,17 @@
                                 <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Add a step" />
                                 <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.Palette.TargetText, Mode=OneWay}" />
                             </StackPanel>
-                            <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}"
-                                    Command="{x:Bind Vm.Palette.CloseCommand}"
-                                    ToolTipService.ToolTip="Close" AutomationProperties.Name="Close step picker">
-                                <c:GlyphIcon IconKey="x" />
-                            </Button>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <Button Content="Import .reg…" Click="OnImportRegistry"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Palette.ShowCategories), Mode=OneWay}"
+                                        AllowDrop="True" DragOver="OnRegistryDragOver" Drop="OnRegistryDrop"
+                                        ToolTipService.ToolTip="Choose a registry export or drop one here" />
+                                <Button Style="{StaticResource IconButtonStyle}"
+                                        Command="{x:Bind Vm.Palette.CloseCommand}"
+                                        ToolTipService.ToolTip="Close" AutomationProperties.Name="Close step picker">
+                                    <c:GlyphIcon IconKey="x" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
                         <TextBox x:Name="PaletteSearch"
                                  Text="{x:Bind Vm.Palette.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

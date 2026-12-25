@@ -293,6 +293,27 @@ public sealed partial class FlowPageViewModel : PageViewModel
         Palette.IsOpen = true;
     }
 
+    public Task<string?> PickRegistryFileAsync() =>
+        _main.Dialogs.OpenFileAsync("Import registry values", new Services.FileType("Registry export", "*.reg"));
+
+    public void ImportRegistry(IReadOnlyList<Packwright.Core.Import.RegistryEntry> entries, bool allUsers, bool cleanup)
+    {
+        if (Palette.TargetPhase is not { } phase || entries.Count == 0 || Session.Project.RemediationOnly)
+            return;
+        var index = phase.SelectedStep is { } after ? phase.Steps.IndexOf(after) + 1 : phase.Steps.Count;
+        StepViewModel? first = null;
+        foreach (var entry in entries)
+        {
+            var row = phase.Insert(entry.ToStep(allUsers), index++);
+            first ??= row;
+            if (cleanup && Type == DeploymentType.Install)
+                Session.Project.Uninstall.Post.Add(entry.ToStep(allUsers, cleanup: true));
+        }
+        SelectedStep = first;
+        Palette.IsOpen = false;
+        OnPropertyChanged(nameof(StepCount));
+    }
+
     public void AddStep(StepDefinition definition, PhaseViewModel phase)
     {
         var step = StepCatalog.Create(definition.Id);

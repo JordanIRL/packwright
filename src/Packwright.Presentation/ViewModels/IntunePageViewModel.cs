@@ -498,6 +498,20 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
+    public string RemovalExclusions
+    {
+        get => Project.Experience.RemovalExclusions ?? "";
+        set
+        {
+            Project.Experience.RemovalExclusions = string.IsNullOrWhiteSpace(value) ? null : value;
+            RefreshRemoval(readTest: false);
+        }
+    }
+
+    public string EffectiveProcesses => "Names used by the removal script (including catalogue defaults): "
+        + (Removal.Processes.Count == 0 ? "none" : string.Join(", ", Removal.Processes))
+        + ". It can also close programs in the app folder. Exclusions apply to both, and only during remediation.";
+
     public string RemovalProcesses
     {
         get => _removalProcesses;
@@ -1053,6 +1067,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
 
         _removal = null;
+        OnPropertyChanged(nameof(EffectiveProcesses));
         OnPropertyChanged(nameof(RemovesUserCopies));
         OnPropertyChanged(nameof(RemovesEveryCopy));
         OnPropertyChanged(nameof(RemovalCanFind));

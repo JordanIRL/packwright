@@ -79,6 +79,33 @@ public sealed class PresentationReliabilityTests
         return (work, library, settings, dialogs, vm);
     }
 
+    [Fact]
+    public void RegistryImportAddsOrderedStepsToTheChosenPhaseAndOptionalCleanupToUninstall()
+    {
+        var (work, _, _, _, vm) = CreateHarness();
+        try
+        {
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            vm.OpenSession(project, null);
+            var flow = new FlowPageViewModel(vm, vm.Session!, DeploymentType.Install);
+            flow.OpenPalette(flow.Phases[2]);
+            flow.ImportRegistry([
+                new(@"HKCU\Software\Contoso", "First", "String", "One"),
+                new(@"HKLM\Software\Contoso", "Second", "DWord", "2"),
+            ], allUsers: true, cleanup: true);
+            Assert.Equal(["set-reg-allusers", "set-reg"], project.Install.Post.Select(s => s.Type));
+            Assert.Equal(["remove-reg-allusers", "remove-reg"], project.Uninstall.Post.Select(s => s.Type));
+            Assert.False(flow.Palette.IsOpen);
+            Assert.Same(project.Install.Post.First(), flow.SelectedStep?.Step);
+            Assert.DoesNotContain(ProjectValidator.Validate(project), i => i.Severity == IssueSeverity.Error);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
     private static void TryDelete(string path)
     {
         try

@@ -75,6 +75,8 @@ public static class InstallerAnalyzer
         result.Evidence.Add("It's a Windows Installer package. The toolkit runs it silently with msiexec, so no switches are needed.");
 
         var msi = MsiReader.Open(path);
+        if (msi.ShortcutPrograms.Count > 0)
+            result.ShortcutPrograms = msi.ShortcutPrograms.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         result.ProductName = msi.Get("ProductName");
         result.ProductVersion = msi.Get("ProductVersion");
         result.Manufacturer = msi.Get("Manufacturer");

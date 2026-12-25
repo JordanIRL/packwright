@@ -167,6 +167,9 @@ public sealed partial class InstallerAnalysis
     /// <summary>The app's entry in Installed apps, as a Windows Sandbox check saw it after installing.</summary>
     public InstalledAppRecord? InstalledApp { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? ShortcutPrograms { get; set; }
+
     /// <summary>Selected MSI Property table values (ALLUSERS, ARPSYSTEMCOMPONENT, ...).</summary>
     public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 

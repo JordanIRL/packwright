@@ -42,6 +42,7 @@
                                     <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
                                                Text="List any running apps that would lock files during install or uninstall. Use process names such as winword or excel." />
                                 </StackPanel>
+                                <Button Content="{x:Bind Vm.SuggestionLabel, Mode=OneWay}" Click="OnSuggestProcesses" />
                                 <ItemsRepeater ItemsSource="{x:Bind Vm.Processes}"
                                                Visibility="{x:Bind local:Bind.Visible(Vm.HasProcesses), Mode=OneWay}">
                                     <ItemsRepeater.Layout>

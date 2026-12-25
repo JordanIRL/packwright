@@ -9,6 +9,10 @@ public partial class UserExperience : ObservableObject
     /// <summary>Applications that must be closed before the deployment runs. Becomes <c>AppProcessesToClose</c>.</summary>
     [ObservableProperty] public partial ObservableCollection<ProcessToClose> ProcessesToClose { get; set; } = [];
 
+    /// <summary>Names never stopped by the removal script, even when running from the app folder.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [ObservableProperty] public partial string? RemovalExclusions { get; set; }
+
     [ObservableProperty] public partial WelcomeOptions InstallWelcome { get; set; } = WelcomeOptions.InstallDefaults();
     [ObservableProperty] public partial WelcomeOptions UninstallWelcome { get; set; } = WelcomeOptions.MaintenanceDefaults();
     [ObservableProperty] public partial WelcomeOptions RepairWelcome { get; set; } = WelcomeOptions.MaintenanceDefaults();

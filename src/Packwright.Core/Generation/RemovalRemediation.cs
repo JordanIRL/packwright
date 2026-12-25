@@ -769,6 +769,7 @@ public static class RemovalRemediation
             s.Line();
             s.Line("# Processes the package closes before it uninstalls.");
             s.Line($"$processNames = {List(plan.Processes)}");
+            s.Line($"$protectedProcesses = {List([.. Analysis.ProcessSuggestions.Protected, .. plan.ExcludedProcesses])}");
             s.Line($"$uninstallMinutes = {UninstallMinutes}");
             s.Line($"$doneExitCodes = @({DoneCodes})");
         }
@@ -1799,10 +1800,6 @@ public static class RemovalRemediation
         function Stop-AppProcess([System.String]$Within, [System.String]$Folder)
         {
             # The processes the package closes, only those running from $Within when it's given, and anything running from $Folder.
-            $protectedProcesses = @(
-                'powershell', 'pwsh', 'conhost', 'msiexec', 'IntuneManagementExtension', 'AgentExecutor',
-                'csrss', 'lsass', 'svchost', 'winlogon', 'services', 'smss', 'wininit', 'explorer', 'taskhostw', 'sihost', 'dwm'
-            )
             $allProcesses = @(Get-Process -ErrorAction SilentlyContinue)
             $stopped = [System.Collections.Generic.List[object]]::new()
             try

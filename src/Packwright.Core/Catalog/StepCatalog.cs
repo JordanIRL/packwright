@@ -106,6 +106,40 @@ public static class StepCatalog
 
     private static List<StepDefinition> Build() =>
     [
+        new()
+        {
+            Id = "firewall-set",
+            Title = "Add or update Windows Firewall rule",
+            Category = StepCategories.System,
+            Icon = "shield-check",
+            Description = "Allow or block traffic for an installed program. Use a unique rule name and keep it across upgrades.",
+            Keywords = "network port inbound outbound TCP UDP NetSecurity",
+            Fields =
+            [
+                Text("RuleName", "Rule name", required: true, placeholder: "Contoso Agent inbound", help: "Use the same name in the removal step. Packwright adds its own prefix to the internal ID."),
+                Text("Program", "Installed program", required: true, placeholder: @"%ProgramFiles%\Contoso\Agent.exe", help: "Enter the full .exe path on the device. Windows environment variables are supported."),
+                Choice("Direction", "Direction", ["Inbound", "Outbound"], defaultValue: "Inbound"),
+                Choice("Action", "Action", ["Allow", "Block"], defaultValue: "Allow"),
+                Choice("Profile", "Network profile", ["Domain", "Private", "Public", "Domain,Private", "Any"], defaultValue: "Domain"),
+                Choice("Protocol", "Protocol", ["TCP", "UDP"], defaultValue: "TCP"),
+                Text("Port", "Destination port", help: "Local for inbound, remote for outbound. Leave empty for any port.", placeholder: "443"),
+                Choice("RemoteAddress", "Remote addresses", ["LocalSubnet", "Any"], defaultValue: "LocalSubnet"),
+            ],
+            Summarize = s => $"{s.Get("Action")} {s.Get("Direction")} {s.Get("Protocol")} · {s.Get("RuleName")}",
+            Emit = FirewallRule.Emit,
+        },
+        new()
+        {
+            Id = "firewall-remove",
+            Title = "Remove Windows Firewall rule",
+            Category = StepCategories.System,
+            Icon = "shield-check",
+            Description = "Remove a rule created by Packwright. A missing rule is already clean.",
+            Keywords = "network firewall cleanup uninstall NetSecurity",
+            Fields = [Text("RuleName", "Rule name", required: true, placeholder: "Contoso Agent inbound", help: "Enter the same name as the add or update step.")],
+            Summarize = s => $"Remove firewall rule {s.Get("RuleName")}",
+            Emit = FirewallRule.Emit,
+        },
         // ============================================================ Install & uninstall
         new()
         {
@@ -696,7 +730,7 @@ public static class StepCatalog
             [
                 Reg("LiteralPath", "Key", required: true),
                 Text("Name", "Value name", placeholder: "DisableUpdates"),
-                Text("Value", "Data", placeholder: "1"),
+                Multi("Value", "Data", placeholder: "1"),
                 Choice("Type", "Type", RegistryTypes, defaultValue: "String"),
                 Switch("Wow6432Node", "Use the 32-bit registry view (WOW6432Node)", advanced: true),
                 Text("SID", "User SID", advanced: true, help: "Write to this user's hive instead of HKCU."),
@@ -738,7 +772,7 @@ public static class StepCatalog
             [
                 Reg("LiteralPath", "Key (under HKCU)", required: true, placeholder: "HKCU\\Software\\Contoso\\App", parameter: null),
                 Text("Name", "Value name", parameter: null),
-                Text("Value", "Data", parameter: null),
+                Multi("Value", "Data", parameter: null),
                 Choice("Type", "Type", RegistryTypes, defaultValue: "String", parameter: null),
             ],
             Summarize = s => $"For every user: set {s.Get("LiteralPath")}\\{s.Get("Name")} = {s.Get("Value")}",
@@ -766,10 +800,11 @@ public static class StepCatalog
             Summarize = s => $"For every user: delete {s.Get("LiteralPath")}" + (s.Has("Name") ? $"\\{s.Get("Name")}" : string.Empty),
             Emit = s =>
             {
-                var p = new List<(string, string)> { ("SID", "$_.SID"), ("LiteralPath", Ps.Quote(s.Get("LiteralPath"))) };
+                Func<string, string> quote = s.GetBool("LiteralData") ? Ps.Literal : Ps.Quote;
+                var p = new List<(string, string)> { ("SID", "$_.SID"), ("LiteralPath", quote(s.Get("LiteralPath"))) };
                 if (s.Has("Name"))
                 {
-                    p.Add(("Name", Ps.Quote(s.Get("Name"))));
+                    p.Add(("Name", quote(s.Get("Name"))));
                 }
 
                 if (s.GetBool("Recurse"))
@@ -1794,17 +1829,18 @@ public static class StepCatalog
 
     private static IEnumerable<(string, string)> RegistryParameters(Step s, bool includeValue)
     {
-        yield return ("LiteralPath", Ps.Quote(s.Get("LiteralPath")));
+        Func<string, string> quote = s.GetBool("LiteralData") ? Ps.Literal : Ps.Quote;
+        yield return ("LiteralPath", quote(s.Get("LiteralPath")));
         if (s.Has("Name"))
         {
-            yield return ("Name", Ps.Quote(s.Get("Name")));
+            yield return ("Name", quote(s.Get("Name")));
         }
 
         if (includeValue && (s.Has("Name") || s.Has("Value")))
         {
             var type = s.Get("Type");
             var value = s.Get("Value");
-            yield return ("Value", FormatRegistryValue(type, value));
+            yield return ("Value", FormatRegistryValue(type, value, s.GetBool("LiteralData")));
             if (!string.IsNullOrEmpty(type))
             {
                 yield return ("Type", type);
@@ -1822,8 +1858,11 @@ public static class StepCatalog
         }
     }
 
-    private static string FormatRegistryValue(string type, string value)
+    private static string FormatRegistryValue(string type, string value, bool literal)
     {
+        if (literal && type == "MultiString")
+            return $"[string[]]@({string.Join(", ", value.ReplaceLineEndings("\n").Split('\n').Select(Ps.Literal))})";
+        Func<string, string> quote = literal ? Ps.Literal : Ps.Quote;
         switch (type)
         {
             case "DWord" or "QWord":
@@ -1835,7 +1874,7 @@ public static class StepCatalog
                     return trimmed;
                 }
 
-                return Ps.Quote(value);
+                return quote(value);
             case "MultiString":
                 var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 return $"@({string.Join(", ", parts.Select(Ps.Quote))})";
@@ -1850,13 +1889,13 @@ public static class StepCatalog
                     }
                     else
                     {
-                        return Ps.Quote(value);
+                        return quote(value);
                     }
                 }
 
                 return $"([byte[]]@({string.Join(", ", bytes)}))";
             default:
-                return Ps.Quote(value);
+                return quote(value);
         }
     }
 
@@ -1884,7 +1923,8 @@ public static class StepCatalog
             }
 
             var raw = step.Get(field.Name);
-            var formatted = FormatValue(field, raw);
+            var formatted = step.Type == "remove-reg" && step.GetBool("LiteralData") && field.Name is ("LiteralPath" or "Name") && raw.Length > 0
+                ? Ps.Literal(raw) : FormatValue(field, raw);
             if (formatted is null)
             {
                 continue;

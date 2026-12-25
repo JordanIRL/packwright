@@ -395,6 +395,8 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public ObservableCollection<ProcessToClose> Processes => Experience.ProcessesToClose;
 
+    public string SuggestionLabel => $"Review suggestions ({Packwright.Core.Analysis.ProcessSuggestions.For(Project).Count})";
+
     public bool HasProcesses => Processes.Count > 0;
 
     [ObservableProperty] public partial string NewProcessName { get; set; } = string.Empty;
@@ -726,6 +728,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         NotifyRealPreviewVisibility();
         OnPropertyChanged(nameof(WelcomeCall));
         OnPropertyChanged(nameof(HasProcesses));
+        OnPropertyChanged(nameof(SuggestionLabel));
         OnPropertyChanged(nameof(AccentColor));
         OnPropertyChanged(nameof(AccentSwatch));
         OnPropertyChanged(nameof(DarkAccentColor));

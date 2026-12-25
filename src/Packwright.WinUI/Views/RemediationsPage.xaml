@@ -33,7 +33,7 @@
                             ToolTipService.ToolTip="Read the folder again" AutomationProperties.Name="Refresh">
                         <c:GlyphIcon IconKey="refresh" GlyphSize="14" />
                     </Button>
-                    <Button Command="{x:Bind Vm.OpenLibraryCommand}">
+                    <Button Command="{x:Bind Vm.OpenLibraryCommand}" AutomationProperties.Name="Open folder">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <c:GlyphIcon IconKey="folder-open" />
                             <TextBlock Text="Open folder" />

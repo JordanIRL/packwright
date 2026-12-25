@@ -25,13 +25,13 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.AddFilesCommand}">
+                    <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.AddFilesCommand}" AutomationProperties.Name="Add a file">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <c:GlyphIcon IconKey="file-plus" Tone="OnAccent" />
                             <TextBlock Text="Add a file" />
                         </StackPanel>
                     </Button>
-                    <Button Command="{x:Bind Vm.AddFolderCommand}">
+                    <Button Command="{x:Bind Vm.AddFolderCommand}" AutomationProperties.Name="Add a folder">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <c:GlyphIcon IconKey="folder-plus" />
                             <TextBlock Text="Add a folder" />
@@ -133,7 +133,7 @@
                              Visibility="{x:Bind local:Bind.Collapsed(Vm.SelectedFile.Exists), Mode=OneWay, FallbackValue=Collapsed}"
                              Message="This item is missing. Locate it by its original name to keep the same package path and steps.">
                         <InfoBar.ActionButton>
-                            <Button Command="{x:Bind Vm.LocateCommand}" CommandParameter="{x:Bind Vm.SelectedFile, Mode=OneWay}">
+                            <Button Command="{x:Bind Vm.LocateCommand}" CommandParameter="{x:Bind Vm.SelectedFile, Mode=OneWay}" AutomationProperties.Name="{x:Bind Vm.SelectedFile.LocateLabel, Mode=OneWay, FallbackValue='Locate'}">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="folder-open" />
                                     <TextBlock Text="{x:Bind Vm.SelectedFile.LocateLabel, Mode=OneWay, FallbackValue='Locate'}" />
@@ -199,7 +199,7 @@
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
                         <Button IsEnabled="{x:Bind Vm.SelectedFile.Exists, Mode=OneWay, FallbackValue=False}"
-                                Command="{x:Bind Vm.UseAsMainInstallerCommand}" CommandParameter="{x:Bind Vm.SelectedFile, Mode=OneWay}">
+                                Command="{x:Bind Vm.UseAsMainInstallerCommand}" CommandParameter="{x:Bind Vm.SelectedFile, Mode=OneWay}" AutomationProperties.Name="Add default deployment steps">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:GlyphIcon IconKey="play" />
                                 <TextBlock Text="Add default deployment steps" />

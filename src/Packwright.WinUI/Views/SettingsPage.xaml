@@ -83,25 +83,25 @@
                         </ItemsRepeater>
 
                         <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.CheckReleasesCommand}">
+                            <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.CheckReleasesCommand}" AutomationProperties.Name="Download from GitHub">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="download" Tone="OnAccent" />
                                     <TextBlock Text="Download from GitHub" />
                                 </StackPanel>
                             </Button>
-                            <Button Command="{x:Bind Vm.ImportZipCommand}">
+                            <Button Command="{x:Bind Vm.ImportZipCommand}" AutomationProperties.Name="Add from an archive">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="file-archive" />
                                     <TextBlock Text="Add from an archive" />
                                 </StackPanel>
                             </Button>
-                            <Button Command="{x:Bind Vm.ImportFolderCommand}">
+                            <Button Command="{x:Bind Vm.ImportFolderCommand}" AutomationProperties.Name="Add from a folder">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="folder-plus" />
                                     <TextBlock Text="Add from a folder" />
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenLibraryCommand}">
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenLibraryCommand}" AutomationProperties.Name="Open the library folder">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="external-link" />
                                     <TextBlock Text="Open the library folder" />
@@ -493,7 +493,7 @@
                                      AutomationProperties.Name="Remediations folder" />
                         </StackPanel>
                         <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button Command="{x:Bind Vm.BrowseRemediationsFolderCommand}">
+                            <Button Command="{x:Bind Vm.BrowseRemediationsFolderCommand}" AutomationProperties.Name="Choose folder…">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="folder-open" />
                                     <TextBlock Text="Choose folder…" />
@@ -574,13 +574,13 @@
                         </ItemsRepeater>
 
                         <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button Command="{x:Bind Vm.Templates.ImportCommand}">
+                            <Button Command="{x:Bind Vm.Templates.ImportCommand}" AutomationProperties.Name="Import template">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="file-input" />
                                     <TextBlock Text="Import template" />
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.Templates.OpenFolderCommand}">
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.Templates.OpenFolderCommand}" AutomationProperties.Name="Open templates folder">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="external-link" />
                                     <TextBlock Text="Open templates folder" />
@@ -651,13 +651,13 @@
                             </ItemsRepeater>
 
                             <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button Command="{x:Bind Vm.ImportExtensionFolderCommand}">
+                                <Button Command="{x:Bind Vm.ImportExtensionFolderCommand}" AutomationProperties.Name="Add extension folder">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="folder-plus" />
                                         <TextBlock Text="Add extension folder" />
                                     </StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenExtensionsFolderCommand}">
+                                <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenExtensionsFolderCommand}" AutomationProperties.Name="Open extensions folder">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="external-link" />
                                         <TextBlock Text="Open extensions folder" />

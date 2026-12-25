@@ -45,7 +45,7 @@
                                 <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
                                         Command="{x:Bind Vm.Build.Installer.UpdateInstallerCommand}"
                                         Visibility="{x:Bind local:Bind.VisibleAll(Vm.HasProjectFile, Vm.Build.Installer.SupportsUpdate), Mode=OneWay}"
-                                        ToolTipService.ToolTip="Choose another release and review the changes before applying them.">
+                                        ToolTipService.ToolTip="Choose another release and review the changes before applying them." AutomationProperties.Name="Update installer…">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
                                         <TextBlock Text="Update installer…" FontSize="13" />
@@ -53,7 +53,7 @@
                                 </Button>
                                 <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.HasProjectFile), Mode=OneWay}"
-                                        Command="{x:Bind Vm.SaveAsCommand}">
+                                        Command="{x:Bind Vm.SaveAsCommand}" AutomationProperties.Name="Save as…">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <c:GlyphIcon IconKey="save" GlyphSize="14" />
                                         <TextBlock Text="Save as…" FontSize="13" />
@@ -143,7 +143,7 @@
                                     <TextBlock Style="{StaticResource CaptionStyle}" Text="Select any area to review or customise." />
                                 </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center"
-                                        Command="{x:Bind Vm.OpenCommand}" CommandParameter="files">
+                                        Command="{x:Bind Vm.OpenCommand}" CommandParameter="files" AutomationProperties.Name="Package files">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <c:GlyphIcon IconKey="folder-open" GlyphSize="14" Tone="Accent" />
                                         <TextBlock Text="Package files" FontSize="13" />
@@ -233,7 +233,7 @@
                                         Content="{x:Bind Vm.Next.Label, Mode=OneWay}" />
                                 <Button Visibility="{x:Bind local:Bind.Visible(Vm.ShowArchive), Mode=OneWay}"
                                         Command="{x:Bind Vm.OpenArchiveCommand}"
-                                        ToolTipService.ToolTip="{x:Bind Vm.Build.IntuneWinName, Mode=OneWay}">
+                                        ToolTipService.ToolTip="{x:Bind Vm.Build.IntuneWinName, Mode=OneWay}" AutomationProperties.Name="Show .intunewin">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
                                         <c:GlyphIcon IconKey="folder-open" GlyphSize="14" Tone="Accent" />
                                         <TextBlock Text="Show .intunewin" />

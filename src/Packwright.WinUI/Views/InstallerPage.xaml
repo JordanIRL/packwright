@@ -184,7 +184,7 @@
                             <TextBlock Style="{StaticResource PageSubtitleStyle}" TextWrapping="Wrap"
                                        Text="Packwright identifies the installer, suggests silent switches and sets up the available deployment steps." />
                             <Button Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Left" Margin="0,6,0,0"
-                                    Command="{x:Bind Vm.AddInstallerCommand}">
+                                    Command="{x:Bind Vm.AddInstallerCommand}" AutomationProperties.Name="Choose an installer">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="file-plus" Tone="OnAccent" />
                                     <TextBlock Text="Choose an installer" />
@@ -213,7 +213,7 @@
                             </StackPanel>
                             <Button Grid.Column="2" VerticalAlignment="Center" Command="{x:Bind Vm.UpdateInstallerCommand}"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.SupportsUpdate), Mode=OneWay}"
-                                    ToolTipService.ToolTip="Choose another release and review the changes before applying them.">
+                                    ToolTipService.ToolTip="Choose another release and review the changes before applying them." AutomationProperties.Name="Update installer…">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <c:GlyphIcon IconKey="refresh-cw" Tone="Accent" />
                                     <TextBlock Text="Update installer…" />
@@ -241,7 +241,7 @@
                             </c:WrapPanel>
                             <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8,4" VerticalAlignment="Center"
                                     Command="{x:Bind Vm.ToggleEvidenceCommand}"
-                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasEvidence), Mode=OneWay}">
+                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasEvidence), Mode=OneWay}" AutomationProperties.Name="{x:Bind Vm.EvidenceToggleText, Mode=OneWay}">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                     <c:GlyphIcon IconKey="chevron-down" GlyphSize="12" Tone="Muted"
                                                  Visibility="{x:Bind local:Bind.Collapsed(Vm.IsEvidenceOpen), Mode=OneWay}" />
@@ -357,7 +357,7 @@
                                                 </StackPanel>
                                             </c:ToneBorder>
                                             <Button Padding="10,5" Tag="{x:Bind}" Click="OnUseCandidate"
-                                                    Visibility="{x:Bind local:Bind.Visible(CanUse)}">
+                                                    Visibility="{x:Bind local:Bind.Visible(CanUse)}" AutomationProperties.Name="{x:Bind Install}">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                     <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12"
                                                                Text="{x:Bind Install}" VerticalAlignment="Center" />
@@ -423,7 +423,7 @@
                             <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
                                     Command="{x:Bind Vm.ScanOptionsCommand}"
                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasOptionFinding), Mode=OneWay}"
-                                    ToolTipService.ToolTip="{x:Bind Vm.OptionsSummary, Mode=OneWay}">
+                                    ToolTipService.ToolTip="{x:Bind Vm.OptionsSummary, Mode=OneWay}" AutomationProperties.Name="Look again">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" />
                                     <TextBlock Text="Look again" />
@@ -432,7 +432,7 @@
                         </Grid>
 
                         <Button HorizontalAlignment="Left" Command="{x:Bind Vm.ScanOptionsCommand}"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowsLookInside), Mode=OneWay}">
+                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowsLookInside), Mode=OneWay}" AutomationProperties.Name="Look inside the installer">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <c:GlyphIcon IconKey="package" />
                                 <TextBlock Text="Look inside the installer" />
@@ -470,7 +470,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Style="{StaticResource AccentCaptionStyle}" Text="Added to install switches" VerticalAlignment="Center" />
                                     <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Padding="8,2"
-                                            Command="{x:Bind Vm.ClearAllOptionsCommand}"
+                                            Command="{x:Bind Vm.ClearAllOptionsCommand}" AutomationProperties.Name="Clear all options"
                                             ToolTipService.ToolTip="Reset all options to the installer's defaults">
                                         <TextBlock Style="{StaticResource CaptionStyle}" Text="Clear all" />
                                     </Button>

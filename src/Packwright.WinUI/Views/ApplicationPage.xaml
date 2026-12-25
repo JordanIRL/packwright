@@ -215,7 +215,7 @@
                         <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center"
                                 Visibility="{x:Bind local:Bind.Visible(Vm.CanApplySettingsDefaults)}"
                                 Command="{x:Bind Vm.ApplySettingsDefaultsCommand}"
-                                ToolTipService.ToolTip="Copy your organisation, logging, branding and default extensions from Settings into this package">
+                                ToolTipService.ToolTip="Copy your organisation, logging, branding and default extensions from Settings into this package" AutomationProperties.Name="Apply Settings defaults">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
                                 <TextBlock Text="Apply Settings defaults" FontSize="13" />
@@ -595,7 +595,7 @@
                         </StackPanel>
                         <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
                                 Visibility="{x:Bind local:Bind.Visible(Vm.CanApplySettingsDefaults)}"
-                                Command="{x:Bind Vm.OpenSettingsExtensionsCommand}">
+                                Command="{x:Bind Vm.OpenSettingsExtensionsCommand}" AutomationProperties.Name="Manage shared library">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <c:GlyphIcon IconKey="settings" GlyphSize="14" Tone="Accent" />
                                 <TextBlock Text="Manage shared library" FontSize="13" />
@@ -686,7 +686,7 @@
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
 
-                            <Button Command="{x:Bind Vm.AddExtensionFolderCommand}">
+                            <Button Command="{x:Bind Vm.AddExtensionFolderCommand}" AutomationProperties.Name="Attach extension folder…">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="folder-plus" GlyphSize="14" />
                                     <TextBlock Text="Attach extension folder…" />

@@ -145,7 +145,7 @@
                                 <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.CanRefill), Mode=OneWay}"
                                         Command="{x:Bind Vm.RefillCommand}"
-                                        ToolTipService.ToolTip="Replace these details with what Packwright reads from the installer">
+                                        ToolTipService.ToolTip="Replace these details with what Packwright reads from the installer" AutomationProperties.Name="Fill in again">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" />
                                         <TextBlock Text="Fill in again" FontSize="13" />
@@ -444,7 +444,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0" VerticalAlignment="Center"
                                            Text="Checks every Installed apps entry, including the ones 32-bit installers write." />
-                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyScriptCommand}">
+                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyScriptCommand}" AutomationProperties.Name="Copy">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <c:GlyphIcon IconKey="copy" GlyphSize="14" />
                                         <TextBlock Text="Copy" FontSize="13" />

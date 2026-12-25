@@ -80,7 +80,7 @@
                                     <TextBox Text="{x:Bind Vm.NewProcessName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                              PlaceholderText="Add process names, separated by commas (e.g. winword, excel)"
                                              KeyDown="OnNewProcessKeyDown" AutomationProperties.Name="New process names" />
-                                    <Button Grid.Column="1" Command="{x:Bind Vm.AddProcessCommand}">
+                                    <Button Grid.Column="1" Command="{x:Bind Vm.AddProcessCommand}" AutomationProperties.Name="Add">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <c:GlyphIcon IconKey="plus" GlyphSize="14" />
                                             <TextBlock Text="Add" />
@@ -159,7 +159,7 @@
 
                                 <!-- Detailed welcome dialog controls -->
                                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.ExpandWelcomeDetails, Mode=TwoWay}">
+                                          IsExpanded="{x:Bind Vm.ExpandWelcomeDetails, Mode=TwoWay}" AutomationProperties.Name="Customise deferrals, countdown &amp; behaviour">
                                     <Expander.Header>
                                         <StackPanel Spacing="1" Padding="0,4">
                                             <TextBlock FontWeight="SemiBold" Text="Customise deferrals, countdown &amp; behaviour" />
@@ -599,7 +599,7 @@
                                     </StackPanel>
                                     <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
                                             Command="{x:Bind Vm.ApplySettingsDefaultsCommand}"
-                                            ToolTipService.ToolTip="Copy your organisation name, accent colours, language and toolkit defaults from Settings into this package">
+                                            ToolTipService.ToolTip="Copy your organisation name, accent colours, language and toolkit defaults from Settings into this package" AutomationProperties.Name="Apply Settings defaults">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <c:GlyphIcon IconKey="refresh-cw" GlyphSize="14" Tone="Accent" />
                                             <TextBlock Text="Apply Settings defaults" FontSize="13" />
@@ -1206,7 +1206,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Style="{StaticResource CaptionStyle}" Text="Show-ADTInstallationWelcome call" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyWelcomeCallCommand}">
+                                <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyWelcomeCallCommand}" AutomationProperties.Name="Copy">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <c:GlyphIcon IconKey="copy" GlyphSize="14" />
                                         <TextBlock Text="Copy" FontSize="13" />

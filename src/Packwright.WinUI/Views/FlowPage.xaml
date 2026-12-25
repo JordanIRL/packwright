@@ -432,7 +432,7 @@
                                         </Grid.ColumnDefinitions>
                                         <Button Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource SubtleButtonStyle}"
                                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Command="{x:Bind AddCommand}" Padding="14,10">
+                                                Command="{x:Bind AddCommand}" Padding="14,10" AutomationProperties.Name="{x:Bind AddLabel}">
                                             <TextBlock Style="{StaticResource CaptionStyle}"
                                                        Text="Nothing here yet. Add a step, or leave this empty." />
                                         </Button>
@@ -554,7 +554,7 @@
                                          Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.NeedsReview), Mode=OneWay, FallbackValue=Collapsed}"
                                          Message="Imported as PowerShell and updated for the current toolkit. Check it does what you expect.">
                                     <InfoBar.ActionButton>
-                                        <Button Command="{x:Bind Vm.MarkReviewedCommand}">
+                                        <Button Command="{x:Bind Vm.MarkReviewedCommand}" AutomationProperties.Name="Mark as checked">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <c:GlyphIcon IconKey="check" GlyphSize="14" />
                                                 <TextBlock Text="Mark as checked" />
@@ -579,7 +579,8 @@
 
                                 <HyperlinkButton HorizontalAlignment="Left" Padding="0,2"
                                                  Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasAdvancedFields), Mode=OneWay, FallbackValue=Collapsed}"
-                                                 Command="{x:Bind Vm.ToggleAdvancedCommand}">
+                                                 Command="{x:Bind Vm.ToggleAdvancedCommand}"
+                                                 AutomationProperties.Name="{x:Bind Vm.SelectedStep.AdvancedToggleLabel, Mode=OneWay, FallbackValue='Show more options'}">
                                     <Grid>
                                         <TextBlock Text="{x:Bind Vm.SelectedStep.MoreOptionsLabel, Mode=OneWay, FallbackValue='Show more options'}"
                                                    TextWrapping="Wrap"
@@ -591,7 +592,7 @@
 
                                 <!-- Condition disclosure (always accessible, with live status summary) -->
                                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.SelectedStep.IsConditionExpanded, Mode=TwoWay, FallbackValue=False}">
+                                          IsExpanded="{x:Bind Vm.SelectedStep.IsConditionExpanded, Mode=TwoWay, FallbackValue=False}" AutomationProperties.Name="When to run">
                                     <Expander.Header>
                                         <StackPanel Spacing="1" Padding="0,4">
                                             <TextBlock FontWeight="SemiBold" Text="When to run" />
@@ -631,7 +632,7 @@
 
                                 <!-- Error handling & retries disclosure (always accessible, with live status summary) -->
                                 <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                          IsExpanded="{x:Bind Vm.SelectedStep.IsFailureExpanded, Mode=TwoWay, FallbackValue=False}">
+                                          IsExpanded="{x:Bind Vm.SelectedStep.IsFailureExpanded, Mode=TwoWay, FallbackValue=False}" AutomationProperties.Name="Failure handling &amp; retries">
                                     <Expander.Header>
                                         <StackPanel Spacing="1" Padding="0,4">
                                             <TextBlock FontWeight="SemiBold" Text="Failure handling &amp; retries" />
@@ -709,7 +710,7 @@
                                 <Expander Header="Generated PowerShell" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                     <StackPanel Spacing="10">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyPreviewCommand}">
+                                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.CopyPreviewCommand}" AutomationProperties.Name="Copy">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                     <c:GlyphIcon IconKey="copy" GlyphSize="14" />
                                                     <TextBlock Text="Copy" FontSize="13" />
@@ -718,7 +719,7 @@
                                             <Button Style="{StaticResource SubtleButtonStyle}"
                                                     Visibility="{x:Bind local:Bind.Collapsed(Vm.SelectedStep.IsCustom), Mode=OneWay, FallbackValue=Collapsed}"
                                                     Command="{x:Bind Vm.ConvertToScriptCommand}"
-                                                    ToolTipService.ToolTip="Replace this step with its PowerShell so you can edit it freely">
+                                                    ToolTipService.ToolTip="Replace this step with its PowerShell so you can edit it freely" AutomationProperties.Name="Edit as PowerShell">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                     <c:GlyphIcon IconKey="code" GlyphSize="14" />
                                                     <TextBlock Text="Edit as PowerShell" FontSize="13" />
@@ -873,7 +874,7 @@
                                                 <DataTemplate x:DataType="vm:PaletteItem">
                                                     <Button Style="{StaticResource RowButtonStyle}" Padding="10,8"
                                                             VerticalAlignment="Stretch" VerticalContentAlignment="Top"
-                                                            Tag="{x:Bind}" Click="OnPickPaletteItem">
+                                                            Tag="{x:Bind}" Click="OnPickPaletteItem" AutomationProperties.Name="{x:Bind Title}">
                                                         <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto" />

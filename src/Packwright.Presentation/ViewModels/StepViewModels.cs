@@ -318,6 +318,9 @@ public sealed partial class StepViewModel : ObservableObject
         }
     }
 
+    /// <summary>What the button that shows or hides advanced options says now.</summary>
+    public string AdvancedToggleLabel => ShowAdvanced ? "Show fewer options" : MoreOptionsLabel;
+
     public string ConditionHeaderSummary => HasCondition ? ConditionSummary : "Always runs";
 
     [ObservableProperty] public partial bool IsConditionExpanded { get; set; }
@@ -538,6 +541,7 @@ public sealed partial class StepViewModel : ObservableObject
         OnPropertyChanged(nameof(ConditionOptions));
         OnPropertyChanged(nameof(HasAdvancedFields));
         OnPropertyChanged(nameof(MoreOptionsLabel));
+        OnPropertyChanged(nameof(AdvancedToggleLabel));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(Preview));
     }
@@ -558,6 +562,7 @@ public sealed partial class StepViewModel : ObservableObject
     {
         RefreshFields();
         OnPropertyChanged(nameof(MoreOptionsLabel));
+        OnPropertyChanged(nameof(AdvancedToggleLabel));
     }
 
     partial void OnProblemsChanged(IReadOnlyList<ValidationIssue> value)

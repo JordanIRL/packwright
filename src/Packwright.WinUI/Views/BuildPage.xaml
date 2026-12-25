@@ -168,7 +168,7 @@
                                                    TextWrapping="Wrap"
                                                    Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkitMessage), Mode=OneWay}" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.GetToolkitCommand}">
+                                            <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.GetToolkitCommand}" AutomationProperties.Name="Download the toolkit">
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <c:GlyphIcon IconKey="download" Tone="OnAccent" />
                                                     <TextBlock Text="Download the toolkit" />
@@ -206,7 +206,7 @@
                                         <Button Grid.Column="1" Command="{x:Bind Vm.ChooseOutputFolderCommand}" Content="Change" />
                                         <Button Grid.Column="2" Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkits), Mode=OneWay}"
                                                 Style="{x:Bind local:Bind.ButtonStyleWhenFalse(Vm.CanUseBuild), Mode=OneWay}"
-                                                Command="{x:Bind Vm.BuildCommand}" Padding="18,8">
+                                                Command="{x:Bind Vm.BuildCommand}" Padding="18,8" AutomationProperties.Name="{x:Bind Vm.BuildLabel, Mode=OneWay}">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <c:GlyphIcon IconKey="hammer" Tone="{x:Bind local:Bind.OnAccentWhenFalse(Vm.CanUseBuild), Mode=OneWay}" />
                                                 <TextBlock Text="{x:Bind Vm.BuildLabel, Mode=OneWay}" />
@@ -276,7 +276,7 @@
                                 <StackPanel Spacing="8">
                                     <Border Style="{StaticResource SunkenCardStyle}" Padding="2">
                                         <Button Style="{StaticResource RowButtonStyle}"
-                                                Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Intune">
+                                                Command="{x:Bind Vm.OpenOutputCommand}" AutomationProperties.Name="Open the Intune folder" CommandParameter="Intune">
                                             <Grid ColumnSpacing="12">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
@@ -298,7 +298,7 @@
 
                                     <Border Style="{StaticResource SunkenCardStyle}" Padding="2">
                                         <Button Style="{StaticResource RowButtonStyle}"
-                                                Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Package">
+                                                Command="{x:Bind Vm.OpenOutputCommand}" AutomationProperties.Name="Open the Package folder" CommandParameter="Package">
                                             <Grid ColumnSpacing="12">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
@@ -317,7 +317,7 @@
                                     <Border Style="{StaticResource SunkenCardStyle}" Padding="2"
                                             Visibility="{x:Bind local:Bind.Visible(Vm.HasRemediationFiles), Mode=OneWay}">
                                         <Button Style="{StaticResource RowButtonStyle}"
-                                                Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Remediation">
+                                                Command="{x:Bind Vm.OpenOutputCommand}" AutomationProperties.Name="Open the Remediation folder" CommandParameter="Remediation">
                                             <Grid ColumnSpacing="12">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
@@ -358,13 +358,13 @@
                                 <Border Style="{StaticResource HorizontalDividerStyle}" />
 
                                 <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                    <Button Command="{x:Bind Vm.SelectTabCommand}" CommandParameter="Test">
+                                    <Button Command="{x:Bind Vm.SelectTabCommand}" CommandParameter="Test" AutomationProperties.Name="Sandbox test">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <c:GlyphIcon IconKey="shield-check" GlyphSize="14" Tone="Accent" />
                                             <TextBlock Text="Sandbox test" />
                                         </StackPanel>
                                     </Button>
-                                    <Button Command="{x:Bind Vm.SelectTabCommand}" CommandParameter="Publish">
+                                    <Button Command="{x:Bind Vm.SelectTabCommand}" CommandParameter="Publish" AutomationProperties.Name="Publish">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <c:GlyphIcon IconKey="upload" GlyphSize="14" Tone="Accent" />
                                             <TextBlock Text="Publish" />
@@ -425,13 +425,13 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                                 <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenTestFolderCommand}"
-                                        IsEnabled="{x:Bind Vm.HasSandboxFiles, Mode=OneWay}">
+                                        IsEnabled="{x:Bind Vm.HasSandboxFiles, Mode=OneWay}" AutomationProperties.Name="Test folder">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
                                         <c:GlyphIcon IconKey="folder-open" />
                                         <TextBlock Text="Test folder" />
                                     </StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.RunTestCommand}">
+                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.RunTestCommand}" AutomationProperties.Name="Run the test">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="shield-check" Tone="OnAccent" />
                                         <TextBlock Text="Run the test" />
@@ -486,7 +486,7 @@
                                            Text="Packwright added what this test found to the uninstall's cleanup and built the package again. Test the new build to check it." />
                                 <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
                                         Command="{x:Bind Vm.RunTestCommand}"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.CanUseSandbox), Mode=OneWay}">
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.CanUseSandbox), Mode=OneWay}" AutomationProperties.Name="Run the test again">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="refresh-cw" Tone="OnAccent" />
                                         <TextBlock Text="Run the test again" />
@@ -526,7 +526,7 @@
                                           DisplayMemberPath="ListLabel"
                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasManyReports), Mode=OneWay}"
                                           MinWidth="200" AutomationProperties.Name="Test report" />
-                                <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenReportLogCommand}">
+                                <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenReportLogCommand}" AutomationProperties.Name="Open the log">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="scroll-text" />
                                         <TextBlock Text="Open the log" />
@@ -551,7 +551,7 @@
                                                Text="{x:Bind Vm.SeenEntryKey, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                     <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.SeenEntryText, Mode=OneWay}" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button Grid.Column="2" VerticalAlignment="Center" Command="{x:Bind Vm.UseSeenEntryCommand}">
+                                <Button Grid.Column="2" VerticalAlignment="Center" Command="{x:Bind Vm.UseSeenEntryCommand}" AutomationProperties.Name="Use it for detection">
                                     <TextBlock Text="Use it for detection" />
                                 </Button>
                             </Grid>
@@ -672,7 +672,7 @@
                                                             <StackPanel Spacing="6" Visibility="{x:Bind local:Bind.Visible(HasFix)}">
                                                                 <Button HorizontalAlignment="Left"
                                                                         Visibility="{x:Bind local:Bind.Visible(CanApply), Mode=OneWay}"
-                                                                        Tag="{x:Bind}" Click="OnApplyLeftoverFix">
+                                                                        Tag="{x:Bind}" Click="OnApplyLeftoverFix" AutomationProperties.Name="{x:Bind FixLabel}">
                                                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                                                         <c:GlyphIcon IconKey="plus" GlyphSize="14" />
                                                                         <TextBlock Text="{x:Bind FixLabel}" />
@@ -830,7 +830,7 @@
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishCommand}">
+                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishCommand}" AutomationProperties.Name="{x:Bind Vm.PublishButtonLabel, Mode=OneWay}">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="cloud-upload" />
                                         <TextBlock Text="{x:Bind Vm.PublishButtonLabel, Mode=OneWay}" />
@@ -872,7 +872,7 @@
                                     <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.PublishCommandText, Mode=OneWay}"
                                                TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
                                     <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
-                                            Command="{x:Bind Vm.CopyPublishCommandCommand}">
+                                            Command="{x:Bind Vm.CopyPublishCommandCommand}" AutomationProperties.Name="Copy">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <c:GlyphIcon IconKey="copy" GlyphSize="14" />
                                             <TextBlock Text="Copy" FontSize="13" />
@@ -882,7 +882,7 @@
                             </Border>
 
                             <Button HorizontalAlignment="Left" Command="{x:Bind Vm.OpenIntuneFolderCommand}"
-                                    IsEnabled="{x:Bind Vm.HasPublishFiles, Mode=OneWay}">
+                                    IsEnabled="{x:Bind Vm.HasPublishFiles, Mode=OneWay}" AutomationProperties.Name="Open the Intune folder">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <c:GlyphIcon IconKey="folder-open" />
                                     <TextBlock Text="Open the Intune folder" />
@@ -925,7 +925,7 @@
                             </CheckBox>
 
                             <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishRemediationCommand}">
+                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.PublishRemediationCommand}" AutomationProperties.Name="{x:Bind Vm.Intune.PublishRemediationLabel, Mode=OneWay}">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="cloud-upload" />
                                         <TextBlock Text="{x:Bind Vm.Intune.PublishRemediationLabel, Mode=OneWay}" />
@@ -963,7 +963,7 @@
                                     <TextBlock Style="{StaticResource CodeTextBlockStyle}" Text="{x:Bind Vm.RemediationPublishCommandText, Mode=OneWay}"
                                                TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
                                     <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}"
-                                            Command="{x:Bind Vm.CopyRemediationPublishCommand}">
+                                            Command="{x:Bind Vm.CopyRemediationPublishCommand}" AutomationProperties.Name="Copy">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <c:GlyphIcon IconKey="copy" GlyphSize="14" />
                                             <TextBlock Text="Copy" FontSize="13" />
@@ -974,7 +974,7 @@
 
                             <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                 <Button Command="{x:Bind Vm.OpenOutputCommand}" CommandParameter="Remediation"
-                                        IsEnabled="{x:Bind Vm.HasRemediationFiles, Mode=OneWay}">
+                                        IsEnabled="{x:Bind Vm.HasRemediationFiles, Mode=OneWay}" AutomationProperties.Name="Open the Remediation folder">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="folder-open" />
                                         <TextBlock Text="Open the Remediation folder" />
@@ -982,7 +982,7 @@
                                 </Button>
                                 <Button Style="{StaticResource SubtleButtonStyle}"
                                         Command="{x:Bind Vm.ExportRemediationCommand}"
-                                        ToolTipService.ToolTip="Export only the remediation scripts without building a full package">
+                                        ToolTipService.ToolTip="Export only the remediation scripts without building a full package" AutomationProperties.Name="Export scripts…">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <c:GlyphIcon IconKey="download" Tone="Accent" />
                                         <TextBlock Text="Export scripts…" />

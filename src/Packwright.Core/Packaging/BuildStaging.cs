@@ -6,6 +6,9 @@ internal sealed class BuildStaging(string output) : IDisposable
     private readonly string _root = Directory.CreateDirectory(Path.Combine(output, $".packwright-{Guid.NewGuid():N}")).FullName;
     private bool _keepForRecovery;
 
+    /// <summary>Holds the same folders as the output folder.</summary>
+    public string Root => _root;
+
     public string Package => Path.Combine(_root, "Package");
     public string Intune => Path.Combine(_root, "Intune");
     public string Sandbox => Path.Combine(_root, "Sandbox");

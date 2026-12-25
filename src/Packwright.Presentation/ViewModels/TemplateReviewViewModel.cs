@@ -165,6 +165,10 @@ public sealed partial class TemplateSectionViewModel : ObservableObject
             {
                 notes.Add("Message text, the apps to close, the deferral end date and the disk space needed stay with this package.");
             }
+            else if (section == TemplateSection.Signing)
+            {
+                notes.Add("The template names the certificate by its thumbprint. The certificate and its private key stay on this PC, so packages that use the template only build where the certificate is installed.");
+            }
             else if (section == TemplateSection.InstallAccount)
             {
                 notes.Add("Leave this off to keep the account each installer suggests.");

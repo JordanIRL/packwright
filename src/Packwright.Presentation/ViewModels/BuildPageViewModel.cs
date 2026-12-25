@@ -18,6 +18,7 @@ namespace Packwright.App.ViewModels;
 public enum BuildTab
 {
     Build,
+    Signing,
     Test,
     Publish,
 }
@@ -42,6 +43,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         _session = session;
         Installer = installer;
         Intune = intune;
+        Signing = new SigningViewModel(main, session);
         installer.PropertyChanged += OnInstallerPropertyChanged;
         intune.PropertyChanged += OnIntunePropertyChanged;
         _session.PropertyChanged += OnSessionPropertyChanged;
@@ -111,6 +113,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             RefreshChecks();
             RaiseWorkflow();
+            if (IsSigningTab)
+            {
+                Signing.Refresh();
+            }
         }
     }
 
@@ -128,11 +134,18 @@ public sealed partial class BuildPageViewModel : PageViewModel
     partial void OnSelectedTabChanged(BuildTab value)
     {
         OnPropertyChanged(nameof(IsBuildTab));
+        OnPropertyChanged(nameof(IsSigningTab));
         OnPropertyChanged(nameof(IsTestTab));
         OnPropertyChanged(nameof(IsPublishTab));
+        if (IsSigningTab)
+        {
+            Signing.Refresh(findCertificates: true);
+        }
     }
 
     public bool IsBuildTab => SelectedTab == BuildTab.Build;
+
+    public bool IsSigningTab => SelectedTab == BuildTab.Signing;
 
     public bool IsTestTab => SelectedTab == BuildTab.Test;
 
@@ -151,12 +164,16 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         SelectedTab = section switch
         {
+            "signing" => BuildTab.Signing,
             "test" => BuildTab.Test,
             "publish" => BuildTab.Publish,
             _ => BuildTab.Build,
         };
         UiPlatform.Current.Post(() => FocusRequested?.Invoke(this, section));
     }
+
+    /// <summary>Whether the scripts are signed, with which certificate and which of them.</summary>
+    public SigningViewModel Signing { get; }
 
     // ------------------------------------------------------------------ tests
 
@@ -1639,6 +1656,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 DefaultDarkLogoPath = _main.Settings.DefaultDarkLogoPath,
                 DefaultTaskbarIconPath = _main.Settings.DefaultTaskbarIconPath,
                 ExtensionLibraryRoot = _main.Extensions.Root,
+                Signer = _main.Signer,
             };
             var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, cts.Token));
             if (_main.Session != _session)

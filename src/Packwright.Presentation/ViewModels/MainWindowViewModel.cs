@@ -240,6 +240,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Starts Publish-IntuneApp.ps1 in a PowerShell window and waits for it to close. Tests replace it.</summary>
     internal Func<PublishLaunch, CancellationToken, Task<int>> PublishRunner { get; set; } = IntunePublisher.RunInWindowAsync;
 
+    /// <summary>Signs scripts and finds the certificates for it. Tests replace it.</summary>
+    internal IScriptSigner Signer { get; set; } = new WindowsScriptSigner();
+
     /// <summary>Named settings to start new packages with.</summary>
     public TemplateLibraryViewModel Templates { get; }
 
@@ -476,7 +479,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 _remediationStepsPage = uninstall;
                 remediation.PropertyChanged += OnRemediationPagePropertyChanged;
 
-                NavItems.Add(new NavItem(remediation, NavGroup.Package, IssueArea.Intune, IssueArea.Detection, IssueArea.Application, IssueArea.Experience));
+                NavItems.Add(new NavItem(remediation, NavGroup.Package, IssueArea.Intune, IssueArea.Detection, IssueArea.Application, IssueArea.Experience, IssueArea.Signing));
                 NavItems.Add(new NavItem(uninstall, NavGroup.Package, IssueArea.Uninstall));
                 NavItems.Add(new NavItem(Home, NavGroup.Tools));
                 NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
@@ -511,7 +514,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 NavItems.Add(new NavItem(deploymentHub, NavGroup.Package, IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Upgrade, IssueArea.Script));
                 NavItems.Add(new NavItem(experience, NavGroup.Package, IssueArea.Experience));
                 NavItems.Add(new NavItem(intuneHub, NavGroup.Package, IssueArea.Detection, IssueArea.Intune));
-                NavItems.Add(new NavItem(build, NavGroup.Output));
+                NavItems.Add(new NavItem(build, NavGroup.Output, IssueArea.Signing));
                 NavItems.Add(new NavItem(Home, NavGroup.Tools));
                 NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
                 NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
@@ -698,6 +701,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             case "build":
             case "test":
             case "publish":
+            case "signing":
             case "progress":
             case "warnings":
                 if (_buildPage is not null)
@@ -964,6 +968,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 return;
             case IssueArea.Upgrade:
                 GoToSection("upgrade");
+                return;
+            case IssueArea.Signing:
+                GoToSection(_remediationPage is null ? "signing" : "remediation");
                 return;
             case IssueArea.Script:
                 if (_deploymentHub is not null)
@@ -1527,7 +1534,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             () => Settings.DefaultLogoPath,
             () => Settings.DefaultDarkLogoPath,
             () => Settings.DefaultTaskbarIconPath,
-            () => Extensions.Root);
+            () => Extensions.Root,
+            () => Signer);
         foreach (var id in stepsToReview ?? [])
         {
             Session.StepsToReview.Add(id);

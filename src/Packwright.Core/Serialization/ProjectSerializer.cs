@@ -139,6 +139,9 @@ public static class ProjectSerializer
         project.Toolkit ??= new ToolkitOptions();
         project.Toolkit.Extensions ??= [];
         RemoveNulls(project.Toolkit.Extensions);
+        project.Signing ??= new SigningSettings();
+        project.Signing.Thumbprint ??= string.Empty;
+        project.Signing.TimestampServer ??= string.Empty;
         project.Notes ??= string.Empty;
         project.Status ??= new ProjectStatus();
         project.Publishing ??= new PublishingSettings();

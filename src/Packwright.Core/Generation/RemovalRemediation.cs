@@ -44,9 +44,10 @@ public static class RemovalRemediation
 
     /// <summary>
     /// Generates and writes Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt to
-    /// <paramref name="folder"/> without requiring PSAppDeployToolkit or a full package build.
+    /// <paramref name="folder"/> without requiring PSAppDeployToolkit or a full package build. Scripts the project
+    /// wants signed are signed and checked before any file in the folder is replaced.
     /// </summary>
-    public static RemediationExportResult Export(string folder, PackageProject project, TestReport? test = null)
+    public static RemediationExportResult Export(string folder, PackageProject project, TestReport? test = null, IScriptSigner? signer = null)
     {
         var plan = RemovalPlan.For(project, test);
         if (!plan.CanFind)
@@ -60,11 +61,20 @@ public static class RemovalRemediation
             throw new IOException($"The output folder '{target}' is a link. Choose a separate folder for the remediation.");
         }
 
+        var toSign = SigningPlan.InExport(project);
+        signer ??= new WindowsScriptSigner();
+        var certificate = toSign.Count > 0 ? ScriptSigning.FindCertificate(project.Signing, signer) : null;
+
         Directory.CreateDirectory(target);
         var stage = Directory.CreateDirectory(Path.Combine(target, $".packwright-{Guid.NewGuid():N}")).FullName;
         try
         {
             WriteTo(stage, project, plan);
+            if (certificate is not null)
+            {
+                ScriptSigning.Sign(stage, toSign, certificate, project.Signing, signer);
+            }
+
             foreach (var name in OutputFiles)
             {
                 File.Move(Path.Combine(stage, name), Path.Combine(target, name), overwrite: true);

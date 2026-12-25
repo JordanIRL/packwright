@@ -50,6 +50,10 @@ public partial class PackageProject : ObservableObject
     [ObservableProperty]
     public partial ToolkitOptions Toolkit { get; set; } = new();
 
+    /// <summary>Whether builds sign the scripts Packwright writes, and with which certificate.</summary>
+    [ObservableProperty]
+    public partial SigningSettings Signing { get; set; } = new();
+
     [ObservableProperty]
     public partial string Notes { get; set; } = string.Empty;
 

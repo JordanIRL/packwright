@@ -42,6 +42,7 @@ public sealed partial class BuildPage : UserControl, IStoppableView
     {
         Vm.FocusRequested -= OnFocusRequested;
         Vm.PropertyChanged -= OnViewModelChanged;
+        SigningPanel.StopTracking();
         Bindings.StopTracking();
     }
 
@@ -105,7 +106,7 @@ public sealed partial class BuildPage : UserControl, IStoppableView
         FrameworkElement? target = section switch
         {
             "test" => ResultsCard.Visibility == Visibility.Visible && !Vm.IsHistoricalReport ? ResultsCard : TestCard,
-            "publish" => null,
+            "publish" or "signing" => null,
             _ => BuildCard,
         };
         if (target is { Visibility: Visibility.Visible })

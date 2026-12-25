@@ -70,6 +70,11 @@ public static class ProjectFingerprint
 
     public static bool TracksSources(string? fingerprint) => fingerprint?.Contains(':') == true;
 
+    /// <summary>True when the last build used the settings the project has now. Its source files may have changed since.</summary>
+    public static bool BuiltWithCurrentSettings(PackageProject project) =>
+        TracksSources(project.Status.LastBuildFingerprint)
+        && project.Status.LastBuildFingerprint.StartsWith(Compute(project, sourceHash: string.Empty), StringComparison.Ordinal);
+
     // Saving a project can make absolute paths relative. Reading installer details again
     // also changes the document. Neither changes the package.
     private static string SettingsHash(PackageProject project, bool normalizeImages = true)
@@ -140,6 +145,12 @@ public static class ProjectFingerprint
         if (!project.Upgrade.IsActive)
         {
             node.Remove("upgrade");
+        }
+
+        // The same goes for signing that is turned off, whatever else was chosen for it.
+        if (!project.Signing.Enabled)
+        {
+            node.Remove("signing");
         }
 
         // Match existing build hashes when the retired Company Portal overrides were empty.

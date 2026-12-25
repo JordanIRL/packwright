@@ -25,6 +25,7 @@ public sealed record ValidationIssueView(ValidationIssue Issue)
         IssueArea.Detection => "Detection",
         IssueArea.Intune => "Intune",
         IssueArea.Toolkit => "Toolkit",
+        IssueArea.Signing => "Script signing",
         _ => "Script",
     };
 

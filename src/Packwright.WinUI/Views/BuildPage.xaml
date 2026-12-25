@@ -42,6 +42,7 @@
 
                 <SelectorBar x:Name="TabBar" SelectionChanged="OnTabSelected">
                     <SelectorBarItem Text="Build &amp; outputs" Tag="Build" />
+                    <SelectorBarItem Text="Script signing" Tag="Signing" />
                     <SelectorBarItem Text="Sandbox test" Tag="Test" />
                     <SelectorBarItem Text="Publish" Tag="Publish" />
                 </SelectorBar>
@@ -387,7 +388,12 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Tab 2: Sandbox test -->
+        <!-- Tab 2: Script signing -->
+        <ScrollViewer Grid.Row="1" Visibility="{x:Bind local:Bind.Visible(Vm.IsSigningTab), Mode=OneWay}">
+            <c:SigningPanel x:Name="SigningPanel" Margin="28,16,28,36" MaxWidth="1220" HorizontalAlignment="Stretch" ViewModel="{x:Bind Vm.Signing}" />
+        </ScrollViewer>
+
+        <!-- Tab 3: Sandbox test -->
         <ScrollViewer Grid.Row="1" Visibility="{x:Bind local:Bind.Visible(Vm.IsTestTab), Mode=OneWay}">
             <StackPanel Margin="28,16,28,36" MaxWidth="1220" HorizontalAlignment="Stretch" Spacing="16">
 
@@ -779,7 +785,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Tab 3: Publish -->
+        <!-- Tab 4: Publish -->
         <ScrollViewer Grid.Row="1" Visibility="{x:Bind local:Bind.Visible(Vm.IsPublishTab), Mode=OneWay}">
             <StackPanel Margin="28,16,28,36" MaxWidth="1120" HorizontalAlignment="Stretch" Spacing="16">
 

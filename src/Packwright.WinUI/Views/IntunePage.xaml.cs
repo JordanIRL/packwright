@@ -56,7 +56,11 @@ public sealed partial class IntunePage : UserControl, IStoppableView
         _ => all,
     });
 
-    public void StopTracking() => Bindings.StopTracking();
+    public void StopTracking()
+    {
+        SigningPanel.StopTracking();
+        Bindings.StopTracking();
+    }
 
     private void OnRemoveReturnCode(object sender, RoutedEventArgs e)
     {

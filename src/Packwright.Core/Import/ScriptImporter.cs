@@ -90,6 +90,10 @@ public static partial class ScriptImporter
 
         var importer = new Importer(script, ast, tokens, result, packageFolder);
         importer.Run();
+        if (Packaging.ScriptSigning.HasSignature(script))
+        {
+            result.Add(IssueSeverity.Info, "The script was signed. To sign the new package too, choose a certificate under Build & test → Script signing.");
+        }
 
         if (packageFolder is not null && result.Format == ScriptFormat.V4)
         {

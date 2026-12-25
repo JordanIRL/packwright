@@ -11,6 +11,9 @@ public static class IntuneArtifacts
 {
     public const string SetupFile = "Invoke-AppDeployToolkit.exe";
 
+    /// <summary>The deployment script that <see cref="SetupFile"/> runs.</summary>
+    public const string ScriptFile = "Invoke-AppDeployToolkit.ps1";
+
     /// <summary>The name in Intune of the requirement script that checks the Windows build.</summary>
     public const string WindowsBuildScriptName = "WindowsBuild.ps1";
 

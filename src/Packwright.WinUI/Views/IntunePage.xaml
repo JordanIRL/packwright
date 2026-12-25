@@ -701,6 +701,9 @@
                                 </Button>
                             </c:WrapPanel>
 
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Text="{x:Bind Vm.ExportSigningText, Mode=OneWay}"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasExportSigningText), Mode=OneWay}" />
+
                             <ProgressBar IsIndeterminate="True"
                                          Visibility="{x:Bind local:Bind.Visible(Vm.IsExportingRemediation), Mode=OneWay}" />
 
@@ -776,6 +779,9 @@
                     </Border>
                 </StackPanel>
                 </Grid>
+
+                <c:SigningPanel x:Name="SigningPanel" ViewModel="{x:Bind Vm.Signing}"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.IsRemediationOnly)}" />
             </StackPanel>
 
         </StackPanel>

@@ -27,6 +27,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         _session = session;
         AppIcon = appIcon;
         _installer = installer;
+        Signing = session.Project.RemediationOnly ? new SigningViewModel(main, session) : null;
         Intune.PropertyChanged += OnIntunePropertyChanged;
         Intune.ReturnCodes.CollectionChanged += OnReturnCodesCollectionChanged;
         Project.App.PropertyChanged += OnAppPropertyChanged;
@@ -68,8 +69,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (e.PropertyName is nameof(ProjectSession.Workflow) or nameof(ProjectSession.ErrorCount))
         {
             RefreshExportState();
+            Signing?.Refresh();
         }
     }
+
+    /// <summary>Signing the exported scripts, for a remediation on its own. A package has these choices under Build &amp; test.</summary>
+    public SigningViewModel? Signing { get; }
 
     private void OnReturnCodesCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
@@ -745,6 +750,13 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public string RemediationPublishCommandText => Packwright.Core.Packaging.IntunePublisher.RemediationCommandText(Project);
 
+    /// <summary>Says whether the exported scripts are signed, once signing is on. A remediation on its own shows its choices instead.</summary>
+    public string ExportSigningText => IsRemediationOnly || !Project.Signing.Enabled ? string.Empty
+        : Project.Signing.Remediation ? "Signs Detect.ps1 and Remediate.ps1 with the certificate chosen under Build & test → Script signing."
+        : "These scripts aren't signed. Choose Removal remediation under Build & test → Script signing to sign them too.";
+
+    public bool HasExportSigningText => ExportSigningText.Length > 0;
+
     public string ExportButtonLabel => HasExportedRemediation ? "Export scripts again…" : "Export scripts…";
 
     public bool CanExportRemediation => !IsExportingRemediation && !IsPublishingRemediation && !IsReadingInstaller && !IsCheckingInstaller && RemovalCanFind
@@ -766,6 +778,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(ExportedMatchesCurrent));
         OnPropertyChanged(nameof(ExportedOutOfDate));
         OnPropertyChanged(nameof(ExportButtonLabel));
+        OnPropertyChanged(nameof(ExportSigningText));
+        OnPropertyChanged(nameof(HasExportSigningText));
         OnPropertyChanged(nameof(CanExportRemediation));
         ExportRemediationCommand.NotifyCanExecuteChanged();
         OpenExportedRemediationCommand.NotifyCanExecuteChanged();
@@ -815,7 +829,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         ExportError = string.Empty;
         try
         {
-            var exported = await Task.Run(() => RemovalRemediation.Export(folder, snapshot, test));
+            var exported = await Task.Run(() => RemovalRemediation.Export(folder, snapshot, test, _main.Signer));
             if (_main.Session != _session)
             {
                 return;

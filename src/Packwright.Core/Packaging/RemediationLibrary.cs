@@ -389,7 +389,8 @@ public static class RemediationLibrary
 
     /// <summary>
     /// A hash of the scripts Intune runs, Detect.ps1 and Remediate.ps1, so a rebuild that leaves them unchanged
-    /// doesn't publish them again. Empty when either is missing.
+    /// doesn't publish them again. Signing the same script again with the same certificate doesn't count as a change.
+    /// Empty when either is missing.
     /// </summary>
     public static string ScriptsHash(string folder)
     {
@@ -398,7 +399,14 @@ public static class RemediationLibrary
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             foreach (var name in new[] { RemovalRemediation.DetectionFile, RemovalRemediation.RemediationFile })
             {
-                hash.AppendData(File.ReadAllBytes(Path.Combine(folder, name)));
+                var content = File.ReadAllBytes(Path.Combine(folder, name));
+                var text = Encoding.UTF8.GetString(content);
+                if (ScriptSigning.SignerId(text) is { Length: > 0 } signer)
+                {
+                    content = Encoding.UTF8.GetBytes(ScriptSigning.WithoutSignature(text) + "\0" + signer);
+                }
+
+                hash.AppendData(content);
                 hash.AppendData([0]);
             }
 

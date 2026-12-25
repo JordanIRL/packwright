@@ -93,6 +93,12 @@ public sealed class TemplateTests
         toolkit.MsiLogPathNoAdminRights = @"$envTemp\Msi";
         toolkit.FileCopyMode = "Robocopy";
         toolkit.Extensions.Add("PSAppDeployToolkit.Contoso");
+
+        project.Signing.Enabled = true;
+        project.Signing.Thumbprint = "A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2";
+        project.Signing.TimestampServer = "http://timestamp.contoso.example";
+        project.Signing.Extensions = project.Signing.DetectionScript = false;
+        project.Signing.SettingsFiles = project.Signing.Remediation = project.Signing.PublishScripts = true;
         project.Intune.RestartBehavior = "suppress";
         project.Intune.InstallExperience = "user";
         return project;

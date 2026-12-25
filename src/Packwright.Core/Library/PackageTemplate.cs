@@ -32,6 +32,7 @@ public sealed class PackageTemplate : SavedItem
         TemplateSection.Logging => "Logging",
         TemplateSection.FileCopy => "File copy",
         TemplateSection.Extensions => "PowerShell extensions",
+        TemplateSection.Signing => "Script signing",
         _ => "Install account",
     };
 

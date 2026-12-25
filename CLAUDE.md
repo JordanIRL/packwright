@@ -23,7 +23,7 @@ Commit every change to `main` and push it there. Don't work on other branches or
 
 | Path | Contents |
 | --- | --- |
-| `src/Packwright.Core` | Everything without UI: `Models`, `Analysis` (reading installers, silent switches, detection suggestions), `Generation` (deployment, detection, Intune and remediation scripts), `Import`, `Validation`, `Packaging` (builds, `.intunewin`, Windows Sandbox tests and their reports), `Library` (saved templates, step groups and snippets), `Serialization` |
+| `src/Packwright.Core` | Everything without UI: `Models`, `Analysis` (reading installers, silent switches, detection suggestions), `Generation` (deployment, detection, Intune and remediation scripts), `Import`, `Validation`, `Packaging` (builds, script signing, `.intunewin`, Windows Sandbox tests and their reports), `Library` (saved templates, step groups and snippets), `Serialization` |
 | `src/Packwright.Presentation` | View models (`ViewModels/*PageViewModel.cs`) and services. No UI framework: what they need from one goes through `UiPlatform` and `IDialogs` |
 | `src/Packwright.WinUI` | The WinUI 3 desktop app: a `Views/*Page.xaml` for each page, shared controls in `Controls/`, and Windows dialogs and platform adapters in `Services/` |
 | `tests/Packwright.Core.Tests` | xUnit tests of Core and Presentation workflows. The WinUI views have no UI tests |

@@ -30,6 +30,7 @@ public enum IssueArea
     Intune,
     Toolkit,
     Script,
+    Signing,
 }
 
 public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, string Message, Step? Step = null, object? Target = null);
@@ -37,12 +38,12 @@ public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, str
 /// <summary>Checks a project for problems before it is built.</summary>
 public static class ProjectValidator
 {
-    public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true, PsadtCommandCatalog? catalog = null, string? toolkitVersion = null, string? extensionLibraryRoot = null)
+    public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true, PsadtCommandCatalog? catalog = null, string? toolkitVersion = null, string? extensionLibraryRoot = null, IScriptSigner? signer = null)
     {
         var activeCatalog = catalog ?? PsadtCommandCatalog.Default;
         if (project.RemediationOnly)
         {
-            return ValidateRemediation(project, activeCatalog, checkGeneratedScript);
+            return ValidateRemediation(project, activeCatalog, checkGeneratedScript, signer);
         }
 
         var issues = new List<ValidationIssue>();
@@ -53,6 +54,7 @@ public static class ProjectValidator
         UpgradeChecks.Validate(project, issues);
         ValidateDetection(project, issues);
         ValidateIntune(project, issues);
+        ValidateSigning(project, issues, signer);
         ValidateRemediationOutput(project, RemovalPlan.For(project), issues, checkScripts: checkGeneratedScript);
 
         if (checkGeneratedScript)
@@ -71,6 +73,26 @@ public static class ProjectValidator
             .OrderByDescending(i => i.Severity)
             .ThenBy(i => i.Area)
             .ToList();
+    }
+
+    private static void ValidateSigning(PackageProject project, List<ValidationIssue> issues, IScriptSigner? signer)
+    {
+        if (project.Signing.Enabled && ScriptSigning.Problem(project.Signing, signer, DateTimeOffset.Now) is { } problem)
+        {
+            // Only a build needs the certificate. A package that's built and signed already can still be tested and published.
+            issues.Add(ProjectFingerprint.BuiltWithCurrentSettings(project)
+                ? new(IssueSeverity.Warning, IssueArea.Signing, problem + " You can still test and publish the build you have.")
+                : new(IssueSeverity.Error, IssueArea.Signing, problem));
+        }
+
+        // Intune then refuses to run the script, so the app never counts as installed.
+        if (!project.RemediationOnly && !SigningPlan.Includes(project, SigningGroup.DetectionScript)
+            && project.Detection.Rules.FirstOrDefault(r => r.IsScriptBased) is { EnforceSignatureCheck: true } rule
+            && !ScriptSigning.HasSignature(DetectionScriptGenerator.ForProject(project) ?? string.Empty))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Detection,
+                "Intune is set to run only a signed detection script, but this one isn't signed. Sign it under Build & test → Script signing, or clear Require a signed script.", Target: rule));
+        }
     }
 
     private static void ValidateApp(PackageProject project, List<ValidationIssue> issues, bool onDisk, string? extensionLibraryRoot)
@@ -408,7 +430,7 @@ public static class ProjectValidator
         }
     }
 
-    private static List<ValidationIssue> ValidateRemediation(PackageProject project, PsadtCommandCatalog catalog, bool checkGeneratedScript)
+    private static List<ValidationIssue> ValidateRemediation(PackageProject project, PsadtCommandCatalog catalog, bool checkGeneratedScript, IScriptSigner? signer)
     {
         var issues = new List<ValidationIssue>();
         if (string.IsNullOrWhiteSpace(project.App.Name))
@@ -463,6 +485,7 @@ public static class ProjectValidator
             issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Add an Installed apps name, MSI product code or MSIX package name so the remediation can find the app."));
         }
 
+        ValidateSigning(project, issues, signer);
         ValidateRemediationOutput(project, plan, issues, checkScripts: checkGeneratedScript);
 
         return issues

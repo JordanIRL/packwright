@@ -18,6 +18,7 @@ public enum TemplateSection
     Logging,
     FileCopy,
     Extensions,
+    Signing,
     InstallAccount,
 }
 
@@ -219,6 +220,20 @@ public abstract partial class TemplateSetting
             names => names is { Length: > 0 } && names.All(n => n is not null && ExtensionLibrary.IsValidName(n))
                 ? (true, [.. names.Select(n => n.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)])
                 : (false, []));
+
+        // The certificate and its key stay in Windows. Its thumbprint is public, and only says which certificate to look for.
+        yield return Flag(TemplateSection.Signing, "enabled", string.Empty, "Sign the scripts", p => p.Signing.Enabled, (p, v) => p.Signing.Enabled = v);
+        yield return new Setting<string>(TemplateSection.Signing, "certificate", string.Empty, "Certificate thumbprint",
+            p => p.Signing.Thumbprint, (p, v) => p.Signing.Thumbprint = v, v => v.Length == 0 ? "None" : v,
+            v => (string.IsNullOrEmpty(v) || SigningSettings.IsThumbprint(v), v?.ToUpperInvariant() ?? string.Empty));
+        yield return new Setting<string>(TemplateSection.Signing, "timestampService", string.Empty, "Timestamp service",
+            p => p.Signing.TimestampServer, (p, v) => p.Signing.TimestampServer = v, v => v.Length == 0 ? "None" : v,
+            v => (string.IsNullOrWhiteSpace(v) || (IsLine(v) && SigningSettings.IsTimestampServer(v)), v?.Trim() ?? string.Empty));
+        yield return Flag(TemplateSection.Signing, "extensions", string.Empty, "Sign extensions without a signature", p => p.Signing.Extensions, (p, v) => p.Signing.Extensions = v);
+        yield return Flag(TemplateSection.Signing, "settingsFiles", string.Empty, "Sign the toolkit's settings and text", p => p.Signing.SettingsFiles, (p, v) => p.Signing.SettingsFiles = v);
+        yield return Flag(TemplateSection.Signing, "detectionScript", string.Empty, "Sign the detection script", p => p.Signing.DetectionScript, (p, v) => p.Signing.DetectionScript = v);
+        yield return Flag(TemplateSection.Signing, "remediation", string.Empty, "Sign the removal remediation", p => p.Signing.Remediation, (p, v) => p.Signing.Remediation = v);
+        yield return Flag(TemplateSection.Signing, "publishScripts", string.Empty, "Sign the publishing scripts", p => p.Signing.PublishScripts, (p, v) => p.Signing.PublishScripts = v);
 
         yield return Choice(TemplateSection.InstallAccount, "account", string.Empty, "Install as", [("system", "System"), ("user", "Signed-in user")],
             p => p.Intune.InstallExperience,

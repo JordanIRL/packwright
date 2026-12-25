@@ -20,6 +20,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private readonly Func<string?>? _getDefaultDarkLogo;
     private readonly Func<string?>? _getDefaultTaskbarIcon;
     private readonly Func<string?>? _getExtensionLibraryRoot;
+    private readonly Func<IScriptSigner>? _getSigner;
     private readonly Dictionary<string, string> _linkedBefore = [];
     private readonly HashSet<INotifyPropertyChanged> _trackedObjects = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<INotifyCollectionChanged> _trackedCollections = new(ReferenceEqualityComparer.Instance);
@@ -41,13 +42,15 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         Func<string?>? getDefaultLogo = null,
         Func<string?>? getDefaultDarkLogo = null,
         Func<string?>? getDefaultTaskbarIcon = null,
-        Func<string?>? getExtensionLibraryRoot = null)
+        Func<string?>? getExtensionLibraryRoot = null,
+        Func<IScriptSigner>? getSigner = null)
     {
         _getToolkit = getToolkit;
         _getDefaultLogo = getDefaultLogo;
         _getDefaultDarkLogo = getDefaultDarkLogo;
         _getDefaultTaskbarIcon = getDefaultTaskbarIcon;
         _getExtensionLibraryRoot = getExtensionLibraryRoot;
+        _getSigner = getSigner;
         Project = project;
         Project.FilePath = NormalizeFilePath(path);
         _savedSnapshot = Project.FilePath is null ? string.Empty : ProjectSerializer.Serialize(project);
@@ -131,6 +134,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         TrackObject(project.Intune);
         TrackCollection(project.Intune.ReturnCodes);
         TrackObject(project.Toolkit);
+        TrackObject(project.Signing);
         TrackNotifyCollection(project.Toolkit.Extensions);
         TrackObject(project.Status);
         TrackObject(project.Publishing);
@@ -261,7 +265,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     /// <summary>Rebind the editors to a reviewed copy, keeping the original on-disk baseline for Save and Discard.</summary>
     public ProjectSession WithChanges(PackageProject updated)
     {
-        var session = new ProjectSession(updated, FilePath, _getToolkit, _getDefaultLogo, _getDefaultDarkLogo, _getDefaultTaskbarIcon, _getExtensionLibraryRoot) { _savedSnapshot = this._savedSnapshot };
+        var session = new ProjectSession(updated, FilePath, _getToolkit, _getDefaultLogo, _getDefaultDarkLogo, _getDefaultTaskbarIcon, _getExtensionLibraryRoot, _getSigner) { _savedSnapshot = this._savedSnapshot };
         session.StepsToReview.UnionWith(StepsToReview);
         return session;
     }
@@ -271,7 +275,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     {
         var toolkit = _getToolkit?.Invoke();
         return ProjectValidator.Validate(project, checkGeneratedScript: checkGeneratedScript, catalog: PsadtCommandCatalog.ForToolkit(toolkit?.Path),
-            toolkitVersion: toolkit?.Version, extensionLibraryRoot: _getExtensionLibraryRoot?.Invoke());
+            toolkitVersion: toolkit?.Version, extensionLibraryRoot: _getExtensionLibraryRoot?.Invoke(), signer: _getSigner?.Invoke());
     }
 
     public string? FilePath => Project.FilePath;

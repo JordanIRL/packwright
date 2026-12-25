@@ -27,6 +27,9 @@ public sealed class BuildOptions
 
     /// <summary>Optional central PSADT extensions library root. Defaults to <see cref="ExtensionLibrary.DefaultRoot"/>.</summary>
     public string? ExtensionLibraryRoot { get; init; }
+
+    /// <summary>Signs the scripts when the project asks for it.</summary>
+    public IScriptSigner Signer { get; init; } = new WindowsScriptSigner();
 }
 
 public sealed class BuildResult
@@ -41,6 +44,10 @@ public sealed class BuildResult
 
     /// <summary>The removal remediation's folder.</summary>
     public string RemediationPath { get; set; } = string.Empty;
+
+    /// <summary>The files that were signed, relative to the output folder.</summary>
+    public IReadOnlyList<string> SignedFiles { get; internal set; } = [];
+
     public List<string> Log { get; } = [];
     public List<string> Warnings { get; } = [];
     public TimeSpan Duration { get; set; }
@@ -170,6 +177,8 @@ public static partial class PackageBuilder
             throw new PackageInUseException();
         }
 
+        var certificate = project.Signing.Enabled ? ScriptSigning.FindCertificate(project.Signing, options.Signer) : null;
+
         ct.ThrowIfCancellationRequested();
         Report($"Using PSAppDeployToolkit {toolkit.Version} from {toolkit.Path}");
         using var staging = new BuildStaging(output);
@@ -181,7 +190,7 @@ public static partial class PackageBuilder
 
         // Generated script.
         var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = toolkit.Version });
-        await File.WriteAllTextAsync(Path.Combine(packageDir, "Invoke-AppDeployToolkit.ps1"), script, new UTF8Encoding(true), ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(packageDir, IntuneArtifacts.ScriptFile), script, new UTF8Encoding(true), ct).ConfigureAwait(false);
         Report("Wrote Invoke-AppDeployToolkit.ps1");
 
         var catalog = PsadtCommandCatalog.ForToolkit(toolkit.Path);
@@ -343,6 +352,33 @@ public static partial class PackageBuilder
             ? safe.Replace(' ', '_') + ".intunewin"
             : "Invoke-AppDeployToolkit.intunewin";
 
+        // Write every script before signing, so one round signs them all and a failure stops the build before the slow part.
+        await File.WriteAllTextAsync(Path.Combine(intuneDir, IntunePublisher.ScriptName), IntuneArtifacts.PublishScript(project, intunewinName, detectionFile, iconFile, result.BuildId), new UTF8Encoding(true), ct).ConfigureAwait(false);
+        var plan = RemovalPlan.For(project, RemovalPlan.LatestTest(result.SandboxPath, project));
+        RemovalRemediation.WriteTo(staging.Remediation, project, plan);
+        if (plan.CanFind)
+        {
+            Report(plan.Test is null ? "Wrote the removal remediation for all versions" : "Wrote the removal remediation for all versions with cleanup from the latest full lifecycle test");
+        }
+        else
+        {
+            result.Warnings.Add(RemovalPlan.CantFindMessage);
+        }
+
+        SignedFiles? signed = null;
+        if (certificate is not null)
+        {
+            Report($"Signing scripts with {certificate.Name}...");
+            signed = ScriptSigning.Sign(staging.Root, SigningPlan.InBuild(project, staging.Root), certificate, project.Signing, options.Signer, ct);
+            result.SignedFiles = [.. signed.Files.Select(f => f.Path)];
+            foreach (var file in result.SignedFiles)
+            {
+                Report($"Signed {file}");
+            }
+
+            Report($"Checked {(result.SignedFiles.Count == 1 ? "1 signature" : $"{result.SignedFiles.Count} signatures")} by {certificate.Name} ({certificate.Thumbprint}){(project.Signing.TimestampServer.Length > 0 ? $", with timestamps from {project.Signing.TimestampServer}" : string.Empty)}");
+        }
+
         Report("Creating .intunewin package...");
         var created = await CreateIntuneWinAsync(packageDir, intuneDir, IntuneArtifacts.DisplayName(project), ct).ConfigureAwait(false);
         var archivePath = Path.Combine(intuneDir, intunewinName);
@@ -355,25 +391,22 @@ public static partial class PackageBuilder
         var packageMac = Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archivePath).Encryption.Mac);
         Report($"Created {intunewinName} ({new FileInfo(archivePath).Length / 1024.0 / 1024.0:0.0} MB)");
 
-        await File.WriteAllTextAsync(Path.Combine(intuneDir, "Publish-IntuneApp.ps1"), IntuneArtifacts.PublishScript(project, intunewinName, detectionFile, iconFile, result.BuildId), new UTF8Encoding(true), ct).ConfigureAwait(false);
         var definition = IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile, result.BuildId, packageMac, iconFile);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "IntuneApp.json"), definition, new UTF8Encoding(false), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "README.txt"), IntuneReadme(project, intunewinName, detectionFile), new UTF8Encoding(false), ct).ConfigureAwait(false);
         Report("Wrote Intune publish script and app definition");
 
         SandboxConfig.WriteFiles(project, result.PackagePath, staging.Sandbox, result.SandboxPath, result.BuildId);
+        if (detectionFile is not null)
+        {
+            // Test the file that Intune gets, with its signature.
+            File.Copy(Path.Combine(intuneDir, detectionFile), Path.Combine(staging.Sandbox, DetectionTestGenerator.DetectionScriptFileName), overwrite: true);
+        }
+
         Report("Wrote Windows Sandbox test files");
 
-        var plan = RemovalPlan.For(project, RemovalPlan.LatestTest(result.SandboxPath, project));
-        RemovalRemediation.WriteTo(staging.Remediation, project, plan);
-        if (plan.CanFind)
-        {
-            Report(plan.Test is null ? "Wrote the removal remediation for all versions" : "Wrote the removal remediation for all versions with cleanup from the latest full lifecycle test");
-        }
-        else
-        {
-            result.Warnings.Add(RemovalPlan.CantFindMessage);
-        }
+        // The archive took a while to write. It has to hold the files that were signed and checked.
+        signed?.EnsureUnchanged();
 
         // Once the first rename starts, finish the swap or roll back as a unit.
         ct.ThrowIfCancellationRequested();

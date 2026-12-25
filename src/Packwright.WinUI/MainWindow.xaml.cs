@@ -324,6 +324,8 @@ public sealed partial class MainWindow : Window
     /// Some boxes hand over their text when they lose the keyboard, such as those for a colour or an address. A click on a
     /// button does that. A key or the window's close button doesn't, so the last thing typed would be lost.
     /// </summary>
+    private bool IsTyping => Root.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is TextBox { IsEnabled: true };
+
     private async Task FinishTypingAsync()
     {
         if (Root.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) is not TextBox { IsEnabled: true } box)
@@ -348,7 +350,8 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_closeConfirmed || _closed || Vm.Session is null)
+        // Settings can hold something just typed too, without a package open.
+        if (_closeConfirmed || _closed || (Vm.Session is null && !IsTyping))
         {
             return;
         }

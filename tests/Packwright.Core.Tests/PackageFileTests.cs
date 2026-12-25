@@ -132,6 +132,29 @@ public class PackageFileTests
         public void Report(string value) => report(value);
     }
 
+    [Fact]
+    public async Task AFolderAddedToOneThatHasItAlreadyLeavesTheBuildCurrent()
+    {
+        var work = TestPaths.NewTempDirectory();
+        var app = Path.Combine(work, "App");
+        var ours = Path.Combine(work, "Ours", "Config");
+        Directory.CreateDirectory(Path.Combine(app, "Config"));
+        Directory.CreateDirectory(ours);
+        File.WriteAllText(Path.Combine(app, "Config", "vendor.ini"), "vendor");
+        File.WriteAllText(Path.Combine(ours, "site.ini"), "ours");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Files.Add(new PackageFile { SourcePath = app, IsDirectory = true });
+        project.Files.Add(new PackageFile { SourcePath = ours, IsDirectory = true, SubFolder = "App" });
+
+        var result = await PackageBuilder.BuildAsync(project, new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = TestPaths.NewTempDirectory() });
+
+        Assert.Equal(["site.ini", "vendor.ini"], Directory.GetFiles(Path.Combine(result.PackagePath, "Files", "App", "Config")).Select(Path.GetFileName).Order());
+        project.Status.LastBuilt = DateTimeOffset.Now;
+        project.Status.LastBuildId = result.BuildId;
+        project.Status.LastBuildFingerprint = result.Fingerprint;
+        Assert.False(PackageWorkflow.Evaluate(project, []).ChangedSinceBuild);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

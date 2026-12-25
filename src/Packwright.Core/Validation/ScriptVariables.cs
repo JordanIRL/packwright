@@ -86,23 +86,38 @@ internal static class ScriptVariables
     private static IEnumerable<string> SetByCommand(CommandAst command)
     {
         var setsVariable = command.GetCommandName()?.ToLowerInvariant() is "set-variable" or "new-variable" or "sv" or "nv";
+        var takesValue = false;
         for (var i = 1; i < command.CommandElements.Count; i++)
         {
             if (command.CommandElements[i] is CommandParameterAst parameter)
             {
+                var name = parameter.ParameterName.ToLowerInvariant();
                 var value = parameter.Argument ?? (i + 1 < command.CommandElements.Count ? command.CommandElements[i + 1] as ExpressionAst : null);
                 if (value is StringConstantExpressionAst text
-                    && (parameter.ParameterName.EndsWith("Variable", StringComparison.OrdinalIgnoreCase) || (setsVariable && parameter.ParameterName.Equals("Name", StringComparison.OrdinalIgnoreCase))))
+                    && (name.EndsWith("variable", StringComparison.Ordinal) || name is "ov" or "ev" or "wv" or "iv" or "pv" || (setsVariable && name == "name")))
                 {
                     yield return text.Value.TrimStart('+');
                 }
+
+                takesValue = parameter.Argument is null && name is not ("force" or "passthru");
             }
-            else if (i == 1 && setsVariable && command.CommandElements[i] is StringConstantExpressionAst first)
+            else
             {
-                yield return first.Value;
+                // The name can also come without -Name, before or after the other parameters.
+                if (setsVariable && !takesValue && command.CommandElements[i] is StringConstantExpressionAst first)
+                {
+                    yield return first.Value;
+                    setsVariable = false;
+                }
+
+                takesValue = false;
             }
         }
     }
+
+    /// <summary>True when the script runs another one in its own scope, which can set anything.</summary>
+    public static bool RunsAnotherScript(string script) =>
+        script.Contains('.') && ScriptSyntax.Parse(script).Tree.Find(a => a is CommandAst { InvocationOperator: TokenKind.Dot }, searchNestedScriptBlocks: true) is not null;
 
     private static string Name(VariablePath path) => path.UserPath[(path.UserPath.LastIndexOf(':') + 1)..];
 }

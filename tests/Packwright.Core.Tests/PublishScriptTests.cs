@@ -495,7 +495,7 @@ public class PublishScriptTests
     {
         const string earlier = "5aebf22d-5389-427e-b2a2-a47f3947287a";
         var folder = await IntuneFolder(GeneratorTests.RichProject());
-        var graph = new FakeGraph { SupersededAppCount = superseded };
+        var graph = new FakeGraph { SupersedingAppCount = superseded };
         graph.Existing[earlier] = ("Contoso Agent", "2.4.0", []);
 
         Run(graph, Path.Combine(folder, "Publish-IntuneApp.ps1"), $"-SupersedeAppId '{earlier}'");
@@ -510,7 +510,7 @@ public class PublishScriptTests
         else
         {
             var warning = Assert.Single(result.Warnings);
-            Assert.Contains("already supersedes 10 earlier versions. Intune links 11 apps at most.", warning);
+            Assert.Contains("already linked to 10 other versions. Intune links 11 apps at most.", warning);
             Assert.Contains("add 'Contoso Agent' 2.4.0 under Supersedence", warning);
         }
     }
@@ -746,7 +746,7 @@ public class PublishScriptTests
         public bool RejectAutoUpdate { get; init; }
 
         /// <summary>How many versions each existing app supersedes. Intune links 11 apps at most.</summary>
-        public int SupersededAppCount { get; init; }
+        public int SupersedingAppCount { get; init; }
 
         public JsonElement? Relationships { get; private set; }
         public List<JsonElement> AssignCalls { get; } = [];
@@ -801,7 +801,7 @@ public class PublishScriptTests
                     Deleted = true;
                     return null;
                 case ("POST", AppPath + "/updateRelationships"):
-                    if (SupersededAppCount + 2 > 11)
+                    if (SupersedingAppCount + 2 > 11)
                     {
                         throw new InvalidOperationException("BadRequest: The app relationship graph exceeds the maximum size.");
                     }
@@ -832,7 +832,7 @@ public class PublishScriptTests
 
                     return parts.Length == 2 && parts[1] == "assignments"
                         ? new Hashtable { ["value"] = existing.Assignments }
-                        : new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobApp", ["id"] = parts[0], ["displayName"] = existing.Name, ["displayVersion"] = existing.Version, ["supersededAppCount"] = SupersededAppCount };
+                        : new Hashtable { ["@odata.type"] = "#microsoft.graph.win32LobApp", ["id"] = parts[0], ["displayName"] = existing.Name, ["displayVersion"] = existing.Version, ["supersedingAppCount"] = SupersedingAppCount, ["supersededAppCount"] = 0 };
                 case ("GET", var scriptPath) when scriptPath.StartsWith("deviceManagement/deviceHealthScripts/", StringComparison.Ordinal):
                     if (GetScriptError is not null)
                     {

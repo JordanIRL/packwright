@@ -35,7 +35,8 @@ public static class ScriptAnalyzer
 {
     private static readonly RecentResults<(string Script, PsadtCommandCatalog Catalog, string Commands), IReadOnlyList<ScriptProblem>> RecentSteps = new(capacity: 40, maxLength: 2_000_000);
 
-    public static IReadOnlyList<ScriptProblem> SyntaxErrors(string script) => ScriptSyntax.Parse(script).Problems;
+    /// <summary>What stops a script from running.</summary>
+    public static IReadOnlyList<ScriptProblem> SyntaxErrors(string script) => ScriptSyntax.Parse(script).Problems.Where(p => !p.IsWarning).ToList();
 
     /// <summary>
     /// The functions with a toolkit command's name that the steps before this one define. All steps of a deployment run in
@@ -82,7 +83,7 @@ public static class ScriptAnalyzer
 
         // These say what's wrong better than the errors they lead to.
         return problems.Count > 0 ? problems
-            : [.. Analyze(parsed, catalog, allowedCommands, ct).Concat(parsed.Problems.Count > 0 ? [] : EndsTheDeployment(parsed)).OrderBy(p => p.Start)];
+            : [.. Analyze(parsed, catalog, allowedCommands, ct).Concat(parsed.Problems.Any(p => !p.IsWarning) ? [] : EndsTheDeployment(parsed)).OrderBy(p => p.Start)];
     }
 
     /// <summary>All steps are in one function, so leaving a step early leaves the whole deployment.</summary>
@@ -122,7 +123,7 @@ public static class ScriptAnalyzer
         catalog ??= PsadtCommandCatalog.Default;
         var ast = parsed.Tree;
         var problems = parsed.Problems.ToList();
-        if (problems.Count > 0)
+        if (problems.Any(p => !p.IsWarning))
         {
             return problems;
         }
@@ -200,6 +201,10 @@ public static class ScriptAnalyzer
                     {
                         resolvedByAst[sourceAst] = canonicalName;
                     }
+                }
+                else if (info.PassesParametersOn)
+                {
+                    // It's for the command that this one runs.
                 }
                 else if (ambiguous)
                 {

@@ -10,7 +10,7 @@ public static class Psd1Reader
     /// <summary>Returns nested dictionaries of strings, longs, doubles, bools, nulls and object arrays.</summary>
     public static Dictionary<string, object?> Read(string content)
     {
-        var parsed = ScriptSyntax.Parse(content);
+        var parsed = ScriptSyntax.ParseOriginal(content);
         var ast = parsed.Tree;
         if (parsed.Errors.Count > 0)
         {

@@ -115,6 +115,65 @@ public class ImportFidelityTests
     }
 
     [Fact]
+    public void EverythingAtTheTopThatSetsAVariableComesAlong()
+    {
+        const string top = "$arch = 'x86'\r\nif ([Environment]::Is64BitOperatingSystem) { $arch = 'x64' }\r\n$cfg = @{}\r\n$cfg.Server = 'srv1'\r\n$a, $b = 'one', 'two'\r\nif ($env:OTHER) { $unused = 1 }";
+        var steps = "Start-ADTProcess -FilePath \"setup-$arch.exe\" -ArgumentList \"$($cfg.Server) $b\"";
+        var script = Import(TestPaths.V4Template, steps, top).Project.Install.Pre[0].Get("Script");
+        Assert.Equal("$arch = 'x86'\nif ([Environment]::Is64BitOperatingSystem) { $arch = 'x64' }\n$cfg = @{}\n$cfg.Server = 'srv1'\n$a, $b = 'one', 'two'", script);
+    }
+
+    [Fact]
+    public void ImportingAPackageAgainAddsNothing()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "Agent";
+        project.Install.Main.Add(new Step("custom", new Dictionary<string, string> { ["Script"] = "$ProgressPreference = 'SilentlyContinue'\n$key = 'ABC'\nInvoke-Contoso $key" }));
+        for (var i = 0; i < 3; i++)
+        {
+            var result = ScriptImporter.ImportText(ScriptGenerator.Generate(project));
+            project = result.Project;
+            Assert.Single(project.Install.Pre.Concat(project.Install.Main).Concat(project.Install.Post));
+            Assert.DoesNotContain(result.Messages, m => m.Message.Contains("at its top"));
+        }
+
+        // A script that gives the variable a value of its own doesn't need the one from the top.
+        Assert.Empty(Import(TestPaths.V4Template, "$key = 'mine'\nInvoke-Contoso $key", "$key = 'top'").Project.Install.Pre);
+        Assert.Single(Import(TestPaths.V4Template, "$key = \"$key-mine\"\nInvoke-Contoso $key", "$key = 'top'").Project.Install.Pre);
+    }
+
+    [Fact]
+    public void WordsThatAreHiddenFromTheParserComeBack()
+    {
+        // The parser never sees "using" and "configuration", because it would look up modules for them.
+        var result = Import(TestPaths.V4Template, "# Before using this configuration\nStart-ADTProcess -FilePath 'setup.exe' -ArgumentList '/configure configuration.xml'\nWrite-ADTLogEntry -Message \"Copying $configuration using robocopy\"",
+            "$configuration = \"$PSScriptRoot\\configuration.xml\"");
+        var steps = result.Project.Install.Main;
+        Assert.Equal("/configure configuration.xml", steps[0].Get("ArgumentList"));
+        Assert.Contains("Before using this configuration", steps[0].Note);
+        Assert.Equal("Copying $configuration using robocopy", steps[1].Get("Message"));
+        Assert.Equal("$configuration = \"$PSScriptRoot\\configuration.xml\"", result.Project.Install.Pre[0].Get("Script"));
+        Assert.Equal("Save the configuration before using it", Psd1Reader.GetString(Psd1Reader.Read("@{ A = @{ configuration = 'Save the configuration before using it' } }"), "A.configuration"));
+
+        var project = new PackageProject();
+        project.Install.Main.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "a.exe", ["ArgumentList"] = "$configuration" }));
+        Assert.Contains(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Message.Contains("nothing sets $configuration,"));
+    }
+
+    [Theory]
+    [InlineData(". \"$($adtSession.DirSupportFiles)\\settings.ps1\"")]
+    [InlineData("Set-Variable -Scope Script LicenceKey 'x'")]
+    [InlineData("Get-Secret -ov LicenceKey")]
+    [InlineData("New-Variable LicenceKey -Value 'x'")]
+    public void AVariableThatAScriptSetsInAnotherWayIsFine(string script)
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.Install.Pre.Add(new Step("custom", new Dictionary<string, string> { ["Script"] = script }));
+        project.Install.Main.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "a.exe", ["ArgumentList"] = "/key=$LicenceKey" }));
+        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Message.Contains("nothing sets"));
+    }
+
+    [Fact]
     public void AVariableNothingSetsIsPointedOut()
     {
         var project = ProjectFactory.CreateEmpty();
@@ -206,7 +265,7 @@ public class ImportFidelityTests
     /// <summary>What Windows exports for values that are empty, have no type or hold line breaks.</summary>
     private const string Export = "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Contoso]\r\n"
         + "\"EmptyMulti\"=hex(7):00,00\r\n\"OneMulti\"=hex(7):61,00,00,00,00,00,00,00\r\n\"EmptyBinary\"=hex:\r\n\"None\"=hex(0):\r\n\"Empty\"=\"\"\r\n"
-        + "\"Lines\"=\"a \r\n\\\"b\\\" \\\\\r\n\"\r\n\"After\"=\"x\"\r\n";
+        + "\"Lines\"=\"a \r\n\\\"b\\\" \\\\\r\n\"\r\n\"After\"=\"x\"\r\n\"NoBytes\"=hex(2):\r\n\"Servers\"=hex(7):61,00,00,00,62,00,00,00,00,00\r\n";
 
     [Fact]
     public void ValuesThatAreEmptyHaveNoTypeOrHoldLineBreaksAreImported()
@@ -214,12 +273,19 @@ public class ImportFidelityTests
         var entries = RegistryImport.Parse(Export);
 
         Assert.Equal(
-            [("EmptyMulti", "MultiString", ""), ("OneMulti", "MultiString", "a\n"), ("EmptyBinary", "Binary", ""), ("None", "None", ""), ("Empty", "String", ""), ("Lines", "String", "a \n\"b\" \\\n"), ("After", "String", "x")],
+            [("EmptyMulti", "MultiString", ""), ("OneMulti", "MultiString", "a\n"), ("EmptyBinary", "Binary", ""), ("None", "None", ""), ("Empty", "String", ""), ("Lines", "String", "a \n\"b\" \\\n"), ("After", "String", "x"), ("NoBytes", "ExpandString", ""), ("Servers", "MultiString", "a\nb")],
             entries.Select(e => (e.Name, e.Type, e.Value)));
         var script = string.Join("\n", entries.SelectMany(e => StepEmitter.Emit(e.ToStep(allUsers: false))));
         Assert.Empty(ScriptAnalyzer.Analyze(script));
         Assert.Contains("-Name 'EmptyMulti' -Value ([string[]]@()) -Type MultiString", script);
         Assert.Contains("-Name 'None' -Value ([byte[]]@()) -Type None", script);
+
+        // Without the outer brackets, PowerShell takes the list for another argument.
+        Assert.Contains("-Name 'Servers' -Value ([string[]]@('a', 'b')) -Type MultiString", script);
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "Agent";
+        project.Install.Main.Add(entries[^1].ToStep(allUsers: false));
+        Assert.Equal(("set-reg", "a\nb"), Assert.Single(ScriptImporter.ImportText(ScriptGenerator.Generate(project)).Project.Install.Main) is var again ? (again.Type, again.Get("Value")) : default);
         Assert.Contains("-Name 'Lines' -Value \"a `n`\"b`\" \\`n\" -Type String", script);
     }
 
@@ -237,7 +303,7 @@ public class ImportFidelityTests
     [Theory]
     [InlineData("\"Name\"=\"never closed")]
     [InlineData("\"Name\"=hex(7):61,00")]
-    [InlineData("\"Name\"=hex(2):")]
+    [InlineData("\"Name\"=hex(2):61")]
     public void AValueThatIsCutOffIsStillRefused(string value) =>
         Assert.StartsWith("Line 4", Assert.Throws<FormatException>(() => RegistryImport.Parse("Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Contoso]\r\n" + value)).Message);
 }

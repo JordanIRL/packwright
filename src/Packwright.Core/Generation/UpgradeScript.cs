@@ -222,7 +222,7 @@ internal static class UpgradeScript
                 if ($reason)
                 {
                     # The app is gone, so the code its uninstaller ended with mustn't make the whole install fail.
-                    $adtSession.SetExitCode($exitCodeBefore)
+                    if ($adtSession.AppRebootExitCodes -notcontains $adtSession.GetExitCode()) { $adtSession.SetExitCode($exitCodeBefore) }
                     Write-ADTLogEntry -Message "[$($item.Text)] is gone, although its uninstaller reported a problem.$reason" -Severity 2
                 }
             }

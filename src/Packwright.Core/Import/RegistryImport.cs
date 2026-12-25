@@ -173,8 +173,9 @@ public static class RegistryImport
             case "hex(b)" when bytes.Length == 8:
                 return ("QWord", BinaryPrimitives.ReadInt64LittleEndian(bytes).ToString(CultureInfo.InvariantCulture));
             case "hex(1)" or "hex(2)" or "hex(7)":
-                var text = encoding.GetString(bytes);
                 var multi = kind == "hex(7)";
+                if (bytes.Length == 0) return (multi ? "MultiString" : kind == "hex(2)" ? "ExpandString" : "String", string.Empty);
+                var text = encoding.GetString(bytes);
                 if (!text.EndsWith('\0'))
                     throw new FormatException("Unterminated string.");
 

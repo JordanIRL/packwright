@@ -34,7 +34,7 @@ public class AppStateTests
 
         Assert.Same(page, app.Vm.CurrentPage);
         Assert.Equal(("Build failed", "Error", "See what went wrong"), (app.Vm.StagePillText, app.Vm.StagePillTone, app.Vm.PrimaryCtaLabel));
-        Assert.Contains("The build failed", app.Vm.Toast);
+        Assert.Equal("The build failed.", app.Vm.Toast);
 
         await app.Vm.PrimaryCtaCommand.ExecuteAsync(null);
 

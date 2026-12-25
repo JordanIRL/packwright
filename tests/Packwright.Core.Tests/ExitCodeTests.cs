@@ -33,7 +33,7 @@ public class ExitCodeTests
         ps.AddScript("""
             Set-StrictMode -Version 1
             $ErrorActionPreference = 'Stop'
-            $adtSession = [pscustomobject]@{ Code = 0 }
+            $adtSession = [pscustomobject]@{ Code = 0; AppRebootExitCodes = 1641, 3010 }
             $adtSession | Add-Member -MemberType ScriptMethod -Name GetExitCode -Value { $this.Code }
             $adtSession | Add-Member -MemberType ScriptMethod -Name SetExitCode -Value { param([int]$Code) $this.Code = $Code }
             function Write-ADTLogEntry($Message, $Severity) { $log.Add($Message) }
@@ -80,8 +80,17 @@ public class ExitCodeTests
     }
 
     [Fact]
-    public void ARestartAnEarlierStepAskedForIsKept() =>
+    public void ARestartIsKeptWhenAStepFails()
+    {
         Assert.Equal(3010, Run([Exe("driver.exe"), Exe("tidy.exe", carryOn: true)], 3010, 5).ExitCode);
+
+        // Also one that the step itself asked for before it failed.
+        var script = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = "$adtSession.SetExitCode(3010)\nthrow 'x'" });
+        script.ContinueOnError = true;
+        Assert.Equal((3010, null), Run([script]) is var (code, error, _) ? (code, error) : default);
+        script.RetryCount = 1;
+        Assert.Equal(3010, Run([script]).ExitCode);
+    }
 
     [Theory]
     [InlineData("if (Test-Path 'C:\\x') { return }", "return skips every step after this one")]

@@ -1705,7 +1705,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 _main.RefreshSession(force: true);
                 if (_main.CurrentPage != this)
                 {
-                    _main.ShowToast("The build failed. The previous one is still there.");
+                    _main.ShowToast(HasPublishFiles ? "The build failed. The previous one is still there." : "The build failed.");
                 }
             }
 

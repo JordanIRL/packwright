@@ -67,7 +67,7 @@ public static class ProjectValidator
                 ? (activeCatalog.IsFromToolkit ? activeCatalog.ToolkitVersion : ScriptGeneratorOptions.DefaultToolkitVersion)
                 : toolkitVersion;
             var script = ScriptSyntax.Parse(ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = version }));
-            foreach (var problem in script.Problems)
+            foreach (var problem in script.Problems.Where(p => !p.IsWarning))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error, IssueArea.Script, $"Line {problem.Line}: {problem.Message}"));
             }
@@ -84,8 +84,9 @@ public static class ProjectValidator
     /// <summary>Points out variables that would be left out of a value without a word.</summary>
     private static void ValidateVariables(PackageProject project, ParsedScript script, List<ValidationIssue> issues)
     {
-        // Extensions can set variables of their own.
-        if (project.Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e)))
+        // Extensions and scripts that a step loads can set variables of their own.
+        if (project.Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e))
+            || project.AllSteps().Any(s => s.Step is { Enabled: true, Type: "custom" } && ScriptVariables.RunsAnotherScript(s.Step.Get("Script"))))
         {
             return;
         }
@@ -96,7 +97,7 @@ public static class ProjectValidator
             if (step.Values.Values.Append(step.Condition.Value).Append(step.Condition.Value2).Any(Ps.ContainsVariable) && ScriptVariables.FirstUnset(step, set.Value) is { } name)
             {
                 issues.Add(new(IssueSeverity.Warning, AreaOf(type),
-                    $"{type} › {PhaseName(phase)}: nothing sets ${name}, so it will be empty. To use it as text, for example in a password, type a backtick before it: `${name}.", step));
+                    $"{type} › {PhaseName(phase)}: nothing sets ${ScriptSyntax.Restore(name)}, so it will be empty. To use it as text, for example in a password, type a backtick before it: `${ScriptSyntax.Restore(name)}.", step));
             }
         }
     }

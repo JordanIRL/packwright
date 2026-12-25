@@ -735,6 +735,9 @@ public sealed class PsadtCommandCatalog
 
 public sealed record CommandInfo(string Name, string? DefaultParameterSet, IReadOnlyList<ParameterInfo> Parameters)
 {
+    /// <summary>True when the command takes any other parameter for the command it runs, as Invoke-ADTCommandWithRetries does.</summary>
+    public bool PassesParametersOn => Name.Equals("Invoke-ADTCommandWithRetries", StringComparison.OrdinalIgnoreCase);
+
     public ParameterInfo? Find(string name) =>
         Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
         ?? Parameters.FirstOrDefault(p => p.Aliases.Contains(name, StringComparer.OrdinalIgnoreCase));

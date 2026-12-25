@@ -561,14 +561,15 @@ public sealed partial class LeftoverAnalysis
         var userKeys = new List<string>();
         var emptyProfilePaths = new List<string>();
         var emptyUserKeys = new List<string>();
+        var childlessKeys = new List<string>();
+        var childlessUserKeys = new List<string>();
 
         foreach (var entry in Order(leftBehind))
         {
             // A folder or key named after the vendor, such as Program Files\Citrix, can hold the vendor's other apps on a
             // real PC, even when it's empty in the sandbox. What the app left in it is deleted one by one, and the folder
             // or key itself only once it's empty.
-            var isShared = entry.Kind is LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey && vendors.IsNameOf(entry.Name)
-                && (entry.Children.Count > 0 || !IsSameName(entry.Name, appName));
+            var isShared = entry.Kind is LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey && vendors.IsNameOf(entry.Name) && !IsAppsOwn(entry, appName, report.AppName);
             switch (entry.Kind)
             {
                 case LeftoverItemKind.Service:
@@ -576,6 +577,10 @@ public sealed partial class LeftoverAnalysis
                     break;
                 case LeftoverItemKind.ScheduledTask:
                     tasks.Add(Generation.Ps.EscapeVariables(entry.Path));
+                    break;
+                case LeftoverItemKind.RegistryKey when isShared && entry.Children.Count == 0:
+                    // The app may have left values in it, which the test doesn't see. Other apps have keys of their own in there.
+                    (entry.PerUser ? childlessUserKeys : childlessKeys).Add(entry.ToolkitPath);
                     break;
                 case LeftoverItemKind.RegistryKey when entry.PerUser && isShared:
                     userKeys.AddRange(entry.Children.Select(c => c.ToolkitPath));
@@ -634,6 +639,8 @@ public sealed partial class LeftoverAnalysis
         Put("EmptyKeys", emptyKeys);
         Put("EmptyProfilePaths", emptyProfilePaths);
         Put("EmptyUserKeys", emptyUserKeys);
+        Put("ChildlessKeys", childlessKeys);
+        Put("ChildlessUserKeys", childlessUserKeys);
         Put("Services", services);
         Put("Tasks", tasks);
 
@@ -669,6 +676,15 @@ public sealed partial class LeftoverAnalysis
         name = name[(name.LastIndexOf('\\') + 1)..];
         return new VendorNames([project.App.Vendor], string.Empty).IsNameOf(name) && !IsSameName(name, project.App.Name);
     }
+
+    /// <summary>
+    /// True for a folder or key that has the app's name, even though it also sounds like the vendor: one that was empty, or
+    /// one that's called Notepad++ to the letter. A plain word such as Zoom can be the name of either.
+    /// </summary>
+    private static bool IsAppsOwn(Entry entry, params string[] appNames) => appNames.Any(name =>
+        entry.Children.Count == 0
+            ? IsSameName(entry.Name, name)
+            : entry.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase) && !entry.Name.All(char.IsLetterOrDigit));
 
     /// <summary>A folder with the app's whole name, such as Zoom, is the app's own.</summary>
     private static bool IsSameName(string folder, string appName) =>

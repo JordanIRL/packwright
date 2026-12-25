@@ -206,8 +206,10 @@ public static partial class PackageBuilder
             Target: Path.Combine(packageDir, f.Folder.ToString(), f.RelativeTarget.Replace('\\', Path.DirectorySeparatorChar)))).ToList();
         foreach (var (file, source, target) in items)
         {
-            // Something else that goes into a folder isn't part of that folder's source, so then the source itself is read.
-            var isShared = file.IsDirectory && items.Any(i => i.Target.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+            // When something else goes into a folder, or the folder into another one, the copy can hold more than its own
+            // source. Then the source itself is read.
+            bool IsInside(string path, string folder) => path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            var isShared = file.IsDirectory && items.Any(i => IsInside(i.Target, target) || (i.File.IsDirectory && IsInside(target, i.Target)));
             staged.Add(new(isShared ? source : target, file.IsDirectory));
         }
 

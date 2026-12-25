@@ -125,7 +125,7 @@ public class LeftoverTests
         Assert.Equal([@"AppData\Local\Contoso\cache.db", @"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Contoso Tray.lnk"], Lines(step, "ProfilePaths"));
         Assert.Equal([@"AppData\Local\Contoso"], Lines(step, "EmptyProfilePaths"));
         Assert.Empty(Lines(step, "UserKeys"));
-        Assert.Equal([@"HKCU\Software\Contoso"], Lines(step, "EmptyUserKeys"));
+        Assert.Equal([@"HKCU\Software\Contoso"], Lines(step, "ChildlessUserKeys"));
         Assert.Equal([@"$envCommonStartMenuPrograms\Contoso Agent.lnk"], Lines(step, "Files"));
         Assert.Empty(Lines(step, "Folders"));
     }
@@ -211,8 +211,10 @@ public class LeftoverTests
             // Everything else the vendor makes can be in these folders on a real PC, whatever the sandbox had in them.
             Assert.Equal([$@"$envProgramFilesX86\{folder}"], Lines(step, "EmptyFolders"));
             Assert.Equal([$@"AppData\Local\{folder}"], Lines(step, "EmptyProfilePaths"));
-            Assert.Equal([$@"HKLM:\SOFTWARE\{folder}"], Lines(step, "EmptyKeys"));
-            Assert.Equal([$@"HKCU\Software\{folder}"], Lines(step, "EmptyUserKeys"));
+
+            // A key without others in it goes with its values, unless a real PC has other keys there.
+            Assert.Equal([$@"HKLM:\SOFTWARE\{folder}"], Lines(step, inside is null ? "ChildlessKeys" : "EmptyKeys"));
+            Assert.Equal([$@"HKCU\Software\{folder}"], Lines(step, inside is null ? "ChildlessUserKeys" : "EmptyUserKeys"));
             Assert.Equal(inside is null ? [] : [$@"$envProgramFilesX86\{folder}{inside}"], Lines(step, "Folders"));
             Assert.Equal(inside is null ? [] : [$@"AppData\Local\{folder}{inside}"], Lines(step, "ProfilePaths"));
             Assert.Equal(inside is null ? [] : [$@"HKLM:\SOFTWARE\{folder}{inside}"], Lines(step, "RegistryKeys"));
@@ -274,13 +276,22 @@ public class LeftoverTests
             }
             function Get-Item($LiteralPath) {
                 if ($LiteralPath -notlike 'Reg:*') { return Microsoft.PowerShell.Management\Get-Item -LiteralPath $LiteralPath -Force }
-                if ($keys.Contains($LiteralPath)) { [pscustomobject]@{ SubKeyCount = @($keys | Where-Object { $_.StartsWith("$LiteralPath\") }).Count; ValueCount = 0 } }
+                if ($keys.Contains($LiteralPath)) { $open.Add($LiteralPath); [OpenKey]::new($LiteralPath, @($keys | Where-Object { $_.StartsWith("$LiteralPath\") }).Count, $open) }
             }
-            """ + "\n" + (isRemediation ? "$realRemoveLeftover = ${function:Remove-Leftover}\nfunction Remove-Leftover($Path) { if ($Path -like 'Reg:*') { Remove-Key $Path } else { & $realRemoveLeftover -Path $Path } }\n" : string.Empty) + run + "\n$keys");
+            class OpenKey : System.IDisposable
+            {
+                [string]$Path; [int]$SubKeyCount; [int]$ValueCount = 0; hidden [System.Collections.Generic.List[string]]$Open
+                OpenKey([string]$path, [int]$count, [System.Collections.Generic.List[string]]$open) { $this.Path = $path; $this.SubKeyCount = $count; $this.Open = $open }
+                [void] Close() { $null = $this.Open.Remove($this.Path) }
+                [void] Dispose() { $this.Close() }
+            }
+            $open = [System.Collections.Generic.List[string]]::new()
+            """ + "\n" + (isRemediation ? "$realRemoveLeftover = ${function:Remove-Leftover}\nfunction Remove-Leftover($Path) { if ($Path -like 'Reg:*') { Remove-Key $Path } else { & $realRemoveLeftover -Path $Path } }\n" : string.Empty) + run + "\n$keys\n\"open: $($open.Count)\"");
         var keys = ps.Invoke<string>();
 
+        // The registry of someone who isn't signed in can't be unloaded while a key in it is open.
         Assert.Empty(ps.Streams.Error);
-        Assert.Equal([@"Reg:\Sam\Software\Palo Alto Networks", @"Reg:\Sam\Software\Palo Alto Networks\Cortex"], keys);
+        Assert.Equal([@"Reg:\Sam\Software\Palo Alto Networks", @"Reg:\Sam\Software\Palo Alto Networks\Cortex", "open: 0"], keys);
         Assert.True(Directory.Exists(other));
         Assert.False(Directory.Exists(Path.Combine(other, "..", "GlobalProtect")));
         Assert.True(Directory.Exists(Path.Combine(Profile("Alex"), "AppData", "Local")));
@@ -294,6 +305,40 @@ public class LeftoverTests
 
         Assert.Equal([@"$envProgramFiles\Fabrikam Notes", @"$envProgramFiles\Zoom"],
             Lines(Assert.Single(LeftoverAnalysis.Analyze(report, "Zoom", "Zoom Video Communications, Inc.").Group(LeftoverGroupKind.LeftBehind)!.Fix), "Folders"));
+    }
+
+    [Fact]
+    public void AnAppCalledLikeItsVendorKeepsAFolderOfItsOwn()
+    {
+        // Notepad++ by Notepad++ Team: nobody else uses a folder with exactly that name.
+        var report = Report(@"C:\Users\WDAGUtilityAccount\AppData\Roaming\Notepad++\", @"C:\Users\WDAGUtilityAccount\AppData\Roaming\Notepad++\config.xml", @"C:\Program Files\Notepad++\", @"C:\Program Files\Notepad++\plugins\");
+        var step = Assert.Single(LeftoverAnalysis.Analyze(report, "Notepad++", "Notepad++ Team").Group(LeftoverGroupKind.LeftBehind)!.Fix);
+        Assert.Equal([@"AppData\Roaming\Notepad++"], Lines(step, "ProfilePaths"));
+        Assert.Equal([@"$envProgramFiles\Notepad++"], Lines(step, "Folders"));
+
+        // Zoom by Zoom can hold Zoom Rooms too.
+        report = Report(@"C:\Program Files\Zoom\", @"C:\Program Files\Zoom\bin\");
+        step = Assert.Single(LeftoverAnalysis.Analyze(report, "Zoom", "Zoom Video Communications, Inc.").Group(LeftoverGroupKind.LeftBehind)!.Fix);
+        Assert.Equal([@"$envProgramFiles\Zoom\bin"], Lines(step, "Folders"));
+        Assert.Equal([@"$envProgramFiles\Zoom"], Lines(step, "EmptyFolders"));
+    }
+
+    [Fact]
+    public void DollarSignsInUninstallArgumentsReachTheRemediationAsText()
+    {
+        var project = new PackageProject();
+        project.App.Name = "Pay$lip";
+        project.App.Vendor = "Contoso";
+        project.Uninstall.Main.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = "Pay`$lip", ["NameMatch"] = "Exact", ["ArgumentList"] = "/S /A=Pa`$sword", ["AdditionalArgumentList"] = "/B=Pa`$sword",
+        }));
+
+        var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+
+        Assert.Contains("Arguments = '/S /A=Pa$sword'; AdditionalArguments = '/B=Pa$sword'", script);
+        Assert.Contains(@"Pay\$lip", script);
+        Assert.DoesNotContain("`$lip", script);
     }
 
     [Fact]
@@ -420,7 +465,7 @@ public class LeftoverTests
         Assert.True(added > 0);
         Assert.Equal([@"$envProgramData\Contoso\agent.log"], Lines(cleanup, "Files"));
         Assert.Equal([@"$envProgramData\Contoso"], Lines(cleanup, "EmptyFolders"));
-        Assert.Contains(Lines(cleanup, "RegistryKeys").Concat(Lines(cleanup, "EmptyKeys")), k => k.Contains("Contoso"));
+        Assert.Equal([@"HKLM:\SOFTWARE\Contoso"], Lines(cleanup, "ChildlessKeys"));
     }
 
     [Fact]

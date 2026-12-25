@@ -63,7 +63,8 @@ public static class NumberText
     private static void OnTextChanged(object sender, TextChangedEventArgs e)
     {
         var box = (TextBox)sender;
-        if (TryRead(box, out var value) && !Equals(value, GetValue(box)))
+        var current = GetValue(box);
+        if (box.Text != Format(current) && TryRead(box, out var value) && !Equals(value, current))
         {
             SetValue(box, value);
         }
@@ -104,7 +105,7 @@ public static class NumberText
     private static string Format(object? value) => value switch
     {
         int whole => whole.ToString(CultureInfo.CurrentCulture),
-        double number => number.ToString("0.##", CultureInfo.CurrentCulture),
+        double number => number.ToString("0.############", CultureInfo.CurrentCulture),
         _ => string.Empty,
     };
 }

@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Packwright.Core.Import;
@@ -27,6 +27,9 @@ internal static class TextFiles
     }
 
     /// <summary>The PC's code page, or Western European when Windows is set to use UTF-8 for everything.</summary>
-    public static Encoding Ansi { get; } = CodePagesEncodingProvider.Instance.GetEncoding(CultureInfo.InstalledUICulture.TextInfo.ANSICodePage)
-        ?? CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+    public static Encoding Ansi { get; } = CodePagesEncodingProvider.Instance.GetEncoding((int)GetACP()) ?? CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+
+    /// <summary>The code page for programs that don't use Unicode, which isn't always that of the language Windows is shown in.</summary>
+    [DllImport("kernel32.dll")]
+    private static extern uint GetACP();
 }

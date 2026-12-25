@@ -528,6 +528,8 @@ public static class StepCatalog
                 List("EmptyKeys", "Then delete these registry keys if they're empty", parameter: null, advanced: true, placeholder: "HKLM:\\SOFTWARE\\Contoso"),
                 List("EmptyProfilePaths", "Then delete these folders in each user's profile if they're empty", parameter: null, advanced: true, placeholder: "AppData\\Roaming\\Contoso", help: "One per line, relative to the profile folder."),
                 List("EmptyUserKeys", "Then delete these keys in each user's registry if they're empty", parameter: null, advanced: true, placeholder: "HKCU\\Software\\Contoso"),
+                List("ChildlessKeys", "Then delete these registry keys if no other key is in them", parameter: null, advanced: true, placeholder: "HKLM:\\SOFTWARE\\Contoso", help: "Their own values go too. For the vendor's key when the app only leaves values there."),
+                List("ChildlessUserKeys", "Then delete these keys in each user's registry if no other key is in them", parameter: null, advanced: true, placeholder: "HKCU\\Software\\Contoso"),
                 List("Services", "Services", parameter: null, advanced: true, placeholder: "ContosoUpdater", help: "Service names, one per line. Each is stopped and deleted."),
                 List("Tasks", "Scheduled tasks", parameter: null, advanced: true, placeholder: "\\Contoso\\Update", help: "Full task paths, one per line."),
             ],
@@ -560,6 +562,8 @@ public static class StepCatalog
                     Count("EmptyKeys", "empty registry key", "empty registry keys");
                     Count("EmptyProfilePaths", "empty folder in each user's profile", "empty folders in each user's profile");
                     Count("EmptyUserKeys", "empty key in each user's registry", "empty keys in each user's registry");
+                    Count("ChildlessKeys", "shared registry key", "shared registry keys");
+                    Count("ChildlessUserKeys", "shared key in each user's registry", "shared keys in each user's registry");
                 }
 
                 return parts.Count == 0 ? "Clean up leftovers (add what to delete)" : $"Clean up leftovers: {JoinWords(parts)}";
@@ -1709,6 +1713,8 @@ public static class StepCatalog
         var emptyKeys = Ps.SplitList(s.Get("EmptyKeys")).Select(StepEmitter.NormalizeRegistryProviderPath).ToList();
         var emptyProfilePaths = Ps.SplitList(s.Get("EmptyProfilePaths")).Select(p => p.TrimStart('\\')).ToList();
         var emptyUserKeys = Ps.SplitList(s.Get("EmptyUserKeys")).ToList();
+        var childlessKeys = Ps.SplitList(s.Get("ChildlessKeys")).Select(StepEmitter.NormalizeRegistryProviderPath).ToList();
+        var childlessUserKeys = Ps.SplitList(s.Get("ChildlessUserKeys")).ToList();
 
         // Services and tasks first, so nothing still running holds the files.
         foreach (var service in services)
@@ -1751,19 +1757,26 @@ public static class StepCatalog
             lines.Add("}");
         }
 
-        if (userKeys.Count + emptyUserKeys.Count > 0)
+        // The toolkit can only unload the registry of someone who isn't signed in once every key in it is closed.
+        IEnumerable<string> DeleteUserKeys(List<string> keys, string isEmpty) => Ps.Indent(ForEachLeftover(keys,
+            "$leftoverKey = Get-Item -LiteralPath (Convert-ADTRegistryPath -Key $leftover -SID $_.SID) -ErrorAction Ignore",
+            $"$isUnused = $leftoverKey -and {isEmpty}",
+            "if ($leftoverKey) { $leftoverKey.Close() }",
+            "if ($isUnused) { Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID }"));
+
+        if (userKeys.Count + emptyUserKeys.Count + childlessUserKeys.Count > 0)
         {
             lines.Add("Invoke-ADTAllUsersRegistryAction -ScriptBlock {");
             lines.AddRange(Ps.Indent(ForEachLeftover(userKeys,
                 "if (Test-Path -LiteralPath (Convert-ADTRegistryPath -Key $leftover -SID $_.SID)) { Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID -Recurse }")));
-            lines.AddRange(Ps.Indent(ForEachLeftover(emptyUserKeys,
-                "$leftoverKey = Get-Item -LiteralPath (Convert-ADTRegistryPath -Key $leftover -SID $_.SID) -ErrorAction Ignore",
-                "if ($leftoverKey -and !$leftoverKey.SubKeyCount -and !$leftoverKey.ValueCount) { Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID }")));
+            lines.AddRange(DeleteUserKeys(emptyUserKeys, "!$leftoverKey.SubKeyCount -and !$leftoverKey.ValueCount"));
+            lines.AddRange(DeleteUserKeys(childlessUserKeys, "!$leftoverKey.SubKeyCount"));
             lines.Add("}");
         }
 
         lines.AddRange(ForEachLeftover(emptyFolders, "if ((Test-Path -LiteralPath $leftover -PathType Container) -and !(Get-ChildItem -LiteralPath $leftover -Force -ErrorAction Ignore)) { Remove-ADTFolder -LiteralPath $leftover }"));
         lines.AddRange(ForEachLeftover(emptyKeys, "if (Get-Item -LiteralPath $leftover -ErrorAction Ignore | Where-Object { !$_.SubKeyCount -and !$_.ValueCount }) { Remove-ADTRegistryKey -LiteralPath $leftover }"));
+        lines.AddRange(ForEachLeftover(childlessKeys, "if (Get-Item -LiteralPath $leftover -ErrorAction Ignore | Where-Object { !$_.SubKeyCount }) { Remove-ADTRegistryKey -LiteralPath $leftover }"));
 
         if (lines.Count == 0)
         {
@@ -1874,7 +1887,7 @@ public static class StepCatalog
     private static string FormatRegistryValue(string type, string value, bool literal)
     {
         if (literal && type == "MultiString")
-            return value.Length == 0 ? "([string[]]@())" : $"[string[]]@({string.Join(", ", value.ReplaceLineEndings("\n").Split('\n').Select(Ps.Literal))})";
+            return value.Length == 0 ? "([string[]]@())" : $"([string[]]@({string.Join(", ", value.ReplaceLineEndings("\n").Split('\n').Select(Ps.Literal))}))";
         Func<string, string> quote = literal ? Ps.Literal : Ps.Quote;
         switch (type)
         {

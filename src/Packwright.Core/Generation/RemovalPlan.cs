@@ -32,6 +32,10 @@ public sealed class RemovalCleanup
     public List<string> EmptyKeys { get; } = [];
     public List<string> EmptyProfilePaths { get; } = [];
     public List<string> EmptyUserKeys { get; } = [];
+
+    /// <summary>Keys that go with their values unless another key is in them.</summary>
+    public List<string> ChildlessKeys { get; } = [];
+    public List<string> ChildlessUserKeys { get; } = [];
     public List<string> Services { get; } = [];
     public List<string> Tasks { get; } = [];
 
@@ -39,7 +43,7 @@ public sealed class RemovalCleanup
 
     public int UserCount => ProfilePaths.Count + UserKeys.Count;
 
-    public bool IsEmpty => MachineCount + UserCount + EmptyFolders.Count + EmptyKeys.Count + EmptyProfilePaths.Count + EmptyUserKeys.Count == 0;
+    public bool IsEmpty => MachineCount + UserCount + EmptyFolders.Count + EmptyKeys.Count + EmptyProfilePaths.Count + EmptyUserKeys.Count + ChildlessKeys.Count + ChildlessUserKeys.Count == 0;
 }
 
 /// <summary>
@@ -312,7 +316,7 @@ public sealed partial class RemovalPlan
             {
                 foreach (var step in group.Fix)
                 {
-                    var observed = test.Apps.FirstOrDefault(a => a.Name == step.Get("Name"));
+                    var observed = test.Apps.FirstOrDefault(a => a.Name == Ps.UnescapeVariables(step.Get("Name")));
                     plan.AddStep(step, PublisherPattern(observed?.Publisher), installer, observed?.Version ?? project.App.Version, isPrimaryAutoExe: false);
                 }
             }
@@ -512,7 +516,7 @@ public sealed partial class RemovalPlan
                 var arguments = step.Has("ArgumentList") ? step.Get("ArgumentList").Trim() : null;
                 var additional = step.Get("AdditionalArgumentList").Trim();
                 var match = step.Get("NameMatch");
-                foreach (var name in Ps.SplitList(step.Get("Name")))
+                foreach (var name in Ps.SplitList(step.Get("Name")).Select(Ps.UnescapeVariables))
                 {
                     AddDisplayName(name, match, vendor, type, (arguments, additional), version, installer?.BestVersion);
 
@@ -549,7 +553,7 @@ public sealed partial class RemovalPlan
                 break;
 
             case "msix-remove":
-                foreach (var pkg in Ps.SplitList(step.Get("PackageName")))
+                foreach (var pkg in Ps.SplitList(step.Get("PackageName")).Select(Ps.UnescapeVariables))
                 {
                     AddMsixPackage(pkg);
                 }
@@ -694,7 +698,7 @@ public sealed partial class RemovalPlan
                 }
 
                 // Removing an Installed apps entry would conceal a failed or unrelated installation.
-                if (key is "RegistryKeys" or "UserKeys" or "EmptyKeys" or "EmptyUserKeys" && UninstallRegistration().IsMatch(item.Replace('/', '\\')))
+                if (key is "RegistryKeys" or "UserKeys" or "EmptyKeys" or "EmptyUserKeys" or "ChildlessKeys" or "ChildlessUserKeys" && UninstallRegistration().IsMatch(item.Replace('/', '\\')))
                 {
                     continue;
                 }
@@ -793,6 +797,8 @@ public sealed partial class RemovalPlan
         Add("UserKeys", Cleanup.UserKeys, k => UserKeyPath(Ps.UnescapeVariables(k)));
         Add("EmptyProfilePaths", Cleanup.EmptyProfilePaths, p => NormalizeProfileCleanupPath(Ps.UnescapeVariables(p)));
         Add("EmptyUserKeys", Cleanup.EmptyUserKeys, k => UserKeyPath(Ps.UnescapeVariables(k)));
+        Add("ChildlessUserKeys", Cleanup.ChildlessUserKeys, k => UserKeyPath(Ps.UnescapeVariables(k)));
+        Add("ChildlessKeys", Cleanup.ChildlessKeys, k => StepEmitter.NormalizeRegistryProviderPath(Ps.UnescapeVariables(k).Trim().Replace('/', '\\')));
         Add("EmptyFolders", Cleanup.EmptyFolders, NormalizeCleanupPath, checkVariables: true);
         Add("EmptyKeys", Cleanup.EmptyKeys, k => StepEmitter.NormalizeRegistryProviderPath(Ps.UnescapeVariables(k).Trim().Replace('/', '\\')));
         Add("Services", Cleanup.Services, s => Ps.UnescapeVariables(s).Trim() is { Length: > 0 } clean ? clean : null);

@@ -27,9 +27,22 @@ public class WindowsPowerShellTests
         ("1..3 | ForEach-Object -Parallel { $_ }", "ForEach-Object -Parallel", false),
         ("$x = 5uy", "numbers such as 5uy", false),
         ("$x = 0b1010", "numbers such as 0b1010", false),
-        ("Write-Output \"`u{1F600}\"", "`u{1F600} in text", false),
-        ("Write-Output \"`e[31mred\"", "`e in text", false),
     ];
+
+    [Theory]
+    [InlineData("Write-Output \"`u{1F600}\"", "`u{1F600} in text")]
+    [InlineData("Write-Output \"`e[31mred\"", "`e in text")]
+    public void CharactersOnlyNewerPowerShellHasAreAWarningAsTheScriptStillRuns(string script, string name)
+    {
+        var problem = Assert.Single(ScriptAnalyzer.AnalyzeStep(script));
+        Assert.True(problem.IsWarning);
+        Assert.Contains($"doesn't have {name}.", problem.Message);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+    }
+
+    [Fact]
+    public void ACommandThatRunsAnotherOneTakesItsParameters() =>
+        Assert.Empty(ScriptAnalyzer.AnalyzeStep("Invoke-ADTCommandWithRetries -Command Invoke-WebRequest -Uri 'https://contoso.example/a.zip' -OutFile 'C:\\a.zip' -Retries 3"));
 
     private static readonly string[] Fine =
     [
@@ -46,6 +59,10 @@ public class WindowsPowerShellTests
         "function f { begin { 1 } process { 2 } end { 3 } }",
         "$x = if ($a) { 1 } else { 2 }",
         "Write-Output @'\n$a ?? $b\n| c\n'@",
+        "& 'tool.exe' --timeout 30s /wait 10n",
+        "Start-ADTProcess -FilePath 'x.exe' -ArgumentList 30s, 5y",
+        "Get-Item 100u",
+        "Write-Output \"Open `explorer.exe` in C:\\Tools\\`example\"",
     ];
 
     public static IEnumerable<object[]> NewerScripts => Newer.Select(n => new object[] { n.Script, n.Name });

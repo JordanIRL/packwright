@@ -13,10 +13,13 @@ internal static partial class WindowsPowerShell
     {
         var problems = new List<ScriptProblem>();
         AddTokens(tokens, problems);
-        foreach (var ast in tree.FindAll(a => a is TernaryExpressionAst or PipelineBaseAst or NamedBlockAst { BlockKind: TokenKind.Clean } or CommandAst, searchNestedScriptBlocks: true))
+        foreach (var ast in tree.FindAll(a => a is TernaryExpressionAst or PipelineBaseAst or NamedBlockAst { BlockKind: TokenKind.Clean } or CommandAst or ConstantExpressionAst, searchNestedScriptBlocks: true))
         {
             switch (ast)
             {
+                case ConstantExpressionAst number when number is not StringConstantExpressionAst && NewerNumber().IsMatch(number.Extent.Text) && !IsArgument(number):
+                    problems.Add(Newer(ast.Extent, $"numbers such as {number.Extent.Text}", "Use a type instead, such as [byte]5."));
+                    break;
                 case TernaryExpressionAst:
                     problems.Add(Newer(ast.Extent, "a condition with ? and :", "Use if and else instead."));
                     break;
@@ -55,13 +58,11 @@ internal static partial class WindowsPowerShell
                 case { Kind: TokenKind.Pipe } when startsLine:
                     problems.Add(Newer(token.Extent, "a line that starts with |", "Put the | at the end of the line before it."));
                     break;
-                case NumberToken number when NewerNumber().IsMatch(number.Text):
-                    problems.Add(Newer(token.Extent, $"numbers such as {number.Text}", "Use a type instead, such as [byte]5."));
-                    break;
                 case StringExpandableToken text:
                     if (NewerEscape().Match(text.Text) is { Success: true } escape)
                     {
-                        problems.Add(Newer(token.Extent, $"{escape.Groups["escape"].Value} in text", "Use [char] with the character's number instead."));
+                        // The script runs, but shows the letters instead of the character.
+                        problems.Add(Newer(token.Extent, $"{escape.Groups["escape"].Value} in text", "Use [char] with the character's number instead.") with { IsWarning = true });
                     }
 
                     if (text.NestedTokens is { Count: > 0 } nested)
@@ -76,6 +77,10 @@ internal static partial class WindowsPowerShell
         }
     }
 
+    /// <summary>An argument such as 30s in "tool.exe --timeout 30s" is only text to Windows PowerShell, which works as well.</summary>
+    private static bool IsArgument(Ast number) =>
+        number.Parent is CommandAst or CommandParameterAst || (number.Parent is ArrayLiteralAst list && list.Parent is CommandAst or CommandParameterAst);
+
     private static ScriptProblem Newer(IScriptExtent extent, string what, string instead) =>
         ScriptProblem.At(extent, $"Windows PowerShell 5.1, which runs this on devices, doesn't have {what}. {instead}");
 
@@ -83,7 +88,10 @@ internal static partial class WindowsPowerShell
     [GeneratedRegex(@"^[+-]?(?:0b[01]+|(?:0x[0-9a-f]+|[0-9.]+(?:e[+-]?[0-9]+)?)(?:u[ysl]?|y|s|n))(?:[kmgtp]b)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NewerNumber();
 
-    /// <summary>`u{1F600} and `e. A backtick after another one is only a character.</summary>
-    [GeneratedRegex(@"(?<!`)(?:``)*(?<escape>`(?:u\{[0-9a-fA-F]+\}|e))", RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// `u{1F600}, and `e where it starts a terminal sequence. Anywhere else a backtick before an e is just a slip that
+    /// changes nothing. A backtick after another one is only a character.
+    /// </summary>
+    [GeneratedRegex(@"(?<!`)(?:``)*(?<escape>`(?:u\{[0-9a-fA-F]+\}|e(?=[\[\]])))", RegexOptions.CultureInvariant)]
     private static partial Regex NewerEscape();
 }

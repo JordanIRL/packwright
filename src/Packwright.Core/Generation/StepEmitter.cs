@@ -12,11 +12,12 @@ public static partial class StepEmitter
 
     /// <summary>
     /// The toolkit keeps the exit code of a process that failed for the whole deployment. A step that may fail, or is tried
-    /// again, puts back the code from before it. Otherwise Intune would call an install that worked a failed one.
+    /// again, puts back the code from before it. Otherwise Intune would call an install that worked a failed one. A code
+    /// that asks for a restart stays, because the restart is still needed.
     /// </summary>
     internal const string SaveExitCode = "$exitCodeBefore = $adtSession.GetExitCode()";
 
-    internal const string RestoreExitCode = "$adtSession.SetExitCode($exitCodeBefore)";
+    internal const string RestoreExitCode = "if ($adtSession.AppRebootExitCodes -notcontains $adtSession.GetExitCode()) { $adtSession.SetExitCode($exitCodeBefore) }";
 
     public static IReadOnlyList<string> Emit(
         Step step,

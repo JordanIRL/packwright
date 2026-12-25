@@ -40,6 +40,8 @@ Commit every change to `main` and push it there. Don't work on other branches or
 
 - The PowerShell Packwright writes lives in C# raw string literals, such as `SandboxPrep.Script`, `SandboxConfig.RunnerScript` and the methods of `RemovalRemediation`. Tests parse generated scripts with `ScriptAnalyzer.SyntaxErrors`.
 - Read PowerShell typed into the app with `ScriptSyntax.Parse`, not PowerShell's own `Parser`. That one looks up modules, loads assemblies and opens network paths when it meets `using module`, `using assembly` or `configuration`, which can freeze the window.
+- Text fields of a step expand toolkit variables, and a backtick before a `$` keeps it as text. Text that nobody typed for such a field, such as a service name, a leftover path or a string from an imported script, goes in through `Ps.EscapeVariables`. `Ps.UnescapeVariables` gives the text back where it's written as a literal.
+- Scripts run in Windows PowerShell 5.1, but the parser here is newer. `ScriptSyntax.Parse` reports syntax that 5.1 doesn't have (`WindowsPowerShell.NewerSyntax`).
 - Project files (`.pwproj`) are JSON with enums saved by name. Keep enum values and saved properties that existing projects may hold. `ProjectsSavedWithRemovedSettingsStillOpen` checks that older projects still open.
 - Text people read in the app, in generated files and in the README is plain and short, with British spelling (recognise, catalogue, licence).
 - Test names are sentences that state the behaviour, such as `MissingSourceStopsTheBuildBeforeReplacingAnExistingPackage`.

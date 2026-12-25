@@ -785,10 +785,12 @@ public static class IntuneArtifacts
                 }
                 catch
                 {
-                    # Intune links 11 apps at most: this version, the earlier one and the 9 before that.
-                    if ([int]$previous.supersededAppCount -ge 9)
+                    # Intune links 11 apps at most: this version, the earlier one and 9 more. In Microsoft Graph,
+                    # supersedingAppCount is how many apps an app supersedes, and supersededAppCount how many supersede it.
+                    $linked = [int]$previous.supersedingAppCount + [int]$previous.supersededAppCount
+                    if ($linked -ge 9)
                     {
-                        Add-PublishWarning "Couldn't link it to '$($previous.displayName)', which already supersedes $($previous.supersededAppCount) earlier versions. Intune links 11 apps at most. In the Intune admin center, delete the oldest versions or remove them under Supersedence. Then open this version's properties, add '$($previous.displayName)' $($previous.displayVersion) under Supersedence and assign it. Intune's answer: $(Format-PublishError $_)"
+                        Add-PublishWarning "Couldn't link it to '$($previous.displayName)', which is already linked to $linked other versions. Intune links 11 apps at most. In the Intune admin center, delete the oldest versions or remove them under Supersedence. Then open this version's properties, add '$($previous.displayName)' $($previous.displayVersion) under Supersedence and assign it. Intune's answer: $(Format-PublishError $_)"
                     }
                     else
                     {

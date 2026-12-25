@@ -785,7 +785,7 @@ public static class RemovalRemediation
             foreach (var rule in plan.Names)
             {
                 var arguments = rule.Arguments is null ? "$null" : Lit(Ps.UnescapeVariables(rule.Arguments));
-                s.Line($"    @{{ Pattern = {Lit(rule.Pattern)}; Publisher = {Lit(rule.Publisher)}; Type = {Lit(rule.Type)}; Arguments = {arguments}; AdditionalArguments = {Lit(rule.AdditionalArguments)} }}");
+                s.Line($"    @{{ Pattern = {Lit(rule.Pattern)}; Publisher = {Lit(rule.Publisher)}; Type = {Lit(rule.Type)}; Arguments = {arguments}; AdditionalArguments = {Lit(Ps.UnescapeVariables(rule.AdditionalArguments))} }}");
             }
 
             s.Line(")");
@@ -847,6 +847,7 @@ public static class RemovalRemediation
         s.Line("# Folders and keys other apps may share go only once they're empty.");
         s.Line($"$sharedProfileFolders = {List(c.EmptyProfilePaths)}");
         s.Line($"$sharedUserKeys = {List(c.EmptyUserKeys)}");
+        s.Line($"$childlessUserKeys = {List(c.ChildlessUserKeys)}");
         s.Raw("""
 
             function Remove-ProfileLeftover($Hive)
@@ -868,10 +869,10 @@ public static class RemovalRemediation
                     Remove-EmptyDirectory -Path (Join-Path -Path $Hive.ProfilePath -ChildPath $leftover)
                 }
 
-                foreach ($leftover in $sharedUserKeys)
+                foreach ($leftover in (@($sharedUserKeys) + @($childlessUserKeys)))
                 {
                     $keyItem = Get-Item -LiteralPath "$($Hive.Root)\$leftover" -ErrorAction SilentlyContinue
-                    $isEmpty = $keyItem -and !$keyItem.SubKeyCount -and !$keyItem.ValueCount
+                    $isEmpty = $keyItem -and !$keyItem.SubKeyCount -and (!$keyItem.ValueCount -or $childlessUserKeys -contains $leftover)
                     if ($keyItem -is [System.IDisposable]) { $keyItem.Dispose() }
                     if ($isEmpty) { Remove-Leftover -Path "$($Hive.Root)\$leftover" }
                 }
@@ -974,14 +975,14 @@ public static class RemovalRemediation
             s.Line($"    Remove-EmptyDirectory -Path {Lit(folder, expand: true)}");
         }
 
-        foreach (var key in c.EmptyKeys)
+        foreach (var key in c.EmptyKeys.Concat(c.ChildlessKeys))
         {
             s.Line($"    $leftover = {Lit(key)}");
             s.Line("    $keyItem = $null");
             s.Line("    $isEmpty = $false");
             s.Line("    try {");
             s.Line("        $keyItem = Get-Item -LiteralPath $leftover -ErrorAction Stop");
-            s.Line("        $isEmpty = !$keyItem.SubKeyCount -and !$keyItem.ValueCount");
+            s.Line(c.ChildlessKeys.Contains(key) ? "        $isEmpty = !$keyItem.SubKeyCount" : "        $isEmpty = !$keyItem.SubKeyCount -and !$keyItem.ValueCount");
             s.Line("    }");
             s.Line("    catch [System.Management.Automation.ItemNotFoundException] { }");
             s.Line("    catch { $cleanupProblems.Add($_.Exception.Message) }");
@@ -989,7 +990,7 @@ public static class RemovalRemediation
             s.Line("    if ($isEmpty) { Remove-Leftover -Path $leftover }");
         }
 
-        if (c.EmptyFolders.Count + c.EmptyKeys.Count == 0)
+        if (c.EmptyFolders.Count + c.EmptyKeys.Count + c.ChildlessKeys.Count == 0)
         {
             s.Line("    # The package lists no shared folders or keys.");
         }

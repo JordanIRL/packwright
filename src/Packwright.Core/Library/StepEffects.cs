@@ -56,8 +56,8 @@ public static partial class StepEffects
             or "block-apps" or "unblock-apps" or "msi-user" or "exe-user" or "msp-user" => true,
         "set-env" or "remove-env" => !Is(step, "Target", "User") && !Is(step, "Target", "Process"),
         "set-reg" or "remove-reg" => IsMachineHive(step.Get("LiteralPath")),
-        "remove-leftovers" => step.Has("Services") || step.Has("ProfilePaths") || step.Has("UserKeys") || step.Has("EmptyProfilePaths") || step.Has("EmptyUserKeys")
-            || Ps.SplitList(step.Get("RegistryKeys")).Concat(Ps.SplitList(step.Get("EmptyKeys"))).Any(IsMachineHive),
+        "remove-leftovers" => step.Has("Services") || step.Has("ProfilePaths") || step.Has("UserKeys") || step.Has("EmptyProfilePaths") || step.Has("EmptyUserKeys") || step.Has("ChildlessUserKeys")
+            || new[] { "RegistryKeys", "EmptyKeys", "ChildlessKeys" }.SelectMany(f => Ps.SplitList(step.Get(f))).Any(IsMachineHive),
         _ => false,
     };
 

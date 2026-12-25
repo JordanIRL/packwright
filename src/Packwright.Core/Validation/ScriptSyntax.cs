@@ -27,6 +27,44 @@ internal static partial class ScriptSyntax
     public static ParsedScript Parse(string script, bool remember = true) =>
         remember && script.Length >= WorthKeeping ? Recent.Get(script, script.Length, () => Read(script)) : Read(script);
 
+    /// <summary>
+    /// The same, with a tree that has the script's own words in it, for taking text out of. <see cref="Parse"/> changes
+    /// "using" and "configuration" wherever they are, also inside a file name. Here only those that PowerShell would act on
+    /// stay hidden.
+    /// </summary>
+    public static ParsedScript ParseOriginal(string script)
+    {
+        var parsed = Parse(script);
+        if (parsed.Errors.Count > 0 || !Keyword().IsMatch(script))
+        {
+            return parsed;
+        }
+
+        var text = script.ToCharArray();
+        foreach (var command in parsed.Tree.FindAll(a => a is CommandAst { InvocationOperator: TokenKind.Unknown }, searchNestedScriptBlocks: true).Cast<CommandAst>())
+        {
+            foreach (var word in new[] { Using, Configuration })
+            {
+                if (IsWord(command, 0, word))
+                {
+                    text[command.Extent.StartOffset + word.Length - 1] = '_';
+                }
+            }
+        }
+
+        // The parser only gets to see the ones that name a namespace.
+        foreach (var hidden in parsed.Usings.Where(u => parsed.Tree.UsingStatements.All(s => s.Extent.StartOffset != u.StartOffset)))
+        {
+            for (var i = hidden.StartOffset; i < hidden.EndOffset; i++)
+            {
+                text[i] = text[i] is '\r' or '\n' ? text[i] : ' ';
+            }
+        }
+
+        var tree = Read(text, out var tokens, out var errors);
+        return errors.Length > 0 ? parsed : parsed with { Tree = tree, Tokens = tokens };
+    }
+
     private static ParsedScript Read(string script)
     {
         // With another last letter, the words mean nothing to the parser and everything stays in its place.

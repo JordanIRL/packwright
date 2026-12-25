@@ -35,7 +35,7 @@ public class PackagingActionsTests
         Assert.Equal("-1", entries[1].Value);
         Assert.Contains("0xFF, 0x01, 0x0A", Emit(entries[2].ToStep(false)));
         Assert.Equal("4294967297", entries[3].Value);
-        Assert.Contains("[string[]]@('A;B', 'C')", Emit(entries[4].ToStep(true)));
+        Assert.Contains("([string[]]@('A;B', 'C'))", Emit(entries[4].ToStep(true)));
         Assert.Equal("%A%", entries[5].Value);
         Assert.Contains("-Value ''", Emit(entries[6].ToStep(true)));
         Assert.Equal("set-reg", entries[6].ToStep(true).Type);

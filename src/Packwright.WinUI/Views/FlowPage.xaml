@@ -219,7 +219,7 @@
         </c:FieldTemplateSelector>
     </UserControl.Resources>
 
-    <Grid>
+    <Grid KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="Up" Modifiers="Menu" Invoked="OnMoveUp" />
             <KeyboardAccelerator Key="Down" Modifiers="Menu" Invoked="OnMoveDown" />

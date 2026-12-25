@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.Win32.SafeHandles;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
@@ -31,6 +32,13 @@ internal static class TestPaths
 
     /// <summary>Creates a temporary directory that is deleted when disposed.</summary>
     public static TempDirectory Temp() => new(NewTempDirectory());
+
+    /// <summary>Keeps a folder from being renamed until disposed, as Windows Sandbox does with the folders it shares.</summary>
+    public static SafeFileHandle HoldOpen(string folder)
+    {
+        const FileOptions backupSemantics = (FileOptions)0x02000000;
+        return File.OpenHandle(folder, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, backupSemantics);
+    }
 
     /// <summary>A toolkit folder that looks like the 4.1.8 template, with a placeholder launcher.</summary>
     public static string CreateToolkit()

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Xml.Linq;
+using Microsoft.Win32.SafeHandles;
 using Packwright.Core.Import;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -71,6 +72,70 @@ public class PackagingTests
 
         Assert.Equal(missing, error.FileName);
         Assert.Equal("original", File.ReadAllText(existing));
+    }
+
+    [Fact]
+    public async Task AnOpenSandboxStopsTheBuildBeforeItPreparesAnything()
+    {
+        using var output = TestPaths.Temp();
+        var package = Directory.CreateDirectory(Path.Combine(output, "Package")).FullName;
+        File.WriteAllText(Path.Combine(package, "previous.txt"), "original");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var options = new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = output };
+        var log = new List<string>();
+
+        using (TestPaths.HoldOpen(package))
+        {
+            Assert.True(PackageInUseException.IsInUse(output));
+            var error = await Assert.ThrowsAsync<PackageInUseException>(() => PackageBuilder.BuildAsync(project, options, new Lines(log.Add)));
+            Assert.Equal("Windows Sandbox or another program is using the Package folder. Close it and build again.", error.Message);
+        }
+
+        Assert.Empty(log);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(package, "previous.txt")));
+        Assert.Equal([package], Directory.GetFileSystemEntries(output));
+
+        Assert.False(PackageInUseException.IsInUse(output));
+        await PackageBuilder.BuildAsync(project, options);
+        Assert.False(File.Exists(Path.Combine(package, "previous.txt")));
+    }
+
+    [Fact]
+    public async Task ASandboxOpenedDuringTheBuildKeepsThePreviousPackage()
+    {
+        using var output = TestPaths.Temp();
+        var package = Directory.CreateDirectory(Path.Combine(output, "Package")).FullName;
+        File.WriteAllText(Path.Combine(package, "previous.txt"), "original");
+        SafeFileHandle? open = null;
+        var progress = new Lines(line => open ??= line.StartsWith("Wrote Windows Sandbox", StringComparison.Ordinal) ? TestPaths.HoldOpen(package) : null);
+
+        try
+        {
+            await Assert.ThrowsAsync<PackageInUseException>(() => PackageBuilder.BuildAsync(ProjectFactory.CreateFromInstaller(TestPaths.Msi),
+                new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = output }, progress));
+            Assert.NotNull(open);
+        }
+        finally
+        {
+            open?.Dispose();
+        }
+
+        Assert.Equal("original", File.ReadAllText(Path.Combine(package, "previous.txt")));
+        Assert.Equal([package], Directory.GetFileSystemEntries(output));
+    }
+
+    [Fact]
+    public void AnOutputWithoutAPackageIsNotInUse()
+    {
+        using var output = TestPaths.Temp();
+
+        Assert.False(PackageInUseException.IsInUse(output));
+        Assert.False(PackageInUseException.IsInUse(Path.Combine(output, "Missing")));
+    }
+
+    private sealed class Lines(Action<string> add) : IProgress<string>
+    {
+        public void Report(string value) => add(value);
     }
 
     [Fact]

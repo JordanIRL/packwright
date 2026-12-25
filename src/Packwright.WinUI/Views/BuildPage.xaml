@@ -400,7 +400,7 @@
                 </c:ToneBorder>
 
                 <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                         Visibility="{x:Bind local:Bind.Visible(Vm.NeedsBuildBeforeTestOrPublish), Mode=OneWay}"
+                         Visibility="{x:Bind local:Bind.Visible(Vm.NeedsBuildBeforeTest), Mode=OneWay}"
                          Message="Build the current package before running Windows Sandbox tests.">
                     <InfoBar.ActionButton>
                         <Button Content="Go to Build" Command="{x:Bind Vm.SelectTabCommand}" CommandParameter="Build" />
@@ -503,14 +503,14 @@
                                  Message="This report is from an earlier build. It doesn't count towards the current package." />
 
                         <c:ToneBorder Tone="AccentSoft" CornerRadius="{StaticResource ControlCornerRadius}" Padding="14,12"
-                                      Visibility="{x:Bind local:Bind.Visible(Vm.IsCleanupRebuild), Mode=OneWay}">
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.IsCleanupAdded), Mode=OneWay}">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"
-                                           Text="Packwright added what this test found to the uninstall's cleanup and built the package again. Test the new build to check it." />
+                                           Text="{x:Bind Vm.CleanupText, Mode=OneWay}" />
                                 <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
                                         Command="{x:Bind Vm.RunTestCommand}"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.CanUseSandbox), Mode=OneWay}" AutomationProperties.Name="Run the test again">

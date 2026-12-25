@@ -94,7 +94,14 @@ internal sealed class BuildStaging(string output) : IDisposable
         {
             if (Directory.Exists(package))
             {
-                Backup(package, directory: true);
+                try
+                {
+                    Backup(package, directory: true);
+                }
+                catch (IOException ex) when (PackageInUseException.IsCause(ex))
+                {
+                    throw new PackageInUseException(ex);
+                }
             }
 
             Move(Package, package, directory: true);

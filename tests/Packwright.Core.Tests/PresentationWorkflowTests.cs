@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Win32.SafeHandles;
 using Packwright.App.Services;
 using Packwright.App.ViewModels;
 using Packwright.Core.Analysis;
@@ -1061,7 +1062,8 @@ public sealed class PresentationWorkflowTests
 
             Assert.Contains(overview.Session.Project.Uninstall.Post, st => st.Type == "remove-leftovers");
             Assert.NotEqual(built.BuildId, overview.Session.Project.Status.LastBuildId);
-            Assert.True(overview.Build.IsCleanupRebuild);
+            Assert.True(overview.Build.IsCleanupAdded);
+            Assert.EndsWith("built the package again. Test the new build to check it.", overview.Build.CleanupText, StringComparison.Ordinal);
             Assert.False(overview.Build.ShowsEarlierBuildWarning);
             Assert.Contains("Took 8 min.", overview.Build.SelectedReportWhen, StringComparison.Ordinal);
 
@@ -1087,6 +1089,181 @@ public sealed class PresentationWorkflowTests
             var detectionPage = detectionHub.Detection;
             Assert.Equal(["x64", "arm64"], detectionPage.Architectures.Select(a => a.Value).ToArray());
             Assert.Equal("Windows 11 24H2 or later", detectionPage.MinimumWindows);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    /// <summary>A saved and built package with a finished lifecycle test, whose sandbox is still open.</summary>
+    private static async Task<(BuildPageViewModel Build, Guid BuildId, SafeFileHandle Sandbox)> FinishTestWithSandboxOpen(
+        string work, TestDialogs dialogs, MainWindowViewModel vm)
+    {
+        var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+        File.Copy(TestPaths.Msi, msi);
+        vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+        dialogs.SavePath = Path.Combine(work, "Projects", "Agent.pwproj");
+        vm.GoToSection("build");
+        var build = Assert.IsType<BuildPageViewModel>(vm.CurrentPage);
+        await build.BuildCommand.ExecuteAsync(null);
+        var built = build.Result!;
+        WriteSampleLifecycleReport(built.SandboxPath, built.BuildId);
+        var sandbox = TestPaths.HoldOpen(built.PackagePath);
+        build.OnShown();
+        await (build.BuildCommand.ExecutionTask ?? Task.CompletedTask);
+        return (build, built.BuildId, sandbox);
+    }
+
+    [Fact]
+    public async Task ThePackageIsBuiltWithTheCleanupOnceWindowsSandboxCloses()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var (build, tested, sandbox) = await FinishTestWithSandboxOpen(work, dialogs, vm);
+            using (sandbox)
+            {
+                Assert.True(build.IsWaitingForSandbox);
+                Assert.Null(build.BuildError);
+                Assert.Equal(tested, build.Project.Status.LastBuildId);
+                Assert.Contains(ProjectSerializer.Load(dialogs.SavePath!).Uninstall.Post, st => st.Type == "remove-leftovers");
+                Assert.EndsWith("Close Windows Sandbox to build again.", vm.Toast, StringComparison.Ordinal);
+                Assert.True(build.IsCleanupAdded);
+                Assert.EndsWith("cleanup. Close Windows Sandbox and anything else using the Package folder, and Packwright will build the package again.", build.CleanupText, StringComparison.Ordinal);
+                Assert.False(build.NeedsBuildBeforeTest);
+                Assert.True(build.NeedsBuildBeforeTestOrPublish);
+
+                await build.BuildOnceSandboxClosesAsync();
+                Assert.True(build.IsWaitingForSandbox);
+                Assert.Equal(tested, build.Project.Status.LastBuildId);
+
+                // Building by hand says why it can't, and the wait goes on.
+                await build.BuildCommand.ExecuteAsync(null);
+                Assert.StartsWith("Windows Sandbox or another program is using the Package folder.", build.BuildError, StringComparison.Ordinal);
+                Assert.True(build.IsWaitingForSandbox);
+            }
+
+            // The sandbox can close while another page is open.
+            vm.Navigate<OverviewPageViewModel>();
+            foreach (var timer in ((TestUiPlatform)UiPlatform.Current).Timers.ToList())
+            {
+                timer.Fire();
+            }
+
+            var until = DateTime.UtcNow.AddSeconds(30);
+            while (build.Project.Status.LastBuildId == tested && DateTime.UtcNow < until)
+            {
+                await Task.Delay(20);
+            }
+
+            await build.BuildCommand.ExecutionTask!;
+            Assert.False(build.IsWaitingForSandbox);
+            Assert.Null(build.BuildError);
+            Assert.NotEqual(tested, build.Project.Status.LastBuildId);
+            Assert.True(build.IsBuiltForCurrentVersion);
+            Assert.EndsWith("built the package again. Test the new build to check it.", build.CleanupText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task EditingThePackageWhileWindowsSandboxIsOpenLeavesTheBuildToTheUser()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var (build, tested, sandbox) = await FinishTestWithSandboxOpen(work, dialogs, vm);
+            using (sandbox)
+            {
+                build.Project.App.Description = "Changed while the sandbox was open.";
+                await build.BuildOnceSandboxClosesAsync();
+                Assert.False(build.IsWaitingForSandbox);
+                Assert.EndsWith("cleanup. Build the package again, then test it.", build.CleanupText, StringComparison.Ordinal);
+                Assert.True(build.NeedsBuildBeforeTest);
+            }
+
+            Assert.True(await vm.SaveAsync());
+            await build.BuildOnceSandboxClosesAsync();
+            Assert.Equal(tested, build.Project.Status.LastBuildId);
+
+            await build.BuildCommand.ExecuteAsync(null);
+            Assert.Null(build.BuildError);
+            Assert.NotEqual(tested, build.Project.Status.LastBuildId);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Theory]
+    [InlineData("edited and saved")]
+    [InlineData("saved as another package")]
+    [InlineData("missing its installer")]
+    public async Task AWaitingBuildIsLeftToTheUserOnceThePackageIs(string change)
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var (build, tested, sandbox) = await FinishTestWithSandboxOpen(work, dialogs, vm);
+            using (sandbox)
+            {
+                switch (change)
+                {
+                    case "edited and saved":
+                        build.Project.App.Description = "Saved between two checks.";
+                        Assert.True(await vm.SaveAsync());
+                        break;
+                    case "saved as another package":
+                        dialogs.SavePath = Path.Combine(work, "Projects", "Next.pwproj");
+                        Assert.True(await vm.SaveAsAsync());
+                        break;
+                    default:
+                        File.Delete(build.Project.ResolvePath(build.Project.Files[0].SourcePath)!);
+                        break;
+                }
+
+                Assert.True(build.Session.IsSavedAndClean);
+            }
+
+            await build.BuildOnceSandboxClosesAsync();
+
+            Assert.False(build.IsWaitingForSandbox);
+            Assert.Equal(tested, build.Project.Status.LastBuildId);
+            Assert.EndsWith("cleanup. Build the package again, then test it.", build.CleanupText, StringComparison.Ordinal);
+            Assert.True(build.NeedsBuildBeforeTest);
+        }
+        finally
+        {
+            vm.Dispose();
+            TryDelete(work);
+        }
+    }
+
+    [Fact]
+    public async Task ADeclinedQuestionInAWaitingBuildIsAskedOnce()
+    {
+        var (work, _, _, dialogs, vm) = CreateHarness();
+        try
+        {
+            var (build, tested, sandbox) = await FinishTestWithSandboxOpen(work, dialogs, vm);
+            sandbox.Dispose();
+            File.Delete(build.Result!.IntuneWinFile);
+            dialogs.AskResult = 2;
+
+            await build.BuildOnceSandboxClosesAsync();
+            await build.BuildOnceSandboxClosesAsync();
+
+            Assert.Equal("Replace existing output?", Assert.Single(dialogs.Asked).Title);
+            Assert.False(build.IsWaitingForSandbox);
+            Assert.Equal(tested, build.Project.Status.LastBuildId);
         }
         finally
         {

@@ -5,7 +5,7 @@
         xmlns:local="using:Packwright.WinUI"
         xmlns:c="using:Packwright.WinUI.Controls"
         Title="Packwright">
-    <Grid x:Name="Root">
+    <Grid x:Name="Root" KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />

@@ -28,6 +28,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
     private readonly IUiTimer _resultsTimer;
+    private readonly IUiTimer _sandboxTimer;
     private CancellationTokenSource? _cts;
     private int _buildGeneration;
     private bool _pollingReports;
@@ -49,6 +50,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         SelectedScenario = Scenarios[0];
         SelectedScenario.IsSelected = true;
         _resultsTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(3), () => _ = RefreshReportsAsync());
+        _sandboxTimer = UiPlatform.Current.CreateTimer(TimeSpan.FromSeconds(2), () => _ = BuildOnceSandboxClosesAsync());
         RefreshChecks();
         RefreshReports();
     }
@@ -57,6 +59,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     {
         _disposed = true;
         _resultsTimer.Stop();
+        _sandboxTimer.Stop();
         Installer.PropertyChanged -= OnInstallerPropertyChanged;
         Intune.PropertyChanged -= OnIntunePropertyChanged;
         _session.PropertyChanged -= OnSessionPropertyChanged;
@@ -320,8 +323,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasIgnoredLeftovers));
         OnPropertyChanged(nameof(IgnoredLeftoversHeader));
         OnPropertyChanged(nameof(AllLeftoversHeader));
-        OnPropertyChanged(nameof(IsCleanupRebuild));
-        OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
+        RaiseCleanup();
         RefreshSeenEntry();
     }
 
@@ -422,14 +424,25 @@ public sealed partial class BuildPageViewModel : PageViewModel
     /// <summary>"40 s" or "9 min", for a run or a whole test.</summary>
     public static string Duration(double seconds) => seconds >= 90 ? $"{seconds / 60:0.#} min" : $"{seconds:0} s";
 
-    /// <summary>
-    /// The report is from an earlier build, and the uninstall now cleans up what it found: Packwright added the cleanup
-    /// and built the package again when the test finished.
-    /// </summary>
-    public bool IsCleanupRebuild => IsHistoricalReport && _leftovers?.Group(LeftoverGroupKind.LeftBehind) is { HasFix: true } group
+    /// <summary>The report is from an earlier build or earlier settings, and the uninstall now cleans up what it found.</summary>
+    public bool IsCleanupAdded => IsHistoricalReport && _leftovers?.Group(LeftoverGroupKind.LeftBehind) is { HasFix: true } group
         && LeftoverAnalysis.IsApplied(group, Project);
 
-    public bool ShowsEarlierBuildWarning => IsHistoricalReport && !IsCleanupRebuild;
+    /// <summary>Whether the package has been built again with the cleanup, and what to do next.</summary>
+    public string CleanupText => "Packwright added what this test found to the uninstall's cleanup" + (
+        IsBuilding ? " and is building the package again."
+        : IsBuiltForCurrentVersion ? " and built the package again. Test the new build to check it."
+        : IsWaitingForSandbox ? ". Close Windows Sandbox and anything else using the Package folder, and Packwright will build the package again."
+        : ". Build the package again, then test it.");
+
+    public bool ShowsEarlierBuildWarning => IsHistoricalReport && !IsCleanupAdded;
+
+    private void RaiseCleanup()
+    {
+        OnPropertyChanged(nameof(IsCleanupAdded));
+        OnPropertyChanged(nameof(CleanupText));
+        OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
+    }
 
     public bool SelectedReportFailed => SelectedReport is { IsFinished: true, FailedCount: > 0 };
 
@@ -485,6 +498,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
     public bool MissingPublishFiles => CanUseBuild && !HasPublishFiles;
 
     public bool NeedsBuildBeforeTestOrPublish => !IsBuiltForCurrentVersion && !IsBuilding;
+
+    public bool NeedsBuildBeforeTest => NeedsBuildBeforeTestOrPublish && !IsWaitingForSandbox;
 
     public string PublishAppSummary
     {
@@ -544,8 +559,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
     partial void OnSelectedReportChanged(TestReport? value)
     {
         OnPropertyChanged(nameof(IsHistoricalReport));
-        OnPropertyChanged(nameof(IsCleanupRebuild));
-        OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
         OnPropertyChanged(nameof(SelectedReportInputs));
         OnPropertyChanged(nameof(HasSelectedReportInputs));
         OnPropertyChanged(nameof(SelectedChecks));
@@ -794,10 +807,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         RefreshLeftovers();
         if (wasClean && BuildCommand.CanExecute(null))
         {
-            _main.ShowToast(added == 1
-                ? "The test found 1 leftover. Added it to the uninstall's cleanup and building again."
-                : $"The test found {added} leftovers. Added them to the uninstall's cleanup and building again.");
-            BuildCommand.Execute(null);
+            _ = SaveAndBuildCleanupAsync(added);
         }
         else
         {
@@ -807,6 +817,113 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         return true;
+    }
+
+    /// <summary>True after a test's leftovers were added to the cleanup, until Windows Sandbox closes and the package can be built.</summary>
+    [ObservableProperty] public partial bool IsWaitingForSandbox { get; set; }
+
+    // The build running now is one Packwright started, so a package in use is waited for instead of shown as an error.
+    private bool _buildingCleanup;
+    private bool _checkingSandbox;
+
+    // The package the wait is for. Once it's edited or saved elsewhere, building it is left to the user.
+    private (string? File, string? Output, string Settings) _waitingFor;
+
+    // Without the source files, which can be too large to read every time.
+    private (string? File, string? Output, string Settings) CurrentPackage =>
+        (_session.FilePath, OutputPath, ProjectFingerprint.Compute(Project, sourceHash: string.Empty));
+
+    private bool IsWaitOver => _main.Session != _session || !_session.IsSavedAndClean || CurrentPackage != _waitingFor;
+
+    partial void OnIsWaitingForSandboxChanged(bool value)
+    {
+        if (value && !_disposed)
+        {
+            _sandboxTimer.Start();
+        }
+        else
+        {
+            _sandboxTimer.Stop();
+        }
+
+        OnPropertyChanged(nameof(CleanupText));
+        OnPropertyChanged(nameof(NeedsBuildBeforeTest));
+    }
+
+    private async Task SaveAndBuildCleanupAsync(int added)
+    {
+        // Saving shows its own message, so what the test found comes after it.
+        if (!await _main.SaveAsync() || _main.Session != _session)
+        {
+            return;
+        }
+
+        var next = OutputPath is { } output && PackageInUseException.IsInUse(output)
+            ? ". Close Windows Sandbox to build again." : " and building again.";
+        _main.ShowToast((added == 1
+            ? "The test found 1 leftover. Added it to the uninstall's cleanup"
+            : $"The test found {added} leftovers. Added them to the uninstall's cleanup") + next);
+        await BuildCleanupAsync();
+    }
+
+    private async Task BuildCleanupAsync()
+    {
+        _buildingCleanup = true;
+        try
+        {
+            await BuildCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            _buildingCleanup = false;
+        }
+    }
+
+    /// <summary>Makes the build that was waiting for Windows Sandbox, whichever page is open.</summary>
+    internal async Task BuildOnceSandboxClosesAsync()
+    {
+        if (_checkingSandbox || IsBuilding || !IsWaitingForSandbox)
+        {
+            return;
+        }
+
+        if (IsWaitOver || OutputPath is not { } output)
+        {
+            IsWaitingForSandbox = false;
+            return;
+        }
+
+        _checkingSandbox = true;
+        try
+        {
+            if (await Task.Run(() => PackageInUseException.IsInUse(output)))
+            {
+                return;
+            }
+        }
+        finally
+        {
+            _checkingSandbox = false;
+        }
+
+        if (_disposed || !IsWaitingForSandbox)
+        {
+            return;
+        }
+
+        var over = IsWaitOver || HasErrors || DefaultToolkit is null;
+        if (!over && !BuildCommand.CanExecute(null))
+        {
+            // A publish or an installer check is running. The next check tries again.
+            return;
+        }
+
+        // One try: a build that asks something or can't start isn't repeated. It waits again if the package is back in use.
+        IsWaitingForSandbox = false;
+        if (!over)
+        {
+            await BuildCleanupAsync();
+        }
     }
 
     /// <summary>An upgrade test also needs a package to upgrade from.</summary>
@@ -1241,13 +1358,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(MissingPublishFiles));
         OnPropertyChanged(nameof(MissingSandboxFiles));
         OnPropertyChanged(nameof(NeedsBuildBeforeTestOrPublish));
+        OnPropertyChanged(nameof(NeedsBuildBeforeTest));
         OnPropertyChanged(nameof(PublishAppSummary));
         OnPropertyChanged(nameof(RemediationScopeSummary));
         OnPropertyChanged(nameof(ResultHeadline));
         OnPropertyChanged(nameof(CanUseBuild));
         OnPropertyChanged(nameof(IsHistoricalReport));
-        OnPropertyChanged(nameof(IsCleanupRebuild));
-        OnPropertyChanged(nameof(ShowsEarlierBuildWarning));
+        RaiseCleanup();
         RunTestCommand.NotifyCanExecuteChanged();
         CopyPublishCommandCommand.NotifyCanExecuteChanged();
         CopyRemediationPublishCommand.NotifyCanExecuteChanged();
@@ -1537,10 +1654,12 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 st.LastBuildFingerprint = result.Fingerprint;
                 st.LastBuildOutput = output;
             });
+            IsWaitingForSandbox = false;
             Result = result;
         }
         catch (OperationCanceledException)
         {
+            IsWaitingForSandbox = false;
             if (_main.Session == _session)
             {
                 _main.ShowToast("Build stopped. Existing output was kept.");
@@ -1548,9 +1667,21 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
             return;
         }
+        catch (PackageInUseException) when (_buildingCleanup)
+        {
+            _waitingFor = CurrentPackage;
+            IsWaitingForSandbox = true;
+            if (_main.Session == _session)
+            {
+                _main.RefreshSession(force: true);
+            }
+
+            return;
+        }
         catch (Exception ex)
         {
             BuildError = ex.Message;
+            IsWaitingForSandbox &= ex is PackageInUseException;
             if (_main.Session == _session)
             {
                 _main.RefreshSession(force: true);

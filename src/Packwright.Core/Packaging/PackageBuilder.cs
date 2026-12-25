@@ -164,6 +164,12 @@ public static partial class PackageBuilder
             }
         }
 
+        // Say so now rather than after preparing a large package that can't be put in place.
+        if (PackageInUseException.IsInUse(output))
+        {
+            throw new PackageInUseException();
+        }
+
         ct.ThrowIfCancellationRequested();
         Report($"Using PSAppDeployToolkit {toolkit.Version} from {toolkit.Path}");
         using var staging = new BuildStaging(output);

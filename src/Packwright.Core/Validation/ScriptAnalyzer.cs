@@ -9,6 +9,9 @@ public sealed record ScriptProblem(int Line, int Column, string Message)
 {
     public bool IsUnknownCommand { get; init; }
 
+    /// <summary>True for something that runs, but hardly ever does what was meant.</summary>
+    public bool IsWarning { get; init; }
+
     /// <summary>Where the problem starts in the script, counted in characters.</summary>
     public int Start { get; init; }
 
@@ -78,8 +81,15 @@ public static class ScriptAnalyzer
         var problems = NotInAStep(parsed).ToList();
 
         // These say what's wrong better than the errors they lead to.
-        return problems.Count > 0 ? problems : Analyze(parsed, catalog, allowedCommands, ct);
+        return problems.Count > 0 ? problems
+            : [.. Analyze(parsed, catalog, allowedCommands, ct).Concat(parsed.Problems.Count > 0 ? [] : EndsTheDeployment(parsed)).OrderBy(p => p.Start)];
     }
+
+    /// <summary>All steps are in one function, so leaving a step early leaves the whole deployment.</summary>
+    private static IEnumerable<ScriptProblem> EndsTheDeployment(ParsedScript parsed) =>
+        parsed.Tree.FindAll(a => a is ExitStatementAst or ReturnStatementAst, searchNestedScriptBlocks: false).Select(a => ScriptProblem.At(a.Extent, a is ExitStatementAst
+            ? "exit ends PowerShell on the spot, so the toolkit can't close its log or let people open blocked apps again. Use Close-ADTSession -ExitCode with the code instead."
+            : "return skips every step after this one, also the install, and the package still reports success. Put what should be skipped in an if block, or set When to run on the step.") with { IsWarning = true });
 
     /// <summary>What only works in a script of its own. A step's PowerShell ends up in the middle of the deployment script.</summary>
     private static IEnumerable<ScriptProblem> NotInAStep(ParsedScript parsed)

@@ -877,7 +877,7 @@ public static class ProjectValidator
                 functions.UnionWith(extensionCommands ?? []);
                 foreach (var problem in ScriptAnalyzer.AnalyzeStep(step.Get(field.Name), catalog, functions))
                 {
-                    var severity = problem.IsUnknownCommand && hasExtensions
+                    var severity = problem.IsWarning || (problem.IsUnknownCommand && hasExtensions)
                         ? IssueSeverity.Warning
                         : IssueSeverity.Error;
                     issues.Add(new(severity, area, $"{where}: \"{summary}\" line {problem.Line}: {problem.Message}", step) { IsInScript = true });

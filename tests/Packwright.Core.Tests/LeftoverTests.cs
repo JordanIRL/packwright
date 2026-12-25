@@ -220,6 +220,73 @@ public class LeftoverTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OtherAppsInAVendorsFoldersSurviveTheCleanup(bool isRemediation)
+    {
+        // Two people had the app. One of them also has another one from the same vendor.
+        using var work = TestPaths.Temp();
+        string Profile(string name) => Path.Combine(work, name);
+        foreach (var name in new[] { "Alex", "Sam" })
+        {
+            Directory.CreateDirectory(Path.Combine(Profile(name), "AppData", "Local", "Palo Alto Networks", "GlobalProtect"));
+        }
+
+        var other = Path.Combine(Profile("Sam"), "AppData", "Local", "Palo Alto Networks", "Cortex");
+        Directory.CreateDirectory(other);
+        var project = new PackageProject();
+        project.App.Name = "GlobalProtect";
+        project.App.Vendor = "Palo Alto Networks";
+        project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.UninstallEntry, DisplayName = "GlobalProtect" });
+        LeftoverAnalysis.Analyze(Report(@"C:\Users\WDAGUtilityAccount\AppData\Local\Palo Alto Networks\", @"C:\Users\WDAGUtilityAccount\AppData\Local\Palo Alto Networks\GlobalProtect\",
+            @"HKEY_CURRENT_USER\Software\Palo Alto Networks", @"HKEY_CURRENT_USER\Software\Palo Alto Networks\GlobalProtect"), project.App.Name, project.App.Vendor).ApplyLeftBehind(project);
+
+        var remediation = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+        using var ps = isRemediation ? RemovalRemediationTests.Shell(remediation) : System.Management.Automation.PowerShell.Create();
+        var lists = remediation.Split("\r\n").Where(l => l.StartsWith("$profileLeftovers =") || l.StartsWith("$userKeyLeftovers =") || l.StartsWith("$sharedProfileFolders =") || l.StartsWith("$sharedUserKeys =")).ToList();
+        Assert.Equal(4, lists.Count);
+        var run = isRemediation
+            ? string.Join("\n", lists) + "\n" + """
+                $cleanupProblems = [System.Collections.Generic.List[string]]::new()
+                function Get-ChildItem { Microsoft.PowerShell.Management\Get-ChildItem @args }
+                function Remove-Item { Microsoft.PowerShell.Management\Remove-Item @args }
+                $removed = @($profiles | ForEach-Object { $hive = $_; Remove-ProfileLeftover -Hive ([pscustomobject]@{ ProfilePath = $hive; Root = "Reg:\$([System.IO.Path]::GetFileName($hive))" }) })
+                if ($cleanupProblems.Count) { throw "$cleanupProblems" }
+                """
+            : """
+                function Get-ADTUserProfiles { $profiles | ForEach-Object { [pscustomobject]@{ ProfilePath = $_ } } }
+                function Remove-ADTFile($LiteralPath, [switch]$Recurse) { Remove-Item -LiteralPath $LiteralPath -Recurse:$Recurse }
+                function Remove-ADTFolder($LiteralPath) { Remove-Item -LiteralPath $LiteralPath -Recurse }
+                function Invoke-ADTAllUsersRegistryAction([scriptblock]$ScriptBlock) { 'Alex', 'Sam' | ForEach-Object { [pscustomobject]@{ SID = $_ } } | ForEach-Object $ScriptBlock }
+                function Convert-ADTRegistryPath($Key, $SID) { "Reg:\$SID\$($Key.Substring(5))" }
+                function Remove-ADTRegistryKey($LiteralPath, $SID, [switch]$Recurse) { Remove-Key (Convert-ADTRegistryPath -Key $LiteralPath -SID $SID) }
+                """ + "\n" + string.Join("\n", StepEmitter.Emit(Assert.Single(project.Uninstall.Post)).Where(l => !l.Contains("Write-ADTLogEntry")).Select(l => l == "catch" ? "catch { throw }\nif ($false)" : l));
+        ps.AddScript($$"""
+            $ErrorActionPreference = 'Stop'
+            $profiles = '{{Profile("Alex")}}', '{{Profile("Sam")}}'
+            $keys = [System.Collections.Generic.List[string]]@('Reg:\Alex\Software\Palo Alto Networks', 'Reg:\Alex\Software\Palo Alto Networks\GlobalProtect',
+                'Reg:\Sam\Software\Palo Alto Networks', 'Reg:\Sam\Software\Palo Alto Networks\GlobalProtect', 'Reg:\Sam\Software\Palo Alto Networks\Cortex')
+            function Remove-Key($Path) { $null = $keys.RemoveAll([Predicate[string]]{ param($k) $k -eq $Path -or $k.StartsWith("$Path\") }) }
+            function Test-Path([Parameter(Position = 0)]$LiteralPath, $PathType) {
+                if ($LiteralPath -like 'Reg:*') { return $keys.Contains($LiteralPath) }
+                Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
+            }
+            function Get-Item($LiteralPath) {
+                if ($LiteralPath -notlike 'Reg:*') { return Microsoft.PowerShell.Management\Get-Item -LiteralPath $LiteralPath -Force }
+                if ($keys.Contains($LiteralPath)) { [pscustomobject]@{ SubKeyCount = @($keys | Where-Object { $_.StartsWith("$LiteralPath\") }).Count; ValueCount = 0 } }
+            }
+            """ + "\n" + (isRemediation ? "$realRemoveLeftover = ${function:Remove-Leftover}\nfunction Remove-Leftover($Path) { if ($Path -like 'Reg:*') { Remove-Key $Path } else { & $realRemoveLeftover -Path $Path } }\n" : string.Empty) + run + "\n$keys");
+        var keys = ps.Invoke<string>();
+
+        Assert.Empty(ps.Streams.Error);
+        Assert.Equal([@"Reg:\Sam\Software\Palo Alto Networks", @"Reg:\Sam\Software\Palo Alto Networks\Cortex"], keys);
+        Assert.True(Directory.Exists(other));
+        Assert.False(Directory.Exists(Path.Combine(other, "..", "GlobalProtect")));
+        Assert.True(Directory.Exists(Path.Combine(Profile("Alex"), "AppData", "Local")));
+        Assert.False(Directory.Exists(Path.Combine(Profile("Alex"), "AppData", "Local", "Palo Alto Networks")));
+    }
+
     [Fact]
     public void TheAppsOwnFolderIsStillDeletedWithEverythingInIt()
     {

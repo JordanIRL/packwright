@@ -513,7 +513,9 @@ public static class RemovalRemediation
         s.Line($"Uploads {DetectionFile} and {RemediationFile} as a script package that runs as System in 64-bit PowerShell. With");
         s.Line("-UpdateScriptId it replaces the scripts of that remediation instead, which keeps its assignments. A new remediation");
         s.Line("isn't assigned to anyone: assign it in the Intune admin center under Devices > Scripts and remediations.");
-        foreach (var line in GraphSignIn.Help(Permission))
+        var scopeTags = Ps.SplitCsvKeepSpaces(project.Intune.ScopeTags).ToList();
+        string[] permissions = scopeTags.Count > 0 ? [Permission, IntuneArtifacts.ScopeTagPermission] : [Permission];
+        foreach (var line in GraphSignIn.Help(permissions))
         {
             s.Line(line);
         }
@@ -555,7 +557,7 @@ public static class RemovalRemediation
         s.Line();
         s.Raw(PublishResultScript.Functions);
         s.Line();
-        foreach (var line in GraphSignIn.Connect(Permission))
+        foreach (var line in GraphSignIn.Connect(permissions))
         {
             s.Line(line);
         }
@@ -620,6 +622,35 @@ public static class RemovalRemediation
                 Add-PublishWarning "The remediation published before isn't in this tenant any more, so a new one is added."
             }
 
+            """);
+        if (scopeTags.Count > 0)
+        {
+            s.Line("# The package's scope tags, found by name. A remediation that's updated keeps the ones it has.");
+            s.Line("if (!$existing)");
+            s.Line("{");
+            s.Line("    $scopeTags = @()");
+            s.Line("    $next = 'https://graph.microsoft.com/beta/deviceManagement/roleScopeTags'");
+            s.Raw("""
+                    while ($next)
+                    {
+                        $page = Invoke-MgGraphRequest -Method GET -Uri $next
+                        $scopeTags += @($page.value)
+                        $next = $page['@odata.nextLink']
+                    }
+                """);
+            s.Line($"    $scriptPackage.roleScopeTagIds = @(foreach ($name in @({string.Join(", ", scopeTags.Select(t => Lit(t)))}))");
+            s.Raw("""
+                    {
+                        $tag = $scopeTags | Where-Object { $_.displayName -eq $name } | Select-Object -First 1
+                        if (!$tag) { throw "Intune has no scope tag named '$name'." }
+                        [System.String]$tag.id
+                    })
+                }
+
+                """);
+        }
+
+        s.Raw("""
             if ($existing)
             {
                 $null = Invoke-MgGraphRequest -Method PATCH -Uri "$scripts/$($existing.id)" -Body ($scriptPackage | ConvertTo-Json) -ContentType 'application/json; charset=utf-8'

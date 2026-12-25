@@ -149,6 +149,35 @@ public class PublishScriptTests
     }
 
     [Fact]
+    public void ANewRemediationGetsThePackagesScopeTagsAndAnUpdatedOneKeepsItsOwn()
+    {
+        const string earlier = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        project.Intune.ScopeTags = "Contoso";
+        var folder = TestPaths.NewTempDirectory();
+        RemovalRemediation.WriteTo(folder, project, RemovalPlan.For(project));
+        var script = Path.Combine(folder, RemovalRemediation.PublishFile);
+
+        var added = new FakeGraph();
+        Run(added, script);
+        Assert.Equal([RemovalRemediation.Permission, IntuneArtifacts.ScopeTagPermission], added.Scopes);
+        Assert.Equal("7", Assert.Single(added.HealthScript!.Value.GetProperty("roleScopeTagIds").EnumerateArray()).GetString());
+
+        var updated = new FakeGraph();
+        updated.ExistingScripts.Add(earlier);
+        Run(updated, script, $"-UpdateScriptId '{earlier}'");
+        Assert.Equal(earlier, updated.PatchedScript);
+        Assert.False(updated.HealthScript!.Value.TryGetProperty("roleScopeTagIds", out _));
+
+        project.Intune.ScopeTags = "Fabrikam";
+        RemovalRemediation.WriteTo(folder, project, RemovalPlan.For(project));
+        var unknown = new FakeGraph();
+        Assert.ThrowsAny<Exception>(() => Run(unknown, script));
+        Assert.Null(unknown.HealthScript);
+        Assert.Contains("no scope tag named 'Fabrikam'", PublishResult.Read(Path.Combine(folder, IntunePublisher.ResultName))!.Error);
+    }
+
+    [Fact]
     public void ARemediationPublishedBeforeGetsTheNewScriptsAndANewOneIsAddedWhenItsGone()
     {
         const string earlier = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";

@@ -23,5 +23,5 @@ public sealed record ScriptCommands(PsadtCommandCatalog Catalog, IReadOnlySet<st
     public IReadOnlyList<ScriptProblem> Check(string script, CancellationToken ct = default) => ScriptAnalyzer.AnalyzeStep(script, Catalog, Extensions, ct);
 
     /// <summary>A command an extension could still add is only worth a warning.</summary>
-    public bool IsWarning(ScriptProblem problem) => problem.IsUnknownCommand && HasExtensions;
+    public bool IsWarning(ScriptProblem problem) => problem.IsWarning || (problem.IsUnknownCommand && HasExtensions);
 }

@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using Packwright.Core.Catalog;
+using Packwright.Core.Editing;
 using Packwright.Core.Generation;
 using Packwright.Core.Import;
 using Packwright.Core.Models;
@@ -81,6 +82,31 @@ public class ExitCodeTests
     [Fact]
     public void ARestartAnEarlierStepAskedForIsKept() =>
         Assert.Equal(3010, Run([Exe("driver.exe"), Exe("tidy.exe", carryOn: true)], 3010, 5).ExitCode);
+
+    [Theory]
+    [InlineData("if (Test-Path 'C:\\x') { return }", "return skips every step after this one")]
+    [InlineData("Write-ADTLogEntry -Message 'x'\nexit 5", "exit ends PowerShell on the spot")]
+    [InlineData("function Get-Contoso { return 5 }\n1..3 | ForEach-Object { return $_ }\nInvoke-Command -ScriptBlock { exit 3 }\n$text = 'exit'", null)]
+    public void LeavingAStepEarlyIsAWarningAsItLeavesTheWholeDeployment(string script, string? message)
+    {
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "Agent";
+        project.Install.Pre.Add(StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = script }));
+
+        var issues = ProjectValidator.Validate(project, checkFilesOnDisk: false).Where(i => i.IsInScript).ToList();
+
+        if (message is null)
+        {
+            Assert.Empty(issues);
+        }
+        else
+        {
+            var issue = Assert.Single(issues);
+            Assert.Equal(IssueSeverity.Warning, issue.Severity);
+            Assert.Contains(message, issue.Message);
+            Assert.True(ScriptCommands.Load(null, [], null, null).IsWarning(Assert.Single(ScriptAnalyzer.AnalyzeStep(script))));
+        }
+    }
 
     [Fact]
     public void OnlyStepsThatRunSomethingKeepTheExitCode()

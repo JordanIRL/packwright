@@ -45,7 +45,7 @@ public sealed class StepGroupLibraryViewModel : SavedLibraryViewModel<StepGroup>
             }
 
             var title = $"Choose {wanted.File.Name}";
-            if (await (wanted.File.IsFolder ? Main.Dialogs.PickFolderAsync(title) : Main.Dialogs.OpenFileAsync(title, FileTypes.AllFiles)) is { } path
+            if (await (wanted.Folder ? Main.Dialogs.PickFolderAsync(title) : Main.Dialogs.OpenFileAsync(title, FileTypes.AllFiles)) is { } path
                 && review.UseFile(wanted.Row, wanted.File, path) is { } problem)
             {
                 await Main.Dialogs.AskAsync("Couldn't use that file", problem, "OK");

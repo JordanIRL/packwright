@@ -120,7 +120,23 @@
                             <TextBlock Grid.Column="1" Style="{StaticResource ParamHintStyle}" Text="{x:Bind ParameterHint}"
                                        Visibility="{x:Bind local:Bind.Visible(HasParameterHint)}" VerticalAlignment="Center" />
                         </Grid>
-                        <TextBox Style="{StaticResource CodeTextBoxStyle}" AcceptsReturn="True" TextWrapping="NoWrap"
+                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="6" Margin="0,0,0,8" Visibility="{x:Bind local:Bind.Visible(TakesSnippets)}">
+                            <Button Tag="{Binding ElementName=CodeBox}" Click="OnInsertSnippet" Padding="10,5" AutomationProperties.Name="Insert snippet"
+                                    ToolTipService.ToolTip="Put saved PowerShell at the caret or in place of the selection">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:GlyphIcon IconKey="code" GlyphSize="13" />
+                                    <TextBlock Text="Insert snippet" FontSize="12.5" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SubtleButtonStyle}" Tag="{Binding ElementName=CodeBox}" Click="OnSaveSnippet" Padding="10,5" AutomationProperties.Name="Save as snippet"
+                                    ToolTipService.ToolTip="Save the selected PowerShell, or all of it, to use again">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <c:GlyphIcon IconKey="save" GlyphSize="13" />
+                                    <TextBlock Text="Save as snippet" FontSize="12.5" />
+                                </StackPanel>
+                            </Button>
+                        </c:WrapPanel>
+                        <TextBox x:Name="CodeBox" Style="{StaticResource CodeTextBoxStyle}" AcceptsReturn="True" TextWrapping="NoWrap"
                                  MinHeight="180" MaxHeight="420" ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                  Text="{x:Bind Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  PlaceholderText="{x:Bind Placeholder}"
@@ -756,6 +772,9 @@
                                         Visibility="{x:Bind local:Bind.Visible(Vm.Palette.ShowCategories), Mode=OneWay}"
                                         AllowDrop="True" DragOver="OnRegistryDragOver" Drop="OnRegistryDrop"
                                         ToolTipService.ToolTip="Choose a registry export or drop one here" />
+                                <Button Content="Snippets…" Command="{x:Bind Vm.Palette.AddSnippetCommand}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Palette.ShowCategories), Mode=OneWay}"
+                                        ToolTipService.ToolTip="Add a Custom PowerShell step from a snippet" />
                                 <Button Content="Import group…" Command="{x:Bind Vm.Palette.ImportGroupCommand}"
                                         ToolTipService.ToolTip="Add a .pwsteps file to your saved groups" />
                                 <Button Style="{StaticResource IconButtonStyle}"
@@ -835,7 +854,11 @@
                         </ItemsRepeater>
                     </StackPanel>
                     <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Margin="22,6,22,6" Message="{x:Bind Vm.Palette.SavedMessage, Mode=OneWay}"
-                             Visibility="{x:Bind local:Bind.Visible(Vm.Palette.HasSavedMessage), Mode=OneWay}" />
+                             Visibility="{x:Bind local:Bind.Visible(Vm.Palette.HasSavedMessage), Mode=OneWay}">
+                        <InfoBar.ActionButton>
+                            <Button Content="Open folder" Command="{x:Bind Vm.Palette.OpenGroupsFolderCommand}" AutomationProperties.Name="Open saved groups folder" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
                     <ItemsRepeater ItemsSource="{x:Bind Vm.Palette.Groups}" Margin="12,0,12,14">
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:PaletteGroup">

@@ -39,6 +39,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Extensions = extensions ?? new ExtensionLibrary(Path.Combine(settings.StorageFolder, "Extensions"));
         Templates = new TemplateLibraryViewModel(this);
         StepGroups = new StepGroupLibraryViewModel(this);
+        Snippets = new SnippetLibraryViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
         Home = new HomeViewModel(this);
         RemediationsPage = new RemediationsPageViewModel(this);
@@ -244,6 +245,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     /// <summary>Deployment steps kept to add to other packages.</summary>
     public StepGroupLibraryViewModel StepGroups { get; }
+
+    /// <summary>PowerShell kept to put into Custom PowerShell steps.</summary>
+    public SnippetLibraryViewModel Snippets { get; }
 
     public HomeViewModel Home { get; }
 

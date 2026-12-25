@@ -289,6 +289,9 @@ public sealed class StepGroupWorkflowTests : IDisposable
         Dialogs.On<StepGroupReviewViewModel>(review =>
         {
             void Want(int step) => review.Steps[step].Problems.Single(p => p.CanAddFile).AddFileCommand.Execute(null);
+
+            // A name without an extension can be either, such as Templates or hosts.
+            Assert.Equal([false, true], new[] { copy, fonts }.Select(s => new StepProblemView(StepGroupCheck.Files(new PackageProject(), s).Single(), _ => { }).CanAddFolder));
             switch (++shown)
             {
                 case 1:
@@ -304,8 +307,7 @@ public sealed class StepGroupWorkflowTests : IDisposable
                     return false;
                 case 3:
                     Assert.False(review.Steps[1].HasProblems);
-                    Assert.Equal("Choose folder…", Assert.Single(review.Steps[2].Problems).AddFileText);
-                    Want(2);
+                    Assert.Single(review.Steps[2].Problems).AddFolderCommand.Execute(null);
                     return false;
                 default:
                     Assert.False(review.Steps[2].HasProblems);
@@ -410,6 +412,86 @@ public sealed class StepGroupWorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task SavingUnderAnExistingNameReplacesThatGroupAndSaysSo()
+    {
+        var old = Save(StepGroupTests.Mixed());
+        var flow = await OpenMsiAsync();
+        _app.Vm.Session!.Project.Install.Post.Add(StepGroupTests.Make("log", ("Message", "New")));
+        flow.SyncFromModel();
+        var confirm = false;
+        Dialogs.On<StepGroupReviewViewModel>(review =>
+        {
+            review.Name = " tidy UP ";
+            Assert.Equal("Replace group", review.ConfirmLabel);
+            Assert.Contains("replaces your saved group \"Tidy up\"", review.Notice);
+            return confirm;
+        });
+        await After(flow).SaveGroupCommand.ExecuteAsync(null);
+        Assert.Equal(3, _app.Vm.StepGroups.Items.Single().Steps.Count);
+        confirm = true;
+        await After(flow).SaveGroupCommand.ExecuteAsync(null);
+        var group = _app.Vm.StepGroups.Items.Single();
+        Assert.Equal((old.Id, "tidy UP", "log"), (group.Id, group.Name, group.Steps.Single().Type));
+    }
+
+    [Fact]
+    public async Task AStepThatFailsToGoInSaysSoAndAPackageOpenedMeanwhileGetsNothing()
+    {
+        Save(StepGroupTests.Mixed());
+        var flow = await OpenMsiAsync();
+        var project = _app.Vm.Session!.Project;
+        var before = ProjectSerializer.Serialize(project);
+        Dialogs.On<StepGroupReviewViewModel>(review =>
+        {
+            review.Steps[1].Step.Type = null!;
+            return true;
+        });
+        await Offer(flow, After(flow), "Tidy up").AddCommand.ExecuteAsync(null);
+        Assert.Equal("Couldn't add the steps", Dialogs.Asked[^1].Title);
+        Assert.Contains("Your package hasn't changed", Dialogs.Asked[^1].Message);
+        Assert.Equal(before, ProjectSerializer.Serialize(project));
+
+        var other = ProjectFactory.CreateEmpty();
+        Dialogs.On<StepGroupReviewViewModel>(_ =>
+        {
+            _app.Vm.OpenSession(other, null);
+            return true;
+        });
+        await Offer(flow, After(flow), "Tidy up").AddCommand.ExecuteAsync(null);
+        Assert.Equal(before, ProjectSerializer.Serialize(project));
+        Assert.Empty(other.AllSteps());
+    }
+
+    [Fact]
+    public async Task ClearingUpAfterThisAppStartsUntickedAndUnknownImportedStepsAreNamed()
+    {
+        await OpenMsiAsync();
+        var project = _app.Vm.Session!.Project;
+        project.Uninstall.Post.Add(StepGroupTests.Make("uninstall-app", ("Name", $"Contoso {project.App.Name}")));
+        project.Uninstall.Post.Add(StepGroupTests.Make("remove-leftovers", ("Folders", @"$envProgramData\Contoso")));
+        project.Uninstall.Post.Add(StepGroupTests.Make("uninstall-app", ("Name", "Fabrikam Notes")));
+        var flow = _app.OpenFlow(DeploymentType.Uninstall);
+        flow.SyncFromModel();
+        Dialogs.On<StepGroupReviewViewModel>(review =>
+        {
+            Assert.Equal([false, false, true], review.Steps.Select(s => s.IsIncluded));
+            Assert.Equal(["Uninstalls this app.", "Lists what this app leaves behind."], review.Steps.Take(2).Select(s => s.Problems.Single().Message));
+            return false;
+        });
+        await After(flow).SaveGroupCommand.ExecuteAsync(null);
+
+        var file = Path.Combine(_app.Work, "newer.pwsteps");
+        File.WriteAllText(file, new StepGroupFormat().Serialize(new StepGroup { Name = "Newer", Steps = [new Step("teleport")] }));
+        Dialogs.On<StepGroupReviewViewModel>(review =>
+        {
+            Assert.Contains("doesn't know the step \"teleport\"", review.Steps.Single().Problems.Single().Message);
+            return true;
+        });
+        await _app.Vm.StepGroups.ImportAsync(file);
+        Assert.Equal("teleport", _app.Vm.StepGroups.Items.Single().Steps.Single().Type);
+    }
+
+    [Fact]
     public async Task ProblemsFollowTheStepsThatAreTicked()
     {
         var rule = StepGroupTests.Make("firewall-set", ("RuleName", "Contoso"), ("Program", @"C:\a.exe"));
@@ -417,9 +499,11 @@ public sealed class StepGroupWorkflowTests : IDisposable
         var flow = await OpenMsiAsync();
         Dialogs.On<StepGroupReviewViewModel>(review =>
         {
-            Assert.Equal([true, true], review.Steps.Select(s => s.HasProblems));
+            static bool Clashes(StepGroupStepViewModel s) => s.Problems.Any(p => p.Message.Contains("step too", StringComparison.Ordinal));
+            Assert.Equal([true, true], review.Steps.Select(Clashes));
+            Assert.All(review.Steps, s => Assert.Contains("a name of its own in each package", s.Problems[0].Message));
             review.Steps[0].IsIncluded = false;
-            Assert.Equal([false, false], review.Steps.Select(s => s.HasProblems));
+            Assert.Equal([false, false], review.Steps.Select(Clashes));
             return true;
         });
         await Offer(flow, After(flow), "Twice").AddCommand.ExecuteAsync(null);

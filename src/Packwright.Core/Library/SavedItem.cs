@@ -15,6 +15,11 @@ public abstract class SavedItem
 
     public string Description { get; set; } = string.Empty;
 
+    /// <summary>Clears what a copy in the same library can't share with the original.</summary>
+    protected internal virtual void OnCopied()
+    {
+    }
+
     /// <summary>The text a search looks through.</summary>
     protected virtual IEnumerable<string> SearchText => [Name, Description];
 
@@ -62,6 +67,9 @@ public abstract class SavedFormat<T>
 
     /// <summary>The extension of exported files, for example ".pwtemplate".</summary>
     public abstract string Extension { get; }
+
+    /// <summary>Why an item can't be saved beside <paramref name="others"/>, apart from its name, or null when it can.</summary>
+    public virtual string? Problem(T item, IReadOnlyList<T> others) => null;
 
     protected abstract void WriteBody(T item, JsonObject root);
 

@@ -66,8 +66,8 @@ public sealed class SavedLibrary<T>(string root, SavedFormat<T> format)
     /// <summary>Adds the item, or replaces the one with its ID. Names are unique in the library.</summary>
     public void Save(T item)
     {
-        var taken = List().Items.Where(i => i.Id != item.Id).Select(i => i.Name);
-        if (SavedNames.Problem(item.Name, taken, Format.Noun) is { } problem)
+        var others = List().Items.Where(i => i.Id != item.Id).ToList();
+        if ((SavedNames.Problem(item.Name, others.Select(i => i.Name), Format.Noun) ?? Format.Problem(item, others)) is { } problem)
         {
             throw new InvalidOperationException(problem);
         }
@@ -95,6 +95,7 @@ public sealed class SavedLibrary<T>(string root, SavedFormat<T> format)
     {
         var copy = Find(id) ?? throw new FileNotFoundException($"The {Format.Noun} isn't there any more.");
         copy.Id = Guid.NewGuid();
+        copy.OnCopied();
         copy.Name = UniqueName($"{copy.Name} copy");
         Save(copy);
         return copy;

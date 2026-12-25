@@ -72,6 +72,9 @@ public sealed partial class FieldViewModel : ObservableObject
 
     public bool HasParameterHint => ParameterHint.Length > 0;
 
+    /// <summary>True for the field that holds a whole script, where snippets can go.</summary>
+    public bool TakesSnippets => _owner.IsCustom && Definition.Kind == FieldKind.Code;
+
     public string TemplateKey => Definition.Kind switch
     {
         FieldKind.Switch => "Switch",

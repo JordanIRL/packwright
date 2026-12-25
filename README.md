@@ -61,6 +61,12 @@ Before anything is added, Packwright shows each step with its PowerShell, marks 
 
 Rename, duplicate, export or delete a group from its **More actions** menu, and use **Import group…** for a `.pwsteps` file. Nothing in a group runs while you look through it. A group keeps everything typed into its steps, so check for passwords and licence keys before you share one.
 
+**Keep PowerShell you use often.** In a **Custom PowerShell** step, **Insert snippet** puts saved PowerShell at the caret or in place of the selection, lined up with the code around it. Or choose **Add step → Snippets…** to start a new step from one. Search by name, tag, prefix or the code itself. If you type a snippet's prefix, such as `wait`, and then choose **Insert snippet**, the search starts there and the snippet replaces the word.
+
+![Choosing a PowerShell snippet to insert, with its code on the right](docs/images/snippets.png)
+
+Select code and choose **Save as snippet** to keep it with a name, description, tags and an optional prefix. Packwright points out mistakes as you type, using the commands of the toolkit you build with, and never runs a snippet. The examples that come with Packwright stay as they are; **Copy and edit…** makes one your own. Snippets can be shared as `.pwsnippet` files.
+
 **Import registry values.** Under **Deployment**, choose the phase, select **Add step → Import .reg…** or drop a registry export onto that button. Review the keys, names, types and data. Each value becomes an editable step. PowerShell expressions in the export stay literal. For HKCU, a signed-in user package writes to that user. A System package asks you to choose the SYSTEM account or every user including new profiles. Existing values are overwritten. Optional uninstall cleanup deletes the named values even if they existed before or have since changed. Leave it off for shared settings.
 
 Use a UTF-8 or Unicode Windows registry export. The importer supports strings, expandable strings, multi-strings, binary data, DWORD and QWORD values, including the default value. It skips empty keys and rejects deletion instructions, malformed data and unsupported types before adding any steps. Import up to 500 values at once, with a 2 MB file limit and up to 65,536 characters per encoded value.

@@ -39,5 +39,6 @@ public static class FileTypes
     public static readonly FileType TaskbarIcons = new("Icons & images", "*.png", "*.jpg", "*.jpeg", "*.ico");
     public static readonly FileType Templates = new("Packwright templates", "*" + TemplateFormat.FileExtension);
     public static readonly FileType StepGroups = new("Packwright step groups", "*" + StepGroupFormat.FileExtension);
+    public static readonly FileType Snippets = new("Packwright snippets", "*" + SnippetFormat.FileExtension);
     public static readonly FileType AllFiles = new("All files", "*");
 }

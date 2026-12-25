@@ -1490,7 +1490,7 @@ public static class StepCatalog
             Keywords = "script code powershell custom",
             Fields = [CodeF("Script", "PowerShell", required: true, parameter: null, placeholder: "# Your code here")],
             Summarize = s => s.Has("Script") ? Truncate(FirstLine(s.Get("Script").TrimStart('#', ' ')), 70) : "Custom PowerShell",
-            Emit = s => s.Get("Script").Replace("\r\n", "\n").Split('\n').Select(l => l.TrimEnd()).ToList(),
+            Emit = s => ScriptLines.Split(s.Get("Script")),
         },
     ];
 
@@ -1975,7 +1975,7 @@ public static class StepCatalog
                 return Ps.Guid(raw);
             case FieldKind.Code:
                 var body = raw.Replace("\r\n", "\n").Trim();
-                return body.Contains('\n') ? $"{{\n{string.Join('\n', body.Split('\n').Select(l => "    " + l))}\n}}" : $"{{ {body} }}";
+                return body.Contains('\n') ? $"{{\n{string.Join('\n', ScriptLines.Split(body).Select(l => "    " + l))}\n}}" : $"{{ {body} }}";
             case FieldKind.MultiLine:
                 return Ps.QuoteMessage(raw.Replace("\r\n", "\n"));
             case FieldKind.Choice:

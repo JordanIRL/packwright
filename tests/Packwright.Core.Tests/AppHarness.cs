@@ -127,6 +127,9 @@ internal sealed class FakeDialogs : IDialogs
     public void On<T>(Func<T, bool> work)
         where T : DialogViewModel => _show = dialog => work(Assert.IsType<T>(dialog));
 
+    /// <summary>Works dialogs of any kind.</summary>
+    public void OnAny(Func<DialogViewModel, bool> work) => _show = work;
+
     public void Ignore() => _show = _ => false;
 
     public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult(OpenPath);

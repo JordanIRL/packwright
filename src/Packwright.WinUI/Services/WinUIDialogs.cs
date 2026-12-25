@@ -273,6 +273,8 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             TemplateReviewViewModel template => new TemplateReviewView(template),
             StepGroupReviewViewModel steps => new StepGroupReviewView(steps),
             DetailsDialogViewModel details => new DetailsDialogView(details),
+            SnippetPickerViewModel picker => new SnippetPickerView(picker),
+            SnippetEditorViewModel editor => new SnippetEditorView(editor),
             _ => throw new ArgumentException($"There's no dialog for {model.GetType().Name}.", nameof(model)),
         };
         if (CreateDialog(model.Title, view) is not { } dialog)
@@ -290,7 +292,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
 
         void OnCloseRequested() => dialog.Hide();
 
-        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        dialog.Resources["ContentDialogMaxWidth"] = model is SnippetPickerViewModel ? 900.0 : 760.0;
         dialog.CloseButtonText = model.CloseLabel;
         dialog.DefaultButton = model.ConfirmLabel.Length == 0 ? ContentDialogButton.Close : ContentDialogButton.Primary;
         Sync();

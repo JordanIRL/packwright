@@ -53,7 +53,7 @@ public sealed class StepDefinition
     {
         try
         {
-            var text = Summarize?.Invoke(step);
+            var text = Summarize?.Invoke(step.WithLineFeeds());
             return string.IsNullOrWhiteSpace(text) ? Title : text.Trim();
         }
         catch

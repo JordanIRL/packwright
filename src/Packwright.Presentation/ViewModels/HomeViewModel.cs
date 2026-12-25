@@ -298,6 +298,10 @@ public sealed partial class HomeViewModel : PageViewModel
         {
             await _main.StepGroups.ImportAsync(path);
         }
+        else if (ext == SnippetFormat.FileExtension)
+        {
+            await _main.Snippets.ImportAsync(path);
+        }
         else if (ext == ".log")
         {
             _main.ShowToast("Open log files in your preferred log viewer.");
@@ -330,7 +334,7 @@ public sealed partial class HomeViewModel : PageViewModel
             return;
         }
 
-        if (ext is TemplateFormat.FileExtension or StepGroupFormat.FileExtension)
+        if (ext is TemplateFormat.FileExtension or StepGroupFormat.FileExtension or SnippetFormat.FileExtension)
         {
             await OpenDroppedAsync(path);
             return;

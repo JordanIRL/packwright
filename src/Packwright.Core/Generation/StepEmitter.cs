@@ -15,6 +15,7 @@ public static class StepEmitter
         string? commandOverride = null,
         IReadOnlyList<(string Name, string Value)>? extraParameters = null)
     {
+        step = step.WithLineFeeds();
         var def = StepCatalog.Find(step.Type);
         var lines = new List<string>();
         if (def is null)
@@ -108,6 +109,7 @@ public static class StepEmitter
     /// <summary>The command and parameters a standard step passes, for validation.</summary>
     public static (string Command, List<(string Name, string Value)> Parameters)? GetInvocation(Step step)
     {
+        step = step.WithLineFeeds();
         var def = StepCatalog.Find(step.Type);
         if (def?.Command is null)
         {
@@ -172,7 +174,7 @@ public static class StepEmitter
                 v = Ps.DoubleQuote(rawText, literal: true);
             }
 
-            var valueLines = v.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            var valueLines = v.Contains('\n') || v.Contains('\r') ? ScriptLines.Split(v) : [v];
             lines.Add($"    {name} = {valueLines[0]}");
             lines.AddRange(valueLines.Skip(1).Select(l => "    " + l));
         }

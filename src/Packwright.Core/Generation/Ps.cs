@@ -365,7 +365,8 @@ public static class Ps
     /// </summary>
     public static string QuoteMessage(string? value)
     {
-        value ??= string.Empty;
+        // Text typed in the app has a lone carriage return between lines.
+        value = (value ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         if (!value.Contains('\n') && !value.Contains('\t'))
         {
             return Quote(value);
@@ -378,7 +379,7 @@ public static class Ps
     /// A value for a .psd1 data file, such as strings.psd1. Data files can't reference variables, so the value is always
     /// a single-quoted literal; line breaks stay as they are inside it.
     /// </summary>
-    public static string DataString(string? value) => SingleQuote((value ?? string.Empty).Replace("\r\n", "\n").Replace("\n", "\r\n"));
+    public static string DataString(string? value) => SingleQuote((value ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n"));
 
     public static IEnumerable<string> SplitList(string? value) =>
         (value ?? string.Empty)

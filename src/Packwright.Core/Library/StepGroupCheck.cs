@@ -14,8 +14,8 @@ public sealed record MissingFile(PackageFolder Folder, string Path, string? Fiel
 {
     public string Name => System.IO.Path.GetFileName(Path);
 
-    /// <summary>Names without an extension are nearly always folders, such as Drivers.</summary>
-    public bool IsFolder => Field is null && System.IO.Path.GetExtension(Path).Length == 0;
+    /// <summary>A name without an extension is usually a folder, such as Drivers, but can be a file, such as hosts.</summary>
+    public bool CouldBeFolder => Field is null && System.IO.Path.GetExtension(Path).Length == 0;
 }
 
 /// <summary>Something to know or fix before a step goes into a package.</summary>

@@ -18,7 +18,7 @@ public sealed partial class StepGroupReviewViewModel : DialogViewModel
     private readonly IReadOnlyList<StepGroup> _others;
     private readonly bool _replaces;
     private readonly List<(HashSet<StepGroupStepViewModel> Rows, PackageFile File)> _files = [];
-    private (StepGroupStepViewModel Row, MissingFile File)? _wanted;
+    private (StepGroupStepViewModel Row, MissingFile File, bool Folder)? _wanted;
 
     // Set when the steps are about to go into a package.
     private readonly ProjectSession? _session;
@@ -62,6 +62,8 @@ public sealed partial class StepGroupReviewViewModel : DialogViewModel
                 notes.Add(new($"Other packages will need {string.Join(", ", files)} too."));
             }
 
+            notes.AddRange(SharedRule(step));
+
             return (reason is null, notes);
         });
         return review;
@@ -95,7 +97,7 @@ public sealed partial class StepGroupReviewViewModel : DialogViewModel
         review.SetRows(step =>
         {
             var blocker = StepGroupCheck.Blocker(session.Project, type, step, session.ActiveToolkitVersion);
-            return (blocker is null, blocker is null ? [] : [blocker]);
+            return (blocker is null, blocker is null ? [.. SharedRule(step)] : [blocker]);
         });
         return review;
     }
@@ -188,14 +190,14 @@ public sealed partial class StepGroupReviewViewModel : DialogViewModel
 
     // ------------------------------------------------------------------ files the steps need
 
-    internal void WantFile(StepGroupStepViewModel row, MissingFile file)
+    internal void WantFile(StepGroupStepViewModel row, MissingFile file, bool folder)
     {
-        _wanted = (row, file);
+        _wanted = (row, file, folder);
         RequestClose();
     }
 
     /// <summary>The file someone asked to add, once. Null when the dialog was cancelled instead.</summary>
-    internal (StepGroupStepViewModel Row, MissingFile File)? TakeWantedFile()
+    internal (StepGroupStepViewModel Row, MissingFile File, bool Folder)? TakeWantedFile()
     {
         var wanted = _wanted;
         _wanted = null;
@@ -213,7 +215,7 @@ public sealed partial class StepGroupReviewViewModel : DialogViewModel
         var field = wanted.Field is null ? null : StepCatalog.Find(row.Step.Type)?.Fields.FirstOrDefault(f => f.Name == wanted.Field);
         if (!sameName && field is null)
         {
-            return $"This step looks for {wanted.Name}. Choose a {(wanted.IsFolder ? "folder" : "file")} with that name, or change the step after you add it.";
+            return $"This step looks for {wanted.Name}. Choose one with that name, or change the step after you add it.";
         }
 
         if (!sameName && field!.FileExtensions.Count > 0 && !field.FileExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase))
@@ -250,6 +252,15 @@ public sealed partial class StepGroupReviewViewModel : DialogViewModel
 
         Update();
         return null;
+    }
+
+    /// <summary>Rules are found by name on a device, whichever package made them.</summary>
+    private static IEnumerable<StepProblem> SharedRule(Step step)
+    {
+        if (step.Type == "firewall-set")
+        {
+            yield return new("Packages that use the same rule name change each other's rule. Give it a name of its own in each package.");
+        }
     }
 
     /// <summary>Why a step wouldn't suit another package, or null. These steps start unticked.</summary>
@@ -342,7 +353,7 @@ public sealed partial class StepGroupStepViewModel : ObservableObject
     partial void OnIsIncludedChanged(bool value) => _owner.Update();
 
     internal void SetProblems(IReadOnlyList<StepProblem> problems) =>
-        Problems = _notes.Concat(problems).Select(p => new StepProblemView(p, p.File is null ? null : () => _owner.WantFile(this, p.File))).ToList();
+        Problems = _notes.Concat(problems).Select(p => new StepProblemView(p, p.File is null ? null : folder => _owner.WantFile(this, p.File, folder))).ToList();
 
     internal void OnStepChanged()
     {
@@ -352,7 +363,7 @@ public sealed partial class StepGroupStepViewModel : ObservableObject
 }
 
 /// <summary>Something to know about a step, with a button when a file can be added.</summary>
-public sealed partial class StepProblemView(StepProblem problem, Action? addFile)
+public sealed partial class StepProblemView(StepProblem problem, Action<bool>? addFile)
 {
     public string Message => problem.Message;
 
@@ -362,10 +373,15 @@ public sealed partial class StepProblemView(StepProblem problem, Action? addFile
 
     public bool CanAddFile => addFile is not null && problem.File!.Name.IndexOfAny(['*', '?']) < 0 && problem.File.Name.Length > 0;
 
-    public string AddFileText => problem.File?.IsFolder == true ? "Choose folder…" : "Choose file…";
+    public bool CanAddFolder => CanAddFile && problem.File!.CouldBeFolder;
 
-    public string AddFileLabel => $"Choose {problem.File?.Name}";
+    public string AddFileLabel => $"Choose the file {problem.File?.Name}";
+
+    public string AddFolderLabel => $"Choose the folder {problem.File?.Name}";
 
     [RelayCommand]
-    private void AddFile() => addFile?.Invoke();
+    private void AddFile() => addFile?.Invoke(false);
+
+    [RelayCommand]
+    private void AddFolder() => addFile?.Invoke(true);
 }

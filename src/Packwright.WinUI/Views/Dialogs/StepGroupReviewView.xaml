@@ -52,9 +52,12 @@
                                                 </Grid.ColumnDefinitions>
                                                 <c:GlyphIcon IconKey="{x:Bind Icon}" GlyphSize="14" Tone="{x:Bind Tone}" VerticalAlignment="Center" />
                                                 <TextBlock Grid.Column="1" FontSize="12.5" Text="{x:Bind Message}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                                <Button Grid.Column="2" Content="{x:Bind AddFileText}" Command="{x:Bind AddFileCommand}" Padding="10,4" FontSize="12.5"
-                                                        AutomationProperties.Name="{x:Bind AddFileLabel}" VerticalAlignment="Center"
-                                                        Visibility="{x:Bind local:Bind.Visible(CanAddFile)}" />
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Button Content="Choose file…" Command="{x:Bind AddFileCommand}" Padding="10,4" FontSize="12.5"
+                                                            AutomationProperties.Name="{x:Bind AddFileLabel}" Visibility="{x:Bind local:Bind.Visible(CanAddFile)}" />
+                                                    <Button Content="Choose folder…" Command="{x:Bind AddFolderCommand}" Padding="10,4" FontSize="12.5"
+                                                            AutomationProperties.Name="{x:Bind AddFolderLabel}" Visibility="{x:Bind local:Bind.Visible(CanAddFolder)}" />
+                                                </StackPanel>
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsRepeater.ItemTemplate>

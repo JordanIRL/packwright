@@ -85,6 +85,27 @@ public partial class Step : ObservableObject
     /// <summary>Raised whenever any field value changes.</summary>
     public event EventHandler? Changed;
 
+    /// <summary>
+    /// The step with plain line feeds in its values. The app's text boxes put a lone carriage return between lines,
+    /// which code that splits lines or quotes text would otherwise miss. Returns this step when there are none.
+    /// </summary>
+    public Step WithLineFeeds()
+    {
+        if (!Values.Values.Any(v => v.Contains('\r')))
+        {
+            return this;
+        }
+
+        var copy = Clone();
+        copy.Id = Id;
+        foreach (var (key, value) in Values)
+        {
+            copy.Values[key] = value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        }
+
+        return copy;
+    }
+
     public Step Clone()
     {
         var copy = new Step(Type, Values)

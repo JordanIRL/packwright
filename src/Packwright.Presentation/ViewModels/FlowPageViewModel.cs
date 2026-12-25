@@ -319,6 +319,27 @@ public sealed partial class FlowPageViewModel : PageViewModel
     }
 
     /// <summary>
+    /// Lets someone choose a snippet for the script they're editing. Returns the change to make at the caret or selection,
+    /// or null when cancelled. The script itself is changed by the editor, so Undo works.
+    /// </summary>
+    public async Task<SnippetEdit?> PickSnippetAsync(string script, int start, int length)
+    {
+        // A prefix typed before the caret starts the search, and whatever is chosen then takes its place.
+        var typed = length == 0 ? SnippetText.WordBefore(script, start) : string.Empty;
+        if (!_main.Snippets.IsPrefix(typed))
+        {
+            typed = string.Empty;
+        }
+
+        return await _main.Snippets.PickAsync("Insert", typed) is { } snippet
+            ? SnippetText.Insert(script, start - typed.Length, length + typed.Length, snippet, newLine: "\r")
+            : null;
+    }
+
+    /// <summary>Saves the selected PowerShell, or all of it, as a snippet.</summary>
+    public Task SaveSnippetAsync(string script, int start, int length) => _main.Snippets.CreateAsync(SnippetText.FromSelection(script, start, length));
+
+    /// <summary>
     /// Adds steps in order at the current position, with the files they need. When one can't be added, none of them are.
     /// </summary>
     internal void InsertSteps(PhaseViewModel phase, IReadOnlyList<Step> steps, IReadOnlyList<PackageFile> files)
@@ -812,6 +833,23 @@ public sealed partial class StepPaletteViewModel : ObservableObject
             _page.AddStep(item.Definition, TargetPhase);
         }
     }
+
+    /// <summary>Adds a Custom PowerShell step that starts as a copy of a snippet.</summary>
+    [RelayCommand]
+    private async Task AddSnippet()
+    {
+        if (TargetPhase is not { } phase || await _page.Main.Snippets.PickAsync("Add step") is not { } snippet || _page.Main.Session != _page.Session)
+        {
+            return;
+        }
+
+        var step = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = snippet.Script });
+        step.Note = snippet.Name;
+        _page.InsertSteps(phase, [step], []);
+    }
+
+    [RelayCommand]
+    private void OpenGroupsFolder() => _page.Main.StepGroups.OpenFolderCommand.Execute(null);
 
     [RelayCommand]
     private async Task ImportGroup()

@@ -997,7 +997,8 @@ public static class ScriptGenerator
     {
         private readonly StringBuilder _sb = new();
 
-        public void Line(string text = "") => _sb.Append(text).Append("\r\n");
+        /// <summary>Text with a string over several lines holds line breaks of its own.</summary>
+        public void Line(string text = "") => _sb.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n")).Append("\r\n");
 
         public void Mark(string name, int indent)
         {

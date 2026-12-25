@@ -341,7 +341,7 @@
                                                 <ColumnDefinition Width="36" />
                                             </Grid.ColumnDefinitions>
                                             <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                     Text="{x:Bind Code, Mode=TwoWay, Converter={StaticResource IntConverter}, UpdateSourceTrigger=LostFocus}"
+                                                     c:NumberText.Kind="Whole" c:NumberText.Value="{x:Bind Code, Mode=TwoWay}"
                                                      AutomationProperties.Name="Return code" />
                                             <ComboBox Grid.Column="1" ItemsSource="{x:Bind m:ReturnCodeEntry.Types}"
                                                       SelectedItem="{x:Bind Type, Mode=TwoWay}" HorizontalAlignment="Stretch"

@@ -301,7 +301,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
     private void UseAsMainInstaller(PackageFileViewModel? file)
     {
         file ??= SelectedFile;
-        if (file?.File.Analysis is not { } analysis)
+        if (file?.File.Analysis is not { } analysis || _main.IsHeldUpByBuild())
         {
             return;
         }

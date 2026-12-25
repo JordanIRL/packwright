@@ -644,7 +644,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     [RelayCommand]
     private void AddInstallStep()
     {
-        if (Installer is { } f)
+        if (Installer is { } f && !_main.IsHeldUpByBuild())
         {
             InstallerSwitches.EnsureInstallStep(Project, f);
             _main.RefreshPagesAfterBulkChange();
@@ -712,6 +712,11 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     [RelayCommand]
     private async Task AddInstaller()
     {
+        if (_main.IsHeldUpByBuild())
+        {
+            return;
+        }
+
         var path = await _main.Dialogs.OpenFileAsync("Choose an installer", FileTypes.Installers, FileTypes.AllFiles);
         if (path is null || _main.Session != _session)
         {
@@ -721,7 +726,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         try
         {
             var analysis = await Task.Run(() => InstallerAnalyzer.Analyze(path));
-            if (_main.Session != _session)
+            if (_main.Session != _session || _main.IsHeldUpByBuild())
             {
                 return;
             }

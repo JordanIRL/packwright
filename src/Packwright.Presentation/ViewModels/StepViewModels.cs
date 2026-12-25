@@ -520,9 +520,24 @@ public sealed partial class StepViewModel : ObservableObject
         }
     }
 
-    public IReadOnlyList<ConditionOption> ConditionOptions => ConditionOption.All
-        .Where(o => Session.SupportsVersion(StepCondition.MinToolkitVersion(o.Kind)) || o.Kind == Step.Condition.Kind)
-        .ToList();
+    private IReadOnlyList<ConditionOption> _conditionOptions = [];
+
+    /// <summary>The same list for as long as it holds the same conditions. A box that gets a new one loses its selection.</summary>
+    public IReadOnlyList<ConditionOption> ConditionOptions
+    {
+        get
+        {
+            var options = ConditionOption.All
+                .Where(o => Session.SupportsVersion(StepCondition.MinToolkitVersion(o.Kind)) || o.Kind == Step.Condition.Kind)
+                .ToList();
+            if (!options.SequenceEqual(_conditionOptions))
+            {
+                _conditionOptions = options;
+            }
+
+            return _conditionOptions;
+        }
+    }
 
     public ConditionOption SelectedCondition
     {
@@ -578,6 +593,7 @@ public sealed partial class StepViewModel : ObservableObject
 
         RefreshFields(source);
         OnPropertyChanged(nameof(ConditionOptions));
+        OnPropertyChanged(nameof(SelectedCondition));
         OnPropertyChanged(nameof(HasAdvancedFields));
         OnPropertyChanged(nameof(MoreOptionsLabel));
         OnPropertyChanged(nameof(AdvancedToggleLabel));

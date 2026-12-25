@@ -129,7 +129,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (sender is BuildPageViewModel build && build == _buildPage && Session == build.Session
             && e.PropertyName is nameof(build.CanUseBuild) or nameof(build.IsBuilding) or nameof(build.IsGettingToolkit)
-                or nameof(build.HasPublishFiles) or nameof(build.HasSandboxFiles) or nameof(build.LatestProgress))
+                or nameof(build.HasPublishFiles) or nameof(build.HasSandboxFiles) or nameof(build.LatestProgress) or nameof(build.BuildError))
         {
             RefreshStatus(build.Session, build);
             RefreshWorkspaceHeader();
@@ -1091,6 +1091,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         UpdateBadges();
     }
 
+    /// <summary>
+    /// True, and says so, while a build runs. Actions that recreate the pages have to wait, because the page that shows the
+    /// build stops it when it goes.
+    /// </summary>
+    internal bool IsHeldUpByBuild()
+    {
+        if (HasActiveBuild)
+        {
+            ShowToast("Wait for the build to finish, or stop it first.");
+        }
+
+        return HasActiveBuild;
+    }
+
+    /// <summary>True when the last build failed and the page on screen doesn't say why.</summary>
+    private bool HidesBuildError => _buildPage is { HasBuildError: true, IsBuilding: false } build && CurrentPage != build;
+
     /// <summary>Recreates the hub pages after a bulk model change while preserving the current hub and sub-tab.</summary>
     public void RefreshPagesAfterBulkChange()
     {
@@ -1413,6 +1430,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             StagePillText = "Toolkit needed";
             StagePillTone = "Warning";
         }
+        else if (HidesBuildError)
+        {
+            StagePillText = "Build failed";
+            StagePillTone = "Error";
+        }
         else if (wf?.ChangedSinceBuild == true || (wf?.Stage is WorkflowStage.Built or WorkflowStage.Tested && (!build.HasPublishFiles || !build.HasSandboxFiles)))
         {
             StagePillText = "Rebuild needed";
@@ -1467,6 +1489,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             ShowPrimaryCta = true;
             PrimaryCtaLabel = $"Fix {Plural(s.ErrorCount, "problem")}";
+            PrimaryCtaIcon = "triangle-alert";
+            PrimaryCtaAccent = true;
+        }
+        else if (HidesBuildError)
+        {
+            ShowPrimaryCta = true;
+            PrimaryCtaLabel = "See what went wrong";
             PrimaryCtaIcon = "triangle-alert";
             PrimaryCtaAccent = true;
         }
@@ -1670,6 +1699,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (_overviewPage is null || _buildPage is null)
         {
+            return;
+        }
+
+        if (HidesBuildError)
+        {
+            GoToSection("build");
             return;
         }
 

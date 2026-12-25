@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Windows.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -91,7 +90,7 @@ public sealed partial class FlowPage : UserControl, IStoppableView
 
     private async Task ReviewRegistry(Func<Task<string?>> pick)
     {
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Import registry values", CloseButtonText = "Cancel" };
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = "Import registry values", CloseButtonText = "Cancel" };
         IReadOnlyList<RegistryEntry> entries;
         try
         {
@@ -160,12 +159,6 @@ public sealed partial class FlowPage : UserControl, IStoppableView
         }
     }
 
-    private void OnMoveUp(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.MoveUpCommand, args);
-
-    private void OnMoveDown(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.MoveDownCommand, args);
-
-    private void OnDuplicate(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => RunStepCommand(Vm.DuplicateCommand, args);
-
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (Vm.Palette.IsOpen)
@@ -175,29 +168,6 @@ public sealed partial class FlowPage : UserControl, IStoppableView
         }
     }
 
-    private bool IsTextInputFocused()
-    {
-        if (XamlRoot is null)
-        {
-            return false;
-        }
-
-        return FocusManager.GetFocusedElement(XamlRoot) is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or NumberBox;
-    }
-
-    private void RunStepCommand(ICommand command, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        if (Vm.Palette.IsOpen || !Vm.HasSelection || IsTextInputFocused())
-        {
-            return;
-        }
-
-        if (command.CanExecute(null))
-        {
-            command.Execute(null);
-            args.Handled = true;
-        }
-    }
 
     private void OnChoiceChanged(object sender, SelectionChangedEventArgs e)
     {

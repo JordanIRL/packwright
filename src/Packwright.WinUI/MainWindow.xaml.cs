@@ -305,14 +305,45 @@ public sealed partial class MainWindow : Window
 
     private void OnNew(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => Run(Vm.NewFromInstallerCommand, args);
 
-    private static void Run(System.Windows.Input.ICommand command, KeyboardAcceleratorInvokedEventArgs args)
+    private async void Run(System.Windows.Input.ICommand command, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (!WinUIDialogs.IsModalActive && command.CanExecute(null))
+        args.Handled = true;
+        if (WinUIDialogs.IsModalActive)
+        {
+            return;
+        }
+
+        await FinishTypingAsync();
+        if (!_closed && !WinUIDialogs.IsModalActive && command.CanExecute(null))
         {
             command.Execute(null);
         }
+    }
 
-        args.Handled = true;
+    /// <summary>
+    /// Some boxes hand over their text when they lose the keyboard, such as those for a colour or an address. A click on a
+    /// button does that. A key or the window's close button doesn't, so the last thing typed would be lost.
+    /// </summary>
+    private async Task FinishTypingAsync()
+    {
+        if (Root.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) is not TextBox { IsEnabled: true } box)
+        {
+            return;
+        }
+
+        var (start, length) = (box.SelectionStart, box.SelectionLength);
+        var left = new TaskCompletionSource();
+        void OnLeft(object sender, RoutedEventArgs e) => left.TrySetResult();
+        box.LostFocus += OnLeft;
+        box.IsEnabled = false;
+        box.IsEnabled = true;
+        await Task.WhenAny(left.Task, Task.Delay(200));
+        box.LostFocus -= OnLeft;
+        if (box.IsLoaded)
+        {
+            box.Focus(FocusState.Programmatic);
+            box.Select(start, length);
+        }
     }
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -331,6 +362,7 @@ public sealed partial class MainWindow : Window
         _closing = true;
         try
         {
+            await FinishTypingAsync();
             if (Vm.HasActiveBuild)
             {
                 var answer = await Vm.Dialogs.AskAsync("Stop the build?", "A package build is still running. Stop it and exit Packwright?", "Stop and exit", "Keep building");

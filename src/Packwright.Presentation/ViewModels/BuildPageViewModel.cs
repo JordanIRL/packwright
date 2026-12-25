@@ -1703,6 +1703,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
             if (_main.Session == _session)
             {
                 _main.RefreshSession(force: true);
+                if (_main.CurrentPage != this)
+                {
+                    _main.ShowToast("The build failed. The previous one is still there.");
+                }
             }
 
             return;
@@ -1723,7 +1727,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             IsBuilding = false;
         }
 
-        if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion && _main.CurrentPage == this)
+        if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion)
         {
             _main.ShowToast($"Built {IntuneWinName}.");
         }

@@ -246,6 +246,12 @@ public class UpgradeWorkflowTests
         app.Vm.GoToSection("overview");
         build = OpenTest(app);
 
+        // Results are recorded once the package's own files have been looked at.
+        for (var i = 0; i < 500 && project.Status.LastUpgradeTest is null; i++)
+        {
+            await Task.Delay(20);
+        }
+
         Assert.Empty(build.TestResult);
         Assert.Equal("Agent 2.3.0 → Agent 2.4.1", build.SelectedReportInputs);
         Assert.StartsWith("Upgrade from a previous version:", build.SelectedReportHeadline);

@@ -24,7 +24,7 @@ public partial class App : Application
         UiPlatform.Current = platform;
 
         var dataFolder = PackageIdentity.GetAppDataFolder();
-        var settings = AppSettings.Load(dataFolder);
+        var settings = AppSettings.LoadForApp(dataFolder);
         SettingsPageViewModel.ApplyTheme(settings.Theme);
         var vm = new MainWindowViewModel(new WinUIDialogs(() => _window), settings, new ToolkitLibrary(Path.Combine(dataFolder, "Toolkits")));
         _window = new MainWindow(vm);

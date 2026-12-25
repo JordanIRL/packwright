@@ -193,16 +193,16 @@ public sealed class AppSettings
 
     private string FilePath => Path.Combine(StorageFolder, "settings.json");
 
-    public static AppSettings Load(string? folder = null)
+    public static AppSettings Load(string? folder = null) => LoadFrom(string.IsNullOrWhiteSpace(folder) ? Folder : folder);
+
+    /// <summary>
+    /// The settings the app starts with. Only these have a remediations folder until someone clears it, so tests never
+    /// write to Documents.
+    /// </summary>
+    public static AppSettings LoadForApp(string folder)
     {
-        var settings = LoadFrom(string.IsNullOrWhiteSpace(folder) ? Folder : folder);
-
-        // Only the app's own settings start with a remediations folder, so tests never write to Documents.
-        if (string.IsNullOrWhiteSpace(folder))
-        {
-            settings.RemediationsFolder ??= DefaultRemediationsFolder;
-        }
-
+        var settings = LoadFrom(folder);
+        settings.RemediationsFolder ??= DefaultRemediationsFolder;
         return settings;
     }
 

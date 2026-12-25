@@ -287,17 +287,17 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Keep old logs" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.LogMaxHistory, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.LogMaxHistory, Mode=TwoWay}"
                                                  PlaceholderText="10 files" AutomationProperties.Name="Log max history" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Max log size (MB)" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.LogMaxSizeMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.LogMaxSizeMB, Mode=TwoWay}"
                                                  PlaceholderText="10 MB" AutomationProperties.Name="Log max size MB" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Visibility="{x:Bind local:Bind.Visible(Vm.ShowToolkit42LoggingOptions), Mode=OneWay}">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Versions kept" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.LogMaxHierarchy, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.LogMaxHierarchy, Mode=TwoWay}"
                                                  PlaceholderText="3 versions" AutomationProperties.Name="Log max hierarchy" />
                                     </StackPanel>
                                 </Grid>
@@ -382,7 +382,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Wait if MSI busy (s)" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.MsiMutexWaitTimeSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.MsiMutexWaitTimeSeconds, Mode=TwoWay}"
                                                  PlaceholderText="600 s" AutomationProperties.Name="MSI mutex wait seconds" />
                                     </StackPanel>
                                 </Grid>
@@ -425,12 +425,12 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog timeout (seconds)" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.DialogTimeoutSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.DialogTimeoutSeconds, Mode=TwoWay}"
                                                  PlaceholderText="3300 s (55 min)" AutomationProperties.Name="Dialog timeout" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Save-work grace time (s)" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.PromptToSaveTimeoutSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.PromptToSaveTimeoutSeconds, Mode=TwoWay}"
                                                  PlaceholderText="120 s" AutomationProperties.Name="Prompt to save timeout" />
                                     </StackPanel>
                                 </Grid>
@@ -442,13 +442,13 @@
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Timeout exit code" />
                                         <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                 Text="{x:Bind Vm.Toolkit.DefaultExitCode, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                 c:NumberText.Value="{x:Bind Vm.Toolkit.DefaultExitCode, Mode=TwoWay}"
                                                  PlaceholderText="1618 (retry)" AutomationProperties.Name="Default UI exit code" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Deferral exit code" />
                                         <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                                 Text="{x:Bind Vm.Toolkit.DeferExitCode, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                 c:NumberText.Value="{x:Bind Vm.Toolkit.DeferExitCode, Mode=TwoWay}"
                                                  PlaceholderText="1602 (retry)" AutomationProperties.Name="Defer exit code" />
                                     </StackPanel>
                                 </Grid>
@@ -459,12 +459,12 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Re-centre welcome every (s)" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.PromptPersistIntervalSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.PromptPersistIntervalSeconds, Mode=TwoWay}"
                                                  PlaceholderText="60 s" AutomationProperties.Name="Prompt persist interval" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Re-centre restart every (s)" />
-                                        <TextBox Text="{x:Bind Vm.Toolkit.RestartPromptPersistIntervalSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Toolkit.RestartPromptPersistIntervalSeconds, Mode=TwoWay}"
                                                  PlaceholderText="600 s" AutomationProperties.Name="Restart persist interval" />
                                     </StackPanel>
                                 </Grid>

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
@@ -25,66 +24,6 @@ public sealed partial class NotNullToVisibilityConverter : IValueConverter
 
     public object ConvertBack(object? value, Type targetType, object? parameter, string language) =>
         DependencyProperty.UnsetValue;
-}
-
-/// <summary>Converts between TextBox strings and nullable whole numbers without wiping invalid text to null.</summary>
-public sealed partial class NullableIntConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, string language) =>
-        value is int i ? i.ToString(CultureInfo.CurrentCulture) : string.Empty;
-
-    public object? ConvertBack(object? value, Type targetType, object? parameter, string language)
-    {
-        if (value is not string text)
-        {
-            return DependencyProperty.UnsetValue;
-        }
-
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        return int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var i)
-            ? i
-            : DependencyProperty.UnsetValue;
-    }
-}
-
-/// <summary>Converts between TextBox strings and nullable decimal numbers without wiping invalid text to null.</summary>
-public sealed partial class NullableDoubleConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, string language) =>
-        value is double d ? d.ToString("0.##", CultureInfo.CurrentCulture) : string.Empty;
-
-    public object? ConvertBack(object? value, Type targetType, object? parameter, string language)
-    {
-        if (value is not string text)
-        {
-            return DependencyProperty.UnsetValue;
-        }
-
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out var d) && double.IsFinite(d)
-            ? d
-            : DependencyProperty.UnsetValue;
-    }
-}
-
-/// <summary>Converts between TextBox strings and non-nullable whole numbers without silently resetting invalid input to 0.</summary>
-public sealed partial class IntConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, string language) =>
-        value is int i ? i.ToString(CultureInfo.CurrentCulture) : string.Empty;
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, string language) =>
-        value is string text && int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var i)
-            ? i
-            : DependencyProperty.UnsetValue;
 }
 
 /// <summary>Turns a #RRGGBB colour string from a view model into a SolidColorBrush.</summary>

@@ -225,22 +225,22 @@
                                                             </Grid.RowDefinitions>
                                                             <StackPanel>
                                                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Maximum deferrals" />
-                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.DeferTimes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                <TextBox c:NumberText.Value="{x:Bind Vm.Welcome.Options.DeferTimes, Mode=TwoWay}"
                                                                          PlaceholderText="No limit" AutomationProperties.Name="Deferral times" />
                                                             </StackPanel>
                                                             <StackPanel Grid.Column="1">
                                                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Deferral window (days)" />
-                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.DeferDays, Mode=TwoWay, Converter={StaticResource NullableDouble}, UpdateSourceTrigger=LostFocus}"
+                                                                <TextBox c:NumberText.Kind="OptionalDecimal" c:NumberText.Value="{x:Bind Vm.Welcome.Options.DeferDays, Mode=TwoWay}"
                                                                          PlaceholderText="No limit" AutomationProperties.Name="Deferral days" />
                                                             </StackPanel>
                                                             <StackPanel Grid.Row="1">
                                                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Final countdown (seconds)" />
-                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.ForceCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                <TextBox c:NumberText.Value="{x:Bind Vm.Welcome.Options.ForceCountdown, Mode=TwoWay}"
                                                                          PlaceholderText="Seconds" AutomationProperties.Name="Force countdown" />
                                                             </StackPanel>
                                                             <StackPanel Grid.Row="1" Grid.Column="1">
                                                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Wait between prompts (min)" />
-                                                                <TextBox Text="{x:Bind Vm.Welcome.Options.DeferRunIntervalMinutes, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                                <TextBox c:NumberText.Value="{x:Bind Vm.Welcome.Options.DeferRunIntervalMinutes, Mode=TwoWay}"
                                                                          PlaceholderText="Minutes" AutomationProperties.Name="Wait between deferral prompts" />
                                                             </StackPanel>
                                                         </Grid>
@@ -272,14 +272,14 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel>
                                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Close apps after (seconds)" />
-                                                        <TextBox Text="{x:Bind Vm.Welcome.Options.CloseProcessesCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                        <TextBox c:NumberText.Value="{x:Bind Vm.Welcome.Options.CloseProcessesCountdown, Mode=TwoWay}"
                                                                  PlaceholderText="Seconds" AutomationProperties.Name="Close apps after" />
                                                         <TextBlock Style="{StaticResource HelpTextStyle}"
                                                                    Text="Counts down, then closes listed apps and continues." />
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="1">
                                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Force-close after (seconds)" />
-                                                        <TextBox Text="{x:Bind Vm.Welcome.Options.ForceCloseProcessesCountdown, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                        <TextBox c:NumberText.Value="{x:Bind Vm.Welcome.Options.ForceCloseProcessesCountdown, Mode=TwoWay}"
                                                                  PlaceholderText="Seconds" AutomationProperties.Name="Force-close after" />
                                                         <TextBlock Style="{StaticResource HelpTextStyle}"
                                                                    Text="Like Close apps after, but deferrals stop once it starts." />
@@ -360,7 +360,7 @@
                                                         <ColumnDefinition Width="160" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBox Text="{x:Bind Vm.Welcome.Options.RequiredDiskSpaceMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                                    <TextBox c:NumberText.Value="{x:Bind Vm.Welcome.Options.RequiredDiskSpaceMB, Mode=TwoWay}"
                                                              PlaceholderText="Package size" AutomationProperties.Name="Space needed MB" />
                                                     <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="MB" VerticalAlignment="Center" />
                                                 </Grid>
@@ -530,12 +530,12 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel>
                                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Restart countdown (seconds)" />
-                                            <TextBox Text="{x:Bind Vm.Restart.CountdownSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                            <TextBox c:NumberText.Value="{x:Bind Vm.Restart.CountdownSeconds, Mode=TwoWay}"
                                                      PlaceholderText="Seconds" AutomationProperties.Name="Restart countdown" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1">
                                             <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Lock on screen for final (seconds)" />
-                                            <TextBox Text="{x:Bind Vm.Restart.CountdownNoHideSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                            <TextBox c:NumberText.Value="{x:Bind Vm.Restart.CountdownNoHideSeconds, Mode=TwoWay}"
                                                      PlaceholderText="Seconds" AutomationProperties.Name="Restart no-hide countdown" />
                                         </StackPanel>
                                     </Grid>
@@ -548,7 +548,7 @@
                                                 <ColumnDefinition Width="160" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Text="{x:Bind Vm.Restart.SilentCountdownSeconds, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                            <TextBox c:NumberText.Value="{x:Bind Vm.Restart.SilentCountdownSeconds, Mode=TwoWay}"
                                                      PlaceholderText="5" AutomationProperties.Name="Silent restart delay seconds" />
                                             <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="seconds" VerticalAlignment="Center" />
                                         </Grid>

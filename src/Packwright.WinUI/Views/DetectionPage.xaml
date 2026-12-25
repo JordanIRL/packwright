@@ -491,22 +491,22 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Free disk (MB)" />
-                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumFreeDiskSpaceMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Requirements.MinimumFreeDiskSpaceMB, Mode=TwoWay}"
                                                  PlaceholderText="Any" AutomationProperties.Name="Free disk MB" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Memory (MB)" />
-                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumMemoryMB, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Requirements.MinimumMemoryMB, Mode=TwoWay}"
                                                  PlaceholderText="Any" AutomationProperties.Name="Memory MB" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Processors" />
-                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumProcessors, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Requirements.MinimumProcessors, Mode=TwoWay}"
                                                  PlaceholderText="Any" AutomationProperties.Name="Processors" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="3">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="CPU speed (MHz)" />
-                                        <TextBox Text="{x:Bind Vm.Requirements.MinimumCpuSpeedMHz, Mode=TwoWay, Converter={StaticResource NullableInt}, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox c:NumberText.Value="{x:Bind Vm.Requirements.MinimumCpuSpeedMHz, Mode=TwoWay}"
                                                  PlaceholderText="Any" AutomationProperties.Name="CPU speed MHz" />
                                     </StackPanel>
                                 </Grid>

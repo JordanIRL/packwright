@@ -211,9 +211,6 @@
 
     <Grid KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="Up" Modifiers="Menu" Invoked="OnMoveUp" />
-            <KeyboardAccelerator Key="Down" Modifiers="Menu" Invoked="OnMoveDown" />
-            <KeyboardAccelerator Key="D" Modifiers="Control" Invoked="OnDuplicate" />
             <KeyboardAccelerator Key="Escape" Invoked="OnEscape" />
         </Grid.KeyboardAccelerators>
 

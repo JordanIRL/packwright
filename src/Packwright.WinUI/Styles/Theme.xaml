@@ -63,9 +63,7 @@
     <!-- Converters -->
     <cv:NotNullToVisibilityConverter x:Key="NotNullToVisibility" />
     <cv:NullableBoolConverter x:Key="NullableBool" />
-    <cv:NullableIntConverter x:Key="NullableInt" />
-    <cv:NullableDoubleConverter x:Key="NullableDouble" />
-    <cv:IntConverter x:Key="IntConverter" />
+
     <cv:HexToBrushConverter x:Key="HexToBrush" />
 
     <!-- Elevated surface card, following Windows 11 Settings. -->

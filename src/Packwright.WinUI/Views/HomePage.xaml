@@ -103,6 +103,25 @@
                                 </StackPanel>
                             </Button>
 
+                            <!-- Saved settings to start the next package with -->
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0" HorizontalAlignment="Center"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.Templates.HasChoices), Mode=OneWay}">
+                                <TextBlock Text="Template" VerticalAlignment="Center" />
+                                <ComboBox Width="240" ItemsSource="{x:Bind Vm.Templates.Choices, Mode=OneWay}"
+                                          SelectedItem="{x:Bind Vm.Templates.SelectedChoice, Mode=TwoWay}"
+                                          AutomationProperties.Name="Template for the new package" />
+                                <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.Templates.PreviewChoiceCommand}"
+                                        ToolTipService.ToolTip="See what this template changes"
+                                        AutomationProperties.Name="See what this template changes">
+                                    <c:GlyphIcon IconKey="eye" GlyphSize="15" />
+                                </Button>
+                                <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.ManageTemplatesCommand}"
+                                        ToolTipService.ToolTip="Manage templates in Settings"
+                                        AutomationProperties.Name="Manage templates in Settings">
+                                    <c:GlyphIcon IconKey="settings" GlyphSize="15" />
+                                </Button>
+                            </StackPanel>
+
                             <TextBlock Style="{StaticResource CaptionStyle}" Margin="0,12,0,0" HorizontalAlignment="Center"
                                        Text="Packwright reads the file without running it."
                                        Visibility="{x:Bind local:Bind.Collapsed(Vm.IsBusy), Mode=OneWay}" />

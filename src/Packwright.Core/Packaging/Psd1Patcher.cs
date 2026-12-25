@@ -487,7 +487,8 @@ public static partial class Psd1Patcher
             hex = "FF" + hex;
         }
 
-        return hex.Length == 8 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _)
+        // The value goes into config.psd1 without quotes, so nothing but digits may pass.
+        return hex.Length == 8 && hex.All(char.IsAsciiHexDigit)
             ? "0x" + hex.ToUpperInvariant()
             : null;
     }

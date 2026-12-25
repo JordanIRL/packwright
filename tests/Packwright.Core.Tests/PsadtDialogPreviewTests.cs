@@ -501,6 +501,8 @@ public sealed class PsadtDialogPreviewTests
         public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
         public Task<int> AskAsync(string title, string message, params string[] buttons) => Task.FromResult(-1);
         public Task<bool> ConfirmInstallerUpdateAsync(Core.InstallerUpdate update) => Task.FromResult(false);
+        public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
+
         public Task CopyTextAsync(string text) => Task.CompletedTask;
     }
 }

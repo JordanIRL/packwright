@@ -50,6 +50,8 @@ public sealed class PresentationReliabilityTests
 
         public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate plan) => Task.FromResult(false);
 
+        public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
+
         public Task CopyTextAsync(string text) => Task.CompletedTask;
     }
 

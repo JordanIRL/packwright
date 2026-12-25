@@ -15,6 +15,7 @@ public enum SettingsTab
     Toolkits,
     Branding,
     Defaults,
+    Templates,
     Extensions,
 }
 
@@ -40,6 +41,8 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public bool IsDefaultsTab => SelectedTab == SettingsTab.Defaults;
 
+    public bool IsTemplatesTab => SelectedTab == SettingsTab.Templates;
+
     public bool IsExtensionsTab => SelectedTab == SettingsTab.Extensions;
 
     partial void OnSelectedTabChanged(SettingsTab value)
@@ -47,6 +50,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsToolkitsTab));
         OnPropertyChanged(nameof(IsBrandingTab));
         OnPropertyChanged(nameof(IsDefaultsTab));
+        OnPropertyChanged(nameof(IsTemplatesTab));
         OnPropertyChanged(nameof(IsExtensionsTab));
     }
 
@@ -56,7 +60,11 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public void SelectDefaults() => SelectedTab = SettingsTab.Defaults;
 
+    public void SelectTemplates() => SelectedTab = SettingsTab.Templates;
+
     public void SelectExtensions() => SelectedTab = SettingsTab.Extensions;
+
+    public TemplateLibraryViewModel Templates => _main.Templates;
 
     public override string Title => "Settings";
 
@@ -718,6 +726,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         RefreshToolkits();
         RefreshExtensions();
         RefreshDefaultLogos();
+        Templates.Refresh();
     }
 
     public void RefreshDefaultLogos()
@@ -1151,6 +1160,8 @@ public sealed partial class ToolkitRowViewModel(ToolkitInfo toolkit, SettingsPag
     [ObservableProperty] public partial bool IsDefault { get; set; } = isDefault;
 
     public string Version => Toolkit.Version;
+
+    public string MakeDefaultLabel => $"Make {Version} the default";
 
     public bool IsPrerelease => Toolkit.IsPrerelease;
 

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
 using Packwright.Core.Import;
+using Packwright.Core.Library;
 using Packwright.Core.Validation;
 
 namespace Packwright.App.ViewModels;
@@ -66,6 +67,10 @@ public sealed partial class HomeViewModel : PageViewModel
     public ObservableCollection<RecentProjectViewModel> Recent { get; } = [];
 
     public bool HasRecent => Recent.Count > 0;
+
+    public TemplateLibraryViewModel Templates => _main.Templates;
+
+    public override void OnShown() => Templates.Refresh();
 
     public bool HasToolkits => _main.SettingsPage.HasToolkits;
 
@@ -133,6 +138,9 @@ public sealed partial class HomeViewModel : PageViewModel
 
     [RelayCommand]
     private void ToolkitSettings() => _main.GoToSection("toolkit");
+
+    [RelayCommand]
+    private void ManageTemplates() => _main.GoToSection("settings-templates");
 
     [RelayCommand]
     private void ReturnToPackage() => _main.ReturnToProject();
@@ -282,6 +290,10 @@ public sealed partial class HomeViewModel : PageViewModel
         {
             await _main.ImportPackageAsync(path);
         }
+        else if (ext == TemplateFormat.FileExtension)
+        {
+            await Templates.ImportAsync(path);
+        }
         else if (ext == ".log")
         {
             _main.ShowToast("Open log files in your preferred log viewer.");
@@ -311,6 +323,13 @@ public sealed partial class HomeViewModel : PageViewModel
         {
             using var _ = EnterBusy();
             await _main.OpenProjectAsync(path);
+            return;
+        }
+
+        if (ext == TemplateFormat.FileExtension)
+        {
+            using var _ = EnterBusy();
+            await Templates.ImportAsync(path);
             return;
         }
 

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Views.Dialogs.TemplateReviewView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:vm="using:Packwright.App.ViewModels">
+    <ScrollViewer MaxHeight="500" Padding="0,0,16,0">
+        <StackPanel Width="620" Spacing="14">
+            <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="{x:Bind Vm.Intro}" TextWrapping="Wrap"
+                       Visibility="{x:Bind local:Bind.Visible(Vm.HasIntro)}" />
+
+            <StackPanel Spacing="10" Visibility="{x:Bind local:Bind.Visible(Vm.CanEditDetails)}">
+                <TextBox x:Name="NameBox" Header="Name" MaxLength="100"
+                         Text="{x:Bind Vm.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="For example, User-facing upgrade"
+                         AutomationProperties.Name="Template name" />
+                <TextBox Header="Description (optional)" MaxLength="1000"
+                         Text="{x:Bind Vm.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="When to use it"
+                         AutomationProperties.Name="Template description" />
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                         Message="{x:Bind Vm.Notice, Mode=OneWay}"
+                         Visibility="{x:Bind local:Bind.Visible(Vm.HasNotice), Mode=OneWay}" />
+            </StackPanel>
+
+            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Message="{x:Bind Vm.UnknownText}"
+                     Visibility="{x:Bind local:Bind.Visible(Vm.HasUnknown)}" />
+
+            <ItemsRepeater ItemsSource="{x:Bind Vm.Sections}" Visibility="{x:Bind local:Bind.Visible(Vm.ShowSections)}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Spacing="8" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TemplateSectionViewModel">
+                        <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                            <StackPanel Spacing="6">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox IsChecked="{x:Bind IsIncluded, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                              Content="{x:Bind Title}" FontWeight="SemiBold"
+                                              Visibility="{x:Bind local:Bind.Visible(CanChoose)}" />
+                                    <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center"
+                                               Visibility="{x:Bind local:Bind.Collapsed(CanChoose)}" />
+                                    <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" Text="{x:Bind Summary}" VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0" Text="{x:Bind Note}"
+                                           Visibility="{x:Bind local:Bind.Visible(HasNote)}" />
+                                <ItemsRepeater ItemsSource="{x:Bind Lines, Mode=OneWay}"
+                                               Visibility="{x:Bind local:Bind.Visible(HasLines), Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="3" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:TemplateLineView">
+                                            <Grid ColumnSpacing="16" AutomationProperties.Name="{x:Bind Text}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="1.5*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5" Text="{x:Bind Label}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" FontSize="12.5" Text="{x:Bind Value}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <c:StatusBadge Grid.Column="2" Text="Differs" Tone="Accent" VerticalAlignment="Center"
+                                                               Visibility="{x:Bind local:Bind.Visible(IsMarked)}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                                <HyperlinkButton Padding="0,2" FontSize="12.5" Command="{x:Bind ToggleCommand}"
+                                                 Content="{x:Bind ToggleLabel, Mode=OneWay}"
+                                                 AutomationProperties.HelpText="{x:Bind Title}"
+                                                 Visibility="{x:Bind local:Bind.Visible(CanToggle)}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+
+            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                       Text="A template never holds app details, icons, files, switches, detection, output folders or publishing records."
+                       Visibility="{x:Bind local:Bind.Visible(Vm.CanChooseSections)}" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

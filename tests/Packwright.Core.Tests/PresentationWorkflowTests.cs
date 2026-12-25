@@ -102,6 +102,8 @@ public sealed class PresentationWorkflowTests
 
         public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(Review?.Invoke(update) ?? false);
 
+        public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
+
         public Task CopyTextAsync(string text) => Task.CompletedTask;
     }
 

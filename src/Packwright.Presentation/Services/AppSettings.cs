@@ -64,6 +64,9 @@ public sealed class AppSettings
 
     public bool DefaultBalloonNotifications { get; set; } = true;
 
+    /// <summary>The package template Start offers first. Empty starts new packages without one.</summary>
+    public string DefaultTemplateId { get; set; } = string.Empty;
+
     /// <summary>
     /// Keeps the latest removal remediation of every app here, one folder per app. Empty keeps none. The app's own
     /// settings start with <see cref="DefaultRemediationsFolder"/>.
@@ -226,6 +229,7 @@ public sealed class AppSettings
                 settings.DefaultLogLayout ??= "Flat";
                 settings.DefaultLogStyle ??= string.Empty;
                 settings.DefaultFileCopyMode ??= string.Empty;
+                settings.DefaultTemplateId ??= string.Empty;
                 settings.Theme ??= "System";
                 settings.DefaultToolkitVersion ??= string.Empty;
                 settings.RecentProjects = CleanDistinctList(settings.RecentProjects, normalizePaths: true);

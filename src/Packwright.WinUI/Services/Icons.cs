@@ -84,6 +84,7 @@ public static class Icons
         ["sparkles"] = 0xE734,
         ["stop"] = 0xE71A,
         ["sun"] = 0xE706,
+        ["template"] = 0xE8A4,
         ["terminal"] = 0xE756,
         ["trash"] = 0xE74D,
         ["triangle-alert"] = 0xE7BA,

@@ -12,12 +12,13 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Sub-tab bar: Toolkit versions | Branding defaults | Logging & defaults | Extensions & app -->
+        <!-- Sub-tab bar: Toolkit versions | Branding defaults | Logging & defaults | Templates | Extensions & app -->
         <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="20,2,20,0">
             <SelectorBar x:Name="SettingsBar" SelectionChanged="OnTabSelected">
                 <SelectorBarItem Text="Toolkit versions" Tag="Toolkits" />
                 <SelectorBarItem Text="Branding defaults" Tag="Branding" />
                 <SelectorBarItem Text="Logging &amp; defaults" Tag="Defaults" />
+                <SelectorBarItem Text="Templates" Tag="Templates" />
                 <SelectorBarItem Text="Extensions &amp; app" Tag="Extensions" />
             </SelectorBar>
         </Border>
@@ -65,6 +66,7 @@
                                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Folder}" />
                                             </StackPanel>
                                             <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind MakeDefaultCommand}"
+                                                    AutomationProperties.Name="{x:Bind MakeDefaultLabel}"
                                                     Visibility="{x:Bind local:Bind.Collapsed(IsDefault), Mode=OneWay}" Content="Make default" />
                                             <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
                                                     ToolTipService.ToolTip="Show the files" AutomationProperties.Name="{x:Bind local:Bind.ShowFilesLabel(Version)}">
@@ -504,7 +506,95 @@
                     </StackPanel>
                 </Border>
 
-                <!-- TAB 4: Extensions & app -->
+                <!-- TAB 4: Templates -->
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="860" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsTemplatesTab), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Package templates" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Start new packages with prompts, branding, logging and other settings you've used before. To make a template, open a package and choose Save as template from its menu. Changing or deleting a template doesn't affect packages made with it." />
+                        </StackPanel>
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.Templates.HasTemplates), Mode=OneWay}"
+                                 Message="No templates yet. Save one from an open package, or import a .pwtemplate file." />
+
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.Templates.Rows}" Visibility="{x:Bind local:Bind.Visible(Vm.Templates.HasTemplates), Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:TemplateRowViewModel">
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:GlyphIcon IconKey="template" GlyphSize="17" Tone="Accent" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="360" ToolTipService.ToolTip="{x:Bind Name}" />
+                                                    <c:StatusBadge Text="Default" Tone="Accent" Visibility="{x:Bind local:Bind.Visible(IsDefault), Mode=OneWay}" />
+                                                </StackPanel>
+                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="Wrap"
+                                                           Visibility="{x:Bind local:Bind.Visible(HasDescription)}" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind SectionsText}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind MakeDefaultCommand}" VerticalAlignment="Center" AutomationProperties.Name="{x:Bind MakeDefaultLabel}"
+                                                    Visibility="{x:Bind local:Bind.Collapsed(IsDefault), Mode=OneWay}" Content="Make default" />
+                                            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind ClearDefaultCommand}" VerticalAlignment="Center" AutomationProperties.Name="{x:Bind ClearDefaultLabel}"
+                                                    Visibility="{x:Bind local:Bind.Visible(IsDefault), Mode=OneWay}" Content="Clear default" />
+                                            <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind PreviewCommand}" VerticalAlignment="Center"
+                                                    ToolTipService.ToolTip="See what it changes" AutomationProperties.Name="{x:Bind PreviewLabel}">
+                                                <c:GlyphIcon IconKey="eye" />
+                                            </Button>
+                                            <Button Grid.Column="4" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
+                                                    ToolTipService.ToolTip="More actions" AutomationProperties.Name="{x:Bind ActionsLabel}">
+                                                <c:GlyphIcon IconKey="more" />
+                                                <Button.Flyout>
+                                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                        <MenuFlyoutItem Text="Rename…" Command="{x:Bind RenameCommand}" />
+                                                        <MenuFlyoutItem Text="Duplicate" Command="{x:Bind DuplicateCommand}" />
+                                                        <MenuFlyoutItem Text="Export…" Command="{x:Bind ExportCommand}" />
+                                                        <MenuFlyoutSeparator />
+                                                        <MenuFlyoutItem Text="Delete" Command="{x:Bind DeleteCommand}" />
+                                                    </MenuFlyout>
+                                                </Button.Flyout>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                            <Button Command="{x:Bind Vm.Templates.ImportCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="file-input" />
+                                    <TextBlock Text="Import template" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.Templates.OpenFolderCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="external-link" />
+                                    <TextBlock Text="Open templates folder" />
+                                </StackPanel>
+                            </Button>
+                        </c:WrapPanel>
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                 Message="{x:Bind Vm.Templates.Message, Mode=OneWay}"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.Templates.HasMessage), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- TAB 5: Extensions & app -->
                 <Grid ColumnSpacing="20" Visibility="{x:Bind local:Bind.Visible(Vm.IsExtensionsTab), Mode=OneWay}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="1.15*" />

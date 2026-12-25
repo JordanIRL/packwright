@@ -37,6 +37,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Settings = settings;
         Toolkits = toolkits;
         Extensions = extensions ?? new ExtensionLibrary(Path.Combine(settings.StorageFolder, "Extensions"));
+        Templates = new TemplateLibraryViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
         Home = new HomeViewModel(this);
         RemediationsPage = new RemediationsPageViewModel(this);
@@ -236,6 +237,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     /// <summary>Starts Publish-IntuneApp.ps1 in a PowerShell window and waits for it to close. Tests replace it.</summary>
     internal Func<PublishLaunch, CancellationToken, Task<int>> PublishRunner { get; set; } = IntunePublisher.RunInWindowAsync;
+
+    /// <summary>Named settings to start new packages with.</summary>
+    public TemplateLibraryViewModel Templates { get; }
 
     public HomeViewModel Home { get; }
 
@@ -551,6 +555,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 break;
             case "settings-extensions":
                 SettingsPage.SelectExtensions();
+                Navigate(SettingsPage);
+                break;
+            case "settings-templates":
+                SettingsPage.SelectTemplates();
                 Navigate(SettingsPage);
                 break;
             case "settings-defaults":
@@ -1305,6 +1313,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SaveAndBuildCommand.NotifyCanExecuteChanged();
             UpdateInstallerCommand.NotifyCanExecuteChanged();
             ConvertToPackageCommand.NotifyCanExecuteChanged();
+            SaveAsTemplateCommand.NotifyCanExecuteChanged();
             return;
         }
 
@@ -1326,6 +1335,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SaveAndBuildCommand.NotifyCanExecuteChanged();
             UpdateInstallerCommand.NotifyCanExecuteChanged();
             ConvertToPackageCommand.NotifyCanExecuteChanged();
+            SaveAsTemplateCommand.NotifyCanExecuteChanged();
             return;
         }
 
@@ -1453,6 +1463,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SaveAndBuildCommand.NotifyCanExecuteChanged();
         UpdateInstallerCommand.NotifyCanExecuteChanged();
         ConvertToPackageCommand.NotifyCanExecuteChanged();
+        SaveAsTemplateCommand.NotifyCanExecuteChanged();
     }
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
@@ -1864,6 +1875,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    private bool CanSaveAsTemplate() => Session is not null && !IsRemediationOnly;
+
+    [RelayCommand(CanExecute = nameof(CanSaveAsTemplate))]
+    private async Task SaveAsTemplate()
+    {
+        if (Session is { } session)
+        {
+            await Templates.SaveFromAsync(session.Project);
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanUpdateInstaller))]
     private async Task UpdateInstaller()
     {
@@ -1894,12 +1916,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         using var _ = Home.EnterBusy();
         try
         {
+            var (proceed, template) = await Templates.ChosenAsync();
+            if (!proceed)
+            {
+                return;
+            }
+
+            // The installer's own details come first, then the defaults in Settings, then the template. The template is
+            // only ever used here: opening, updating or rebuilding a project never applies one.
             var project = await Task.Run(() => ProjectFactory.CreateFromInstaller(path, Settings.Author, Settings.Company));
             Settings.ApplyToNewPackage(project);
             project.Toolkit.Version = SettingsPage.DefaultToolkit?.Version ?? string.Empty;
+            var leftOut = template?.ApplyTo(project, Templates.ToolkitVersion);
             if (await OpenSessionAsync(project, null))
             {
                 _installerHub?.Installer.StartChecks();
+                if (template is not null)
+                {
+                    ShowToast(leftOut is { Count: > 0 }
+                        ? $"Used the template \"{template.Name}\", without {PackageWorkflow.Plural(leftOut.Count, "setting")} that {(leftOut.Count == 1 ? "needs" : "need")} a newer toolkit."
+                        : $"Used the template \"{template.Name}\".");
+                }
             }
         }
         catch (Exception ex)

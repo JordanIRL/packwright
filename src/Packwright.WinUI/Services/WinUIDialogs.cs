@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -5,9 +6,11 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using Packwright.App.Services;
+using Packwright.App.ViewModels;
 using Packwright.Core;
 using Packwright.Core.Workflow;
 using Packwright.WinUI.Controls;
+using Packwright.WinUI.Views.Dialogs;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Packwright.WinUI.Services;
@@ -261,6 +264,42 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         dialog.PrimaryButtonText = "Apply update";
         dialog.CloseButtonText = "Cancel";
         return await TryShowDialogAsync(dialog) == ContentDialogResult.Primary;
+    }
+
+    public async Task<bool> ShowAsync(DialogViewModel model)
+    {
+        UserControl view = model switch
+        {
+            TemplateReviewViewModel template => new TemplateReviewView(template),
+            _ => throw new ArgumentException($"There's no dialog for {model.GetType().Name}.", nameof(model)),
+        };
+        if (CreateDialog(model.Title, view) is not { } dialog)
+        {
+            return false;
+        }
+
+        void Sync()
+        {
+            dialog.PrimaryButtonText = model.ConfirmLabel;
+            dialog.IsPrimaryButtonEnabled = model.CanConfirm;
+        }
+
+        void OnModelChanged(object? sender, PropertyChangedEventArgs e) => Sync();
+
+        dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        dialog.CloseButtonText = model.CloseLabel;
+        dialog.DefaultButton = model.ConfirmLabel.Length == 0 ? ContentDialogButton.Close : ContentDialogButton.Primary;
+        Sync();
+        model.PropertyChanged += OnModelChanged;
+        try
+        {
+            return await TryShowDialogAsync(dialog) == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            model.PropertyChanged -= OnModelChanged;
+            (view as IStoppableView)?.StopTracking();
+        }
     }
 
     public Task CopyTextAsync(string text)

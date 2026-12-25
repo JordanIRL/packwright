@@ -142,7 +142,10 @@ public partial class CompletionPromptOptions : ObservableObject
 public partial class RestartPromptOptions : ObservableObject
 {
     [ObservableProperty] public partial bool Enabled { get; set; }
+    // Blank uses the toolkit's own time. Saved even when blank, because leaving it out would bring these defaults back.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
     [ObservableProperty] public partial int? CountdownSeconds { get; set; } = 600;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
     [ObservableProperty] public partial int? CountdownNoHideSeconds { get; set; } = 60;
     [ObservableProperty] public partial bool NoCountdown { get; set; }
     [ObservableProperty] public partial bool SilentRestart { get; set; }

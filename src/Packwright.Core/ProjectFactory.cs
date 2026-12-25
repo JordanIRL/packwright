@@ -94,16 +94,7 @@ public static partial class ProjectFactory
         var analysis = InstallerAnalyzer.Analyze(installerPath);
         // Only apply deployment preferences to a new package. Adding a file to an
         // existing or imported project must not change its prompts or run context.
-        // New packages show the progress window in the bottom-right corner, let people move it,
-        // and show live progress (Windows Installer percentage for MSIs, elapsed time for EXEs).
-        project.Toolkit.BalloonNotifications = false;
-        foreach (var type in Enum.GetValues<DeploymentType>())
-        {
-            var progress = project.Experience.GetProgress(type);
-            progress.WindowLocation = "BottomRight";
-            progress.AllowMove = true;
-            progress.LiveProgress = true;
-        }
+        ApplyNewPackagePreferences(project);
         if (analysis.Framework == InstallerFramework.Squirrel)
         {
             project.Intune.InstallExperience = "user";
@@ -112,6 +103,23 @@ public static partial class ProjectFactory
 
         AddInstaller(project, installerPath, analysis, populateMetadata: true);
         return project;
+    }
+
+    /// <summary>
+    /// The preferences every new package starts with, whichever installer it's for: the progress window sits in the
+    /// bottom-right corner, people can move it, and it shows live progress (Windows Installer percentage for MSIs,
+    /// elapsed time for EXEs).
+    /// </summary>
+    public static void ApplyNewPackagePreferences(PackageProject project)
+    {
+        project.Toolkit.BalloonNotifications = false;
+        foreach (var type in Enum.GetValues<DeploymentType>())
+        {
+            var progress = project.Experience.GetProgress(type);
+            progress.WindowLocation = "BottomRight";
+            progress.AllowMove = true;
+            progress.LiveProgress = true;
+        }
     }
 
     /// <summary>

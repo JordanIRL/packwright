@@ -1,4 +1,6 @@
+using Packwright.App.ViewModels;
 using Packwright.Core;
+using Packwright.Core.Library;
 
 namespace Packwright.App.Services;
 
@@ -16,6 +18,9 @@ public interface IDialogs
 
     Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update);
 
+    /// <summary>Shows a dialog with its own content. Returns true when the person confirmed it.</summary>
+    Task<bool> ShowAsync(DialogViewModel dialog);
+
     Task CopyTextAsync(string text);
 }
 
@@ -32,5 +37,6 @@ public static class FileTypes
     public static readonly FileType ToolkitArchives = new("Toolkit archives", "*.zip", "*.7z");
     public static readonly FileType Images = new("Images", "*.png", "*.jpg", "*.jpeg");
     public static readonly FileType TaskbarIcons = new("Icons & images", "*.png", "*.jpg", "*.jpeg", "*.ico");
+    public static readonly FileType Templates = new("Packwright templates", "*" + TemplateFormat.FileExtension);
     public static readonly FileType AllFiles = new("All files", "*");
 }

@@ -286,12 +286,22 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="2">
                                             <TextBlock FontSize="16" FontWeight="SemiBold" Text="{x:Bind Title}" />
                                             <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Hint}" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind AddCommand}" VerticalAlignment="Center">
+                                        <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind SaveGroupCommand}" VerticalAlignment="Center"
+                                                Visibility="{x:Bind local:Bind.Visible(HasSteps), Mode=OneWay}"
+                                                ToolTipService.ToolTip="Save steps to add to other packages" AutomationProperties.Name="{x:Bind SaveGroupLabel}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <c:GlyphIcon IconKey="template" GlyphSize="14" />
+                                                <TextBlock Text="Save steps" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind AddCommand}" VerticalAlignment="Center"
+                                                AutomationProperties.Name="{x:Bind AddLabel}">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <c:GlyphIcon IconKey="plus" GlyphSize="14" />
                                                 <TextBlock Text="Add step" />
@@ -746,6 +756,8 @@
                                         Visibility="{x:Bind local:Bind.Visible(Vm.Palette.ShowCategories), Mode=OneWay}"
                                         AllowDrop="True" DragOver="OnRegistryDragOver" Drop="OnRegistryDrop"
                                         ToolTipService.ToolTip="Choose a registry export or drop one here" />
+                                <Button Content="Import group…" Command="{x:Bind Vm.Palette.ImportGroupCommand}"
+                                        ToolTipService.ToolTip="Add a .pwsteps file to your saved groups" />
                                 <Button Style="{StaticResource IconButtonStyle}"
                                         Command="{x:Bind Vm.Palette.CloseCommand}"
                                         ToolTipService.ToolTip="Close" AutomationProperties.Name="Close step picker">
@@ -775,7 +787,56 @@
                         </ScrollViewer>
                     </StackPanel>
                     <ScrollViewer Grid.Row="1">
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.Palette.Groups}" Margin="12,0,12,14">
+                        <StackPanel>
+                    <!-- Groups of steps saved from this or other packages -->
+                    <StackPanel Margin="12,4,12,0" Visibility="{x:Bind local:Bind.Visible(Vm.Palette.HasSavedGroups), Mode=OneWay}">
+                        <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Saved groups" Margin="10,8,0,6" />
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.Palette.SavedGroups}">
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:StepGroupRowViewModel">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Style="{StaticResource RowButtonStyle}" Padding="10,8" Command="{x:Bind AddCommand}" AutomationProperties.Name="{x:Bind AddLabel}">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <c:ToneBorder Width="30" Height="30" CornerRadius="7" Tone="AccentSoft" VerticalAlignment="Center">
+                                                    <c:GlyphIcon IconKey="template" GlyphSize="15" Tone="Accent" />
+                                                </c:ToneBorder>
+                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                    <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Style="{StaticResource CaptionStyle}" Text="{x:Bind CountText}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                        <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
+                                                ToolTipService.ToolTip="More actions" AutomationProperties.Name="{x:Bind ActionsLabel}">
+                                            <c:GlyphIcon IconKey="more" />
+                                            <Button.Flyout>
+                                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                    <MenuFlyoutItem Text="Rename…" Command="{x:Bind RenameCommand}" />
+                                                    <MenuFlyoutItem Text="Duplicate" Command="{x:Bind DuplicateCommand}" />
+                                                    <MenuFlyoutItem Text="Export…" Command="{x:Bind ExportCommand}" />
+                                                    <MenuFlyoutSeparator />
+                                                    <MenuFlyoutItem Text="Delete" Command="{x:Bind DeleteCommand}" />
+                                                </MenuFlyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </StackPanel>
+                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Margin="22,6,22,6" Message="{x:Bind Vm.Palette.SavedMessage, Mode=OneWay}"
+                             Visibility="{x:Bind local:Bind.Visible(Vm.Palette.HasSavedMessage), Mode=OneWay}" />
+                    <ItemsRepeater ItemsSource="{x:Bind Vm.Palette.Groups}" Margin="12,0,12,14">
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="vm:PaletteGroup">
                                     <StackPanel Margin="0,4,0,6">
@@ -817,6 +878,7 @@
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
+                    </StackPanel>
                     </ScrollViewer>
                 </Grid>
             </Border>

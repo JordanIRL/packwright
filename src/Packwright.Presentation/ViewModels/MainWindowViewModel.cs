@@ -38,6 +38,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Toolkits = toolkits;
         Extensions = extensions ?? new ExtensionLibrary(Path.Combine(settings.StorageFolder, "Extensions"));
         Templates = new TemplateLibraryViewModel(this);
+        StepGroups = new StepGroupLibraryViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
         Home = new HomeViewModel(this);
         RemediationsPage = new RemediationsPageViewModel(this);
@@ -240,6 +241,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     /// <summary>Named settings to start new packages with.</summary>
     public TemplateLibraryViewModel Templates { get; }
+
+    /// <summary>Deployment steps kept to add to other packages.</summary>
+    public StepGroupLibraryViewModel StepGroups { get; }
 
     public HomeViewModel Home { get; }
 

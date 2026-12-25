@@ -12,5 +12,10 @@ public abstract partial class DialogViewModel : ObservableObject
 
     [ObservableProperty] public partial bool CanConfirm { get; protected set; } = true;
 
+    /// <summary>Raised when the dialog has to close for something else, such as a file picker, before it's shown again.</summary>
+    public event Action? CloseRequested;
+
+    protected void RequestClose() => CloseRequested?.Invoke();
+
     public string CloseLabel => ConfirmLabel.Length == 0 ? "Close" : "Cancel";
 }

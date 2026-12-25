@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Views.Dialogs.DetailsDialogView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI">
+    <StackPanel Width="440" Spacing="10">
+        <TextBox Header="Name" MaxLength="100" Text="{x:Bind Vm.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Name" />
+        <TextBox Header="Description (optional)" MaxLength="1000" Text="{x:Bind Vm.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Description" />
+        <TextBlock Style="{StaticResource ErrorTextStyle}" Margin="0" Text="{x:Bind Vm.Problem, Mode=OneWay}"
+                   Visibility="{x:Bind local:Bind.Visible(Vm.HasProblem), Mode=OneWay}" />
+    </StackPanel>
+</UserControl>

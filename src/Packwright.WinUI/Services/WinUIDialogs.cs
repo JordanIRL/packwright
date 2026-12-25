@@ -271,6 +271,8 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         UserControl view = model switch
         {
             TemplateReviewViewModel template => new TemplateReviewView(template),
+            StepGroupReviewViewModel steps => new StepGroupReviewView(steps),
+            DetailsDialogViewModel details => new DetailsDialogView(details),
             _ => throw new ArgumentException($"There's no dialog for {model.GetType().Name}.", nameof(model)),
         };
         if (CreateDialog(model.Title, view) is not { } dialog)
@@ -286,11 +288,14 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
 
         void OnModelChanged(object? sender, PropertyChangedEventArgs e) => Sync();
 
+        void OnCloseRequested() => dialog.Hide();
+
         dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         dialog.CloseButtonText = model.CloseLabel;
         dialog.DefaultButton = model.ConfirmLabel.Length == 0 ? ContentDialogButton.Close : ContentDialogButton.Primary;
         Sync();
         model.PropertyChanged += OnModelChanged;
+        model.CloseRequested += OnCloseRequested;
         try
         {
             return await TryShowDialogAsync(dialog) == ContentDialogResult.Primary;
@@ -298,6 +303,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         finally
         {
             model.PropertyChanged -= OnModelChanged;
+            model.CloseRequested -= OnCloseRequested;
             (view as IStoppableView)?.StopTracking();
         }
     }

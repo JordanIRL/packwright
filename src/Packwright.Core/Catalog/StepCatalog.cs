@@ -1843,7 +1843,8 @@ public static class StepCatalog
             yield return ("Value", FormatRegistryValue(type, value, s.GetBool("LiteralData")));
             if (!string.IsNullOrEmpty(type))
             {
-                yield return ("Type", type);
+                // Known types are written bare. Imported scripts can use a variable instead, which still works in quotes.
+                yield return ("Type", RegistryTypes.Contains(type, StringComparer.OrdinalIgnoreCase) ? type : quote(type.Trim()));
             }
         }
 

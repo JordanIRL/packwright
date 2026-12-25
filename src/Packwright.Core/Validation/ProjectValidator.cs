@@ -538,6 +538,16 @@ public static class ProjectValidator
     {
         ValidateStepList(project, project.AllSteps(), issues, catalog, checkFilesOnDisk, extensionLibraryRoot);
 
+        // Rules are found again by name, so a second step with the same one changes the first rule instead of adding another.
+        foreach (var rule in project.AllSteps()
+            .Where(s => s.Step.Enabled && s.Step.Type == "firewall-set" && s.Step.Has("RuleName") && !s.Step.Condition.IsActive)
+            .GroupBy(s => (s.Type, Name: s.Step.Get("RuleName").Trim().ToUpperInvariant()))
+            .SelectMany(g => g.Skip(1)))
+        {
+            var area = rule.Type switch { DeploymentType.Install => IssueArea.Install, DeploymentType.Uninstall => IssueArea.Uninstall, _ => IssueArea.Repair };
+            issues.Add(new(IssueSeverity.Warning, area, $"{rule.Type} › {PhaseName(rule.Phase)}: the firewall rule \"{rule.Step.Get("RuleName").Trim()}\" is set by an earlier step too, so this one replaces it. Give it another name to keep both.", rule.Step));
+        }
+
         if (!project.Install.Main.Any(s => s.Enabled))
         {
             issues.Add(new(IssueSeverity.Warning, IssueArea.Install, "The Install phase has no steps, so nothing will be installed."));

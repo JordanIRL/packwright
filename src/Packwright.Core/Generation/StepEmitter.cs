@@ -29,7 +29,7 @@ public static class StepEmitter
             lines.Add($"## {Ps.Comment(summary)}");
             if (!string.IsNullOrWhiteSpace(step.Note))
             {
-                foreach (var noteLine in step.Note.Replace("\r\n", "\n").Split('\n'))
+                foreach (var noteLine in step.Note.ReplaceLineEndings("\n").Split('\n'))
                 {
                     lines.Add($"## {Ps.Comment(noteLine)}");
                 }

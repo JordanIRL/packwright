@@ -10,36 +10,24 @@ using Packwright.Core.Packaging;
 namespace Packwright.App.ViewModels;
 
 /// <summary>The saved package templates: managed under Settings, and chosen on Start for the next new package.</summary>
-public sealed partial class TemplateLibraryViewModel : ObservableObject
+public sealed partial class TemplateLibraryViewModel : SavedLibraryViewModel<PackageTemplate>
 {
     private static readonly ChoiceItem NoTemplate = new(string.Empty, "No template");
 
-    private readonly MainWindowViewModel _main;
     private HashSet<Guid> _unreadable = [];
     private Guid? _chosen;
 
     public TemplateLibraryViewModel(MainWindowViewModel main)
+        : base(main, "Templates", new TemplateFormat())
     {
-        _main = main;
-        Library = new SavedLibrary<PackageTemplate>(Path.Combine(main.Settings.StorageFolder, "Templates"), new TemplateFormat());
-
         // Refresh drops the choice again when the default template's file is gone.
         _chosen = Guid.TryParse(main.Settings.DefaultTemplateId, out var id) ? id : null;
         Refresh();
     }
 
-    internal SavedLibrary<PackageTemplate> Library { get; }
-
     public ObservableCollection<TemplateRowViewModel> Rows { get; } = [];
 
     public bool HasTemplates => Rows.Count > 0;
-
-    /// <summary>Says which saved files couldn't be read.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMessage))]
-    public partial string Message { get; private set; } = string.Empty;
-
-    public bool HasMessage => Message.Length > 0;
-
     // ------------------------------------------------------------------ the choice on Start
 
     public IReadOnlyList<ChoiceItem> Choices { get; private set; } = [NoTemplate];
@@ -66,12 +54,12 @@ public sealed partial class TemplateLibraryViewModel : ObservableObject
     public bool HasChoices => Choices.Count > 1;
 
     /// <summary>The default template, including one whose file is there but can't be read, so it's never skipped silently.</summary>
-    private Guid? DefaultId => Guid.TryParse(_main.Settings.DefaultTemplateId, out var id) && Exists(id) ? id : null;
+    private Guid? DefaultId => Guid.TryParse(Main.Settings.DefaultTemplateId, out var id) && Exists(id) ? id : null;
 
     private bool Exists(Guid id) => _unreadable.Contains(id) || Rows.Any(r => r.Template.Id == id);
 
     /// <summary>The version of the toolkit a new package is built with, or null before one is added.</summary>
-    internal string? ToolkitVersion => _main.SettingsPage.DefaultToolkit?.Version;
+    internal string? ToolkitVersion => Main.SettingsPage.DefaultToolkit?.Version;
 
     /// <summary>
     /// The template chosen on Start, read again now. When it can't be used any more, asks whether to carry on without it.
@@ -99,7 +87,7 @@ public sealed partial class TemplateLibraryViewModel : ObservableObject
             reason = ex.Message;
         }
 
-        var answer = await _main.Dialogs.AskAsync("Start without the template?", $"Packwright can't use \"{name}\". {reason}", "Start without it", "Cancel");
+        var answer = await Main.Dialogs.AskAsync("Start without the template?", $"Packwright can't use \"{name}\". {reason}", "Start without it", "Cancel");
         Refresh();
         return (answer == 0, null);
     }
@@ -117,28 +105,19 @@ public sealed partial class TemplateLibraryViewModel : ObservableObject
 
     // ------------------------------------------------------------------ the library
 
-    /// <summary>Reads the templates again. Files that can't be read stay in the folder and are named in <see cref="Message"/>.</summary>
-    public void Refresh()
-    {
-        SavedListing<PackageTemplate> listing;
-        try
-        {
-            listing = Library.List();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Message = $"Couldn't read the templates folder: {ex.Message}";
-            return;
-        }
+    protected override FileType FileType => FileTypes.Templates;
 
+    protected override string DeleteMessage => "Packages you made with this template keep their settings. The template can't be brought back unless you exported it.";
+
+    protected override void OnListed(SavedListing<PackageTemplate> listing)
+    {
         Rows.Clear();
         foreach (var template in listing.Items)
         {
             Rows.Add(new TemplateRowViewModel(template, this));
         }
 
-        Message = listing.Unreadable.Count == 0 ? string.Empty
-            : string.Join("\n", listing.Unreadable.Select(u => $"{Path.GetFileName(u.Path)} can't be used: {u.Reason}"));
+
         _unreadable = listing.Unreadable.Select(u => Guid.ParseExact(Path.GetFileNameWithoutExtension(u.Path), "N")).ToHashSet();
         if (_chosen is { } id && !Exists(id))
         {
@@ -169,154 +148,56 @@ public sealed partial class TemplateLibraryViewModel : ObservableObject
         // Compare the package as it is now, so the preview doesn't change while the dialog is open.
         var template = PackageTemplate.Capture(project);
         Refresh();
-        var review = new TemplateReviewViewModel(TemplateReviewMode.Save, template, Context(), Saved, project);
-        if (await _main.Dialogs.ShowAsync(review))
+        var review = new TemplateReviewViewModel(TemplateReviewMode.Save, template, Context(), Items, project);
+        if (await Main.Dialogs.ShowAsync(review))
         {
             var result = review.Result;
             if (await TryAsync("Couldn't save the template", () => Library.Save(result)))
             {
-                _main.ShowToast($"Saved the template \"{result.Name}\".");
+                Main.ShowToast($"Saved the template \"{result.Name}\".");
             }
         }
     }
 
-    [RelayCommand]
-    private async Task Import()
+    protected override async Task<PackageTemplate?> ReviewImportAsync(PackageTemplate item)
     {
-        if (await _main.Dialogs.OpenFileAsync("Choose a template", FileTypes.Templates) is { } path)
-        {
-            await ImportAsync(path);
-        }
+        var review = new TemplateReviewViewModel(TemplateReviewMode.Import, item, Context(), Items);
+        return await Main.Dialogs.ShowAsync(review) ? review.Result : null;
     }
 
-    /// <summary>Shows a template from a file and adds it once it's confirmed. A file that can't be read changes nothing.</summary>
-    internal async Task ImportAsync(string path)
+    protected override void OnDeleted(PackageTemplate item)
     {
-        PackageTemplate? template = null;
-        if (!await TryAsync("Couldn't import the template", () => template = Library.ReadExported(path), Path.GetFileName(path)))
+        if (Main.Settings.DefaultTemplateId == Key(item.Id))
         {
-            return;
-        }
-
-        var review = new TemplateReviewViewModel(TemplateReviewMode.Import, template!, Context(), Saved);
-        if (await _main.Dialogs.ShowAsync(review))
-        {
-            var result = review.Result;
-            if (await TryAsync("Couldn't import the template", () => Library.Save(result)))
-            {
-                _main.ShowToast($"Added the template \"{result.Name}\".");
-            }
-        }
-    }
-
-    [RelayCommand]
-    private void OpenFolder()
-    {
-        try
-        {
-            Directory.CreateDirectory(Library.Root);
-            Shell.OpenFolder(Library.Root);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _main.ShowToast($"Couldn't open the templates folder: {ex.Message}");
+            Main.Settings.DefaultTemplateId = string.Empty;
+            Main.Settings.Save();
         }
     }
 
     internal async Task PreviewAsync(TemplateRowViewModel row) =>
-        await _main.Dialogs.ShowAsync(new TemplateReviewViewModel(TemplateReviewMode.View, row.Template, Context(), Saved));
-
-    internal async Task RenameAsync(TemplateRowViewModel row)
-    {
-        var review = new TemplateReviewViewModel(TemplateReviewMode.Rename, row.Template, Context(), Saved);
-        if (await _main.Dialogs.ShowAsync(review))
-        {
-            await TryAsync("Couldn't rename the template", () => Library.Rename(row.Template.Id, review.Name, review.Description));
-        }
-    }
-
-    internal async Task DuplicateAsync(TemplateRowViewModel row)
-    {
-        PackageTemplate? copy = null;
-        if (await TryAsync("Couldn't duplicate the template", () => copy = Library.Duplicate(row.Template.Id)))
-        {
-            _main.ShowToast($"Added \"{copy!.Name}\".");
-        }
-    }
-
-    internal async Task ExportAsync(TemplateRowViewModel row)
-    {
-        var path = await _main.Dialogs.SaveFileAsync(
-            "Export template",
-            PackageBuilder.SafeFileName(row.Name) + TemplateFormat.FileExtension,
-            TemplateFormat.FileExtension.TrimStart('.'),
-            FileTypes.Templates);
-        if (path is not null && await TryAsync("Couldn't export the template", () => Library.Export(row.Template, path)))
-        {
-            _main.ShowToast($"Exported \"{row.Name}\".");
-        }
-    }
-
-    internal async Task DeleteAsync(TemplateRowViewModel row)
-    {
-        var answer = await _main.Dialogs.AskAsync($"Delete \"{row.Name}\"?", "Packages you made with this template keep their settings. The template can't be brought back unless you exported it.", "Delete", "Cancel");
-        if (answer != 0 || !await TryAsync("Couldn't delete the template", () => Library.Delete(row.Template.Id)))
-        {
-            return;
-        }
-
-        if (_main.Settings.DefaultTemplateId == Key(row.Template.Id))
-        {
-            _main.Settings.DefaultTemplateId = string.Empty;
-            _main.Settings.Save();
-        }
-
-        _main.ShowToast($"Deleted \"{row.Name}\".");
-    }
+        await Main.Dialogs.ShowAsync(new TemplateReviewViewModel(TemplateReviewMode.View, row.Template, Context(), Items));
 
     /// <summary>Makes the template the one Start offers first, or goes back to starting without one.</summary>
     internal void SetDefault(TemplateRowViewModel row, bool isDefault)
     {
         // Start follows the default until something else is chosen there.
         var follows = _chosen == DefaultId;
-        _main.Settings.DefaultTemplateId = isDefault ? Key(row.Template.Id) : string.Empty;
-        _main.Settings.Save();
+        Main.Settings.DefaultTemplateId = isDefault ? Key(row.Template.Id) : string.Empty;
+        Main.Settings.Save();
         _chosen = follows ? DefaultId : _chosen;
         RefreshDefault();
         RaiseChoice();
     }
-
-    private IReadOnlyList<PackageTemplate> Saved => Rows.Select(r => r.Template).ToList();
 
     private static string Key(Guid? id) => id?.ToString("N") ?? string.Empty;
 
     /// <summary>A new package as Settings leaves it, to compare templates with.</summary>
     private TemplateContext Context()
     {
-        var start = ProjectFactory.CreateEmpty(_main.Settings.Author, _main.Settings.Company);
+        var start = ProjectFactory.CreateEmpty(Main.Settings.Author, Main.Settings.Company);
         ProjectFactory.ApplyNewPackagePreferences(start);
-        _main.Settings.ApplyToNewPackage(start);
-        return new TemplateContext(start, ToolkitVersion, name => ExtensionLibrary.ResolvePath(name, null, _main.Extensions.Root) is not null);
-    }
-
-    /// <summary>Runs a change to the library, says why when it fails, and shows the templates as they are now.</summary>
-    private async Task<bool> TryAsync(string title, Action action, string? file = null)
-    {
-        string error;
-        try
-        {
-            action();
-            Refresh();
-            return true;
-        }
-        catch (Exception ex) when (SavedLibrary<PackageTemplate>.IsReadError(ex) || ex is InvalidOperationException or ArgumentException)
-        {
-            error = file is null ? ex.Message : $"{file}: {ex.Message}";
-        }
-
-        Refresh();
-        await _main.Dialogs.AskAsync(title, error, "OK");
-        return false;
+        Main.Settings.ApplyToNewPackage(start);
+        return new TemplateContext(start, ToolkitVersion, name => ExtensionLibrary.ResolvePath(name, null, Main.Extensions.Root) is not null);
     }
 
     private void RefreshDefault()
@@ -369,14 +250,14 @@ public sealed partial class TemplateRowViewModel(PackageTemplate template, Templ
     private Task Preview() => owner.PreviewAsync(this);
 
     [RelayCommand]
-    private Task Rename() => owner.RenameAsync(this);
+    private Task Rename() => owner.RenameAsync(Template);
 
     [RelayCommand]
-    private Task Duplicate() => owner.DuplicateAsync(this);
+    private Task Duplicate() => owner.DuplicateAsync(Template);
 
     [RelayCommand]
-    private Task Export() => owner.ExportAsync(this);
+    private Task Export() => owner.ExportAsync(Template);
 
     [RelayCommand]
-    private Task Delete() => owner.DeleteAsync(this);
+    private Task Delete() => owner.DeleteAsync(Template);
 }

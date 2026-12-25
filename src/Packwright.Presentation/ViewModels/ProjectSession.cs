@@ -264,6 +264,14 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         return session;
     }
 
+    /// <summary>Checks a project with the toolkit and extensions in use, for example a copy with steps that may be added.</summary>
+    internal List<ValidationIssue> Validate(PackageProject project, bool checkGeneratedScript = true)
+    {
+        var toolkit = _getToolkit?.Invoke();
+        return ProjectValidator.Validate(project, checkGeneratedScript: checkGeneratedScript, catalog: PsadtCommandCatalog.ForToolkit(toolkit?.Path),
+            toolkitVersion: toolkit?.Version, extensionLibraryRoot: _getExtensionLibraryRoot?.Invoke());
+    }
+
     public string? FilePath => Project.FilePath;
 
     public string DisplayName => string.IsNullOrWhiteSpace(Project.App.NameWithVersion)
@@ -307,9 +315,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
         _lastSnapshot = snapshot;
         IsDirty = snapshot != _savedSnapshot;
-        var toolkit = _getToolkit?.Invoke();
-        var catalog = PsadtCommandCatalog.ForToolkit(toolkit?.Path);
-        var issues = ProjectValidator.Validate(Project, catalog: catalog, toolkitVersion: toolkit?.Version, extensionLibraryRoot: _getExtensionLibraryRoot?.Invoke());
+        var issues = Validate(Project);
         var ordered = issues.OrderByDescending(i => i.Severity).ToList();
         Volatile.Write(ref _errorCount, ordered.Count(i => i.Severity == IssueSeverity.Error));
         Volatile.Write(ref _warningCount, ordered.Count(i => i.Severity == IssueSeverity.Warning));

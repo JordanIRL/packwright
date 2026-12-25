@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
+using Packwright.Core.Library;
 using Packwright.Core.Models;
 
 namespace Packwright.App.ViewModels;
@@ -51,6 +52,8 @@ public sealed partial class FlowPageViewModel : PageViewModel
     };
 
     public ProjectSession Session => _session;
+
+    internal MainWindowViewModel Main => _main;
 
     public ObservableCollection<PhaseViewModel> Phases { get; }
 
@@ -286,6 +289,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
     public void OpenPalette(PhaseViewModel phase)
     {
+        _main.StepGroups.Refresh();
         Palette.TargetPhase = phase;
         Palette.SelectedCategory = string.Empty;
         Palette.SearchText = string.Empty;
@@ -300,7 +304,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
     {
         if (Palette.TargetPhase is not { } phase || entries.Count == 0 || Session.Project.RemediationOnly)
             return;
-        var index = phase.SelectedStep is { } after ? phase.Steps.IndexOf(after) + 1 : phase.Steps.Count;
+        var index = phase.InsertIndex;
         StepViewModel? first = null;
         foreach (var entry in entries)
         {
@@ -314,6 +318,63 @@ public sealed partial class FlowPageViewModel : PageViewModel
         OnPropertyChanged(nameof(StepCount));
     }
 
+    /// <summary>
+    /// Adds steps in order at the current position, with the files they need. When one can't be added, none of them are.
+    /// </summary>
+    internal void InsertSteps(PhaseViewModel phase, IReadOnlyList<Step> steps, IReadOnlyList<PackageFile> files)
+    {
+        if (steps.Count == 0)
+        {
+            return;
+        }
+
+        var project = _session.Project;
+        var index = phase.InsertIndex;
+        var rows = new List<StepViewModel>();
+        try
+        {
+            foreach (var file in files)
+            {
+                project.Files.Add(file);
+            }
+
+            foreach (var step in steps)
+            {
+                rows.Add(phase.Insert(step, index + rows.Count));
+            }
+        }
+        catch
+        {
+            foreach (var step in steps)
+            {
+                project.GetFlow(Type).Get(phase.Phase).Remove(step);
+            }
+
+            foreach (var row in rows)
+            {
+                row.Detach();
+            }
+
+            foreach (var file in files)
+            {
+                project.Files.Remove(file);
+            }
+
+            phase.SyncFromModel();
+            throw;
+        }
+
+        // The next step or group goes after these, not between them.
+        SelectedStep = rows[^1];
+        Palette.IsOpen = false;
+        OnPropertyChanged(nameof(StepCount));
+        _main.RefreshSession(force: true);
+        if (files.Count > 0)
+        {
+            _main.CheckSourcesInBackground(_session);
+        }
+    }
+
     public void AddStep(StepDefinition definition, PhaseViewModel phase)
     {
         var step = StepCatalog.Create(definition.Id);
@@ -322,7 +383,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
             step.Set("Action", "Uninstall");
         }
 
-        var vm = phase.Insert(step, phase.SelectedStep is { } after ? phase.Steps.IndexOf(after) + 1 : phase.Steps.Count);
+        var vm = phase.Insert(step, phase.InsertIndex);
         SelectedStep = vm;
         Palette.IsOpen = false;
         OnPropertyChanged(nameof(StepCount));
@@ -520,6 +581,15 @@ public sealed partial class PhaseViewModel : ObservableObject
 
     public bool IsEmpty => Steps.Count == 0 && !HasToolkitBefore && !HasToolkitAfter;
 
+    public bool HasSteps => Steps.Count > 0;
+
+    /// <summary>Where new steps go: after the selected step, or at the end.</summary>
+    internal int InsertIndex => SelectedStep is { } after ? Steps.IndexOf(after) + 1 : Steps.Count;
+
+    public string AddLabel => $"Add step to {Title}";
+
+    public string SaveGroupLabel => $"Save steps from {Title} to reuse";
+
     partial void OnSelectedStepChanged(StepViewModel? value)
     {
         if (value is not null && _page.SelectedStep != value)
@@ -535,7 +605,7 @@ public sealed partial class PhaseViewModel : ObservableObject
         var vm = existing ?? new StepViewModel(_page.Session, step, Phase);
         vm.Phase = Phase;
         Steps.Insert(index, vm);
-        OnPropertyChanged(nameof(IsEmpty));
+        RaiseStepsChanged();
         return vm;
     }
 
@@ -548,7 +618,7 @@ public sealed partial class PhaseViewModel : ObservableObject
             SelectedStep = null;
         }
 
-        OnPropertyChanged(nameof(IsEmpty));
+        RaiseStepsChanged();
     }
 
     public void Move(int from, int to)
@@ -591,12 +661,22 @@ public sealed partial class PhaseViewModel : ObservableObject
             SelectedStep = null;
         }
 
-        OnPropertyChanged(nameof(IsEmpty));
+        RaiseStepsChanged();
         return true;
+    }
+
+    private void RaiseStepsChanged()
+    {
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasSteps));
+        SaveGroupCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]
     private void Add() => _page.OpenPalette(this);
+
+    [RelayCommand(CanExecute = nameof(HasSteps))]
+    private Task SaveGroup() => _page.Main.StepGroups.SaveFromAsync(_page.Session.Project, this);
 }
 
 public sealed record ToolkitAction(string Title, string Detail, string Icon, DetectionRule? Marker = null, ExperienceTab? ExperienceTab = null)
@@ -629,6 +709,20 @@ public sealed partial class StepPaletteViewModel : ObservableObject
 
     public ObservableCollection<PaletteCategoryChip> Categories { get; } = [];
 
+    /// <summary>The key of the category that lists only saved groups.</summary>
+    private const string SavedCategory = "saved";
+
+    /// <summary>Saved groups that match the search.</summary>
+    public ObservableCollection<StepGroupRowViewModel> SavedGroups { get; } = [];
+
+    public bool HasSavedGroups => SavedGroups.Count > 0;
+
+    public string SavedMessage => _page.Main.StepGroups.Message;
+
+    public bool HasSavedMessage => SavedMessage.Length > 0;
+
+    internal FlowPageViewModel Page => _page;
+
     public bool ShowCategories => !_page.Session.Project.RemediationOnly;
 
     public string TargetText => TargetPhase is null ? string.Empty : $"Adds to \"{TargetPhase.Title}\"";
@@ -658,10 +752,26 @@ public sealed partial class StepPaletteViewModel : ObservableObject
                 && d.Matches(SearchText))
             .ToList();
 
+        var saved = _page.Main.StepGroups.Items.Where(g => g.Matches(SearchText)).ToList();
+        SavedGroups.Clear();
+        foreach (var group in saved.Where(_ => remediationOnly || SelectedCategory is "" or SavedCategory))
+        {
+            SavedGroups.Add(new StepGroupRowViewModel(group, this));
+        }
+
+        OnPropertyChanged(nameof(HasSavedGroups));
+        OnPropertyChanged(nameof(SavedMessage));
+        OnPropertyChanged(nameof(HasSavedMessage));
+
         Categories.Clear();
         if (!remediationOnly)
         {
             Categories.Add(new PaletteCategoryChip(string.Empty, $"All ({allEligible.Count})", string.IsNullOrEmpty(SelectedCategory)));
+            if (saved.Count > 0 || SelectedCategory == SavedCategory)
+            {
+                Categories.Add(new PaletteCategoryChip(SavedCategory, $"Saved groups ({saved.Count})", SelectedCategory == SavedCategory));
+            }
+
             foreach (var category in StepCategories.Ordered)
             {
                 var count = allEligible.Count(d => d.Category == category);
@@ -701,6 +811,13 @@ public sealed partial class StepPaletteViewModel : ObservableObject
         {
             _page.AddStep(item.Definition, TargetPhase);
         }
+    }
+
+    [RelayCommand]
+    private async Task ImportGroup()
+    {
+        await _page.Main.StepGroups.ImportCommand.ExecuteAsync(null);
+        Refresh();
     }
 
     [RelayCommand]

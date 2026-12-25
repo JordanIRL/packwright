@@ -15,9 +15,6 @@ public enum TemplateReviewMode
     /// <summary>Look through a template from a file before adding it.</summary>
     Import,
 
-    /// <summary>Change the name and description.</summary>
-    Rename,
-
     /// <summary>See what a template changes.</summary>
     View,
 }
@@ -51,7 +48,6 @@ public sealed partial class TemplateReviewViewModel : DialogViewModel
     {
         TemplateReviewMode.Save => "Save as template",
         TemplateReviewMode.Import => "Import template",
-        TemplateReviewMode.Rename => "Rename template",
         _ => _template.Name,
     };
 
@@ -59,15 +55,10 @@ public sealed partial class TemplateReviewViewModel : DialogViewModel
     {
         TemplateReviewMode.Save => "Choose what new packages should reuse. The groups you changed in this package are ticked.",
         TemplateReviewMode.Import => "Check what this template changes in a new package before you add it.",
-        TemplateReviewMode.Rename => string.Empty,
         _ => string.IsNullOrWhiteSpace(_template.Description) ? "What this template changes in a new package." : _template.Description,
     };
 
-    public bool HasIntro => Intro.Length > 0;
-
     public bool CanEditDetails => Mode != TemplateReviewMode.View;
-
-    public bool ShowSections => Mode != TemplateReviewMode.Rename;
 
     public bool CanChooseSections => Mode is TemplateReviewMode.Save or TemplateReviewMode.Import;
 
@@ -130,7 +121,6 @@ public sealed partial class TemplateReviewViewModel : DialogViewModel
         ConfirmLabel = Mode switch
         {
             TemplateReviewMode.Import => "Add template",
-            TemplateReviewMode.Rename => "Rename",
             _ => replaces is null ? "Save template" : "Replace template",
         };
 

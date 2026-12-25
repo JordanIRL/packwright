@@ -2,7 +2,6 @@ using Packwright.App.Services;
 using Packwright.App.ViewModels;
 using Packwright.Core.Library;
 using Packwright.Core.Models;
-using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 
 namespace Packwright.Core.Tests;
@@ -11,106 +10,19 @@ namespace Packwright.Core.Tests;
 [Collection("Presentation")]
 public sealed class TemplateWorkflowTests : IDisposable
 {
-    private sealed class TestUiPlatform : UiPlatform
-    {
-        public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new NoOpTimer();
-
-        public override void Post(Action action) => action();
-
-        public override void ApplyTheme(string theme)
-        {
-        }
-
-        private sealed class NoOpTimer : IUiTimer
-        {
-            public void Start()
-            {
-            }
-
-            public void Stop()
-            {
-            }
-        }
-    }
-
-    private sealed class Dialogs : IDialogs
-    {
-        public string? OpenPath { get; set; }
-
-        public string? SavePath { get; set; }
-
-        public int Answer { get; set; }
-
-        /// <summary>Works the dialog the way a person would. True confirms it.</summary>
-        public Func<TemplateReviewViewModel, bool> Review { get; set; } = _ => false;
-
-        public List<(string Title, string Message)> Asked { get; } = [];
-
-        public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult(OpenPath);
-
-        public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types) => Task.FromResult(SavePath);
-
-        public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
-
-        public Task<int> AskAsync(string title, string message, params string[] buttons)
-        {
-            Asked.Add((title, message));
-            return Task.FromResult(Answer);
-        }
-
-        public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(true);
-
-        public Task<bool> ShowAsync(DialogViewModel dialog)
-        {
-            var review = Assert.IsType<TemplateReviewViewModel>(dialog);
-            var confirmed = Review(review);
-            Assert.True(!confirmed || review.CanConfirm, "The dialog was confirmed while its button was off.");
-            return Task.FromResult(confirmed);
-        }
-
-        public Task CopyTextAsync(string text) => Task.CompletedTask;
-    }
-
-    private readonly TestPaths.TempDirectory _work = TestPaths.Temp();
-    private readonly Dialogs _dialogs = new();
+    private readonly AppHarness _app = new();
+    private readonly FakeDialogs _dialogs;
     private readonly AppSettings _settings;
     private readonly MainWindowViewModel _vm;
+    private readonly string _work;
 
-    public TemplateWorkflowTests()
-    {
-        UiPlatform.Current = new TestUiPlatform();
-        var toolkits = new ToolkitLibrary(Path.Combine(_work, "Toolkits"));
-        AddToolkit(toolkits, "4.1.8");
-        AddToolkit(toolkits, "4.2.0");
-        _settings = new AppSettings { StorageFolder = _work, DefaultToolkitVersion = "4.1.8", Author = "Packaging team", Company = "Contoso IT" };
-        _vm = new MainWindowViewModel(_dialogs, _settings, toolkits);
-    }
+    public TemplateWorkflowTests() => (_dialogs, _settings, _vm, _work) = (_app.Dialogs, _app.Settings, _app.Vm, _app.Work);
 
-    public void Dispose()
-    {
-        _vm.Dispose();
-        _work.Dispose();
-    }
+    public void Dispose() => _app.Dispose();
 
-    private void AddToolkit(ToolkitLibrary library, string version)
-    {
-        var folder = Path.Combine(_work, "src-" + version);
-        Directory.CreateDirectory(Path.Combine(folder, "PSAppDeployToolkit"));
-        File.WriteAllBytes(Path.Combine(folder, "Invoke-AppDeployToolkit.exe"), [0x4D, 0x5A]);
-        File.WriteAllText(Path.Combine(folder, "PSAppDeployToolkit", "PSAppDeployToolkit.psd1"), $"@{{ ModuleVersion = '{version}' }}");
-        library.Import(folder);
-    }
+    private void UseToolkit(string version) => _app.UseToolkit(version);
 
-    private void UseToolkit(string version) => _vm.SettingsPage.Toolkits.Single(t => t.Version == version).MakeDefaultCommand.Execute(null);
-
-    /// <summary>Creates a package the way Start does, without looking its installer up online.</summary>
-    private async Task<PackageProject> CreateAsync(string installer)
-    {
-        await _vm.Home.OpenDroppedAsync(installer);
-        _vm.GoToSection("installer");
-        Assert.IsType<InstallerHubViewModel>(_vm.CurrentPage).Installer.StopChecks();
-        return _vm.Session!.Project;
-    }
+    private Task<PackageProject> CreateAsync(string installer) => _app.CreateAsync(installer);
 
     private async Task<PackageProject> ConfiguredMsiAsync()
     {
@@ -125,7 +37,7 @@ public sealed class TemplateWorkflowTests : IDisposable
 
     private async Task<TemplateRowViewModel> SaveTemplateAsync(string name, params TemplateSection[] sections)
     {
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             review.Name = name;
             foreach (var section in review.Sections.Where(_ => sections.Length > 0))
@@ -134,31 +46,16 @@ public sealed class TemplateWorkflowTests : IDisposable
             }
 
             return true;
-        };
+        });
         await _vm.SaveAsTemplateCommand.ExecuteAsync(null);
-        _dialogs.Review = _ => false;
+        _dialogs.Ignore();
         return _vm.Templates.Rows.Single(r => r.Name == name);
     }
 
     private void Choose(string? name) =>
         _vm.Templates.SelectedChoice = _vm.Templates.Choices.Single(c => c.Display == (name ?? "No template"));
 
-    /// <summary>The project as text without the values that differ each time one is made.</summary>
-    private static string Comparable(PackageProject project)
-    {
-        var copy = ProjectSerializer.Snapshot(project);
-        foreach (var (_, _, step) in copy.AllSteps())
-        {
-            step.Id = Guid.Empty;
-        }
-
-        foreach (var file in copy.Files)
-        {
-            file.Analysis = null;
-        }
-
-        return ProjectSerializer.Serialize(copy);
-    }
+    private static string Comparable(PackageProject project) => AppHarness.Comparable(project);
 
     [Fact]
     public async Task ATemplateFromAnMsiOnlyChangesTheChosenSettingsOfAnUnrelatedExe()
@@ -171,13 +68,13 @@ public sealed class TemplateWorkflowTests : IDisposable
 
         // The groups changed in the package are offered. The account comes from the installer, so it isn't.
         TemplateReviewViewModel? shown = null;
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             shown = review;
             Assert.False(review.CanConfirm);
             review.Name = "User-facing upgrade";
             return true;
-        };
+        });
         await _vm.SaveAsTemplateCommand.ExecuteAsync(null);
         Assert.Equal([TemplateSection.Prompts, TemplateSection.Branding, TemplateSection.Logging], shown!.Sections.Where(s => s.IsIncluded).Select(s => s.Section));
         Assert.Equal("Saved the template \"User-facing upgrade\".", _vm.Toast);
@@ -239,13 +136,13 @@ public sealed class TemplateWorkflowTests : IDisposable
         _vm.RefreshSession(force: true);
         Assert.DoesNotContain(_vm.Session!.Issues, i => i.Message.Contains("4.2", StringComparison.Ordinal));
         var previews = 0;
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             previews++;
             Assert.Contains(review.Sections.SelectMany(s => s.Lines), l => l.Value == "Yes (left out: needs toolkit 4.2, you use 4.1.8)");
             Assert.False(review.CanEditDetails || review.CanChooseSections);
             return false;
-        };
+        });
         await _vm.Templates.PreviewChoiceCommand.ExecuteAsync(null);
         Assert.Equal(1, previews);
 
@@ -266,14 +163,14 @@ public sealed class TemplateWorkflowTests : IDisposable
         await ConfiguredMsiAsync();
         await SaveTemplateAsync("As System", TemplateSection.InstallAccount);
         var previews = 0;
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             previews++;
             var section = Assert.Single(review.Sections);
             Assert.Equal("Replaces the account each installer suggests", section.Summary);
             Assert.Equal("Install as: System", Assert.Single(section.Lines).Text);
             return false;
-        };
+        });
         Choose("As System");
         await _vm.Templates.PreviewChoiceCommand.ExecuteAsync(null);
         Assert.Equal(1, previews);
@@ -393,11 +290,11 @@ public sealed class TemplateWorkflowTests : IDisposable
         Assert.Equal(before, ProjectSerializer.Serialize(session.Project));
 
         // Cancel in the template dialog itself.
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             review.Name = "Never saved";
             return false;
-        };
+        });
         await _vm.SaveAsTemplateCommand.ExecuteAsync(null);
         Assert.Equal(["Kept"], _vm.Templates.Rows.Select(r => r.Name));
         Assert.Equal(before, ProjectSerializer.Serialize(session.Project));
@@ -460,7 +357,7 @@ public sealed class TemplateWorkflowTests : IDisposable
         var first = await SaveTemplateAsync("Standard");
         first.MakeDefaultCommand.Execute(null);
         project.Experience.InstallWelcome.DeferTimes = 9;
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             review.Name = " standard ";
             Assert.Equal("Replace template", review.ConfirmLabel);
@@ -473,7 +370,7 @@ public sealed class TemplateWorkflowTests : IDisposable
             Assert.False(review.CanConfirm);
             review.Sections[0].IsIncluded = true;
             return true;
-        };
+        });
         await _vm.SaveAsTemplateCommand.ExecuteAsync(null);
         var row = Assert.Single(_vm.Templates.Rows);
         Assert.Equal(first.Template.Id, row.Template.Id);
@@ -506,7 +403,7 @@ public sealed class TemplateWorkflowTests : IDisposable
 
         // The name is free by default, and one that's taken can't be used.
         _dialogs.OpenPath = _dialogs.SavePath;
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             Assert.Equal("Shared (2)", review.Name);
             review.Name = "shared";
@@ -514,7 +411,7 @@ public sealed class TemplateWorkflowTests : IDisposable
             Assert.Contains("already a template", review.Notice);
             review.Name = "From a colleague";
             return true;
-        };
+        });
         await _vm.Templates.ImportCommand.ExecuteAsync(null);
         Assert.Equal(["From a colleague", "Shared"], _vm.Templates.Rows.Select(r => r.Name));
         Assert.Equal(before, ProjectSerializer.Serialize(_vm.Session!.Project));
@@ -529,13 +426,15 @@ public sealed class TemplateWorkflowTests : IDisposable
         await _vm.Templates.Rows.Single().DuplicateCommand.ExecuteAsync(null);
         Assert.Equal(["One", "One copy"], _vm.Templates.Rows.Select(r => r.Name));
 
-        _dialogs.Review = review =>
+        _dialogs.On<DetailsDialogViewModel>(details =>
         {
-            Assert.False(review.ShowSections);
-            review.Name = "Renamed";
-            review.Description = "For user-facing apps";
+            details.Name = "one COPY";
+            Assert.False(details.CanConfirm);
+            Assert.Contains("already a template", details.Problem);
+            details.Name = "Renamed";
+            details.Description = "For user-facing apps";
             return true;
-        };
+        });
         await _vm.Templates.Rows[0].RenameCommand.ExecuteAsync(null);
         var row = _vm.Templates.Rows.Single(r => r.Name == "Renamed");
         Assert.True(row.IsDefault && row.HasDescription);
@@ -550,13 +449,13 @@ public sealed class TemplateWorkflowTests : IDisposable
         var project = await ConfiguredMsiAsync();
         project.Toolkit.Extensions.Add("PSAppDeployToolkit.Missing");
         project.Toolkit.LogPath = @$"C:\Logs\{project.App.Name}";
-        _dialogs.Review = review =>
+        _dialogs.On<TemplateReviewViewModel>(review =>
         {
             Assert.Contains("PSAppDeployToolkit.Missing", review.Sections.Single(s => s.Section == TemplateSection.Extensions).Note);
             Assert.Contains(project.App.Name, review.Sections.Single(s => s.Section == TemplateSection.Logging).Note);
             review.Name = "With an extension";
             return true;
-        };
+        });
         await _vm.SaveAsTemplateCommand.ExecuteAsync(null);
 
         // The package keeps the extension it needs and says it's missing, rather than building without it.

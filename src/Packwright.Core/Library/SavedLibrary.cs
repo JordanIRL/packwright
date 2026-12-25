@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Packwright.Core.Library;
 
 /// <summary>A file in the library that couldn't be read. It stays where it is.</summary>
@@ -76,6 +78,7 @@ public sealed class SavedLibrary<T>(string root, SavedFormat<T> format)
         // Read the text back first. Anything this version couldn't open again must not replace a saved item.
         var text = Format.Serialize(item);
         _ = Format.Deserialize(text);
+        CheckSize(Encoding.UTF8.GetByteCount(text));
         AtomicFile.WriteAllText(PathOf(item.Id), text);
     }
 
@@ -118,7 +121,12 @@ public sealed class SavedLibrary<T>(string root, SavedFormat<T> format)
         return item;
     }
 
-    public void Export(T item, string path) => AtomicFile.WriteAllText(path, Format.Serialize(item));
+    public void Export(T item, string path)
+    {
+        var text = Format.Serialize(item);
+        CheckSize(Encoding.UTF8.GetByteCount(text));
+        AtomicFile.WriteAllText(path, text);
+    }
 
     /// <summary>True for the errors a missing, locked, damaged or newer file causes.</summary>
     public static bool IsReadError(Exception ex) =>
@@ -126,13 +134,18 @@ public sealed class SavedLibrary<T>(string root, SavedFormat<T> format)
 
     internal string PathOf(Guid id) => Path.Combine(Root, id.ToString("N") + FileExtension);
 
+    private void CheckSize(long bytes)
+    {
+        if (bytes > SavedFormat<T>.MaxFileSize)
+        {
+            throw new FormatException($"It's larger than {SavedFormat<T>.MaxFileSize / (1024 * 1024)} MB, which is too big for a {Format.Noun}.");
+        }
+    }
+
     private T Load(string path, Guid id)
     {
         using var stream = File.OpenRead(path);
-        if (stream.Length > SavedFormat<T>.MaxFileSize)
-        {
-            throw new FormatException($"The file is larger than {SavedFormat<T>.MaxFileSize / (1024 * 1024)} MB, which is too big for a {Format.Noun}.");
-        }
+        CheckSize(stream.Length);
 
         using var reader = new StreamReader(stream);
         var item = Format.Deserialize(reader.ReadToEnd());

@@ -105,6 +105,6 @@ public static class InstallerSwitches
         return step;
     }
 
-    internal static bool IsSameFile(string stepPath, PackageFile file) =>
+    public static bool IsSameFile(string stepPath, PackageFile file) =>
         string.Equals(stepPath.Trim().Replace('/', '\\'), file.RelativeTarget, StringComparison.OrdinalIgnoreCase);
 }

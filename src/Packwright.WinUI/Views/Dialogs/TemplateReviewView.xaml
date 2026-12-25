@@ -7,8 +7,7 @@
              xmlns:vm="using:Packwright.App.ViewModels">
     <ScrollViewer MaxHeight="500" Padding="0,0,16,0">
         <StackPanel Width="620" Spacing="14">
-            <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="{x:Bind Vm.Intro}" TextWrapping="Wrap"
-                       Visibility="{x:Bind local:Bind.Visible(Vm.HasIntro)}" />
+            <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="{x:Bind Vm.Intro}" TextWrapping="Wrap" />
 
             <StackPanel Spacing="10" Visibility="{x:Bind local:Bind.Visible(Vm.CanEditDetails)}">
                 <TextBox x:Name="NameBox" Header="Name" MaxLength="100"
@@ -27,7 +26,7 @@
             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Message="{x:Bind Vm.UnknownText}"
                      Visibility="{x:Bind local:Bind.Visible(Vm.HasUnknown)}" />
 
-            <ItemsRepeater ItemsSource="{x:Bind Vm.Sections}" Visibility="{x:Bind local:Bind.Visible(Vm.ShowSections)}">
+            <ItemsRepeater ItemsSource="{x:Bind Vm.Sections}">
                 <ItemsRepeater.Layout>
                     <StackLayout Spacing="8" />
                 </ItemsRepeater.Layout>

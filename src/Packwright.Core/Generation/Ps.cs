@@ -231,6 +231,9 @@ public static class Ps
         return -1;
     }
 
+    /// <summary>Nobody nests expressions deeper by hand, and each level is parsed again, so more could hang the app.</summary>
+    private const int MaxNesting = 50;
+
     private static int FindClosingParen(string value, int openIndex)
     {
         var depth = 1;
@@ -335,6 +338,11 @@ public static class Ps
             if (c == '(')
             {
                 depth++;
+                if (depth > MaxNesting)
+                {
+                    return -1;
+                }
+
             }
             else if (c == ')')
             {

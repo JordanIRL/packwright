@@ -38,5 +38,5 @@ public sealed class ImportResult
 
     public bool Success => Format != ScriptFormat.Unknown;
 
-    internal void Add(IssueSeverity severity, string message, int line = 0) => Messages.Add(new ImportMessage(severity, message, line));
+    internal void Add(IssueSeverity severity, string message, int line = 0) => Messages.Add(new ImportMessage(severity, Validation.ScriptSyntax.Restore(message), line));
 }

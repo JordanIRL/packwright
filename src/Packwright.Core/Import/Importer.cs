@@ -99,13 +99,18 @@ internal sealed partial class Importer
     /// </summary>
     private void CarryOverVariables()
     {
-        // An if or a loop at the top can set a variable too, and has to come along as a whole.
+        // An if or a loop at the top can set a variable too, and has to come along as a whole. The part of a 3.x script that
+        // loads the toolkit isn't needed any more.
         var deployment = IsV3 ? ScriptImporter.FindV3DeploymentIf(_ast) : null;
         var statements = AtTheTop(_ast.EndBlock?.Statements ?? [], deployment)
             .Where(s => s is AssignmentStatementAst or IfStatementAst or SwitchStatementAst or LoopStatementAst or TryStatementAst or PipelineAst
-                && !Contains(s, deployment) && s.Find(a => a is CommandAst { InvocationOperator: TokenKind.Dot }, searchNestedScriptBlocks: true) is null)
+                && !Contains(s, deployment) && !TextAt(s.Extent).Contains("AppDeployToolkitMain", StringComparison.OrdinalIgnoreCase))
             .Select(s => (Names: ScriptVariables.SetBy(s).Select(ScriptSyntax.Restore).ToHashSet(StringComparer.OrdinalIgnoreCase), Statement: s))
             .ToList();
+        foreach (var (_, statement) in statements.Where(s => s.Names.Count == 0 && s.Statement.Find(a => a is CommandAst { InvocationOperator: TokenKind.Dot }, searchNestedScriptBlocks: true) is not null))
+        {
+            _result.Add(IssueSeverity.Warning, $"The script runs another script at its top, which wasn't imported: {TextAt(statement.Extent).ReplaceLineEndings("\n").Split('\n')[0]}. Steps that need something from it need a script step that runs it first.", statement.Extent.StartLineNumber);
+        }
 
         // The app's details can't be changed any more once the deployment runs, and every generated script sets the others.
         string[] details = ["adtSession", .. (IsV3 ? V3CommandMap.Variables.Keys : Enumerable.Empty<string>())];
@@ -121,17 +126,13 @@ internal sealed partial class Importer
         }
 
         statements.RemoveAll(s => s.Names.Count == 0 || mixed.Contains(s));
-        foreach (var (names, statement) in mixed.Where(m => _project.AllSteps().SelectMany(s => TextsOf(s.Step)).SelectMany(UsedVariables).Any(m.Names.Contains)))
-        {
-            _result.Add(IssueSeverity.Warning, $"The script sets {string.Join(", ", names.Select(n => "$" + n))} together with the app's details, so that part wasn't imported. Set what the steps need in a script step at the start of the deployment.", statement.Extent.StartLineNumber);
-        }
-
-        if (statements.Count == 0)
+        if (statements.Count + mixed.Count == 0)
         {
             return;
         }
 
         var carried = new List<string>();
+        var allNeeded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             var steps = _project.AllSteps().Where(s => s.Type == type).Select(s => s.Step).ToList();
@@ -149,6 +150,7 @@ internal sealed partial class Importer
                 }
             }
 
+            allNeeded.UnionWith(needed);
             var used = statements.Where(s => s.Names.Overlaps(needed)).ToList();
             if (used.Count == 0)
             {
@@ -156,18 +158,30 @@ internal sealed partial class Importer
             }
 
             // The step runs inside a function, where $script:Key isn't the same variable as $Key.
-            var scoped = steps.SelectMany(TextsOf).SelectMany(t => UsedVariable().Matches(t)).Where(m => m.Groups["scope"].Value.ToLowerInvariant() is "script" or "global")
+            var scoped = steps.SelectMany(TextsOf).Concat(used.Select(s => TextAt(s.Statement.Extent))).SelectMany(t => UsedVariable().Matches(t))
+                .Where(m => m.Groups["scope"].Value.ToLowerInvariant() is "script" or "global")
                 .Select(m => (Scope: m.Groups["scope"].Value.ToLowerInvariant(), Name: m.Groups["name"].Value))
-                .Where(v => needed.Contains(v.Name) && used.Any(s => s.Names.Contains(v.Name)) && !used.Any(s => TextAt(s.Statement.Extent).Contains($"${v.Scope}:{v.Name}", StringComparison.OrdinalIgnoreCase)))
-                .Distinct().Select(v => $"${v.Scope}:{v.Name} = ${v.Name}");
-            var step = StepCatalog.Create("custom", new Dictionary<string, string>
+                .DistinctBy(v => $"{v.Scope}:{v.Name}", StringComparer.OrdinalIgnoreCase).ToList();
+            var lines = new List<string>();
+            foreach (var (names, statement) in used)
             {
-                ["Script"] = string.Join('\n', used.Select(s => Dedent(IsV3 ? RewriteV3(s.Statement.Extent) : TextAt(s.Statement.Extent), s.Statement.Extent.StartColumnNumber - 1)).Concat(scoped)),
-            });
+                var set = statement.FindAll(a => a is AssignmentStatementAst, searchNestedScriptBlocks: true).SelectMany(a => ScriptVariables.Targets(((AssignmentStatementAst)a).Left))
+                    .Select(v => ScriptSyntax.Restore(v.VariablePath.UserPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                lines.Add(Dedent(IsV3 ? RewriteV3(statement.Extent) : TextAt(statement.Extent), statement.Extent.StartColumnNumber - 1));
+                lines.AddRange(scoped.Where(v => names.Contains(v.Name) && !set.Contains($"{v.Scope}:{v.Name}")).Select(v => $"${v.Scope}:{v.Name} = ${v.Name}"));
+            }
+
+            var step = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = string.Join('\n', lines) });
             step.Note = "Variables the script set before the deployment started.";
             _result.StepsToReview.Add(step.Id);
             _project.GetFlow(type).Pre.Insert(0, step);
             carried.AddRange(used.SelectMany(s => s.Names).Where(needed.Contains).Select(n => "$" + n).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !carried.Contains(n, StringComparer.OrdinalIgnoreCase)));
+        }
+
+        // Also when only something else that's set at the top is made from them.
+        foreach (var (names, statement) in mixed.Where(m => m.Names.Overlaps(allNeeded)))
+        {
+            _result.Add(IssueSeverity.Warning, $"The script sets {string.Join(", ", names.Select(n => "$" + n))} together with the app's details, so that part wasn't imported. Set what the steps need in a script step at the start of the deployment.", statement.Extent.StartLineNumber);
         }
 
         if (carried.Count > 0)
@@ -449,8 +463,11 @@ internal sealed partial class Importer
 
                     AddProcess(name, description);
                     break;
-                default:
+                case StringConstantExpressionAst or ExpandableStringExpressionAst:
                     AddProcess(PlainText(element), null);
+                    break;
+                default:
+                    _result.Add(IssueSeverity.Warning, $"The apps to close couldn't be read from {TextAt(element.Extent).ReplaceLineEndings("\n").Split('\n')[0]}. Add them under User experience → Welcome & apps.", element.Extent.StartLineNumber);
                     break;
             }
         }
@@ -1632,8 +1649,14 @@ internal sealed partial class Importer
                 return null;
             }
 
+            // In a field, several values in a variable would become one text.
+            if (catalogCommand?.Find(arg.Name)?.Type is { } takes && takes.EndsWith("[]", StringComparison.Ordinal) && !HoldsOneValue(arg.Value))
+            {
+                return null;
+            }
+
             var raw = definition.Id is "set-reg" && field.Name == "Value"
-                ? textList is not null ? string.Join('\n', textList) : RegistryValue(arg)
+                ? textList is not null ? string.Join('\n', textList) : RegistryValue(arg, ArgText(call, "Type"))
                 : (definition.Id is "new-mst" && field.Name == "TransformProperties") || (definition.Id is "ini-set-section" && field.Name == "Content")
                     ? KeyValueLines(arg)
                     : definition.Id == "restart-prompt" && field.Name is "CountdownSeconds" or "CountdownNoHideSeconds" or "SilentCountdownSeconds"
@@ -1737,7 +1760,7 @@ internal sealed partial class Importer
                 }
             }
 
-            var raw = field is null ? null : field.Name == "Value" ? RegistryValue(arg) : FieldValue(arg, field);
+            var raw = field is null ? null : field.Name == "Value" ? RegistryValue(arg, ArgText(innerCall, "Type")) : FieldValue(arg, field);
             if (field is null || raw is null)
             {
                 return null;
@@ -2515,9 +2538,11 @@ internal sealed partial class Importer
             case FieldKind.Minutes:
                 return SecondsOf(arg) is { } s ? (s / 60).ToString(CultureInfo.InvariantCulture) : null;
             case FieldKind.List:
-                return ListOf(arg.Value) is { } items ? string.Join('\n', items) : null;
-            case FieldKind.IntList or FieldKind.CsvStrings:
-                return ListOf(arg.Value) is { } values ? string.Join(", ", values) : null;
+                return ListOf(arg.Value) is { Count: > 0 } items && items.All(i => Ps.SplitList(i).SequenceEqual([i])) ? string.Join('\n', items) : null;
+            case FieldKind.IntList:
+                return IntListText(arg.Value) is { Length: > 0 } codes ? codes : null;
+            case FieldKind.CsvStrings:
+                return ListOf(arg.Value) is { Count: > 0 } values && values.All(v => Ps.SplitCsv(v).SequenceEqual([v])) ? string.Join(", ", values) : null;
             case FieldKind.Code:
                 return arg.Value is ScriptBlockExpressionAst block ? ScriptBlockBody(block) : null;
             case FieldKind.Choice:
@@ -2572,7 +2597,7 @@ internal sealed partial class Importer
         {
             var key = k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text;
             var val = ScriptImporter.PureExpression(v) is { } ve ? Scalar(ve) : null;
-            if (val is null)
+            if (val is null || val.Contains('\n') || val != val.Trim() || key.Contains('='))
             {
                 return null;
             }
@@ -2583,30 +2608,35 @@ internal sealed partial class Importer
         return string.Join('\n', lines);
     }
 
-    private string? RegistryValue(ParsedArg arg)
+    /// <summary>The value as a registry step has it, or null when the step would write something else than the script does.</summary>
+    private string? RegistryValue(ParsedArg arg, string? type)
     {
         if (arg.Raw is not null)
         {
             return arg.Raw;
         }
 
-        var value = Unwrap(arg.Value);
-        switch (value)
+        if (Unwrap(arg.Value) is not { } value)
         {
-            case null:
-                return null;
-            case ConvertExpressionAst convert when convert.Type.TypeName.FullName.Equals("byte[]", StringComparison.OrdinalIgnoreCase)
-                || convert.Type.TypeName.FullName.Equals("System.Byte[]", StringComparison.OrdinalIgnoreCase):
-                return string.Join(", ", Elements(convert.Child).Select(e => e.Extent.Text));
-            case ArrayLiteralAst or ArrayExpressionAst:
-                // A field with one item on each line can't hold these. Without variables, TextList takes care of them.
+            return null;
+        }
+
+        switch (type?.ToLowerInvariant())
+        {
+            case "binary" or "none":
+                // The field takes hexadecimal numbers, and 10 in a script is ten.
+                var items = value is ConvertExpressionAst { Type.TypeName: var name } convert && name.FullName.ToLowerInvariant() is "byte[]" or "system.byte[]" ? Elements(convert.Child) : Elements(value);
+                var bytes = items.Select(i => Unwrap(i) is ConstantExpressionAst { Value: int and >= 0 and <= 255 and var number } ? $"0x{number:X2}" : null).ToList();
+                return bytes.Contains(null) ? null : string.Join(", ", bytes);
+            case "multistring":
+                // A field with one item on each line can't hold them all. Without variables, TextList takes care of those.
                 return ListOf(value) is { } list && !list.Any(NeedsLiteralList) ? string.Join('\n', list) : null;
             default:
                 return Scalar(value);
         }
     }
 
-    private static bool NeedsLiteralList(string item) => item.Length == 0 || item.Contains(';') || item != item.Trim();
+    private static bool NeedsLiteralList(string item) => item.Length == 0 || item.AsSpan().ContainsAny(";\r\n") || item != item.Trim();
 
     /// <summary>
     /// The items of a list that only holds plain text, when a step has to keep them exactly as they are: [string[]] lists,
@@ -2617,7 +2647,7 @@ internal sealed partial class Importer
         var value = Unwrap(argument?.Value);
         var isTyped = value is ConvertExpressionAst { Type.TypeName: var type } && type.FullName.ToLowerInvariant() is "string[]" or "system.string[]";
         var list = isTyped ? Unwrap(((ConvertExpressionAst)value!).Child) : value;
-        if (list is not (ArrayLiteralAst or ArrayExpressionAst) || Elements(list).Select(Unwrap).ToList() is not { } items || !items.All(i => i is StringConstantExpressionAst))
+        if (list is not (ArrayLiteralAst or ArrayExpressionAst or StringConstantExpressionAst) || Elements(list).Select(Unwrap).ToList() is not { } items || !items.All(i => i is StringConstantExpressionAst))
         {
             return null;
         }
@@ -2775,6 +2805,11 @@ internal sealed partial class Importer
                             yield return e;
                         }
                     }
+                    else
+                    {
+                        // Only the device knows what a command returns, so this is something that nobody can read as a value.
+                        yield return arrayExpression;
+                    }
                 }
 
                 break;
@@ -2789,7 +2824,7 @@ internal sealed partial class Importer
         var items = new List<string>();
         foreach (var element in Elements(value))
         {
-            if (Scalar(element) is not { } text)
+            if (!HoldsOneValue(element) || Scalar(element) is not { } text)
             {
                 return null;
             }
@@ -2798,6 +2833,35 @@ internal sealed partial class Importer
         }
 
         return items;
+    }
+
+    private static readonly HashSet<string> ToolkitLists = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "_", "PSItem", "args", "input", "Error", "Matches", "envLogicalDrives", "LoggedOnUserSessions", "usersLoggedOn",
+        "AppProcessesToClose", "AppSuccessExitCodes", "AppRebootExitCodes", "DefaultMspFiles",
+    };
+
+    /// <summary>False for a variable that can hold several values, because the script makes it a list or doesn't say what it is.</summary>
+    private bool HoldsOneValue(ExpressionAst? value)
+    {
+        switch (Unwrap(value))
+        {
+            case VariableExpressionAst { VariablePath: var path }:
+                var name = ScriptVariables.Name(path);
+                return path.IsDriveQualified || (!ToolkitLists.Contains(name) && (ScriptVariables.IsProvided(name) || (IsV3 && V3CommandMap.Variables.ContainsKey(name)) || IsOnlyEverText(name)));
+            case MemberExpressionAst { Expression: VariableExpressionAst { VariablePath: var owner }, Member: StringConstantExpressionAst { Value: var member } }:
+                return ScriptVariables.Name(owner).Equals("adtSession", StringComparison.OrdinalIgnoreCase) && !ToolkitLists.Contains(member);
+            default:
+                return true;
+        }
+    }
+
+    private bool IsOnlyEverText(string name)
+    {
+        var assignments = _ast.FindAll(a => a is AssignmentStatementAst x && ScriptVariables.Targets(x.Left).Any(v => ScriptVariables.Name(v.VariablePath).Equals(name, StringComparison.OrdinalIgnoreCase)), searchNestedScriptBlocks: true)
+            .Cast<AssignmentStatementAst>().ToList();
+        return assignments.Count > 0 && assignments.All(a => a.Operator == TokenKind.Equals && AssignedVariable(a.Left) is not null
+            && Unwrap(ScriptImporter.PureExpression(a.Right)) is ConstantExpressionAst or ExpandableStringExpressionAst);
     }
 
     private string? IntListText(ExpressionAst? value) => value is not null && ListOf(value) is { } list && list.All(v => int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) ? string.Join(", ", list) : null;
@@ -2839,7 +2903,7 @@ internal sealed partial class Importer
     private string ScriptBlockBody(ScriptBlockExpressionAst block)
     {
         var extent = block.ScriptBlock.Extent;
-        var inner = IsV3 ? RewriteV3(extent) : extent.Text;
+        var inner = IsV3 ? RewriteV3(extent) : TextAt(extent);
         inner = inner.Trim();
         if (inner.StartsWith('{') && inner.EndsWith('}'))
         {

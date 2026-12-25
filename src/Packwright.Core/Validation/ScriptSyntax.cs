@@ -15,8 +15,9 @@ internal sealed record ParsedScript(ScriptBlockAst Tree, IReadOnlyList<Token> To
 /// </summary>
 internal static partial class ScriptSyntax
 {
-    private const string Using = "usin_";
-    private const string Configuration = "configuratio_";
+    // The last letter gets a mark of its own, a capital too, so that the word can be put back exactly as it was.
+    private const string Using = "usin\u011D";
+    private const string Configuration = "configuratio\u00F1";
 
     /// <summary>A shorter script is read again in less time than it takes to notice.</summary>
     private const int WorthKeeping = 2_000;
@@ -30,7 +31,7 @@ internal static partial class ScriptSyntax
     private static ParsedScript Read(string script)
     {
         // With another last letter, the words mean nothing to the parser and everything stays in its place.
-        var text = Keyword().Replace(script, match => match.Value[..^1] + "_").ToCharArray();
+        var text = Keyword().Replace(script, match => match.Value[..^1] + match.Value[^1] switch { 'g' => '\u011D', 'G' => '\u011C', 'n' => '\u00F1', _ => '\u00D1' }).ToCharArray();
         var tree = Read(text, out var tokens, out var errors);
         var problems = new List<ScriptProblem>();
         var usings = new List<IScriptExtent>();
@@ -99,7 +100,8 @@ internal static partial class ScriptSyntax
     /// in a file name. Positions are right, so a part of the script itself can also be cut out by its place.
     /// </summary>
     public static string Restore(string text) =>
-        text.Contains('_') ? SwappedKeyword().Replace(text, match => match.Value[..^1] + (char.ToLowerInvariant(match.Value[0]) == 'u' ? 'g' : 'n')) : text;
+        text.AsSpan().IndexOfAny("\u011D\u011C\u00F1\u00D1") < 0 ? text
+            : SwappedKeyword().Replace(text, match => match.Value[..^1] + match.Value[^1] switch { '\u011D' => 'g', '\u011C' => 'G', '\u00F1' => 'n', _ => 'N' });
 
     /// <summary>In quotes or with a backtick in it, a word isn't a keyword.</summary>
     private static bool IsWord(CommandAst command, int index, string word) => command.CommandElements[index].Extent.Text.Equals(word, StringComparison.OrdinalIgnoreCase);
@@ -116,6 +118,6 @@ internal static partial class ScriptSyntax
     [GeneratedRegex(@"(?<!\w|\w-)(?:using|configuration)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Keyword();
 
-    [GeneratedRegex(@"(?<!\w|\w-)(?:usin|configuratio)_(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<!\w|\w-)(?:usin\u011D|configuratio\u00F1)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SwappedKeyword();
 }

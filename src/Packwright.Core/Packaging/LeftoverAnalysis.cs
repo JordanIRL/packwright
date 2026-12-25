@@ -687,6 +687,7 @@ public sealed partial class LeftoverAnalysis
     {
         private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _companies = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _projects = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _ownNames;
 
         public VendorNames(IEnumerable<string> publishers, string appName, params string?[] ownNames)
@@ -695,6 +696,19 @@ public sealed partial class LeftoverAnalysis
             foreach (var publisher in publishers)
             {
                 _companies.Add(string.Concat(CompanyWords(publisher)));
+
+                // The people behind one app, such as Audacity Team or The GIMP Team.
+                var people = Words(publisher);
+                var length = people.Count;
+                while (length > 0 && ProjectWords.Contains(people[length - 1]))
+                {
+                    length--;
+                }
+
+                if (length < people.Count)
+                {
+                    _projects.Add(string.Concat(people.Take(length).SkipWhile(w => w.Equals("the", StringComparison.OrdinalIgnoreCase))));
+                }
                 _names.UnionWith(Tokens(publisher));
 
                 // "Palo Alto Networks" is called that in full, "Foxit Software Inc." can be Foxit or Foxit Software and
@@ -721,11 +735,15 @@ public sealed partial class LeftoverAnalysis
         public bool IsNameOf(string folder) => string.Concat(CompanyWords(folder)) is { Length: > 0 } name && _names.Contains(name);
 
         /// <summary>
-        /// True for a folder that's called Notepad++ to the letter, when the app is and its publisher is Notepad++ Team. With
-        /// a plain word such as Zoom, or a company with the same name such as F-Secure, it can hold other apps.
+        /// True for a folder that's called Audacity or Notepad++ to the letter, when the app is and its publisher is Audacity
+        /// Team. With a plain word such as Zoom, or a company with the same name such as F-Secure, it can hold other apps.
         /// </summary>
-        public bool IsOnlyTheApps(string folder) =>
-            _ownNames.Contains(folder) && Words(folder) is [var word] && word.Length < folder.Length && !_companies.Contains(word);
+        public bool IsOnlyTheApps(string folder)
+        {
+            var words = Words(folder);
+            var name = string.Concat(words);
+            return _ownNames.Contains(folder) && !_companies.Contains(name) && (_projects.Contains(name) || (words.Count == 1 && name.Length < folder.Length));
+        }
     }
 
     // ------------------------------------------------------------------ apps
@@ -885,6 +903,11 @@ public sealed partial class LeftoverAnalysis
     {
         "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "llc", "llp", "lp", "plc", "gmbh", "mbh", "ag", "kg", "ug",
         "se", "sa", "sas", "sarl", "srl", "spa", "bv", "nv", "ab", "as", "aps", "oy", "oyj", "kk", "pty", "pte", "pvt", "pt",
+    };
+
+    private static readonly HashSet<string> ProjectWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "team", "project", "foundation", "developer", "developers", "contributors", "authors", "community",
     };
 
     private static List<string> Words(string text) => WordSplit().Split(text).Where(w => w.Length > 0).ToList();

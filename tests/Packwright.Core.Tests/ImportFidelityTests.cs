@@ -211,30 +211,151 @@ public class ImportFidelityTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The import took {watch.Elapsed}.");
     }
 
+    /// <summary>Everything an import gives, as text.</summary>
+    private static string Describe(ImportResult result) => string.Join('\n',
+        new[] { result.Project.App.Name, result.Project.App.Vendor, result.Project.App.InstallTitle }
+            .Concat(result.Project.Experience.ProcessesToClose.Select(p => $"{p.Name}={p.Description}"))
+            .Concat(result.Project.AllSteps().Select(s => $"{s.Type} {s.Phase} {s.Step.Type} [{string.Join("; ", s.Step.Values.OrderBy(v => v.Key).Select(v => $"{v.Key}={v.Value}"))}] {s.Step.Note} {s.Step.Condition.Kind} {s.Step.Condition.Value} {s.Step.Condition.Value2}"))
+            .Concat(result.Messages.Select(m => $"{m.Severity} {m.Line} {m.Message}")));
+
     [Fact]
-    public void NoFieldOfAnyStepComesBackWithAHiddenWord()
+    public void WordsThatAreHiddenFromTheParserImportLikeAnyOtherWord()
     {
+        // The same scripts, once with a word that means nothing to PowerShell and once with each of those that do.
+        var scripts = new List<string>();
         foreach (var definition in StepCatalog.All)
         {
             var step = StepCatalog.Create(definition.Id);
-            foreach (var field in definition.Fields.Where(f => f.Kind is FieldKind.Text or FieldKind.MultiLine or FieldKind.List or FieldKind.Path or FieldKind.RegistryPath))
+            foreach (var field in definition.Fields.Where(f => f.Kind is FieldKind.Text or FieldKind.MultiLine or FieldKind.List or FieldKind.Path or FieldKind.RegistryPath or FieldKind.PackageFile or FieldKind.CsvStrings or FieldKind.Code))
             {
-                step.Set(field.Name, "C:\\Contoso\\configuration using $configuration.xml");
+                step.Set(field.Name, field.Kind == FieldKind.Code ? "$_.DisplayName -like 'Contoso WORD*'" : "C:\\Contoso\\WORD x WORD $WORD.xml");
             }
 
-            step.Note = "Before using this configuration";
+            step.Note = "Before WORD this";
+            step.Condition = new StepCondition { Kind = ConditionKind.FileExists, Value = "C:\\WORD\\a.txt" };
             var project = ProjectFactory.CreateEmpty();
-            project.App.Name = "Contoso configuration";
-            project.App.Vendor = "Using Ltd";
+            project.App.Name = "Contoso WORD";
+            project.App.Vendor = "WORD Ltd";
+            project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "WORD", Description = "Contoso WORD" });
             project.Install.Main.Add(step);
-            var result = ScriptImporter.ImportText(ScriptGenerator.Generate(project));
-
-            Assert.Equal("Contoso configuration", result.Project.App.Name);
-            Assert.Equal("Using Ltd", result.Project.App.Vendor);
-            var texts = result.Project.AllSteps().SelectMany(s => s.Step.Values.Values.Append(s.Step.Note).Append(s.Step.Condition.Value).Append(s.Step.Condition.Value2))
-                .Concat(result.Messages.Select(m => m.Message)).ToList();
-            Assert.DoesNotContain(texts, t => t.Contains("usin_", StringComparison.OrdinalIgnoreCase) || t.Contains("configuratio_", StringComparison.OrdinalIgnoreCase));
+            scripts.Add(ScriptGenerator.Generate(project));
         }
+
+        foreach (var line in new[]
+        {
+            "Execute-Process -Path 'WORD.exe' -Parameters \"/a WORD /b $WORD\" -WindowStyle Hidden", "Execute-MSI -Action Install -Path 'WORD.msi' -Transform 'WORD.mst'",
+            "Show-InstallationPrompt -Message 'RESTART BEFORE WORD IT' -ButtonRightText 'WORD'", "Set-RegistryKey -Key 'HKLM\\SOFTWARE\\WORD' -Name 'WORD' -Value 'MODE=WORD'",
+            "Remove-RegistryKey -Key 'HKLM\\SOFTWARE\\WORD' -Name 'WORD'", "New-Shortcut -Path \"$envCommonDesktop\\WORD.lnk\" -TargetPath 'C:\\WORD.exe'", "Write-Log -Message \"Now WORD $WORD\"",
+            "Copy-File -Path \"$dirFiles\\WORD.xml\" -Destination 'C:\\WORD'", "Remove-MSIApplications -Name 'WORD' -Exact", "Set-IniValue -FilePath 'C:\\WORD.ini' -Section 'WORD' -Key 'WORD' -Value 'WORD'",
+            "Get-Thing -WORD 'WORD' | Where-Object { $_.WORD -eq 'WORD' }", "If (Test-Path 'C:\\WORD') { Remove-File -Path 'C:\\WORD\\a.txt' }", "WORD-Helper 'x' # WORD",
+        })
+        {
+            scripts.Add(File.ReadAllText(TestPaths.V3Template).Replace(Marker, "# Before WORD this\r\n" + line).Replace("##* Do not modify section below", "$WORD = 'WORD'\r\nfunction WORD-Helper { 'WORD' }\r\n##* Do not modify section below"));
+            scripts.Add(File.ReadAllText(TestPaths.V4Template).Replace(Marker, "# Before WORD this\r\n" + line).Replace("$adtSession = @{", "$adtSession = @{\r\n    WORD = 'WORD'"));
+        }
+
+        foreach (var script in scripts)
+        {
+            // As long as the word it stands for, because long texts are cut off in comments.
+            foreach (var (other, words) in new[] { ("Zonfiguratiox", new[] { "configuration", "CONFIGURATION", "ConfiguratioN" }), ("Zebra", ["using", "USING", "usinG"]) })
+            {
+                var expected = Describe(ScriptImporter.ImportText(script.Replace("WORD", other)));
+                Assert.Contains(other, expected);
+                foreach (var word in words)
+                {
+                    Assert.Equal(expected.Replace(other, word), Describe(ScriptImporter.ImportText(script.Replace("WORD", word))));
+                }
+            }
+        }
+    }
+
+    private const string TestFunctions = "function Get-Items { 'p'; 'q' }\nfunction Get-Codes { 5; 7 }\n";
+    private const string TestVariables = "$list = 'a', 'b;c'\r\n$one = 'one'\r\n$bytes = 1, 10, 200\r\n$codes = 5, 7\r\n$cfg = @{ Items = 'x', 'y' }";
+
+    /// <summary>What the toolkit's commands get from each script.</summary>
+    private static string[] Received(IEnumerable<string> scripts)
+    {
+        using var ps = PowerShell.Create(InitialSessionState.CreateDefault());
+        var output = ps.AddScript(TestFunctions + """
+            function Show { param($Name, $Items) "$Name $(@($Items).Count): " + ((@($Items) | ForEach-Object { "<$_>" }) -join '') }
+            function Set-ADTRegistryKey { param($LiteralPath, $Key, $Name, $Value, $Type, $SID)
+                try {
+                    if ($Type -eq 'MultiString') { [string[]]$got = $Value } elseif ($Type -in 'Binary', 'None') { [byte[]]$got = $Value } elseif ($Type -eq 'DWord') { [int]$got = $Value } else { [string]$got = $Value }
+                    Show "$LiteralPath$Key $Name $SID $(if ($Type) { $Type } else { 'String' })" $got
+                } catch { 'error' } }
+            function Set-RegistryKey { param($Key, $Name, $Value, $Type) Set-ADTRegistryKey @PSBoundParameters }
+            function Invoke-ADTAllUsersRegistryAction { param($ScriptBlock) [pscustomobject]@{ SID = 'S-1' } | ForEach-Object $ScriptBlock }
+            function Remove-ADTFile { param([string[]]$Path, [string[]]$LiteralPath) Show 'Remove-ADTFile' ($Path + $LiteralPath) }
+            function Copy-ADTFile { param([string[]]$Path, $Destination) Show 'Copy-ADTFile' $Path }
+            function Block-ADTAppExecution { param([string[]]$Processes) Show 'Block' $Processes }
+            function Start-ADTProcess { param($FilePath, [string[]]$ArgumentList, [int[]]$SuccessExitCodes, [string[]]$IgnoreExitCodes) Show 'Arguments' $ArgumentList; Show 'Codes' $SuccessExitCodes; Show 'Ignore' $IgnoreExitCodes }
+
+            """ + string.Join('\n', scripts.Select(s => $"& {{ try {{\n{s}\n}} catch {{ \"failed: $_\" }} }}\n'----'"))).Invoke().Select(o => o?.ToString());
+        return string.Join('\n', output).Split("----");
+    }
+
+    private static void ArriveUnchanged(List<string> commands)
+    {
+        var rebuilt = commands.Select(command =>
+        {
+            var project = Import(TestPaths.V4Template, command, TestVariables).Project;
+            return string.Join('\n', project.Install.Pre.Concat(project.Install.Main).SelectMany(s => StepEmitter.Emit(s)));
+        }).ToList();
+        var expected = Received(commands.Select(c => TestVariables + "\n" + c));
+        var actual = Received(rebuilt);
+        Assert.Equal(commands.Count + 1, expected.Length);
+        var changed = commands.Select((command, i) => (command, i)).Where(c => expected[c.i].Trim().Length == 0 || expected[c.i] != actual[c.i])
+            .Select(c => $"{c.command}{expected[c.i]}became\n{rebuilt[c.i]}{actual[c.i]}").ToList();
+        Assert.True(changed.Count == 0, string.Join("\n\n", changed));
+    }
+
+    [Fact]
+    public void TheRegistryGetsTheSameValueFromTheRebuiltPackage()
+    {
+        string[] texts = ["$list", "@($list)", "([string[]]$list)", "$one", "@($one, 'x')", "'a;b'", "\"a;b\"", "@('a;b', 'c')", "'x', 'y'", "@('x', 'y')", "@(Get-Items)", "([string[]]@(Get-Items))", "@('a'; Get-Items)",
+            "@($list | Sort-Object)", "@()", "@('')", "''", "' a '", "\"x`ny\"", "@(\"$one;z\", 'b')", "\"$one z\"", "'plain'", "$cfg.Items", "@($cfg.Items)", "5", "([string[]]'a;b')"];
+        string[] numbers = ["([byte[]](1, 10, 20))", "([byte[]](144, 18, 3, 10))", "([byte[]]@(0x01, 0x10))", "@(1, 10)", "1, 10", "10", "$bytes", "([byte[]]$bytes)", "([byte[]]@())", "([byte[]](Get-Codes))", "'10'", "([byte[]](1, 300))"];
+        IEnumerable<(string Value, string Type)> cases = texts.Select(t => (t, "MultiString")).Concat(numbers.SelectMany(n => new[] { (n, "Binary"), (n, "None") }))
+            .Concat(texts.Concat(numbers).SelectMany(v => new[] { (v, "String"), (v, "") })).Concat(new[] { "1", "0x10", "'5'", "-1", "0xFFFFFFFF" }.Select(v => (v, "DWord")));
+        ArriveUnchanged(cases.Select(c => $"-Name 'Key' -Value {c.Value}{(c.Type.Length > 0 ? " -Type " + c.Type : string.Empty)}").SelectMany(arguments => new[]
+        {
+            "Set-ADTRegistryKey -LiteralPath 'HKLM:\\SOFTWARE\\Contoso' " + arguments,
+            "Invoke-ADTAllUsersRegistryAction -ScriptBlock { Set-ADTRegistryKey -LiteralPath 'HKCU:\\Software\\Contoso' " + arguments + " -SID $_.SID }",
+        }).ToList());
+    }
+
+    [Fact]
+    public void ListsReachTheToolkitAsTheyWere()
+    {
+        string[] values = ["$list", "@($list)", "$one", "@($one, 'x')", "'a', 'b'", "@('a, b', 'c d')", "@(Get-Items)", "@('a'; Get-Items)", "@($list + 'x')", "$cfg.Items", "\"$one\\x\"", "@('a;b')"];
+        string[] commands = ["Remove-ADTFile -LiteralPath", "Remove-ADTFile -Path", "Copy-ADTFile -Destination 'C:\\x' -Path", "Block-ADTAppExecution -Processes", "Start-ADTProcess -FilePath 'a.exe' -ArgumentList", "Start-ADTProcess -FilePath 'a.exe' -IgnoreExitCodes"];
+        string[] codes = ["$codes", "0, 3010", "@(Get-Codes)", "@(0; Get-Codes)", "5", "@($codes)", "@(0, $codes[0])"];
+        ArriveUnchanged([.. commands.SelectMany(c => values.Select(v => $"{c} {v}")), .. codes.Select(c => $"Start-ADTProcess -FilePath 'a.exe' -SuccessExitCodes {c}")]);
+    }
+
+    [Fact]
+    public void NothingFromTheTopIsLeftBehindWithoutAWord()
+    {
+        // $suffix is only needed for something that's needed itself.
+        var result = Import(TestPaths.V3Template, "Execute-Process -Path $installer", "If ([Environment]::Is64BitOperatingSystem) { $appArch = 'x64'; $suffix = 'x64' } Else { $suffix = 'x86' }\r\n$installer = \"Contoso_$suffix.exe\"");
+        Assert.Contains(result.Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("The script sets $suffix together with the app's details"));
+
+        // The name of the app is only read here.
+        Assert.Equal("$paths = @{}\n$paths[$adtSession.AppName] = 'C:\\x'", Import(TestPaths.V4Template, "Start-ADTProcess -FilePath \"$($paths.Values)\"", "$paths = @{}\r\n$paths[$adtSession.AppName] = 'C:\\x'").Project.Install.Pre[0].Get("Script"));
+
+        const string settings = "if (Test-Path \"$PSScriptRoot\\Settings.ps1\") { . \"$PSScriptRoot\\Settings.ps1\" } else { $LicenceKey = 'ABC-123' }";
+        Assert.Equal(settings, Import(TestPaths.V4Template, "Set-Content 'C:\\licence.txt' $LicenceKey", settings).Project.Install.Pre[0].Get("Script"));
+        Assert.Contains(Import(TestPaths.V4Template, "Invoke-Contoso", ". \"$PSScriptRoot\\Settings.ps1\"").Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("runs another script at its top"));
+
+        // A script without anything of its own has nothing to say about its top.
+        Assert.DoesNotContain(new[] { TestPaths.V3Template, TestPaths.V4Template }.SelectMany(t => Import(t, "Write-Host 'x'").Messages), m => m.Message.Contains("its top"));
+
+        // What's made from $script:Key needs it before.
+        Assert.Equal("$Key = 'ABC'\n$script:Key = $Key\n$line = \"k-$script:Key\"", Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"$line\"", "$Key = 'ABC'\r\n$line = \"k-$script:Key\"").Project.Install.Pre[0].Get("Script"));
+
+        var apps = ScriptImporter.ImportText(File.ReadAllText(TestPaths.V4Template).Replace("AppProcessesToClose = @()", "AppProcessesToClose = @('excel'; Get-Content 'C:\\apps.txt')"));
+        Assert.Equal("excel", Assert.Single(apps.Project.Experience.ProcessesToClose).Name);
+        Assert.Contains(apps.Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("The apps to close couldn't be read"));
     }
 
     [Fact]

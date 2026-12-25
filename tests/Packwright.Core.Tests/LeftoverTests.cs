@@ -316,6 +316,13 @@ public class LeftoverTests
         Assert.Equal([@"AppData\Roaming\Notepad++"], Lines(step, "ProfilePaths"));
         Assert.Equal([@"$envProgramFiles\Notepad++"], Lines(step, "Folders"));
 
+        // The people behind one app don't have others in its folder.
+        foreach (var (app, vendor) in new[] { ("Audacity", "Audacity Team"), ("GIMP", "The GIMP Team"), ("Wireshark", "The Wireshark developer community") })
+        {
+            step = Assert.Single(LeftoverAnalysis.Analyze(Report([$@"C:\Program Files\{app}\"]), app, vendor).Group(LeftoverGroupKind.LeftBehind)!.Fix);
+            Assert.Equal([$@"$envProgramFiles\{app}"], Lines(step, "Folders"));
+        }
+
         // F-Secure and Check Point make other apps too.
         foreach (var (app, vendor) in new[] { ("F-Secure", "F-Secure Corporation"), ("Check Point", "Check Point Software Technologies"), ("Yahoo!", "Yahoo! Inc.") })
         {

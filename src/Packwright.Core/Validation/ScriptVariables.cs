@@ -66,7 +66,7 @@ internal static class ScriptVariables
             {
                 case AssignmentStatementAst assignment:
                     // $env:NAME is something else than $NAME.
-                    names.UnionWith(assignment.Left.FindAll(a => a is VariableExpressionAst { VariablePath.IsDriveQualified: false }, searchNestedScriptBlocks: false).Select(a => Name(((VariableExpressionAst)a).VariablePath)));
+                    names.UnionWith(Targets(assignment.Left).Where(v => !v.VariablePath.IsDriveQualified).Select(v => Name(v.VariablePath)));
                     break;
                 case ForEachStatementAst loop:
                     names.Add(Name(loop.Variable.VariablePath));
@@ -82,6 +82,21 @@ internal static class ScriptVariables
 
         return names;
     }
+
+    /// <summary>The variables that change when something is assigned to <paramref name="left"/>, such as $a and $b in $a.Name, $b[$i] = 1, 2.</summary>
+    public static IEnumerable<VariableExpressionAst> Targets(ExpressionAst left) => left switch
+    {
+        VariableExpressionAst variable => [variable],
+        AttributedExpressionAst typed => Targets(typed.Child),
+        MemberExpressionAst member => Targets(member.Expression),
+        IndexExpressionAst index => Targets(index.Target),
+        ArrayLiteralAst several => several.Elements.SelectMany(Targets),
+        ParenExpressionAst { Pipeline: PipelineAst inner } when inner.GetPureExpression() is { } expression => Targets(expression),
+        _ => [],
+    };
+
+    /// <summary>True for a variable that PowerShell, the deployment script or the toolkit sets.</summary>
+    public static bool IsProvided(string name) => Provided.Contains(name);
 
     /// <summary>Set-Variable and New-Variable, and parameters such as -OutVariable.</summary>
     private static IEnumerable<string> SetByCommand(CommandAst command)
@@ -120,5 +135,6 @@ internal static class ScriptVariables
     public static bool RunsAnotherScript(string script) =>
         script.Contains('.') && ScriptSyntax.Parse(script).Tree.Find(a => a is CommandAst { InvocationOperator: TokenKind.Dot }, searchNestedScriptBlocks: true) is not null;
 
-    private static string Name(VariablePath path) => path.UserPath[(path.UserPath.LastIndexOf(':') + 1)..];
+    /// <summary>The name of a variable without its scope.</summary>
+    public static string Name(VariablePath path) => path.UserPath[(path.UserPath.LastIndexOf(':') + 1)..];
 }

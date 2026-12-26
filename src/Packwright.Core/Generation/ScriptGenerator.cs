@@ -424,7 +424,7 @@ public static class ScriptGenerator
                 {
                     w.Line("    ## Registry entry managed on the Detection page.");
                     w.Line(RegistryTarget.CheckMarker(project, rule) is { } problem
-                        ? "    throw " + Ps.SingleQuote(problem)
+                        ? "    throw " + Ps.Literal(problem)
                         : "    " + RegistryMarker.Command(rule, type));
                     w.Line();
                     wroteSomething = true;

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Management.Automation.Language;
 using System.Text;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Generation;
 
@@ -289,9 +290,11 @@ public static class Ps
     private static bool IsValidExpandableToken(string value, int startIndex, int endIndex)
     {
         var quoted = "\"" + value.Substring(startIndex, endIndex - startIndex + 1) + "\"";
-        var ast = Parser.ParseInput(quoted, out _, out var errors);
-        return errors.Length == 0
-            && ast.EndBlock?.Statements is [PipelineAst { PipelineElements: [CommandExpressionAst { Expression: ExpandableStringExpressionAst str }] }]
+        var parsed = ScriptSyntax.Parse(quoted, remember: false);
+        return parsed.Errors.Count == 0
+            && parsed.Usings.Count == 0
+            && !parsed.Problems.Any(p => !p.IsWarning && !p.Message.StartsWith("Windows PowerShell 5.1", StringComparison.Ordinal))
+            && parsed.Tree.EndBlock?.Statements is [PipelineAst { PipelineElements: [CommandExpressionAst { Expression: ExpandableStringExpressionAst str }] }]
             && str.Extent.Text.Length == quoted.Length;
     }
 

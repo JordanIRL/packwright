@@ -6,6 +6,9 @@ namespace Packwright.Core.Generation;
 
 public static class FirewallRule
 {
+    private static string? ResolveChoice(FieldDefinition field, Step step) =>
+        field.Choices.FirstOrDefault(c => string.Equals(c, step.Get(field.Name).Trim(), StringComparison.OrdinalIgnoreCase));
+
     public static IEnumerable<string> Errors(Step step)
     {
         if (!Regex.IsMatch(step.Get("RuleName").Trim(), @"\A[\p{L}\d][\p{L}\d ._()-]{0,119}\z"))
@@ -17,7 +20,7 @@ public static class FirewallRule
                 System.Globalization.CultureInfo.InvariantCulture, out var port) || port == 0))
             yield return "Use a port between 1 and 65535 or leave it empty.";
         foreach (var field in StepCatalog.Get(step.Type).Fields.Where(f => f.Kind == FieldKind.Choice))
-            if (!field.Choices.Contains(step.Get(field.Name)))
+            if (ResolveChoice(field, step) is null)
                 yield return $"Choose a valid firewall {field.Label.ToLowerInvariant()}.";
     }
 
@@ -26,12 +29,14 @@ public static class FirewallRule
         if (Errors(step).FirstOrDefault() is { } problem)
             return [$"throw {Ps.Literal(problem)}"];
 
+        var def = StepCatalog.Get(step.Type);
         string Arg(string field) => Ps.Literal(step.Get(field).Trim());
+        string ChoiceArg(string field) => Ps.Literal(ResolveChoice(def.Fields.First(f => f.Name == field), step)!);
         var lines = new List<string>
         {
             $"$pwRuleId = {Ps.Literal("Packwright." + step.Get("RuleName").Trim())}",
             "$pwExisting = Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | Where-Object { $_.Name -eq $pwRuleId }",
-            "if ($pwExisting -and $pwExisting.Group -ne 'Packwright') { throw 'A different application owns this firewall rule.' }",
+            "if ($pwExisting -and @($pwExisting | Where-Object { $_.Group -ne 'Packwright' }).Count -gt 0) { throw 'A different application owns this firewall rule.' }",
         };
         if (step.Type == "firewall-remove")
         {
@@ -40,22 +45,27 @@ public static class FirewallRule
         }
 
         string port = step.Has("Port") ? Arg("Port") : "'Any'";
-        bool inbound = step.Get("Direction") == "Inbound";
+        bool inbound = string.Equals(step.Get("Direction").Trim(), "Inbound", StringComparison.OrdinalIgnoreCase);
         lines.AddRange([
-            $"$pwProgram = [Environment]::ExpandEnvironmentVariables({Arg("Program")})",
-            @"if ($pwProgram -notmatch '^[A-Za-z]:\\' -or $pwProgram -match '%[^%]+%') { throw 'Cannot resolve firewall program path.' }",
+            $"$pwRawProgram = {Arg("Program")}",
+            "if ([System.Environment]::Is64BitOperatingSystem -and -not [System.Environment]::Is64BitProcess) {",
+            "    if ($env:ProgramW6432) { $pwRawProgram = $pwRawProgram -replace '%ProgramFiles%', '%ProgramW6432%' }",
+            "    if ($env:CommonProgramW6432) { $pwRawProgram = $pwRawProgram -replace '%CommonProgramFiles%', '%CommonProgramW6432%' }",
+            "}",
+            "$pwProgram = [Environment]::ExpandEnvironmentVariables($pwRawProgram)",
+            @"if ($pwProgram -notmatch '^[A-Za-z]:\\' -or $pwProgram -match '%[A-Za-z_][A-Za-z0-9_()\-\.]*%') { throw 'Cannot resolve firewall program path.' }",
             "$pwRule = @{",
             "    Name = $pwRuleId",
             "    PolicyStore = 'PersistentStore'",
             "    Program = $pwProgram",
             "    Enabled = 'True'",
-            $"    Direction = {Arg("Direction")}",
-            $"    Action = {Arg("Action")}",
-            $"    Profile = {Arg("Profile")}",
-            $"    Protocol = {Arg("Protocol")}",
+            $"    Direction = {ChoiceArg("Direction")}",
+            $"    Action = {ChoiceArg("Action")}",
+            $"    Profile = {ChoiceArg("Profile")}",
+            $"    Protocol = {ChoiceArg("Protocol")}",
             $"    LocalPort = {(inbound ? port : "'Any'")}",
             $"    RemotePort = {(inbound ? "'Any'" : port)}",
-            $"    RemoteAddress = {Arg("RemoteAddress")}",
+            $"    RemoteAddress = {ChoiceArg("RemoteAddress")}",
             "    ErrorAction = 'Stop'",
             "}",
             "if ($pwExisting) { Set-NetFirewallRule @pwRule }",

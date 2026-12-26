@@ -89,19 +89,32 @@ internal static class UpgradeScript
         {
             # Windows Installer lists the products that share an upgrade code. It keeps codes with each part reversed.
             $order = 7, 6, 5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 15, 14, 13, 12, 17, 16, 19, 18, 21, 20, 23, 22, 25, 24, 27, 26, 29, 28, 31, 30
-            $roots = if ($CurrentUser) { 'Registry::HKEY_CURRENT_USER\Software\Microsoft\Installer\UpgradeCodes' }
-            else { 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\Installer\UpgradeCodes' }
+            $roots = if ($CurrentUser) { @('Registry::HKEY_CURRENT_USER\Software\Microsoft\Installer\UpgradeCodes') }
+            else { @('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\Installer\UpgradeCodes', 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UpgradeCodes') }
             foreach ($code in $UpgradeCode)
             {
                 $hex = ([System.Guid]$code).ToString('N').ToUpperInvariant()
                 $packed = -join ($order | ForEach-Object { $hex[$_] })
+                $found = [System.Collections.Generic.HashSet[System.String]]::new([System.StringComparer]::OrdinalIgnoreCase)
                 foreach ($root in $roots)
                 {
-                    $key = Get-Item -LiteralPath "$root\$packed" -ErrorAction Ignore
-                    if ($null -eq $key) { continue }
-                    foreach ($product in $key.GetValueNames())
+                    $key = $null
+                    try
                     {
-                        if ($product -match '^[0-9A-Fa-f]{32}$') { ([System.Guid](-join ($order | ForEach-Object { $product[$_] }))).ToString('B').ToUpperInvariant() }
+                        $key = Get-Item -LiteralPath "$root\$packed" -ErrorAction Ignore
+                        if ($null -eq $key) { continue }
+                        foreach ($product in $key.GetValueNames())
+                        {
+                            if ($product -match '^[0-9A-Fa-f]{32}$')
+                            {
+                                $unpacked = ([System.Guid](-join ($order | ForEach-Object { $product[$_] }))).ToString('B').ToUpperInvariant()
+                                if ($found.Add($unpacked)) { $unpacked }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if ($key -is [System.IDisposable]) { try { $key.Dispose() } catch { } }
                     }
                 }
             }
@@ -129,8 +142,10 @@ internal static class UpgradeScript
                 {
                     # A System package can't uninstall a copy in someone's profile, and a user package can't remove a PC-wide one.
                     $path = [System.String]$app.PSPath
-                    if (($path -like '*HKEY_CURRENT_USER*') -ne [System.Boolean]$CurrentUser -or $seen.Contains($path)) { continue }
-                    $text = if ([System.String]$app.DisplayName -like "*$($app.DisplayVersion)*") { [System.String]$app.DisplayName } else { "$($app.DisplayName) $($app.DisplayVersion)" }
+                    $isUserPath = ($path -like '*HKEY_CURRENT_USER*') -or ($path -like '*HKEY_USERS\*')
+                    if ($isUserPath -ne [System.Boolean]$CurrentUser -or $seen.Contains($path)) { continue }
+                    $shownVersion = ([System.String]$app.DisplayVersion).Trim()
+                    $text = if (!$shownVersion -or ([System.String]$app.DisplayName).IndexOf($shownVersion, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { [System.String]$app.DisplayName } else { "$($app.DisplayName) $($app.DisplayVersion)" }
                     if ($codePaths -notcontains $path)
                     {
                         if ([System.String]::IsNullOrWhiteSpace($app.Publisher))

@@ -41,6 +41,11 @@ public static class ScriptSuggestions
 
         var from = WordStart(script, start);
         var typed = script[from..start];
+        if (typed.StartsWith("--", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         var to = start + length;
         while (typed.Length > 0 && to < script.Length && IsWordCharacter(script[to]))
         {
@@ -102,13 +107,15 @@ public static class ScriptSuggestions
 
     private static List<Suggestion> ForCall(Ast script, CommandAst call, int index, string typed, PsadtCommandCatalog catalog)
     {
-        if (call.GetCommandName() is not { } written || catalog.Get(ScriptAnalyzer.NormalizeCommandName(written, out _)) is not { } command)
+        if (call.GetCommandName() is not { } written
+            || catalog.Get(ScriptAnalyzer.NormalizeCommandName(ScriptSyntax.Restore(written), out _)) is not { } command
+            || call.CommandElements.Take(index).Any(ScriptAnalyzer.IsEndOfParameters))
         {
             return [];
         }
 
         if (!typed.StartsWith('-') && call.CommandElements[index - 1] is CommandParameterAst { Argument: null } before
-            && ScriptAnalyzer.ResolveParameterOrCommon(command, before.ParameterName, out var isCommon, out _) is { } takesValue
+            && ScriptAnalyzer.ResolveParameterOrCommon(command, ScriptSyntax.Restore(before.ParameterName), out var isCommon, out _) is { } takesValue
             && !(isCommon ? ScriptAnalyzer.CommonParameterDefinitions.First(c => c.Name == takesValue).IsSwitch : command.Find(takesValue)!.IsSwitch))
         {
             return isCommon ? [] : [.. command.Find(takesValue)!.ValidValues.Select(Suggestion.ForValue)];

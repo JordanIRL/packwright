@@ -57,10 +57,31 @@ internal static class ScriptVariables
     }
 
     /// <summary>The names of all variables a script gives a value.</summary>
-    public static HashSet<string> SetBy(Ast tree)
+    public static HashSet<string> SetBy(Ast tree) => SetBy(tree, searchNestedScriptBlocks: true);
+
+    /// <summary>
+    /// The names of all variables set before or during <paramref name="type"/>'s deployment function, leaving out local
+    /// variables of top-level helper functions and of the other deployment functions.
+    /// </summary>
+    public static HashSet<string> SetByDeployment(ScriptBlockAst tree, DeploymentType type)
+    {
+        var names = SetBy(tree, searchNestedScriptBlocks: false);
+        var functionName = $"{type}-ADTDeployment";
+        foreach (var fn in tree.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: false).Cast<FunctionDefinitionAst>())
+        {
+            if (string.Equals(fn.Name, functionName, StringComparison.OrdinalIgnoreCase))
+            {
+                names.UnionWith(SetBy(fn.Body, searchNestedScriptBlocks: true));
+            }
+        }
+
+        return names;
+    }
+
+    private static HashSet<string> SetBy(Ast tree, bool searchNestedScriptBlocks)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var ast in tree.FindAll(a => a is AssignmentStatementAst or ForEachStatementAst or ParameterAst or CommandAst, searchNestedScriptBlocks: true))
+        foreach (var ast in tree.FindAll(a => a is AssignmentStatementAst or ForEachStatementAst or ParameterAst or CommandAst, searchNestedScriptBlocks))
         {
             switch (ast)
             {
@@ -99,7 +120,13 @@ internal static class ScriptVariables
     /// <summary>Set-Variable and New-Variable, and parameters such as -OutVariable.</summary>
     private static IEnumerable<string> SetByCommand(CommandAst command)
     {
-        var setsVariable = command.GetCommandName()?.ToLowerInvariant() is "set-variable" or "new-variable" or "sv" or "nv";
+        var cmdName = command.GetCommandName();
+        if (cmdName is not null && cmdName.IndexOf('\\') is >= 0 and var slash)
+        {
+            cmdName = cmdName[(slash + 1)..];
+        }
+
+        var setsVariable = cmdName?.ToLowerInvariant() is "set-variable" or "new-variable" or "sv" or "nv" or "set";
         var takesValue = false;
         for (var i = 1; i < command.CommandElements.Count; i++)
         {
@@ -113,7 +140,8 @@ internal static class ScriptVariables
                     yield return text.Value.TrimStart('+');
                 }
 
-                takesValue = parameter.Argument is null && name is not ("force" or "passthru");
+                takesValue = parameter.Argument is null
+                    && name is not ("force" or "passthru" or "verbose" or "vb" or "debug" or "db" or "whatif" or "wi" or "confirm" or "cf");
             }
             else
             {

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Packwright.Core.Catalog;
+using Packwright.Core.Generation;
 using Packwright.Core.Library;
 
 namespace Packwright.Core.Editing;
@@ -57,7 +58,7 @@ public sealed partial record Suggestion(SuggestionKind Kind, string Label, strin
         new(SuggestionKind.Parameter, "-" + name, "-" + name, "Any command") { Names = [name, .. aliases], Order = (int)ParameterNeed.Optional + 1 };
 
     public static Suggestion ForValue(string value) =>
-        new(SuggestionKind.Value, value, $"'{value.Replace("'", "''", StringComparison.Ordinal)}'", string.Empty);
+        new(SuggestionKind.Value, value, Ps.SingleQuote(value), string.Empty);
 
     /// <summary>A saved snippet or an example. Someone's own snippets come before the examples.</summary>
     public static Suggestion ForSnippet(Snippet snippet, bool isExample) =>

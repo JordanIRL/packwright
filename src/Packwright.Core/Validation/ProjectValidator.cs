@@ -200,16 +200,32 @@ public static class ProjectValidator
     private static void ValidateVariables(PackageProject project, ParsedScript script, List<ValidationIssue> issues)
     {
         // Extensions and scripts that a step loads can set variables of their own.
-        if (project.Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e))
-            || project.AllSteps().Any(s => s.Step is { Enabled: true, Type: "custom" } && ScriptVariables.RunsAnotherScript(s.Step.Get("Script"))))
+        if (project.Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e)))
         {
             return;
         }
 
-        var set = new Lazy<HashSet<string>>(() => ScriptVariables.SetBy(script.Tree));
-        foreach (var (type, phase, step) in project.AllSteps().Where(s => s.Step.Enabled && StepCatalog.Find(s.Step.Type) is not null))
+        var allSteps = project.AllSteps().ToList();
+        var setByType = new Dictionary<DeploymentType, HashSet<string>>();
+        var dotSourcedTypes = allSteps
+            .Where(s => s.Step is { Enabled: true, Type: "custom" } && ScriptVariables.RunsAnotherScript(s.Step.Get("Script")))
+            .Select(s => s.Type)
+            .ToHashSet();
+
+        foreach (var (type, phase, step) in allSteps.Where(s => s.Step.Enabled && !dotSourcedTypes.Contains(s.Type) && StepCatalog.Find(s.Step.Type) is not null))
         {
-            if (step.Values.Values.Append(step.Condition.Value).Append(step.Condition.Value2).Any(Ps.ContainsVariable) && ScriptVariables.FirstUnset(step, set.Value) is { } name)
+            if (!step.Values.Values.Append(step.Condition.Value).Append(step.Condition.Value2).Any(Ps.ContainsVariable))
+            {
+                continue;
+            }
+
+            if (!setByType.TryGetValue(type, out var set))
+            {
+                set = ScriptVariables.SetByDeployment(script.Tree, type);
+                setByType[type] = set;
+            }
+
+            if (ScriptVariables.FirstUnset(step, set) is { } name)
             {
                 issues.Add(new(IssueSeverity.Warning, AreaOf(type),
                     $"{type} › {PhaseName(phase)}: nothing sets ${ScriptSyntax.Restore(name)}, so it will be empty. To use it as text, for example in a password, type a backtick before it: `${ScriptSyntax.Restore(name)}.", step));
@@ -860,7 +876,7 @@ public static class ProjectValidator
 
             foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind == FieldKind.Number && step.Has(f.Name)))
             {
-                if (!double.TryParse(step.Get(field.Name).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                if (!double.TryParse(step.Get(field.Name).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
                 {
                     issues.Add(new(IssueSeverity.Error, area, $"{where}: {field.Label} must be a number.", step));
                 }
@@ -1144,9 +1160,19 @@ public static class ProjectValidator
                     break;
                 case DetectionKind.Script:
                 {
-                    foreach (var error in ScriptAnalyzer.SyntaxErrors(r.Script))
+                    var parsedDetection = ScriptSyntax.Parse(r.Script);
+                    foreach (var error in parsedDetection.Problems.Where(p => !p.IsWarning))
                     {
                         issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Detection script line {error.Line}: {error.Message}", Target: r));
+                    }
+
+                    if (parsedDetection.Tree.ScriptRequirements is { } reqs
+                        && (reqs.RequiredPSVersion > new Version(5, 1)
+                            || (reqs.RequiredPSEditions is { Count: > 0 } eds && !eds.Contains("Desktop", StringComparer.OrdinalIgnoreCase))))
+                    {
+                        var reqLine = parsedDetection.Tokens.FirstOrDefault(t => t.Kind == System.Management.Automation.Language.TokenKind.Comment && t.Text.StartsWith("#requires", StringComparison.OrdinalIgnoreCase))?.Extent.StartLineNumber ?? 1;
+                        issues.Add(new(IssueSeverity.Error, IssueArea.Detection,
+                            $"Detection script line {reqLine}: Intune runs detection scripts in Windows PowerShell 5.1, and this #Requires statement asks for a newer PowerShell.", Target: r));
                     }
 
                     var scriptBytes = Encoding.UTF8.GetByteCount(r.Script);

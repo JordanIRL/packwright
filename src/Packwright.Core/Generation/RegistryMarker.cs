@@ -17,8 +17,8 @@ internal static class RegistryMarker
             flags += " -Remove";
         }
 
-        return $"Update-PackwrightRegistryEntry -Hive {hive} -View {view} -Path {Ps.SingleQuote(target.ItemPath)}"
-            + $" -Name {Ps.SingleQuote(rule.Item.Trim())} -Kind {kind} -Data {Ps.SingleQuote(RegistryTarget.MarkerData(rule))}"
+        return $"Update-PackwrightRegistryEntry -Hive {hive} -View {view} -Path {Ps.Literal(target.ItemPath)}"
+            + $" -Name {Ps.Literal(rule.Item.Trim())} -Kind {kind} -Data {Ps.Literal(RegistryTarget.MarkerData(rule))}"
             + $" -Owner 'Packwright.{rule.RegistryMarkerId:N}'{flags}";
     }
 
@@ -43,11 +43,11 @@ internal static class RegistryMarker
                 if ($created)
                 {
                     if ($Remove) { return }
-                    $parts = $Path -split '\\'
-                    $probe = $parts[0]
-                    for ($i = 1; $i -lt $parts.Length; $i++)
+                    $parts = @($Path -split '\\' | Where-Object { $_ -ne '' })
+                    $probe = ''
+                    for ($i = 0; $i -lt $parts.Length; $i++)
                     {
-                        $probe = "$probe\$($parts[$i])"
+                        $probe = if ($i -eq 0) { $parts[0] } else { "$probe\$($parts[$i])" }
                         $existingAncestor = $root.OpenSubKey($probe, $false)
                         if ($null -eq $existingAncestor)
                         {

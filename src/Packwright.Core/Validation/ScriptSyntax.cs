@@ -57,6 +57,10 @@ internal static partial class ScriptSyntax
                 {
                     // Nothing is looked up for this one, and the parser knows best where it can go.
                     script.AsSpan(command.Extent.StartOffset, Using.Length).CopyTo(text.AsSpan(command.Extent.StartOffset));
+                    if (command.CommandElements is [_, _, StringConstantExpressionAst { StringConstantType: StringConstantType.BareWord } ns])
+                    {
+                        script.AsSpan(ns.Extent.StartOffset, ns.Extent.EndOffset - ns.Extent.StartOffset).CopyTo(text.AsSpan(ns.Extent.StartOffset));
+                    }
                 }
                 else
                 {
@@ -73,7 +77,10 @@ internal static partial class ScriptSyntax
             {
                 // Classes can use types and attributes from what wasn't looked up.
                 errors = [.. errors.Where(e => e.ErrorId is not ("TypeNotFound" or "CustomAttributeTypeNotFound"))];
-                problems.AddRange(before.Where(e => hidden.Any(h => h.StartOffset <= e.Extent.StartOffset && e.Extent.StartOffset < h.EndOffset)).Select(e => ScriptProblem.At(e.Extent, e.Message)));
+                problems.AddRange(before
+                    .Where(e => hidden.Any(h => h.StartOffset <= e.Extent.StartOffset && (e.Extent.StartOffset < h.EndOffset || e.Extent.EndOffset == h.EndOffset))
+                        && !errors.Any(after => after.Extent.StartOffset == e.Extent.StartOffset && after.ErrorId == e.ErrorId))
+                    .Select(e => ScriptProblem.At(e.Extent, e.Message)));
                 var firstCode = tokens
                     .Where(t => t.Kind is not (TokenKind.NewLine or TokenKind.Comment or TokenKind.Semi or TokenKind.LineContinuation or TokenKind.EndOfInput)
                         && !usings.Any(u => u.StartOffset <= t.Extent.StartOffset && t.Extent.StartOffset < u.EndOffset))

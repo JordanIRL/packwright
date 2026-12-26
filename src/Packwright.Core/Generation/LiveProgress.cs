@@ -493,6 +493,11 @@ public static class LiveProgress
             foreach ($entry in $rawArgs)
             {
                 if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+                if ((($entry.Split('"').Count - 1) % 2) -ne 0)
+                {
+                    Start-ADTMsiProcess @msiParams
+                    return
+                }
                 foreach ($m in [regex]::Matches($entry, '[^"\s]*(?:"[^"]*"[^"\s]*)*'))
                 {
                     $token = $m.Value

@@ -29,7 +29,8 @@ internal static partial class WindowsPowerShell
                 case NamedBlockAst block:
                     problems.Add(Newer(block.Extent, "clean blocks", "Use try and finally instead."));
                     break;
-                case CommandAst command when command.GetCommandName() is { } name && (name.Equals("ForEach-Object", StringComparison.OrdinalIgnoreCase) || name is "%")
+                case CommandAst command when command.GetCommandName() is { } name
+                    && (name.Equals("ForEach-Object", StringComparison.OrdinalIgnoreCase) || name.Equals("foreach", StringComparison.OrdinalIgnoreCase) || name is "%")
                     && command.CommandElements.OfType<CommandParameterAst>().FirstOrDefault(p => p.ParameterName.Equals("Parallel", StringComparison.OrdinalIgnoreCase)) is { } parallel:
                     problems.Add(Newer(parallel.Extent, "ForEach-Object -Parallel", "Leave -Parallel out."));
                     break;
@@ -85,7 +86,7 @@ internal static partial class WindowsPowerShell
         ScriptProblem.At(extent, $"Windows PowerShell 5.1, which runs this on devices, doesn't have {what}. {instead}");
 
     /// <summary>Binary numbers and the suffixes for bytes, shorts, unsigned and big numbers.</summary>
-    [GeneratedRegex(@"^[+-]?(?:0b[01]+|(?:0x[0-9a-f]+|[0-9.]+(?:e[+-]?[0-9]+)?)(?:u[ysl]?|y|s|n))(?:[kmgtp]b)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[+-]?(?:0b[01]+(?:u[ysl]?|[lysdn])?|(?:0x[0-9a-f]+|[0-9.]+(?:e[+-]?[0-9]+)?)(?:u[ysl]?|y|s|n))(?:[kmgtp]b)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NewerNumber();
 
     /// <summary>

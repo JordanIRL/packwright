@@ -226,7 +226,8 @@ public static class DetectionTestGenerator
                         {
                             case RegistryDetectionType.Integer:
                                 yield return $"    $expected = [System.Int64]::Parse({Ps.SingleQuote(rule.Value.Trim())}, [System.Globalization.CultureInfo]::InvariantCulture)";
-                                yield return "    $actual = if ($raw -is [System.Int32] -and $raw -lt 0 -and $expected -gt [System.Int32]::MaxValue) { [System.Int64]$raw -band 4294967295L } else { [System.Int64]$raw }";
+                                yield return "    $parsedInt = 0L";
+                                yield return "    $actual = if ($raw -is [System.Int32] -and $raw -lt 0 -and $expected -gt [System.Int32]::MaxValue) { [System.Int64]$raw -band 4294967295L } elseif ($raw -is [System.Int32] -or $raw -is [System.Int64]) { [System.Int64]$raw } elseif ($raw -is [System.String] -and [System.Int64]::TryParse($raw.Trim(), [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedInt)) { $parsedInt } else { $note = ' It isn''t a whole number.'; $null }";
                                 break;
                             case RegistryDetectionType.Version:
                                 yield return "    $actual = ConvertTo-PwVersion -Value ([System.String]$raw)";
@@ -292,9 +293,10 @@ public static class DetectionTestGenerator
                     $Path = $Path -replace '%ProgramFiles%', '%ProgramFiles(x86)%' -replace '%CommonProgramFiles%', '%CommonProgramFiles(x86)%' -replace '\\System32(?=\\|$)', '\SysWOW64'
                     $pf64 = if ([System.Environment]::Is64BitProcess) { $env:ProgramFiles } else { $env:ProgramW6432 }
                     $pf32 = ${env:ProgramFiles(x86)}
-                    if ($pf64 -and $pf32 -and $Path.StartsWith($pf64.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase))
+                    $pf64Trim = if ($pf64) { $pf64.TrimEnd('\') } else { '' }
+                    if ($pf64Trim -and $pf32 -and ($Path.Equals($pf64Trim, [System.StringComparison]::OrdinalIgnoreCase) -or $Path.StartsWith($pf64Trim + '\', [System.StringComparison]::OrdinalIgnoreCase)))
                     {
-                        $Path = $pf32.TrimEnd('\') + $Path.Substring($pf64.TrimEnd('\').Length)
+                        $Path = $pf32.TrimEnd('\') + $Path.Substring($pf64Trim.Length)
                     }
                 }
                 elseif (-not [System.Environment]::Is64BitProcess)

@@ -23,10 +23,15 @@ public sealed class SuggestionList
         _all = all;
         _whileTyping = whileTyping;
         Typed = script[start..caret];
-        var name = all.Count > 0 && all[0].Kind == SuggestionKind.Parameter ? Typed.TrimStart('-') : Typed;
-        Matches = _whileTyping && Typed == "-" ? Sort(all.Select(s => (s, 0)))
+        var isParameter = all is [{ Kind: SuggestionKind.Parameter }, ..];
+        var validPrefix = isParameter
+            ? Typed.Length == 0 || (Typed.StartsWith('-') && !Typed.StartsWith("--", StringComparison.Ordinal))
+            : !Typed.StartsWith('-');
+        var name = isParameter ? Typed.TrimStart('-') : Typed;
+        Matches = !validPrefix ? []
+            : _whileTyping && Typed == "-" ? Sort(all.Select(s => (s, 0)))
             : Sort(all.Select(s => (Suggestion: s, Rank: s.Rank(name, whileTyping))).Where(m => m.Rank is not null).Select(m => (m.Suggestion, m.Rank!.Value)));
-        IsWritten = Typed.Length > 0 && Matches.Any(s => s.IsWritten(name));
+        IsWritten = validPrefix && Typed.Length > 0 && Matches.Any(s => s.IsWritten(name));
     }
 
     public string Script { get; }

@@ -871,9 +871,17 @@ public static class RemovalRemediation
 
                 foreach ($leftover in (@($sharedUserKeys) + @($childlessUserKeys)))
                 {
-                    $keyItem = Get-Item -LiteralPath "$($Hive.Root)\$leftover" -ErrorAction SilentlyContinue
-                    $isEmpty = $keyItem -and !$keyItem.SubKeyCount -and (!$keyItem.ValueCount -or $childlessUserKeys -contains $leftover)
-                    if ($keyItem -is [System.IDisposable]) { $keyItem.Dispose() }
+                    $keyItem = $null
+                    $isEmpty = $false
+                    try
+                    {
+                        $keyItem = Get-Item -LiteralPath "$($Hive.Root)\$leftover" -ErrorAction SilentlyContinue
+                        $isEmpty = $keyItem -and !$keyItem.SubKeyCount -and (!$keyItem.ValueCount -or $childlessUserKeys -contains $leftover)
+                    }
+                    finally
+                    {
+                        if ($keyItem -is [System.IDisposable]) { try { $keyItem.Dispose() } catch { } }
+                    }
                     if ($isEmpty) { Remove-Leftover -Path "$($Hive.Root)\$leftover" }
                 }
             }
@@ -890,6 +898,25 @@ public static class RemovalRemediation
                     foreach ($leftover in $userKeyLeftovers)
                     {
                         if (Test-Path -LiteralPath "$($Hive.Root)\$leftover" -ErrorAction Stop) { return $true }
+                    }
+                    foreach ($leftover in $sharedProfileFolders)
+                    {
+                        if ($leftover -match '(^|[\\/])\.\.([\\/]|$)|:|^[\\/]') { continue }
+                        $sharedDir = Join-Path -Path $Hive.ProfilePath -ChildPath $leftover
+                        if ((Test-Path -LiteralPath $sharedDir -PathType Container -ErrorAction Stop) -and !(Get-ChildItem -LiteralPath $sharedDir -Force -ErrorAction Stop)) { return $true }
+                    }
+                    foreach ($leftover in (@($sharedUserKeys) + @($childlessUserKeys)))
+                    {
+                        $keyItem = $null
+                        try
+                        {
+                            $keyItem = Get-Item -LiteralPath "$($Hive.Root)\$leftover" -ErrorAction SilentlyContinue
+                            if ($keyItem -and !$keyItem.SubKeyCount -and (!$keyItem.ValueCount -or $childlessUserKeys -contains $leftover)) { return $true }
+                        }
+                        finally
+                        {
+                            if ($keyItem -is [System.IDisposable]) { try { $keyItem.Dispose() } catch { } }
+                        }
                     }
                 }
                 catch { return $true }
@@ -911,7 +938,10 @@ public static class RemovalRemediation
             var name = Lit(service);
             s.Line("    try {");
             s.Line($"        $svcPattern = [System.Management.Automation.WildcardPattern]::Escape({name})");
-            s.Line("        if (Get-Service -Name $svcPattern -ErrorAction SilentlyContinue)");
+            s.Line("        $foundServices = @(Get-Service -Name $svcPattern -ErrorAction SilentlyContinue)");
+            s.Line("        $hasService = $foundServices.Count -gt 0");
+            s.Line("        foreach ($svcObj in $foundServices) { if ($svcObj -is [System.IDisposable]) { try { $svcObj.Dispose() } catch { } } }");
+            s.Line("        if ($hasService)");
             s.Line("        {");
             s.Line("            Stop-Service -Name $svcPattern -Force -ErrorAction SilentlyContinue");
             s.Line($"            $null = & \"$env:WINDIR\\System32\\sc.exe\" delete {name}");
@@ -2244,8 +2274,12 @@ public static class RemovalRemediation
                     $(if ($env:ProgramData) { Join-Path $env:ProgramData 'Microsoft' }),
                     $(if ($env:ProgramData) { Join-Path $env:ProgramData 'Package Cache' }),
                     $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Common Files' }),
+                    $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Microsoft' }),
                     $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'WindowsApps' }),
-                    $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Windows Defender' })
+                    $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Windows Defender' }),
+                    $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Common Files' }),
+                    $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Microsoft' }),
+                    $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Microsoft Intune Management Extension' })
                 )
                 foreach ($pRoot in $protectedRoots)
                 {
@@ -2377,7 +2411,7 @@ public static class RemovalRemediation
                             $rawDesk = [string]$usfKey.GetValue('Desktop', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
                             if ($rawDesk)
                             {
-                                $shellDesktop = $rawDesk -replace '(?i)%USERPROFILE%', $ProfilePath.Replace('$', '$$')
+                                $shellDesktop = [System.Environment]::ExpandEnvironmentVariables(($rawDesk -replace '(?i)%USERPROFILE%', $ProfilePath.Replace('$', '$$')))
                             }
                         }
                         finally { $usfKey.Dispose() }

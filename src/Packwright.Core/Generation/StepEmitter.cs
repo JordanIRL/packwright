@@ -1,6 +1,8 @@
+using System.Management.Automation.Language;
 using System.Text.RegularExpressions;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Generation;
 
@@ -204,98 +206,9 @@ public static partial class StepEmitter
         return lines;
     }
 
-    private static bool LooksLikeList(string v)
-    {
-        // A list is a comma separated sequence of 2+ quoted strings or numbers produced by Ps.QuoteList / Ps.IntList.
-        var trimmed = v.Trim();
-        if (trimmed.StartsWith('\'') || trimmed.StartsWith('"'))
-        {
-            return IsQuotedList(trimmed);
-        }
-
-        var parts = trimmed.Split(", ");
-        return parts.Length >= 2
-            && parts.All(part => int.TryParse(part, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _));
-    }
-
-    private static bool IsQuotedList(string text)
-    {
-        var count = 0;
-        var i = 0;
-        while (i < text.Length)
-        {
-            if (count > 0)
-            {
-                if (i + 1 >= text.Length || text[i] != ',' || text[i + 1] != ' ')
-                {
-                    return false;
-                }
-
-                i += 2;
-                if (i >= text.Length)
-                {
-                    return false;
-                }
-            }
-
-            var quote = text[i];
-            if (quote is not ('\'' or '"'))
-            {
-                return false;
-            }
-
-            i++;
-            var closed = false;
-            while (i < text.Length)
-            {
-                var c = text[i];
-                if (quote == '\'')
-                {
-                    if (c is '\'' or '‘' or '’' or '‚' or '‛')
-                    {
-                        if (i + 1 < text.Length && text[i + 1] == c)
-                        {
-                            i += 2;
-                            continue;
-                        }
-
-                        if (c == '\'')
-                        {
-                            i++;
-                            closed = true;
-                            break;
-                        }
-                    }
-                }
-                else
-                {
-                    if (c == '`' && i + 1 < text.Length)
-                    {
-                        i += 2;
-                        continue;
-                    }
-
-                    if (c == '"')
-                    {
-                        i++;
-                        closed = true;
-                        break;
-                    }
-                }
-
-                i++;
-            }
-
-            if (!closed)
-            {
-                return false;
-            }
-
-            count++;
-        }
-
-        return count >= 2;
-    }
+    private static bool LooksLikeList(string v) =>
+        ScriptSyntax.Parse(v, remember: false) is { Errors.Count: 0 } parsed
+        && parsed.Tree.EndBlock?.Statements is [PipelineAst { PipelineElements: [CommandExpressionAst { Expression: ArrayLiteralAst }] }];
 
     private static bool TryUnwrapSingleQuotedLiteral(string token, out string text)
     {
@@ -318,10 +231,7 @@ public static partial class StepEmitter
                     continue;
                 }
 
-                if (c == '\'')
-                {
-                    return false;
-                }
+                return false;
             }
 
             sb.Append(c);
@@ -376,7 +286,7 @@ public static partial class StepEmitter
         if (p.StartsWith("Registry::", StringComparison.OrdinalIgnoreCase))
         {
             var afterRegistry = p["Registry::".Length..];
-            foreach (var shortHive in new[] { "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU" })
+            foreach (var shortHive in new[] { "HKEY_LOCAL_MACHINE:", "HKEY_CURRENT_USER:", "HKEY_CLASSES_ROOT:", "HKEY_USERS:", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU" })
             {
                 if (afterRegistry.StartsWith(shortHive + "\\", StringComparison.OrdinalIgnoreCase))
                 {
@@ -386,7 +296,7 @@ public static partial class StepEmitter
             }
         }
 
-        string[] hives = ["HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU"];
+        string[] hives = ["HKEY_LOCAL_MACHINE:", "HKEY_CURRENT_USER:", "HKEY_CLASSES_ROOT:", "HKEY_USERS:", "HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU"];
         foreach (var hive in hives)
         {
             if (p.StartsWith(hive + "\\", StringComparison.OrdinalIgnoreCase))

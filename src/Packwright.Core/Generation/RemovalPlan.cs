@@ -720,16 +720,16 @@ public sealed partial class RemovalPlan
             }
         }
 
-        // Redirect per-user %APPDATA% / %LOCALAPPDATA% / %USERPROFILE% entries placed in machine Folders or Files into ProfilePaths.
-        void AddMachineOrProfileItems(string key, List<string> machineTarget)
+        // Redirect per-user %APPDATA% / %LOCALAPPDATA% / %USERPROFILE% entries placed in machine Folders, Files or EmptyFolders into profile paths.
+        void AddMachineOrProfileItems(string key, List<string> machineTarget, List<string> profileTarget)
         {
             foreach (var raw in Ps.SplitList(step.Get(key)))
             {
                 if (TryNormalizeProfileCleanupPath(raw, out var profileRel))
                 {
-                    if (profileRel is not null && !Cleanup.ProfilePaths.Contains(profileRel, StringComparer.OrdinalIgnoreCase))
+                    if (profileRel is not null && !profileTarget.Contains(profileRel, StringComparer.OrdinalIgnoreCase))
                     {
-                        Cleanup.ProfilePaths.Add(profileRel);
+                        profileTarget.Add(profileRel);
                     }
 
                     continue;
@@ -763,34 +763,38 @@ public sealed partial class RemovalPlan
             }
         }
 
-        AddMachineOrProfileItems("Folders", Cleanup.Folders);
-        AddMachineOrProfileItems("Files", Cleanup.Files);
-
-        // Redirect HKCU entries accidentally listed in machine RegistryKeys to UserKeys so SYSTEM cleans each profile.
-        foreach (var raw in Ps.SplitList(step.Get("RegistryKeys")))
+        // Redirect HKCU entries accidentally listed in machine RegistryKeys, EmptyKeys or ChildlessKeys to user keys so SYSTEM cleans each profile.
+        void AddMachineOrUserKeys(string key, List<string> machineTarget, List<string> userTarget)
         {
-            var normalized = StepEmitter.NormalizeRegistryProviderPath(Ps.UnescapeVariables(raw).Trim().Replace('/', '\\'));
-            if (UninstallRegistration().IsMatch(normalized.Replace('/', '\\')))
+            foreach (var raw in Ps.SplitList(step.Get(key)))
             {
-                continue;
-            }
-
-            if (normalized.StartsWith(@"HKCU:\", StringComparison.OrdinalIgnoreCase)
-                || normalized.StartsWith(@"Registry::HKEY_CURRENT_USER\", StringComparison.OrdinalIgnoreCase))
-            {
-                if (UserKeyPath(normalized) is { } userKey && !Cleanup.UserKeys.Contains(userKey, StringComparer.OrdinalIgnoreCase))
+                var normalized = StepEmitter.NormalizeRegistryProviderPath(Ps.UnescapeVariables(raw).Trim().Replace('/', '\\'));
+                if (UninstallRegistration().IsMatch(normalized.Replace('/', '\\')))
                 {
-                    Cleanup.UserKeys.Add(userKey);
+                    continue;
                 }
 
-                continue;
-            }
+                if (normalized.StartsWith(@"HKCU:\", StringComparison.OrdinalIgnoreCase)
+                    || normalized.StartsWith(@"Registry::HKEY_CURRENT_USER\", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (UserKeyPath(normalized) is { } userKey && !userTarget.Contains(userKey, StringComparer.OrdinalIgnoreCase))
+                    {
+                        userTarget.Add(userKey);
+                    }
 
-            if (!Cleanup.RegistryKeys.Contains(normalized, StringComparer.OrdinalIgnoreCase))
-            {
-                Cleanup.RegistryKeys.Add(normalized);
+                    continue;
+                }
+
+                if (!machineTarget.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                {
+                    machineTarget.Add(normalized);
+                }
             }
         }
+
+        AddMachineOrProfileItems("Folders", Cleanup.Folders, Cleanup.ProfilePaths);
+        AddMachineOrProfileItems("Files", Cleanup.Files, Cleanup.ProfilePaths);
+        AddMachineOrUserKeys("RegistryKeys", Cleanup.RegistryKeys, Cleanup.UserKeys);
 
         // The remediation writes all of these as plain text. Only folders and files on the PC can hold toolkit variables.
         Add("ProfilePaths", Cleanup.ProfilePaths, p => NormalizeProfileCleanupPath(Ps.UnescapeVariables(p)));
@@ -798,9 +802,9 @@ public sealed partial class RemovalPlan
         Add("EmptyProfilePaths", Cleanup.EmptyProfilePaths, p => NormalizeProfileCleanupPath(Ps.UnescapeVariables(p)));
         Add("EmptyUserKeys", Cleanup.EmptyUserKeys, k => UserKeyPath(Ps.UnescapeVariables(k)));
         Add("ChildlessUserKeys", Cleanup.ChildlessUserKeys, k => UserKeyPath(Ps.UnescapeVariables(k)));
-        Add("ChildlessKeys", Cleanup.ChildlessKeys, k => StepEmitter.NormalizeRegistryProviderPath(Ps.UnescapeVariables(k).Trim().Replace('/', '\\')));
-        Add("EmptyFolders", Cleanup.EmptyFolders, NormalizeCleanupPath, checkVariables: true);
-        Add("EmptyKeys", Cleanup.EmptyKeys, k => StepEmitter.NormalizeRegistryProviderPath(Ps.UnescapeVariables(k).Trim().Replace('/', '\\')));
+        AddMachineOrUserKeys("ChildlessKeys", Cleanup.ChildlessKeys, Cleanup.ChildlessUserKeys);
+        AddMachineOrProfileItems("EmptyFolders", Cleanup.EmptyFolders, Cleanup.EmptyProfilePaths);
+        AddMachineOrUserKeys("EmptyKeys", Cleanup.EmptyKeys, Cleanup.EmptyUserKeys);
         Add("Services", Cleanup.Services, s => Ps.UnescapeVariables(s).Trim() is { Length: > 0 } clean ? clean : null);
         Add("Tasks", Cleanup.Tasks, t => Ps.UnescapeVariables(t).Trim().Replace('/', '\\').TrimEnd('\\') is { Length: > 0 } clean ? (clean.StartsWith('\\') ? clean : "\\" + clean) : null);
     }

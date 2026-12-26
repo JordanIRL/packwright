@@ -46,14 +46,25 @@ public static class ScriptAnalyzer
     {
         var functions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var steps = project.AllSteps().ToList();
-        var type = steps.FirstOrDefault(s => ReferenceEquals(s.Step, step)).Type;
-        foreach (var earlier in steps.Where(s => s.Type == type).Select(s => s.Step).TakeWhile(s => !ReferenceEquals(s, step)))
+        var current = steps.FirstOrDefault(s => ReferenceEquals(s.Step, step));
+        if (current.Step is null && step.Id != Guid.Empty)
+        {
+            current = steps.FirstOrDefault(s => s.Step.Id == step.Id);
+        }
+
+        if (current.Step is null)
+        {
+            return functions;
+        }
+
+        var type = current.Type;
+        foreach (var earlier in steps.Where(s => s.Type == type).Select(s => s.Step).TakeWhile(s => !ReferenceEquals(s, current.Step)))
         {
             var script = earlier.Type == "custom" && earlier.Enabled ? earlier.Get("Script") : string.Empty;
             if (script.Contains("function", StringComparison.OrdinalIgnoreCase) && script.Contains("-ADT", StringComparison.OrdinalIgnoreCase))
             {
                 functions.UnionWith(ScriptSyntax.Parse(OneCharacterLines(script)).Tree.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: false)
-                    .Select(a => StripScopePrefix(((FunctionDefinitionAst)a).Name)).Where(n => n.Contains("-ADT", StringComparison.OrdinalIgnoreCase)));
+                    .Select(a => StripScopePrefix(ScriptSyntax.Restore(((FunctionDefinitionAst)a).Name))).Where(n => n.Contains("-ADT", StringComparison.OrdinalIgnoreCase)));
             }
         }
 
@@ -133,8 +144,9 @@ public static class ScriptAnalyzer
         {
             if (!string.IsNullOrWhiteSpace(fn.Name))
             {
-                localFunctions.Add(fn.Name);
-                localFunctions.Add(StripScopePrefix(fn.Name));
+                var restoredFn = ScriptSyntax.Restore(fn.Name);
+                localFunctions.Add(restoredFn);
+                localFunctions.Add(StripScopePrefix(restoredFn));
             }
         }
 
@@ -142,7 +154,7 @@ public static class ScriptAnalyzer
         foreach (var command in ast.FindAll(a => a is CommandAst, searchNestedScriptBlocks: true).Cast<CommandAst>())
         {
             ct.ThrowIfCancellationRequested();
-            var rawName = command.GetCommandName();
+            var rawName = command.GetCommandName() is { } cmdText ? ScriptSyntax.Restore(cmdText) : null;
             if (rawName is null || !rawName.Contains("-ADT", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -216,9 +228,59 @@ public static class ScriptAnalyzer
                 }
             }
 
-            foreach (var paramAst in paramAsts)
+            (CommandParameterAst Ast, string RawName)? expectingValue = null;
+            var afterEndOfParameters = false;
+            for (var i = 1; i < command.CommandElements.Count; i++)
             {
-                RecordParameter(paramAst.ParameterName, paramAst.Extent, paramAst);
+                var element = command.CommandElements[i];
+                if (!afterEndOfParameters && IsEndOfParameters(element))
+                {
+                    afterEndOfParameters = true;
+                    continue;
+                }
+
+                if (!afterEndOfParameters && element is VariableExpressionAst { Splatted: true })
+                {
+                    if (expectingValue is { } missingBeforeSplat)
+                    {
+                        problems.Add(ScriptProblem.At(missingBeforeSplat.Ast.Extent, $"{name} parameter -{missingBeforeSplat.RawName} needs a value."));
+                        expectingValue = null;
+                    }
+
+                    continue;
+                }
+
+                if (!afterEndOfParameters && element is CommandParameterAst paramAst)
+                {
+                    var rawParam = ScriptSyntax.Restore(paramAst.ParameterName);
+                    var resolvedParam = ResolveParameterOrCommon(info, rawParam, out _, out var isAmbiguous);
+                    if (expectingValue is { } pending)
+                    {
+                        if (paramAst.Argument is null && resolvedParam is null && !isAmbiguous && !info.PassesParametersOn)
+                        {
+                            expectingValue = null;
+                            continue;
+                        }
+
+                        problems.Add(ScriptProblem.At(pending.Ast.Extent, $"{name} parameter -{pending.RawName} needs a value."));
+                        expectingValue = null;
+                    }
+
+                    RecordParameter(paramAst.ParameterName, paramAst.Extent, paramAst);
+                    if (paramAst.Argument is null && resolvedByAst.TryGetValue(paramAst, out var canonical) && !IsSwitch(info, canonical))
+                    {
+                        expectingValue = (paramAst, rawParam);
+                    }
+                }
+                else
+                {
+                    expectingValue = null;
+                }
+            }
+
+            if (expectingValue is { } trailing)
+            {
+                problems.Add(ScriptProblem.At(trailing.Ast.Extent, $"{name} parameter -{trailing.RawName} needs a value."));
             }
 
             var allSplatsStatic = true;
@@ -290,22 +352,38 @@ public static class ScriptAnalyzer
     private static bool IsPipelineTarget(CommandAst command) =>
         command.Parent is PipelineAst pipeline && pipeline.PipelineElements.Count > 1 && !ReferenceEquals(pipeline.PipelineElements[0], command);
 
+    internal static bool IsEndOfParameters(CommandElementAst element) =>
+        element is CommandParameterAst { ParameterName: "-", Argument: null, Extent.Text: "--" };
+
     internal static bool HasPositionalArguments(
         IEnumerable<CommandElementAst> elements,
         CommandInfo info,
         IReadOnlyDictionary<CommandParameterAst, string> resolvedByAst)
     {
         var expectingArgument = false;
+        var afterEndOfParameters = false;
         foreach (var element in elements)
         {
-            if (element is VariableExpressionAst { Splatted: true })
+            if (!afterEndOfParameters && IsEndOfParameters(element))
+            {
+                afterEndOfParameters = true;
+                continue;
+            }
+
+            if (!afterEndOfParameters && element is VariableExpressionAst { Splatted: true })
             {
                 expectingArgument = false;
                 continue;
             }
 
-            if (element is CommandParameterAst paramAst)
+            if (!afterEndOfParameters && element is CommandParameterAst paramAst)
             {
+                if (expectingArgument && paramAst.Argument is null && !resolvedByAst.ContainsKey(paramAst))
+                {
+                    expectingArgument = false;
+                    continue;
+                }
+
                 expectingArgument = paramAst.Argument is null
                     && resolvedByAst.TryGetValue(paramAst, out var resolvedName)
                     && !IsSwitch(info, resolvedName);

@@ -399,11 +399,13 @@ public sealed class ScriptEditorTests : IDisposable
         // The generated script is checked with the same commands.
         var hub = Assert.IsType<DeploymentHubViewModel>(_app.Vm.CurrentPage);
         hub.SelectScript();
+        await hub.Script.Analyzing;
         Assert.Contains("Start-ADTContosoThing", hub.Script.Text);
         Assert.DoesNotContain(hub.Script.Problems, p => p.Message.Contains("Start-ADTContosoThing", StringComparison.Ordinal));
 
         _app.UseToolkit("4.1.8");
         await Editor.Checking;
+        await hub.Script.Analyzing;
         Assert.True(Editor.HasProblems);
         Assert.False(Editor.IsOpen);
         Assert.Contains(hub.Script.Problems, p => p.Message.Contains("Start-ADTContosoThing", StringComparison.Ordinal));
@@ -475,12 +477,12 @@ public sealed class ScriptEditorTests : IDisposable
         _app.Vm.RefreshSession();
         Assert.Equal(1, session.ErrorCount);
         Assert.True(session.CheckTime > TimeSpan.FromMilliseconds(100), $"Took {session.CheckTime}.");
-        _app.Vm.RefreshWhenPaused();
+        await _app.Vm.RefreshWhenPausedAsync();
         _field.Value += "1";
         _field.Value = "Get-Date";
-        _app.Vm.RefreshWhenPaused();
+        await _app.Vm.RefreshWhenPausedAsync();
         Assert.Equal(1, session.ErrorCount);
-        _app.Vm.RefreshWhenPaused();
+        await _app.Vm.RefreshWhenPausedAsync();
         Assert.Equal(0, session.ErrorCount);
 
         // A package that's quick to check never waits.
@@ -488,9 +490,167 @@ public sealed class ScriptEditorTests : IDisposable
         if (session.CheckTime < TimeSpan.FromMilliseconds(100))
         {
             _field.Value = "Write-ADTNothing";
-            _app.Vm.RefreshWhenPaused();
+            await _app.Vm.RefreshWhenPausedAsync();
             Assert.Equal(1, session.ErrorCount);
         }
+    });
+
+    [Fact]
+    public void BackgroundPackageCheckRunsOffTheUiThread() => OneThread.Run(async () =>
+    {
+        await OpenAsync("Get-Date");
+        var uiThreadId = Environment.CurrentManagedThreadId;
+        var session = _app.Vm.Session!;
+        int? validateThreadId = null;
+        SynchronizationContext? validateSyncCtx = null;
+        session.ValidateOverride = project =>
+        {
+            validateThreadId = Environment.CurrentManagedThreadId;
+            validateSyncCtx = SynchronizationContext.Current;
+            return [new ValidationIssue(IssueSeverity.Error, IssueArea.Install, "Off-thread problem", project.Install.Post.Single())];
+        };
+
+        _field.Value = "Write-ADTNothing";
+        var updated = await _app.Vm.RefreshWhenPausedAsync();
+
+        Assert.True(updated);
+        Assert.NotNull(validateThreadId);
+        Assert.NotEqual(uiThreadId, validateThreadId);
+        Assert.Null(validateSyncCtx);
+        Assert.Equal(uiThreadId, Environment.CurrentManagedThreadId);
+        var issue = Assert.Single(session.Issues);
+        Assert.Equal("Off-thread problem", issue.Message);
+        Assert.Same(_flow.SelectedStep!.Step, issue.Step);
+    });
+
+    [Fact]
+    public void BackgroundPackageCheckDropsStaleResultsWhenScriptChangesMidValidation() => OneThread.Run(async () =>
+    {
+        await OpenAsync("Get-Date");
+        var session = _app.Vm.Session!;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        session.ValidateOverride = project =>
+        {
+            var step = project.Install.Post.Single();
+            if (step.Get("Script") == "stale-script")
+            {
+                started.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
+                return [new ValidationIssue(IssueSeverity.Error, IssueArea.Install, "Stale error", step)];
+            }
+
+            return [];
+        };
+
+        _field.Value = "stale-script";
+        var pending = _app.Vm.RefreshWhenPausedAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _field.Value = "fresh-script";
+        release.Set();
+
+        Assert.False(await pending);
+        Assert.Equal(0, session.ErrorCount);
+        Assert.Empty(session.Issues);
+
+        Assert.True(await _app.Vm.RefreshWhenPausedAsync());
+        Assert.Equal(0, session.ErrorCount);
+        Assert.Empty(session.Issues);
+    });
+
+    [Fact]
+    public void ExplicitRefreshSupersedesPendingBackgroundValidation() => OneThread.Run(async () =>
+    {
+        await OpenAsync("Get-Date");
+        var session = _app.Vm.Session!;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var calls = 0;
+        session.ValidateOverride = project =>
+        {
+            var step = project.Install.Post.Single();
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                started.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
+                return [new ValidationIssue(IssueSeverity.Error, IssueArea.Install, "Superseded background error", step)];
+            }
+
+            return [new ValidationIssue(IssueSeverity.Warning, IssueArea.Install, "Authoritative explicit warning", step)];
+        };
+
+        _field.Value = "pending-check";
+        var background = _app.Vm.RefreshWhenPausedAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _app.Vm.RefreshSession(force: true);
+        Assert.Equal(0, session.ErrorCount);
+        Assert.Equal(1, session.WarningCount);
+        Assert.Equal("Authoritative explicit warning", Assert.Single(session.Issues).Message);
+
+        release.Set();
+        Assert.False(await background);
+        Assert.Equal(0, session.ErrorCount);
+        Assert.Equal(1, session.WarningCount);
+        Assert.Equal("Authoritative explicit warning", Assert.Single(session.Issues).Message);
+    });
+
+    [Fact]
+    public void ScriptPageViewModelAnalyzesLargeScriptsOffTheUiThreadAndDropsStaleResults() => OneThread.Run(async () =>
+    {
+        var largeScript = string.Concat(Enumerable.Repeat("Write-ADTLogEntry -Message 'Row'\r", 150));
+        await OpenAsync(largeScript);
+        var uiThreadId = Environment.CurrentManagedThreadId;
+        var hub = Assert.IsType<DeploymentHubViewModel>(_app.Vm.CurrentPage);
+        var scriptPage = hub.Script;
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int? analyzeThreadId = null;
+        SynchronizationContext? analyzeSyncCtx = null;
+        var wasCancelled = false;
+
+        scriptPage.Analyze = (_, _, _, ct) =>
+        {
+            analyzeThreadId = Environment.CurrentManagedThreadId;
+            analyzeSyncCtx = SynchronizationContext.Current;
+            started.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
+            wasCancelled = ct.IsCancellationRequested;
+            return [new ScriptProblem(1, 1, "Stale script problem")];
+        };
+
+        hub.SelectScript();
+        var pending = scriptPage.Analyzing;
+        Assert.Contains("Write-ADTLogEntry -Message 'Row'", scriptPage.Text);
+        Assert.NotEmpty(scriptPage.Summary);
+        Assert.Empty(scriptPage.Problems);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotNull(analyzeThreadId);
+        Assert.NotEqual(uiThreadId, analyzeThreadId);
+        Assert.Null(analyzeSyncCtx);
+
+        // Switching away to Settings cancels and drops the stale analysis.
+        scriptPage.SelectedFile = scriptPage.Files.Single(f => f.Kind == GeneratedFileKind.Settings);
+        release.Set();
+        await pending;
+        Assert.True(wasCancelled);
+        Assert.Empty(scriptPage.Problems);
+
+        // Returning to Script and hiding the page also cancels and drops in-flight analysis.
+        started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        release.Reset();
+        wasCancelled = false;
+        scriptPage.SelectedFile = scriptPage.Files.Single(f => f.Kind == GeneratedFileKind.Script);
+        pending = scriptPage.Analyzing;
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        scriptPage.OnHidden();
+        release.Set();
+        await pending;
+        Assert.True(wasCancelled);
+        Assert.Empty(scriptPage.Problems);
     });
 
     private void AddToolkit(string version, string functions)

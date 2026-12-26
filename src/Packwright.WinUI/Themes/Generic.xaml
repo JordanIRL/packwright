@@ -91,28 +91,28 @@
                                 <VisualState x:Name="Accent">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource AccentSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                         <Setter Target="PART_Text.Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Success">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource SuccessSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                         <Setter Target="PART_Text.Foreground" Value="{ThemeResource SystemFillColorSuccessBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Warning">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                         <Setter Target="PART_Text.Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Error">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource ErrorSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                         <Setter Target="PART_Text.Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
@@ -126,6 +126,7 @@
     </Style>
 
     <Style TargetType="c:ToneBorder">
+        <Setter Property="BorderThickness" Value="{ThemeResource ToneDefaultBorderThickness}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="c:ToneBorder">
@@ -143,25 +144,25 @@
                                 <VisualState x:Name="AccentSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource AccentSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="SuccessSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource SuccessSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="WarningSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="ErrorSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource ErrorSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="SelectedCard">
@@ -174,37 +175,37 @@
                                 <VisualState x:Name="PhasePre">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource PhaseBeforeBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="PhaseMain">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource PhaseDuringBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="PhasePost">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource PhaseAfterBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="PhasePreSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource PhaseBeforeSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="PhaseMainSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource PhaseDuringSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="PhasePostSoft">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource PhaseAfterSoftBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="Transparent" />
+                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource ToneSoftBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="PhasePreRing">

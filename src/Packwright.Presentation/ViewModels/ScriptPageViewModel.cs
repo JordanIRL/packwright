@@ -2,6 +2,7 @@ using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
+using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -12,8 +13,15 @@ namespace Packwright.App.ViewModels;
 /// <summary>The generated deployment script and the other files the build writes, read-only.</summary>
 public sealed partial class ScriptPageViewModel : PageViewModel
 {
+    private const int BackgroundAnalysisThreshold = 2_000;
+
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
+    private CancellationTokenSource? _analysisCts;
+    private int _analysisGeneration;
+    private (string Text, CommandSource Source)? _lastAnalyzedKey;
+    private (string Text, CommandSource Source)? _inFlightAnalysisKey;
+    private bool _disposed;
 
     public ScriptPageViewModel(MainWindowViewModel main, ProjectSession session)
     {
@@ -21,6 +29,12 @@ public sealed partial class ScriptPageViewModel : PageViewModel
         _session = session;
         SelectedFile = Files[0];
     }
+
+    internal Task Analyzing { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Checks a generated script in tests that need to see or hold up what happens.</summary>
+    internal Func<string, PsadtCommandCatalog, IReadOnlySet<string>, CancellationToken, IReadOnlyList<ScriptProblem>> Analyze { get; set; } =
+        static (script, catalog, extensions, ct) => ScriptAnalyzer.Analyze(script, catalog, extensions, ct);
 
     public override string Title => "Script";
 
@@ -57,12 +71,31 @@ public sealed partial class ScriptPageViewModel : PageViewModel
 
     public override void OnShown() => Regenerate();
 
+    public override void OnHidden() => CancelAnalysis();
+
     public override void OnProjectChanged() => Regenerate();
+
+    public override void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        CancelAnalysis();
+        base.Dispose();
+    }
 
     private void Regenerate()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         string text;
-        var problems = new List<ScriptProblemViewModel>();
+        var generated = true;
         try
         {
             text = SelectedFile.Kind switch
@@ -71,27 +104,118 @@ public sealed partial class ScriptPageViewModel : PageViewModel
                 GeneratedFileKind.Detection => DetectionScriptGenerator.ForProject(_session.Project) ?? "# This package uses detection rules that Intune checks itself, so there's no detection script.\r\n",
                 _ => SettingsText(_session.Project),
             };
-
-            if (SelectedFile.Kind != GeneratedFileKind.Settings)
-            {
-                var commands = _session.CommandSource.Load();
-                problems.AddRange(ScriptAnalyzer.Analyze(text, commands.Catalog, commands.Extensions).Select(p => new ScriptProblemViewModel(p.Line, p.Column, p.Message)));
-            }
         }
         catch (Exception ex)
         {
             text = $"# The script couldn't be generated: {ex.Message}";
+            generated = false;
         }
 
         text = text.Replace("\r\n", "\n").Replace('\r', '\n');
         Text = text;
 
-        Problems = problems;
         var lines = text.Count(c => c == '\n') + 1;
         Summary = SelectedFile.Kind == GeneratedFileKind.Settings
             ? SelectedFile.Description
             : $"{lines} lines, for PSAppDeployToolkit {ToolkitVersion}";
         OnPropertyChanged(nameof(ToolkitVersion));
+
+        if (!generated || SelectedFile.Kind == GeneratedFileKind.Settings)
+        {
+            CancelAnalysis();
+            _lastAnalyzedKey = null;
+            Problems = [];
+            Analyzing = Task.CompletedTask;
+            return;
+        }
+
+        var source = _session.CommandSource;
+        var key = (text, source);
+        if (_lastAnalyzedKey == key || _inFlightAnalysisKey == key)
+        {
+            return;
+        }
+
+        CancelAnalysis();
+
+        if (text.Length < BackgroundAnalysisThreshold)
+        {
+            var commands = source.Load();
+            Problems = Analyze(text, commands.Catalog, commands.Extensions, CancellationToken.None)
+                .Select(p => new ScriptProblemViewModel(p.Line, p.Column, p.Message))
+                .ToList();
+            _lastAnalyzedKey = key;
+            Analyzing = Task.CompletedTask;
+            return;
+        }
+
+        var generation = _analysisGeneration;
+        var cts = new CancellationTokenSource();
+        _analysisCts = cts;
+        _lastAnalyzedKey = null;
+        _inFlightAnalysisKey = key;
+        Problems = [];
+        Analyzing = AnalyzeInBackgroundAsync(text, source, generation, cts);
+    }
+
+    private async Task AnalyzeInBackgroundAsync(string text, CommandSource source, int generation, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        try
+        {
+            var found = await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                var commands = source.Load();
+                return Analyze(text, commands.Catalog, commands.Extensions, token);
+            }, token);
+
+            if (_disposed || token.IsCancellationRequested || _analysisGeneration != generation || Text != text)
+            {
+                return;
+            }
+
+            Problems = found.Select(p => new ScriptProblemViewModel(p.Line, p.Column, p.Message)).ToList();
+            _lastAnalyzedKey = (text, source);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            if (!_disposed && !token.IsCancellationRequested && _analysisGeneration == generation && Text == text)
+            {
+                Problems = [];
+            }
+        }
+        finally
+        {
+            if (_analysisCts == cts)
+            {
+                _analysisCts = null;
+                _inFlightAnalysisKey = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void CancelAnalysis()
+    {
+        _analysisGeneration++;
+        _inFlightAnalysisKey = null;
+        var cts = _analysisCts;
+        _analysisCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
     }
 
     private string SettingsText(PackageProject project)

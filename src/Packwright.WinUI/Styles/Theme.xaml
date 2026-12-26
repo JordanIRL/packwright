@@ -19,6 +19,8 @@
             <SolidColorBrush x:Key="PhaseBeforeSoftBrush" Color="#FBF0E0" />
             <SolidColorBrush x:Key="PhaseDuringSoftBrush" Color="#E1EFEB" />
             <SolidColorBrush x:Key="PhaseAfterSoftBrush" Color="#E9E9F8" />
+            <SolidColorBrush x:Key="ToneSoftBorderBrush" Color="Transparent" />
+            <Thickness x:Key="ToneDefaultBorderThickness">0</Thickness>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="AccentSoftBrush" Color="#1B3530" />
@@ -35,6 +37,8 @@
             <SolidColorBrush x:Key="PhaseBeforeSoftBrush" Color="#33280F" />
             <SolidColorBrush x:Key="PhaseDuringSoftBrush" Color="#1B3530" />
             <SolidColorBrush x:Key="PhaseAfterSoftBrush" Color="#25264A" />
+            <SolidColorBrush x:Key="ToneSoftBorderBrush" Color="Transparent" />
+            <Thickness x:Key="ToneDefaultBorderThickness">0</Thickness>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="AccentSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -51,6 +55,8 @@
             <SolidColorBrush x:Key="PhaseBeforeSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="PhaseDuringSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="PhaseAfterSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ToneSoftBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <Thickness x:Key="ToneDefaultBorderThickness">1</Thickness>
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 

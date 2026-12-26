@@ -30,6 +30,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _disposed;
     private bool _isOpeningProject;
     private bool _isPickingProject;
+    private bool _isRefreshingInBackground;
 
     public MainWindowViewModel(IDialogs dialogs, AppSettings settings, ToolkitLibrary toolkits, ExtensionLibrary? extensions = null)
     {
@@ -56,7 +57,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var ticks = 0;
         _timer = UiPlatform.Current.CreateTimer(TimeSpan.FromMilliseconds(900), () =>
         {
-            RefreshWhenPaused();
+            _ = RefreshWhenPausedSafeAsync();
             if (++ticks % 6 == 0 && Session is { } session)
             {
                 _ = VerifySourcesSafeAsync(session, full: false);
@@ -1216,12 +1217,41 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    /// <summary>Checks the open package for the changes since last time, unless it's a slow one that's still being typed in.</summary>
-    internal void RefreshWhenPaused()
+    private async Task RefreshWhenPausedSafeAsync()
     {
-        if (Session?.WaitsForPause() == false)
+        try
         {
-            RefreshSession();
+            await RefreshWhenPausedAsync();
+        }
+        catch (Exception)
+        {
+            // Background validation errors must not crash the UI timer.
+        }
+    }
+
+    /// <summary>Checks the open package in the background for changes since last time, unless it's a slow one that's still being typed in.</summary>
+    internal async Task<bool> RefreshWhenPausedAsync()
+    {
+        if (_disposed || Session is not { } s || s.WaitsForPause() || _isRefreshingInBackground)
+        {
+            return false;
+        }
+
+        _isRefreshingInBackground = true;
+        try
+        {
+            if (!await s.RefreshInBackgroundAsync() || _disposed || Session != s)
+            {
+                return false;
+            }
+
+            UpdateBadges();
+            CurrentPage?.OnProjectChanged();
+            return true;
+        }
+        finally
+        {
+            _isRefreshingInBackground = false;
         }
     }
 

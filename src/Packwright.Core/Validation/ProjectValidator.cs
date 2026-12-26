@@ -42,6 +42,121 @@ public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, str
 /// <summary>Checks a project for problems before it is built.</summary>
 public static class ProjectValidator
 {
+    private static readonly RecentResults<(string Detect, string Remediate, string Publish), IReadOnlyList<ValidationIssue>> RecentRemediation = new(capacity: 8, maxLength: 1_000_000);
+
+    /// <summary>Remaps validation issues produced against a snapshot back to the live project's step and target instances.</summary>
+    public static List<ValidationIssue> RemapIssues(IReadOnlyList<ValidationIssue> issues, PackageProject source, PackageProject target)
+    {
+        if (issues.Count == 0)
+        {
+            return [];
+        }
+
+        var sourceSteps = source.AllSteps().Select(s => s.Step).ToList();
+        var targetSteps = target.AllSteps().Select(s => s.Step).ToList();
+        var targetStepsById = new Dictionary<Guid, Step>(targetSteps.Count);
+        var duplicateTargetIds = new HashSet<Guid>();
+        foreach (var step in targetSteps)
+        {
+            if (!targetStepsById.TryAdd(step.Id, step))
+            {
+                duplicateTargetIds.Add(step.Id);
+            }
+        }
+
+        var sourceIndexByRef = new Dictionary<Step, int>(sourceSteps.Count, ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < sourceSteps.Count; i++)
+        {
+            sourceIndexByRef.TryAdd(sourceSteps[i], i);
+        }
+
+        Step? RemapStep(Step? step)
+        {
+            if (step is null)
+            {
+                return null;
+            }
+
+            if (targetStepsById.TryGetValue(step.Id, out var byId))
+            {
+                if (!duplicateTargetIds.Contains(step.Id))
+                {
+                    return byId;
+                }
+
+                if (sourceIndexByRef.TryGetValue(step, out var index))
+                {
+                    if (index < targetSteps.Count && targetSteps[index].Id == step.Id)
+                    {
+                        return targetSteps[index];
+                    }
+
+                    var occurrence = 0;
+                    for (var i = 0; i < index; i++)
+                    {
+                        if (sourceSteps[i].Id == step.Id)
+                        {
+                            occurrence++;
+                        }
+                    }
+
+                    foreach (var candidate in targetSteps)
+                    {
+                        if (candidate.Id == step.Id && occurrence-- == 0)
+                        {
+                            return candidate;
+                        }
+                    }
+                }
+
+                return byId;
+            }
+
+            if (sourceIndexByRef.TryGetValue(step, out var positionalIndex) && positionalIndex < targetSteps.Count)
+            {
+                return targetSteps[positionalIndex];
+            }
+
+            return step;
+        }
+
+        static T MapByIndex<T>(IReadOnlyList<T> sourceItems, IReadOnlyList<T> targetItems, T item) where T : class
+        {
+            for (var i = 0; i < sourceItems.Count; i++)
+            {
+                if (ReferenceEquals(sourceItems[i], item))
+                {
+                    return i < targetItems.Count ? targetItems[i] : item;
+                }
+            }
+
+            return item;
+        }
+
+        object? RemapTarget(object? value) => value switch
+        {
+            null => null,
+            PackageFile file => MapByIndex(source.Files, target.Files, file),
+            DetectionRule rule => MapByIndex(source.Detection.Rules, target.Detection.Rules, rule),
+            LegacyApp app => MapByIndex(source.Upgrade.LegacyApps, target.Upgrade.LegacyApps, app),
+            ProcessToClose process => MapByIndex(source.Experience.ProcessesToClose, target.Experience.ProcessesToClose, process),
+            ToolkitOptions => target.Toolkit,
+            _ => value,
+        };
+
+        var remapped = new List<ValidationIssue>(issues.Count);
+        foreach (var issue in issues)
+        {
+            var mappedStep = RemapStep(issue.Step);
+            var mappedTarget = RemapTarget(issue.Target);
+            remapped.Add(ReferenceEquals(mappedStep, issue.Step) && ReferenceEquals(mappedTarget, issue.Target)
+                ? issue
+                : issue with { Step = mappedStep, Target = mappedTarget });
+        }
+
+        return remapped;
+    }
+
     public static List<ValidationIssue> Validate(PackageProject project, bool checkFilesOnDisk = true, bool checkGeneratedScript = true, PsadtCommandCatalog? catalog = null, string? toolkitVersion = null, string? extensionLibraryRoot = null, IScriptSigner? signer = null)
     {
         var activeCatalog = catalog ?? PsadtCommandCatalog.Default;
@@ -558,7 +673,13 @@ public static class ProjectValidator
         var detect = RemovalRemediation.DetectionScript(project, plan);
         var remediate = RemovalRemediation.RemediationScript(project, plan);
         var publish = RemovalRemediation.PublishScript(project, plan);
+        var length = detect.Length + remediate.Length + publish.Length;
+        issues.AddRange(RecentRemediation.Get((detect, remediate, publish), length, () => CheckRemediationScripts(detect, remediate, publish)));
+    }
 
+    private static ValidationIssue[] CheckRemediationScripts(string detect, string remediate, string publish)
+    {
+        var issues = new List<ValidationIssue>();
         foreach (var (fileName, script, checkSize) in new[]
         {
             (RemovalRemediation.DetectionFile, detect, true),
@@ -586,6 +707,8 @@ public static class ProjectValidator
                 }
             }
         }
+
+        return [.. issues];
     }
 
     private static readonly HashSet<string> ValidNameMatchModes = new(StringComparer.OrdinalIgnoreCase)

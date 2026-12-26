@@ -33,6 +33,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private string _sourceHash = string.Empty;
     private string? _sourceMetadata;
     private CancellationTokenSource? _sourceCheck;
+    private CancellationTokenSource? _backgroundRefreshCts;
+    private (string Snapshot, string? ToolkitPath, string? ToolkitVersion, string? ExtensionRoot, IScriptSigner? Signer, string SourceHash)? _inFlightRefreshKey;
     private bool _modelDirty = true;
     private int _changes;
     private int _changesSeen;
@@ -75,6 +77,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        CancelBackgroundRefresh();
         CancelSourceCheck();
         Project.App.PropertyChanging -= OnAppPropertyChanging;
         Project.App.PropertyChanged -= OnAppPropertyChanged;
@@ -242,7 +245,11 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     }
 
     /// <summary>Signals that non-observable project state changed (such as installer analysis).</summary>
-    public void MarkDirty() => _modelDirty = true;
+    public void MarkDirty()
+    {
+        _modelDirty = true;
+        _changes++;
+    }
 
     private string? LinkedValue(string? property) => property switch
     {
@@ -278,12 +285,32 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         return session;
     }
 
+    /// <summary>Optional test hook to intercept validation in unit tests.</summary>
+    internal Func<PackageProject, List<ValidationIssue>>? ValidateOverride { get; set; }
+
     /// <summary>Checks a project with the toolkit and extensions in use, for example a copy with steps that may be added.</summary>
-    internal List<ValidationIssue> Validate(PackageProject project, bool checkGeneratedScript = true)
+    internal List<ValidationIssue> Validate(PackageProject project, bool checkGeneratedScript = true) =>
+        Validate(project, _getToolkit?.Invoke(), _getExtensionLibraryRoot?.Invoke(), _getSigner?.Invoke(), checkGeneratedScript);
+
+    internal List<ValidationIssue> Validate(
+        PackageProject project,
+        ToolkitInfo? toolkit,
+        string? extensionLibraryRoot,
+        IScriptSigner? signer,
+        bool checkGeneratedScript = true)
     {
-        var toolkit = _getToolkit?.Invoke();
-        return ProjectValidator.Validate(project, checkGeneratedScript: checkGeneratedScript, catalog: PsadtCommandCatalog.ForToolkit(toolkit?.Path),
-            toolkitVersion: toolkit?.Version, extensionLibraryRoot: _getExtensionLibraryRoot?.Invoke(), signer: _getSigner?.Invoke());
+        if (ValidateOverride is { } validateOverride)
+        {
+            return validateOverride(project);
+        }
+
+        return ProjectValidator.Validate(
+            project,
+            checkGeneratedScript: checkGeneratedScript,
+            catalog: PsadtCommandCatalog.ForToolkit(toolkit?.Path),
+            toolkitVersion: toolkit?.Version,
+            extensionLibraryRoot: extensionLibraryRoot,
+            signer: signer);
     }
 
     public string? FilePath => Project.FilePath;
@@ -329,7 +356,9 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     /// <summary>Compares the project with the last check and refreshes problems when it changed. Returns true when it changed.</summary>
     public bool Refresh(bool force = false)
     {
-        if (_disposed || (!force && !_modelDirty))
+        var hadInFlight = _backgroundRefreshCts is not null;
+        CancelBackgroundRefresh();
+        if (_disposed || (!force && !_modelDirty && !hadInFlight))
         {
             return false;
         }
@@ -370,6 +399,118 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(DisplayName));
         return true;
+    }
+
+    internal async Task<bool> RefreshInBackgroundAsync(CancellationToken ct = default)
+    {
+        if (_disposed || !_modelDirty)
+        {
+            return false;
+        }
+
+        var changeToken = _changes;
+        var snapshot = ProjectSerializer.Serialize(Project);
+        if (snapshot == _lastSnapshot)
+        {
+            _modelDirty = false;
+            return false;
+        }
+
+        var toolkit = _getToolkit?.Invoke();
+        var extensionRoot = _getExtensionLibraryRoot?.Invoke();
+        var signer = _getSigner?.Invoke();
+        var sourceHash = _sourceHash;
+        var filePath = Project.FilePath;
+        var key = (snapshot, toolkit?.Path, toolkit?.Version, extensionRoot, signer, sourceHash);
+        if (_backgroundRefreshCts is not null && _inFlightRefreshKey == key)
+        {
+            return false;
+        }
+
+        CancelBackgroundRefresh();
+        var cts = ct.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct) : new CancellationTokenSource();
+        _backgroundRefreshCts = cts;
+        _inFlightRefreshKey = key;
+        var token = cts.Token;
+
+        try
+        {
+            var (copy, ordered, elapsed) = await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                var started = Stopwatch.GetTimestamp();
+                var deserialized = ProjectSerializer.Deserialize(snapshot);
+                deserialized.FilePath = filePath;
+                var issues = Validate(deserialized, toolkit, extensionRoot, signer);
+                token.ThrowIfCancellationRequested();
+                return (deserialized, issues.OrderByDescending(i => i.Severity).ToList(), Stopwatch.GetElapsedTime(started));
+            }, token);
+
+            if (_disposed || token.IsCancellationRequested || _changes != changeToken)
+            {
+                return false;
+            }
+
+            var remapped = ProjectValidator.RemapIssues(ordered, copy, Project);
+            var workflow = PackageWorkflow.Evaluate(Project, remapped, sourceHash);
+
+            _modelDirty = false;
+            _lastSnapshot = snapshot;
+            IsDirty = snapshot != _savedSnapshot;
+            CheckTime = elapsed;
+            Volatile.Write(ref _errorCount, remapped.Count(i => i.Severity == IssueSeverity.Error));
+            Volatile.Write(ref _warningCount, remapped.Count(i => i.Severity == IssueSeverity.Warning));
+            lock (_issuesLock)
+            {
+                if (_disposed)
+                {
+                    return false;
+                }
+
+                Issues.Clear();
+                foreach (var issue in remapped)
+                {
+                    Issues.Add(issue);
+                }
+            }
+
+            Workflow = workflow;
+            OnPropertyChanged(nameof(ErrorCount));
+            OnPropertyChanged(nameof(WarningCount));
+            OnPropertyChanged(nameof(DisplayName));
+            return true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            if (_backgroundRefreshCts == cts)
+            {
+                _backgroundRefreshCts = null;
+                _inFlightRefreshKey = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void CancelBackgroundRefresh()
+    {
+        var cts = _backgroundRefreshCts;
+        _backgroundRefreshCts = null;
+        _inFlightRefreshKey = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
     }
 
     private static string? NormalizeFilePath(string? path)

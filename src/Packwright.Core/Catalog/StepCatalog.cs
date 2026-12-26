@@ -354,8 +354,10 @@ public static class StepCatalog
                 Text("LoggingOptions", "msiexec logging options", advanced: true, placeholder: "/L*V"),
                 Text("LogFileName", "Log file name", advanced: true),
                 Switch("WaitForChildProcesses", "Wait for child processes", advanced: true),
+                Switch("WaitUntilRemoved", "Wait until the app is gone", advanced: true, parameter: null, help: "Some uninstallers end while the app is still being removed. This waits up to 5 minutes for it to leave Installed apps."),
                 .. ExitCodeFields(),
             ],
+            Follow = WaitUntilRemovedLines,
             Summarize = s =>
             {
                 var names = Ps.SplitList(s.Get("Name")).ToList();
@@ -1567,6 +1569,30 @@ public static class StepCatalog
         }
 
         return p;
+    }
+
+    /// <summary>
+    /// Looks for the apps an uninstall step names until they're gone. The time limit matters: an uninstaller can leave
+    /// something running, such as a browser or Explorer, that never ends by itself.
+    /// </summary>
+    internal static IReadOnlyList<string> WaitUntilRemovedLines(Step s)
+    {
+        if (!s.GetBool("WaitUntilRemoved"))
+        {
+            return [];
+        }
+
+        string[] which = ["Name", "NameMatch", "ProductCode", "ApplicationType", "FilterScript", "IncludeUpdatesAndHotfixes", "Force"];
+        var parameters = DefaultParameters(Find("uninstall-app")!, s).Where(p => which.Contains(p.Name)).ToList();
+        return parameters.Count == 0
+            ? []
+            :
+            [
+                .. ScriptLines.Split($"for ($waited = 0; $waited -lt 300 -and ({CommandLine("Get-ADTApplication", parameters)}); $waited += 2)"),
+                "{",
+                "    Start-Sleep -Seconds 2",
+                "}",
+            ];
     }
 
     private static List<(string Name, string Value)> BuildNewMstParameters(Step s)

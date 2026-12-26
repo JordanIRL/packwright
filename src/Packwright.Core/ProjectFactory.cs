@@ -230,7 +230,7 @@ public static partial class ProjectFactory
                 var already = target.Any(s => s.Type == step.Type && s.Get("Action") == step.Get("Action")
                     && (path.Length > 0
                         ? InstallerSwitches.IsSameFile(s.Get("FilePath") + s.Get("PackagePath"), file)
-                        : step.Values.Where(v => v.Key != "WaitForChildProcesses").All(v => string.Equals(s.Get(v.Key), v.Value, StringComparison.OrdinalIgnoreCase))));
+                        : step.Values.Where(v => v.Key != "WaitUntilRemoved").All(v => string.Equals(s.Get(v.Key), v.Value, StringComparison.OrdinalIgnoreCase))));
                 if (!already)
                 {
                     target.Add(step);
@@ -315,7 +315,7 @@ public static partial class ProjectFactory
             ["ProductCode"] = code,
             ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
             ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
-            ["WaitForChildProcesses"] = !uninstallMsi && HandsOver(analysis) ? "true" : string.Empty,
+            ["WaitUntilRemoved"] = !uninstallMsi && HandsOver(analysis) ? "true" : string.Empty,
         });
     }
 

@@ -171,7 +171,7 @@ public static partial class StepEmitter
             return [];
         }
 
-        return FormatCall(def.Command, StepCatalog.DefaultParameters(def, step));
+        return [.. FormatCall(def.Command, StepCatalog.DefaultParameters(def, step)), .. def.Follow?.Invoke(step) ?? []];
     }
 
     public static IReadOnlyList<string> FormatCall(string command, IReadOnlyList<(string Name, string Value)> parameters, string splatName = "params")

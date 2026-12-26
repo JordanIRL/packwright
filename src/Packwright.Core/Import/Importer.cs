@@ -813,6 +813,29 @@ internal sealed partial class Importer
 
     private Outcome? TryImport(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
     {
+        var outcome = TryImportStep(type, phase, statements, index, remaining);
+
+        // The loop that Packwright writes after an uninstall step to wait until the app is gone.
+        if (outcome is { Steps: [{ Type: "uninstall-app", Condition.IsActive: false, ContinueOnError: false, RetryCount: 0 } uninstall] }
+            && statements.ElementAtOrDefault(index + outcome.Consumed) is ForStatementAst wait)
+        {
+            var waiting = uninstall.Clone();
+            waiting.Set("WaitUntilRemoved", "true");
+            if (SameLines(wait.Extent.Text, string.Join('\n', StepCatalog.WaitUntilRemovedLines(waiting))))
+            {
+                uninstall.Set("WaitUntilRemoved", "true");
+                outcome.Consumed++;
+            }
+        }
+
+        return outcome;
+    }
+
+    private static bool SameLines(string left, string right) =>
+        left.Split('\n').Select(l => l.Trim()).SequenceEqual(right.Split('\n').Select(l => l.Trim()), StringComparer.Ordinal);
+
+    private Outcome? TryImportStep(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
+    {
         var statement = statements[index];
 
         // Packwright's own upgrade rules. They hold patterns rather than what someone typed, so they're chosen again.

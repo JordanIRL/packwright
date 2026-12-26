@@ -40,6 +40,9 @@ public sealed class StepDefinition
     /// <summary>Optional custom code generation. When null the step calls <see cref="Command"/> with its fields.</summary>
     public Func<Step, IReadOnlyList<string>>? Emit { get; init; }
 
+    /// <summary>Lines that follow the call of <see cref="Command"/> in a step without a custom emitter.</summary>
+    public Func<Step, IReadOnlyList<string>>? Follow { get; init; }
+
     /// <summary>Optional custom parameter list builder for steps whose emitted parameters differ from <see cref="StepCatalog.DefaultParameters"/>.</summary>
     public Func<Step, List<(string Name, string Value)>>? BuildParameters { get; init; }
 

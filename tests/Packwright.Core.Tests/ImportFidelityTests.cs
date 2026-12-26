@@ -123,6 +123,60 @@ public class ImportFidelityTests
         Assert.Equal("$arch = 'x86'\nif ([Environment]::Is64BitOperatingSystem) { $arch = 'x64' }\n$cfg = @{}\n$cfg.Server = 'srv1'\n$a, $b = 'one', 'two'", script);
     }
 
+    [Theory]
+    [InlineData("Agent", "", false)]
+    [InlineData("Agent*\nAgent's $tool", "$_.Publisher -match 'Contoso' -and\n    $_.DisplayVersion", false)]
+    [InlineData("A name that makes the whole command too long for one line, so that its parameters go into a table of their own first", "", true)]
+    public void TheWaitForAnAppToGoStaysPartOfItsUninstallStep(string name, string filter, bool isGuarded)
+    {
+        var step = StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = name, ["NameMatch"] = "Wildcard", ["ApplicationType"] = "EXE", ["ArgumentList"] = "/S", ["FilterScript"] = filter, ["WaitUntilRemoved"] = "true",
+        });
+        if (isGuarded)
+        {
+            step.Condition = new StepCondition { Kind = ConditionKind.FileExists, Value = "C:\\Agent\\a.txt" };
+            step.ContinueOnError = true;
+            step.RetryCount = 2;
+        }
+
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "Agent";
+        project.Uninstall.Main.Add(step);
+        project.Uninstall.Main.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string> { ["Name"] = "Other" }));
+        var script = ScriptGenerator.Generate(project);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+
+        var again = ScriptImporter.ImportText(script).Project.Uninstall.Main;
+        Assert.Equal(["uninstall-app", "uninstall-app"], again.Select(s => s.Type));
+        Assert.True(again[0].GetBool("WaitUntilRemoved"));
+        Assert.False(again[1].GetBool("WaitUntilRemoved"));
+        Assert.Equal(StepEmitter.Emit(step), StepEmitter.Emit(again[0]));
+
+        // A loop of someone's own stays the script it was.
+        var changed = ScriptImporter.ImportText(script.Replace("Start-Sleep -Seconds 2", "Start-Sleep -Seconds 9")).Project.Uninstall.Main;
+        Assert.Contains(changed, s => s.Type == "custom" && s.Get("Script").Contains("Start-Sleep -Seconds 9"));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(3, 3)]
+    [InlineData(int.MaxValue, 150)]
+    public void TheWaitForAnAppToGoEndsWithTheAppOrAfterFiveMinutes(int gone, int sleeps)
+    {
+        var step = StepCatalog.Create("uninstall-app", new Dictionary<string, string> { ["Name"] = "Agent", ["WaitUntilRemoved"] = "true" });
+        using var ps = PowerShell.Create(InitialSessionState.CreateDefault2());
+        var slept = ps.AddScript($$"""
+            $script:slept = 0
+            function Uninstall-ADTApplication($Name) { }
+            function Get-ADTApplication($Name) { if ($Name -eq 'Agent' -and $script:slept -lt {{gone}}) { 'Agent' } }
+            function Start-Sleep($Seconds) { $script:slept++ }
+
+            """ + string.Join('\n', StepEmitter.Emit(step)) + "\n$script:slept").Invoke<int>();
+        Assert.Empty(ps.Streams.Error);
+        Assert.Equal(sleeps, Assert.Single(slept));
+    }
+
     [Fact]
     public void ImportingAPackageAgainAddsNothing()
     {

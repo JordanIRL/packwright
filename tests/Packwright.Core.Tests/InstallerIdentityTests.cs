@@ -604,16 +604,20 @@ public class InstallerIdentityTests
     [InlineData(InstallerFramework.ElectronNsis, "/S", true)]
     [InlineData(InstallerFramework.SevenZipSfx, "/S", true)]
     [InlineData(InstallerFramework.InnoSetup, "/VERYSILENT", false)]
-    public void TheUninstallWaitsForAnUninstallerThatHandsOverToACopyOfItself(InstallerFramework framework, string arguments, bool waits)
+    public void TheUninstallWaitsUntilTheAppIsGoneWhenItsUninstallerEndsEarly(InstallerFramework framework, string arguments, bool waits)
     {
         var project = Project(new InstallerAnalysis { Kind = InstallerKind.Exe, Framework = framework, FileName = "notes.exe", ProductName = "Notes", SilentUninstallArgs = arguments });
         var step = Assert.Single(project.Uninstall.Main);
 
-        Assert.Equal(waits, step.GetBool("WaitForChildProcesses"));
-        Assert.Equal(waits, ScriptGenerator.Generate(project).Contains("-WaitForChildProcesses", StringComparison.Ordinal));
+        // Waiting for everything the uninstaller starts could last for ever, so it looks for the app for a limited time.
+        Assert.Equal(waits, step.GetBool("WaitUntilRemoved"));
+        var script = ScriptGenerator.Generate(project);
+        Assert.DoesNotContain("-WaitForChildProcesses", script, StringComparison.Ordinal);
+        Assert.Equal(waits, script.Contains("for ($waited = 0; $waited -lt 300 -and (Get-ADTApplication -Name 'Notes'", StringComparison.Ordinal));
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
 
         // A step from before Packwright set this is still the same uninstall.
-        step.Set("WaitForChildProcesses", string.Empty);
+        step.Set("WaitUntilRemoved", string.Empty);
         ProjectFactory.AddDefaultSteps(project, project.Files[0], project.Files[0].Analysis!);
         Assert.Single(project.Uninstall.Main);
     }

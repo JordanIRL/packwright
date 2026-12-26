@@ -183,17 +183,23 @@ public static partial class StepGroupCheck
         {
             var folder = FolderOf(match);
             var rest = Normal(match.Groups["path"].Value);
-            if (rest.Length == 0 || rest[0] == '$' || Has(project, folder, rest, isStart: true))
+            if (rest.Length == 0 || rest[0] == '$')
             {
                 continue;
             }
 
             // A quote before the path also ends it. Otherwise it ends after the extension, or at the first space.
             var quote = match.Index > 0 && text[match.Index - 1] is '"' or '\'' ? rest.IndexOf(text[match.Index - 1]) : -1;
-            var name = quote >= 0 ? rest[..quote] : FileName().Match(rest) is { Success: true } file ? file.Value : EndOfName().Split(rest)[0];
-            if (!name.Contains('$'))
+            if (quote < 0 && Has(project, folder, rest, isStart: true))
             {
-                yield return (folder, name.TrimEnd('\\', ' '));
+                continue;
+            }
+
+            var name = (quote >= 0 ? rest[..quote] : FileName().Match(rest) is { Success: true } file ? file.Value : EndOfName().Split(rest)[0])
+                .TrimEnd('\\', ' ');
+            if (name.Length > 0 && !name.Contains('$') && !Has(project, folder, name))
+            {
+                yield return (folder, name);
             }
         }
     }
@@ -262,21 +268,58 @@ public static partial class StepGroupCheck
                 return false;
             }
 
-            if (path.Equals(target, StringComparison.OrdinalIgnoreCase) || Starts(target, path.TrimEnd('\\') + "\\") || (isStart && Starts(path, target) && !IsNameCharacter(path[target.Length])))
+            if (path.Equals(target, StringComparison.OrdinalIgnoreCase)
+                || Starts(target, path.TrimEnd('\\') + "\\")
+                || (isStart && Starts(path, target) && !IsNameCharacter(path[target.Length]) && path[target.Length] != '\\'))
             {
                 return true;
             }
 
-            if (!f.IsDirectory || !Starts(path, target + "\\"))
+            if (isStart || !f.IsDirectory || !Starts(path, target + "\\"))
             {
                 return false;
             }
 
             // Look inside an added folder when it can be read. A folder on a drive that's away gets the benefit of the doubt.
             var source = project.ResolvePath(f.SourcePath);
-            var inner = Path.Combine(source, path[(target.Length + 1)..]);
-            return !Directory.Exists(source) || isStart || File.Exists(inner) || Directory.Exists(inner);
+            var subPath = path[(target.Length + 1)..];
+            return HasValidRelativeSegments(subPath)
+                && (!Directory.Exists(source) || ExistsInsideDirectory(source, subPath));
         });
+    }
+
+    private static bool HasValidRelativeSegments(string relativePath)
+    {
+        if (relativePath.Contains(':'))
+        {
+            return false;
+        }
+
+        var invalid = Path.GetInvalidFileNameChars();
+        foreach (var part in relativePath.Split('\\'))
+        {
+            if (part.Length == 0 || part.Trim() is "." or ".." || part.IndexOfAny(invalid) >= 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool ExistsInsideDirectory(string rootDir, string relativePath)
+    {
+        try
+        {
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDir)) + Path.DirectorySeparatorChar;
+            var full = Path.GetFullPath(Path.Combine(rootDir, relativePath));
+            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                && (File.Exists(full) || Directory.Exists(full));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     private static bool Starts(string text, string start) => text.StartsWith(start, StringComparison.OrdinalIgnoreCase);

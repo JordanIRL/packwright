@@ -22,10 +22,11 @@ public static class SnippetText
     {
         start = Math.Clamp(start, 0, script.Length);
         length = Math.Clamp(length, 0, script.Length - start);
-        if (length == 0 && snippet.Prefix.Length > 0 && string.Equals(WordBefore(script, start), snippet.Prefix, StringComparison.OrdinalIgnoreCase))
+        var prefix = (snippet.Prefix ?? string.Empty).Trim();
+        if (length == 0 && prefix.Length > 0 && string.Equals(WordBefore(script, start), prefix, StringComparison.OrdinalIgnoreCase))
         {
-            start -= snippet.Prefix.Length;
-            length = snippet.Prefix.Length;
+            start -= prefix.Length;
+            length = prefix.Length;
         }
 
         // Whole lines are often selected with the break after them. Taking it would join the next line to the snippet.

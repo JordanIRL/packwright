@@ -82,14 +82,14 @@ public sealed partial class ExtensionLibrary
             var central = System.IO.Path.Combine(root, trimmed);
             if (Directory.Exists(central))
             {
-                return central;
+                return System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(central));
             }
         }
 
         var candidate = !System.IO.Path.IsPathRooted(trimmed) && !string.IsNullOrWhiteSpace(projectDirectory)
             ? System.IO.Path.Combine(projectDirectory, trimmed)
             : trimmed;
-        return Directory.Exists(candidate) ? System.IO.Path.GetFullPath(candidate) : null;
+        return Directory.Exists(candidate) ? System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(candidate)) : null;
     }
 
     public static ExtensionInfo? Inspect(string folder)
@@ -372,11 +372,11 @@ public sealed partial class ExtensionLibrary
             var central = System.IO.Path.Combine(Root, trimmed);
             if (Directory.Exists(central))
             {
-                return central;
+                return System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(central));
             }
         }
 
         var resolved = resolveProjectPath is not null ? resolveProjectPath(trimmed) : trimmed;
-        return Directory.Exists(resolved) ? System.IO.Path.GetFullPath(resolved) : null;
+        return Directory.Exists(resolved) ? System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(resolved)) : null;
     }
 }

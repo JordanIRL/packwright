@@ -9,8 +9,31 @@ internal static class FileTree
     /// <summary>Copies a file over any that's there, and leaves a copy that can be changed.</summary>
     public static void Copy(string source, string target)
     {
+        var existing = new FileInfo(target);
+        if (existing.Exists && (existing.Attributes & FileAttributes.ReparsePoint) == 0)
+        {
+            MakeWritable(existing);
+        }
+
         File.Copy(source, target, overwrite: true);
         MakeWritable(new FileInfo(target));
+    }
+
+    /// <summary>Deletes a file if it exists, clearing any read-only mark on it first.</summary>
+    public static void DeleteFile(string path)
+    {
+        var file = new FileInfo(path);
+        if (!file.Exists && file.LinkTarget is null)
+        {
+            return;
+        }
+
+        if (file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0)
+        {
+            MakeWritable(file);
+        }
+
+        file.Delete();
     }
 
     /// <summary>Deletes a folder with everything in it. A linked folder goes without what it points to.</summary>
@@ -19,7 +42,13 @@ internal static class FileTree
         var root = new DirectoryInfo(folder);
         if (IsLink(root))
         {
+            MakeWritable(root);
             root.Delete();
+            return;
+        }
+
+        if (!root.Exists)
+        {
             return;
         }
 

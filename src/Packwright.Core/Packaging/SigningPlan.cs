@@ -77,7 +77,8 @@ public static partial class SigningPlan
         {
             if (ExtensionLibrary.ResolvePath(entry, project.ProjectDirectory, extensionLibraryRoot) is { } folder)
             {
-                folders[Path.GetFileName(folder)] = folder;
+                var trimmedFolder = Path.TrimEndingDirectorySeparator(folder);
+                folders[Path.GetFileName(trimmedFolder)] = trimmedFolder;
             }
         }
 

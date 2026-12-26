@@ -34,7 +34,7 @@ public sealed partial class Snippet : SavedItem
         var clean = (prefix ?? string.Empty).Trim();
         return clean.Length == 0 ? null
             : clean.Length > MaxPrefixLength || !PrefixPattern().IsMatch(clean) ? $"Use up to {MaxPrefixLength} letters, numbers, hyphens or underscores for the prefix, starting with a letter."
-            : others.FirstOrDefault(o => string.Equals(o.Prefix, clean, StringComparison.OrdinalIgnoreCase)) is { } used ? $"\"{used.Name}\" already uses the prefix {used.Prefix}."
+            : others.FirstOrDefault(o => string.Equals(o.Prefix?.Trim(), clean, StringComparison.OrdinalIgnoreCase)) is { } used ? $"\"{used.Name}\" already uses the prefix {used.Prefix.Trim()}."
             : null;
     }
 
@@ -62,9 +62,10 @@ public sealed class SnippetFormat : SavedFormat<Snippet>
 
     protected override void WriteBody(Snippet item, JsonObject root)
     {
-        if (item.Prefix.Length > 0)
+        var prefix = (item.Prefix ?? string.Empty).Trim();
+        if (prefix.Length > 0)
         {
-            root["prefix"] = item.Prefix;
+            root["prefix"] = prefix;
         }
 
         if (item.Tags.Count > 0)

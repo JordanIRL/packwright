@@ -278,7 +278,12 @@ public sealed partial class ToolkitLibrary
             }
 
             var info = Inspect(root)!;
-            if (string.IsNullOrWhiteSpace(info.Version) || info.Version is "." or ".." || info.Version.IndexOfAny(['\\', '/', ':']) >= 0)
+            if (string.IsNullOrWhiteSpace(info.Version)
+                || info.Version is "." or ".."
+                || info.Version.EndsWith('.')
+                || info.Version.IndexOfAny(['\\', '/', ':']) >= 0
+                || info.Version.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0
+                || PackageBuilder.IsReservedDeviceName(info.Version))
             {
                 throw new InvalidDataException("The toolkit version in PSAppDeployToolkit.psd1 isn't a valid folder name.");
             }
@@ -357,6 +362,14 @@ public sealed partial class ToolkitLibrary
             if (normalized.Contains(':'))
             {
                 throw new InvalidDataException($"The archive contains an unsafe path '{entryKey}'.");
+            }
+
+            foreach (var segment in normalized.Split(System.IO.Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (PackageBuilder.IsReservedDeviceName(segment))
+                {
+                    throw new InvalidDataException($"The archive contains an unsafe path '{entryKey}'.");
+                }
             }
 
             string full;

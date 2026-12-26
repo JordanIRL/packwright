@@ -326,6 +326,11 @@ public sealed record DialogPreviewRequest
         }
 
         var trimmed = cultureName.Trim();
+        if (trimmed is "." or ".." || trimmed.IndexOfAny(['\\', '/', ':']) >= 0 || trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            yield break;
+        }
+
         yield return trimmed;
         var dash = trimmed.IndexOf('-');
         if (dash > 0)

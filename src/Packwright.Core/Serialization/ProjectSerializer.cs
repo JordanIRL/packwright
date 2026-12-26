@@ -96,20 +96,68 @@ public static class ProjectSerializer
     private static void SanitizeDeserialized(PackageProject project)
     {
         project.App ??= new AppInfo();
+        project.App.Vendor ??= string.Empty;
+        project.App.Name ??= string.Empty;
+        project.App.Version ??= string.Empty;
+        project.App.Language ??= string.Empty;
+        project.App.Revision ??= string.Empty;
+        project.App.ScriptVersion ??= string.Empty;
+        project.App.ScriptAuthor ??= string.Empty;
+        project.App.InstallName ??= string.Empty;
+        project.App.InstallTitle ??= string.Empty;
+        project.App.SuccessExitCodes ??= string.Empty;
+        project.App.RebootExitCodes ??= string.Empty;
+        project.App.Description ??= string.Empty;
+        project.App.IconPath ??= string.Empty;
+        project.App.DarkIconPath ??= string.Empty;
+        project.App.TaskbarIconPath ??= string.Empty;
+
         project.Files ??= [];
         RemoveNulls(project.Files);
+        foreach (var file in project.Files)
+        {
+            file.SourcePath ??= string.Empty;
+            file.SubFolder ??= string.Empty;
+        }
+
         project.Experience ??= new UserExperience();
+        project.Experience.WelcomeCustomMessage ??= string.Empty;
         project.Experience.ProcessesToClose ??= [];
         RemoveNulls(project.Experience.ProcessesToClose);
+        foreach (var proc in project.Experience.ProcessesToClose)
+        {
+            proc.Name ??= string.Empty;
+            proc.Description ??= string.Empty;
+        }
+
         project.Experience.InstallWelcome ??= WelcomeOptions.InstallDefaults();
         project.Experience.UninstallWelcome ??= WelcomeOptions.MaintenanceDefaults();
         project.Experience.RepairWelcome ??= WelcomeOptions.MaintenanceDefaults();
+        foreach (var welcome in new[] { project.Experience.InstallWelcome, project.Experience.UninstallWelcome, project.Experience.RepairWelcome })
+        {
+            welcome.WindowLocation ??= string.Empty;
+        }
+
         project.Experience.InstallProgress ??= new ProgressOptions();
         project.Experience.UninstallProgress ??= new ProgressOptions();
         project.Experience.RepairProgress ??= new ProgressOptions();
+        foreach (var progress in new[] { project.Experience.InstallProgress, project.Experience.UninstallProgress, project.Experience.RepairProgress })
+        {
+            progress.StatusMessage ??= string.Empty;
+            progress.StatusMessageDetail ??= string.Empty;
+            progress.WindowLocation ??= string.Empty;
+        }
+
         project.Experience.CompletionPrompt ??= new CompletionPromptOptions();
+        project.Experience.CompletionPrompt.Message ??= string.Empty;
+        project.Experience.CompletionPrompt.ButtonText ??= string.Empty;
         project.Experience.RestartPrompt ??= new RestartPromptOptions();
+        project.Experience.RestartPrompt.ShutdownReasonText ??= string.Empty;
         project.Experience.Wording ??= new DialogWordingOptions();
+        project.Experience.Wording.WelcomeCloseMessage ??= string.Empty;
+        project.Experience.Wording.WelcomeNoProcessesMessage ??= string.Empty;
+        project.Experience.Wording.RestartMessage ??= string.Empty;
+        project.Experience.Wording.BlockExecutionMessage ??= string.Empty;
         project.Install ??= new DeploymentFlow();
         SanitizeFlow(project.Install);
         project.Uninstall ??= new DeploymentFlow();
@@ -132,11 +180,67 @@ public static class ProjectSerializer
         project.Detection ??= new DetectionSettings();
         project.Detection.Rules ??= [];
         RemoveNulls(project.Detection.Rules);
+        foreach (var rule in project.Detection.Rules)
+        {
+            rule.ProductCode ??= string.Empty;
+            rule.ProductVersion ??= string.Empty;
+            rule.Path ??= string.Empty;
+            rule.Item ??= string.Empty;
+            rule.Value ??= string.Empty;
+            rule.DisplayName ??= string.Empty;
+            rule.MinimumVersion ??= string.Empty;
+            rule.PublisherFilter ??= string.Empty;
+            rule.Script ??= string.Empty;
+        }
+
         project.Detection.Requirements ??= new RequirementSettings();
         project.Intune ??= new IntuneSettings();
+        project.Intune.Developer ??= string.Empty;
+        project.Intune.Owner ??= string.Empty;
+        project.Intune.Notes ??= string.Empty;
+        project.Intune.InformationUrl ??= string.Empty;
+        project.Intune.PrivacyUrl ??= string.Empty;
+        project.Intune.Categories ??= string.Empty;
+        project.Intune.ScopeTags ??= string.Empty;
+        project.Intune.InstallExperience ??= "system";
+        project.Intune.RestartBehavior ??= "basedOnReturnCode";
+        project.Intune.DeployMode ??= string.Empty;
+        project.Intune.InstallCommandOverride ??= string.Empty;
+        project.Intune.UninstallCommandOverride ??= string.Empty;
+        project.Intune.OutputFolder ??= string.Empty;
         project.Intune.ReturnCodes ??= new(ReturnCodeEntry.Defaults());
         RemoveNulls(project.Intune.ReturnCodes);
+        foreach (var rc in project.Intune.ReturnCodes)
+        {
+            rc.Type ??= "success";
+            rc.Note ??= string.Empty;
+        }
+
         project.Toolkit ??= new ToolkitOptions();
+        project.Toolkit.Version ??= string.Empty;
+        project.Toolkit.DialogStyle ??= "Fluent";
+        project.Toolkit.FluentAccentColor ??= string.Empty;
+        project.Toolkit.FluentAccentColorDark ??= string.Empty;
+        project.Toolkit.CompanyName ??= string.Empty;
+        project.Toolkit.LogPath ??= string.Empty;
+        project.Toolkit.LogPathNoAdminRights ??= string.Empty;
+        project.Toolkit.LogStyle ??= string.Empty;
+        project.Toolkit.FileCopyMode ??= string.Empty;
+        project.Toolkit.MsiInstallParams ??= string.Empty;
+        project.Toolkit.MsiSilentParams ??= string.Empty;
+        project.Toolkit.MsiUninstallParams ??= string.Empty;
+        project.Toolkit.MsiLoggingOptions ??= string.Empty;
+        project.Toolkit.MsiLogPath ??= string.Empty;
+        project.Toolkit.MsiLogPathNoAdminRights ??= string.Empty;
+        project.Toolkit.CachePath ??= string.Empty;
+        project.Toolkit.CachePathNoAdminRights ??= string.Empty;
+        project.Toolkit.TempPath ??= string.Empty;
+        project.Toolkit.TempPathNoAdminRights ??= string.Empty;
+        project.Toolkit.RegPath ??= string.Empty;
+        project.Toolkit.RegPathNoAdminRights ??= string.Empty;
+        project.Toolkit.LanguageOverride ??= string.Empty;
+        project.Toolkit.CustomLogName ??= string.Empty;
+        project.Toolkit.BannerPath ??= string.Empty;
         project.Toolkit.Extensions ??= [];
         RemoveNulls(project.Toolkit.Extensions);
         project.Signing ??= new SigningSettings();
@@ -144,6 +248,21 @@ public static class ProjectSerializer
         project.Signing.TimestampServer ??= string.Empty;
         project.Notes ??= string.Empty;
         project.Status ??= new ProjectStatus();
+        project.Status.LastBuildFingerprint ??= string.Empty;
+        project.Status.LastBuildOutput ??= string.Empty;
+        project.Status.PreviousPackage ??= string.Empty;
+        if (project.Status.LastTest is { } lastTest)
+        {
+            lastTest.Scenario ??= string.Empty;
+            lastTest.Fingerprint ??= string.Empty;
+        }
+
+        if (project.Status.LastUpgradeTest is { } lastUpgrade)
+        {
+            lastUpgrade.Previous ??= string.Empty;
+            lastUpgrade.PreviousFingerprint ??= string.Empty;
+            lastUpgrade.Target ??= string.Empty;
+        }
         project.Publishing ??= new PublishingSettings();
         RemoveNulls(project.Publishing.History);
         foreach (var app in project.Publishing.History)
@@ -177,6 +296,18 @@ public static class ProjectSerializer
         RemoveNulls(flow.Pre);
         RemoveNulls(flow.Main);
         RemoveNulls(flow.Post);
+        foreach (var step in flow.Pre.Concat(flow.Main).Concat(flow.Post))
+        {
+            step.Type ??= string.Empty;
+            step.Note ??= string.Empty;
+            step.Condition ??= new StepCondition();
+            step.Condition.Value ??= string.Empty;
+            step.Condition.Value2 ??= string.Empty;
+            foreach (var key in step.Values.Keys.Where(k => step.Values[k] is null).ToList())
+            {
+                step.Values[key] = string.Empty;
+            }
+        }
     }
 
     private static void RemoveNulls<T>(ObservableCollection<T> list)
@@ -231,7 +362,7 @@ public static class ProjectSerializer
             var entry = saved.Toolkit.Extensions[i].Trim();
             if (entry.Contains('\\') || entry.Contains('/'))
             {
-                var rebased = Rebase(entry);
+                var rebased = Rebase(Path.TrimEndingDirectorySeparator(entry));
                 if (!string.IsNullOrWhiteSpace(rebased) && !rebased.Contains('\\') && !rebased.Contains('/'))
                 {
                     rebased = "." + Path.DirectorySeparatorChar + rebased;

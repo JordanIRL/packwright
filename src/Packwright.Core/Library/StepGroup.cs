@@ -45,6 +45,11 @@ public sealed class StepGroupFormat : SavedFormat<StepGroup>
 
     public override string Extension => FileExtension;
 
+    public override string? Problem(StepGroup item, IReadOnlyList<StepGroup> others) =>
+        item.Steps.Count == 0 ? "The step group has no steps."
+        : item.Steps.Count > StepGroup.MaxSteps ? $"The step group has more than {StepGroup.MaxSteps} steps."
+        : null;
+
     protected override void WriteBody(StepGroup item, JsonObject root)
     {
         var steps = new JsonArray();

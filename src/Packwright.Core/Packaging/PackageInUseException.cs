@@ -10,6 +10,7 @@ namespace Packwright.Core.Packaging;
 public sealed class PackageInUseException(Exception? inner = null)
     : IOException("Windows Sandbox or another program is using the Package folder. Close it and build again.", inner)
 {
+    private const int AccessDenied = 5;
     private const int SharingViolation = 32;
 
     /// <summary>Whether a program stops the Package folder in <paramref name="outputPath"/> from being replaced.</summary>
@@ -24,7 +25,7 @@ public sealed class PackageInUseException(Exception? inner = null)
         return folder.IsInvalid && Marshal.GetLastPInvokeError() == SharingViolation;
     }
 
-    internal static bool IsCause(IOException error) => (error.HResult & 0xFFFF) == SharingViolation;
+    internal static bool IsCause(IOException error) => (error.HResult & 0xFFFF) is SharingViolation or AccessDenied;
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, uint disposition, uint flags, IntPtr template);

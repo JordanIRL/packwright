@@ -31,33 +31,19 @@ public static partial class Psd1Patcher
         for (var i = 0; i < limit; i++)
         {
             var line = lines[i];
-            var trimmed = line.Trim();
-            if (inBlockComment)
-            {
-                inBlockComment = !trimmed.Contains("#>", StringComparison.Ordinal);
-                output.Add(line);
-                continue;
-            }
-
-            if (trimmed.StartsWith("<#", StringComparison.Ordinal))
-            {
-                inBlockComment = !trimmed.Contains("#>", StringComparison.Ordinal);
-                output.Add(line);
-                continue;
-            }
-
-            if (trimmed.StartsWith('#') || trimmed.Length == 0)
+            var code = StripComments(line, ref inBlockComment);
+            var trimmed = code.Trim();
+            if (trimmed.Length == 0)
             {
                 output.Add(line);
                 continue;
             }
 
-            var m = Assignment().Match(line);
+            var m = Assignment().Match(code);
             if (m.Success)
             {
                 var key = m.Groups["key"].Value;
-                var rawValue = m.Groups["value"].Value;
-                var value = StripComment(rawValue.Trim());
+                var value = m.Groups["value"].Value.Trim();
                 if (value.StartsWith("@{", StringComparison.Ordinal) && !value.EndsWith('}'))
                 {
                     stack.Add(key);
@@ -65,7 +51,7 @@ public static partial class Psd1Patcher
                     continue;
                 }
 
-                if (value.Length == 0 && TryFindNextHashtableBrace(lines, i + 1, limit, out var braceLine))
+                if (value.Length == 0 && TryFindNextHashtableBrace(lines, i + 1, limit, inBlockComment, out var braceLine, out var braceEndInBlock))
                 {
                     stack.Add(key);
                     for (var j = i; j <= braceLine; j++)
@@ -73,22 +59,28 @@ public static partial class Psd1Patcher
                         output.Add(lines[j]);
                     }
 
+                    inBlockComment = braceEndInBlock;
                     i = braceLine;
                     continue;
                 }
 
-                var endLine = FindValueEndLine(lines, i, rawValue, limit);
+                var eqIndex = code.IndexOf('=', m.Groups["key"].Index + m.Groups["key"].Length);
+                var rawValue = eqIndex >= 0 ? line[(eqIndex + 1)..] : m.Groups["value"].Value;
+                var endLine = FindValueEndLine(lines, i, rawValue, limit, out var endInBlock);
+                inBlockComment = endInBlock;
                 var path = string.Join('.', stack.Skip(1).Append(key));
                 if (remaining.Remove(path, out var replacement))
                 {
+                    var prefix = line[..m.Groups["key"].Index];
                     var replacementLines = replacement.Replace("\r\n", "\n").Split('\n');
-                    output.Add($"{m.Groups["indent"].Value}{key} = {replacementLines[0]}");
+                    output.Add($"{prefix}{key} = {replacementLines[0]}");
                     for (var r = 1; r < replacementLines.Length; r++)
                     {
                         output.Add(replacementLines[r]);
                     }
 
                     changed = true;
+                    inBlockComment = false;
                 }
                 else
                 {
@@ -102,7 +94,7 @@ public static partial class Psd1Patcher
                 continue;
             }
 
-            if (StripComment(trimmed) == "@{")
+            if (trimmed == "@{")
             {
                 stack.Add("<root>");
                 output.Add(line);
@@ -142,41 +134,58 @@ public static partial class Psd1Patcher
         return string.Join("\r\n", output);
     }
 
-    private static int FindValueEndLine(string[] lines, int startLine, string initialValue, int limit)
+    private static int FindValueEndLine(string[] lines, int startLine, string initialValue, int limit, out bool endInBlockComment)
     {
-        var trimmed = initialValue.Trim();
-        if (trimmed.Length >= 2 && trimmed[0] == '@' && (IsSingleQuoteChar(trimmed[1]) || IsDoubleQuoteChar(trimmed[1])))
-        {
-            var isSingleHere = IsSingleQuoteChar(trimmed[1]);
-            for (var lineIndex = startLine + 1; lineIndex < limit; lineIndex++)
-            {
-                var candidate = lines[lineIndex];
-                if (candidate.Length >= 2 && candidate[1] == '@'
-                    && (isSingleHere ? IsSingleQuoteChar(candidate[0]) : IsDoubleQuoteChar(candidate[0])))
-                {
-                    return lineIndex;
-                }
-            }
-
-            return limit - 1;
-        }
-
+        var inBlock = false;
         var inSingle = false;
         var inDouble = false;
+        var started = false;
         var parenDepth = 0;
+        var lastTokenChar = '\0';
         var currentLine = startLine;
         var segment = initialValue;
 
         while (true)
         {
+            if (!started && !inBlock)
+            {
+                var trimmed = segment.Trim();
+                if (trimmed.Length >= 2 && trimmed[0] == '@' && (IsSingleQuoteChar(trimmed[1]) || IsDoubleQuoteChar(trimmed[1])))
+                {
+                    var isSingleHere = IsSingleQuoteChar(trimmed[1]);
+                    endInBlockComment = false;
+                    for (var lineIndex = currentLine + 1; lineIndex < limit; lineIndex++)
+                    {
+                        var candidate = lines[lineIndex];
+                        if (candidate.Length >= 2 && candidate[1] == '@'
+                            && (isSingleHere ? IsSingleQuoteChar(candidate[0]) : IsDoubleQuoteChar(candidate[0])))
+                        {
+                            return lineIndex;
+                        }
+                    }
+
+                    return limit - 1;
+                }
+            }
+
             for (var i = 0; i < segment.Length; i++)
             {
                 var c = segment[i];
-                if (inSingle)
+                if (inBlock)
                 {
+                    if (c == '#' && i + 1 < segment.Length && segment[i + 1] == '>')
+                    {
+                        inBlock = false;
+                        i++;
+                    }
+                }
+                else if (inSingle)
+                {
+                    started = true;
+                    lastTokenChar = '\'';
                     if (IsSingleQuoteChar(c))
                     {
-                        if (i + 1 < segment.Length && segment[i + 1] == c)
+                        if (i + 1 < segment.Length && IsSingleQuoteChar(segment[i + 1]))
                         {
                             i++;
                         }
@@ -188,13 +197,15 @@ public static partial class Psd1Patcher
                 }
                 else if (inDouble)
                 {
+                    started = true;
+                    lastTokenChar = '"';
                     if (c == '`' && i + 1 < segment.Length)
                     {
                         i++;
                     }
                     else if (IsDoubleQuoteChar(c))
                     {
-                        if (i + 1 < segment.Length && segment[i + 1] == c)
+                        if (i + 1 < segment.Length && IsDoubleQuoteChar(segment[i + 1]))
                         {
                             i++;
                         }
@@ -204,31 +215,56 @@ public static partial class Psd1Patcher
                         }
                     }
                 }
-                else if (IsSingleQuoteChar(c))
+                else if (c == '<' && i + 1 < segment.Length && segment[i + 1] == '#')
                 {
-                    inSingle = true;
-                }
-                else if (IsDoubleQuoteChar(c))
-                {
-                    inDouble = true;
+                    inBlock = true;
+                    i++;
                 }
                 else if (c == '#')
                 {
                     break;
                 }
+                else if (IsSingleQuoteChar(c))
+                {
+                    inSingle = true;
+                    started = true;
+                    lastTokenChar = '\'';
+                }
+                else if (IsDoubleQuoteChar(c))
+                {
+                    inDouble = true;
+                    started = true;
+                    lastTokenChar = '"';
+                }
                 else if (c == '(')
                 {
                     parenDepth++;
+                    started = true;
+                    lastTokenChar = '(';
                 }
                 else if (c == ')' && parenDepth > 0)
                 {
                     parenDepth--;
+                    started = true;
+                    lastTokenChar = ')';
+                }
+                else if (!char.IsWhiteSpace(c))
+                {
+                    started = true;
+                    lastTokenChar = c;
                 }
             }
 
-            if ((!inSingle && !inDouble && parenDepth == 0) || currentLine + 1 >= limit)
+            var continues = !started || inBlock || inSingle || inDouble || parenDepth > 0 || lastTokenChar is ',' or '`';
+            if (!continues || currentLine + 1 >= limit)
             {
+                endInBlockComment = inBlock;
                 return currentLine;
+            }
+
+            if (lastTokenChar == '`')
+            {
+                lastTokenChar = '\0';
             }
 
             currentLine++;
@@ -705,33 +741,21 @@ public static partial class Psd1Patcher
         return notFound;
     }
 
-    private static bool TryFindNextHashtableBrace(string[] lines, int start, int limit, out int braceLine)
+    private static bool TryFindNextHashtableBrace(string[] lines, int start, int limit, bool initialInBlock, out int braceLine, out bool endInBlock)
     {
-        var inBlock = false;
+        var inBlock = initialInBlock;
         for (var i = start; i < limit; i++)
         {
-            var trimmed = lines[i].Trim();
-            if (inBlock)
-            {
-                inBlock = !trimmed.Contains("#>", StringComparison.Ordinal);
-                continue;
-            }
-
-            if (trimmed.StartsWith("<#", StringComparison.Ordinal))
-            {
-                inBlock = !trimmed.Contains("#>", StringComparison.Ordinal);
-                continue;
-            }
-
-            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+            var clean = StripComments(lines[i], ref inBlock).Trim();
+            if (clean.Length == 0)
             {
                 continue;
             }
 
-            var clean = StripComment(trimmed);
             if (clean.StartsWith("@{", StringComparison.Ordinal) && !clean.EndsWith('}'))
             {
                 braceLine = i;
+                endInBlock = inBlock;
                 return true;
             }
 
@@ -739,22 +763,40 @@ public static partial class Psd1Patcher
         }
 
         braceLine = -1;
+        endInBlock = initialInBlock;
         return false;
     }
 
-    private static string StripComment(string value)
+    /// <summary>Replaces block comments with spaces (keeping column positions) and trims any trailing line comment.</summary>
+    private static string StripComments(string line, ref bool inBlockComment)
     {
+        var sb = new StringBuilder(line.Length);
         var inSingle = false;
         var inDouble = false;
-        for (var i = 0; i < value.Length; i++)
+        for (var i = 0; i < line.Length; i++)
         {
-            var c = value[i];
-            if (inSingle)
+            var c = line[i];
+            if (inBlockComment)
             {
+                if (c == '#' && i + 1 < line.Length && line[i + 1] == '>')
+                {
+                    inBlockComment = false;
+                    sb.Append("  ");
+                    i++;
+                }
+                else
+                {
+                    sb.Append(' ');
+                }
+            }
+            else if (inSingle)
+            {
+                sb.Append(c);
                 if (IsSingleQuoteChar(c))
                 {
-                    if (i + 1 < value.Length && value[i + 1] == c)
+                    if (i + 1 < line.Length && IsSingleQuoteChar(line[i + 1]))
                     {
+                        sb.Append(line[i + 1]);
                         i++;
                     }
                     else
@@ -765,14 +807,17 @@ public static partial class Psd1Patcher
             }
             else if (inDouble)
             {
-                if (c == '`' && i + 1 < value.Length)
+                sb.Append(c);
+                if (c == '`' && i + 1 < line.Length)
                 {
+                    sb.Append(line[i + 1]);
                     i++;
                 }
                 else if (IsDoubleQuoteChar(c))
                 {
-                    if (i + 1 < value.Length && value[i + 1] == c)
+                    if (i + 1 < line.Length && IsDoubleQuoteChar(line[i + 1]))
                     {
+                        sb.Append(line[i + 1]);
                         i++;
                     }
                     else
@@ -781,20 +826,31 @@ public static partial class Psd1Patcher
                     }
                 }
             }
-            else if (IsSingleQuoteChar(c))
+            else if (c == '<' && i + 1 < line.Length && line[i + 1] == '#')
             {
-                inSingle = true;
-            }
-            else if (IsDoubleQuoteChar(c))
-            {
-                inDouble = true;
+                inBlockComment = true;
+                sb.Append("  ");
+                i++;
             }
             else if (c == '#')
             {
-                return value[..i].TrimEnd();
+                break;
+            }
+            else
+            {
+                if (IsSingleQuoteChar(c))
+                {
+                    inSingle = true;
+                }
+                else if (IsDoubleQuoteChar(c))
+                {
+                    inDouble = true;
+                }
+
+                sb.Append(c);
             }
         }
 
-        return value;
+        return sb.ToString().TrimEnd();
     }
 }

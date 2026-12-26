@@ -1006,8 +1006,8 @@ try {
     Add-Type -TypeDefinition $csharp -ReferencedAssemblies $refs -Language CSharp
     [PackwrightPreviewWorker]::Run($ToolkitPath, $Layout)
 } catch {
-    $msg = $_.Exception.ToString().Replace('\', '\\').Replace('"', '\"').Replace("`r", ' ').Replace("`n", ' ')
-    [Console]::Out.WriteLine("{{ResponsePrefix}}{`"ready`":false,`"error`":`"$msg`"}")
+    $json = ConvertTo-Json -InputObject @{ ready = $false; error = [System.String]$_.Exception.ToString() } -Compress
+    [Console]::Out.WriteLine("{{ResponsePrefix}}$json")
     [Console]::Out.Flush()
     exit 1
 }

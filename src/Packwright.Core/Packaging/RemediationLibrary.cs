@@ -205,6 +205,7 @@ public static class RemediationLibrary
         try
         {
             File.WriteAllText(temp, JsonSerializer.Serialize(record, JsonOptions), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            ClearReadOnlyIfPresent(target);
             File.Move(temp, target, overwrite: true);
         }
         catch
@@ -276,11 +277,23 @@ public static class RemediationLibrary
     private static bool IsReparsePoint(DirectoryInfo info) =>
         info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
 
+    private static string EffectiveAppName(RemovalPlan plan) =>
+        string.IsNullOrWhiteSpace(plan.AppName) ? "Remediation" : plan.AppName.Trim();
+
+    private static void ClearReadOnlyIfPresent(string path)
+    {
+        var file = new FileInfo(path);
+        if (file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0 && (file.Attributes & FileAttributes.ReadOnly) != 0)
+        {
+            file.Attributes &= ~FileAttributes.ReadOnly;
+        }
+    }
+
     /// <summary>The app's folder in the library, separated by scope so user-only and PC-wide scripts stay distinct.</summary>
     public static string FolderFor(string root, RemovalPlan plan)
     {
         var baseName = PackageBuilder.SafeFileName(plan.AppName) is { Length: > 0 } name ? name : "Remediation";
-        var targetApp = (plan.AppName ?? string.Empty).Trim();
+        var targetApp = EffectiveAppName(plan);
         for (var index = 1; ; index++)
         {
             var stem = index == 1 ? baseName : $"{baseName} ({index})";
@@ -340,7 +353,9 @@ public static class RemediationLibrary
 
             foreach (var name in RemovalRemediation.OutputFiles)
             {
-                File.Move(Path.Combine(stage, name), Path.Combine(target, name), overwrite: true);
+                var destination = Path.Combine(target, name);
+                ClearReadOnlyIfPresent(destination);
+                File.Move(Path.Combine(stage, name), destination, overwrite: true);
             }
         }
         finally
@@ -358,7 +373,7 @@ public static class RemediationLibrary
         }
 
         // A result from publishing the copy that was here before doesn't belong to these scripts.
-        File.Delete(Path.Combine(target, IntunePublisher.ResultName));
+        FileTree.DeleteFile(Path.Combine(target, IntunePublisher.ResultName));
 
         // The record keeps every publish for this scope, from the project and from the library.
         var scopeName = plan.Scope.ToString();
@@ -377,7 +392,7 @@ public static class RemediationLibrary
         }
 
         record.Published = record.Published.OrderBy(p => p.PublishedAt).ToList();
-        record.AppName = plan.AppName;
+        record.AppName = EffectiveAppName(plan);
         record.DisplayName = plan.DisplayName;
         record.Scope = plan.Scope == RemovalScope.Everywhere ? "Removes every copy" : "Removes copies installed in user profiles";
         record.ProjectPath = projectPath ?? record.ProjectPath;
@@ -399,10 +414,11 @@ public static class RemediationLibrary
             foreach (var name in new[] { RemovalRemediation.DetectionFile, RemovalRemediation.RemediationFile })
             {
                 var content = File.ReadAllBytes(Path.Combine(folder, name));
-                var text = Encoding.UTF8.GetString(content);
+                var encoding = ScriptSigning.EncodingOf(content);
+                var text = encoding.GetString(content);
                 if (ScriptSigning.SignerId(text) is { Length: > 0 } signer)
                 {
-                    content = Encoding.UTF8.GetBytes(ScriptSigning.WithoutSignature(text) + "\0" + signer);
+                    content = encoding.GetBytes(ScriptSigning.WithoutSignature(text) + "\0" + signer);
                 }
 
                 hash.AppendData(content);

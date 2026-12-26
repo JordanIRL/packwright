@@ -5,6 +5,7 @@ using System.Text.Json;
 using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Packaging;
 
@@ -72,7 +73,7 @@ public sealed class PreviousPackage
     /// </summary>
     public static PreviousPackage Read(string folder)
     {
-        var root = Path.GetFullPath(folder.Trim());
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder.Trim()));
         var package = new[] { root, Path.Combine(root, "Package") }.FirstOrDefault(f => File.Exists(Path.Combine(f, IntuneArtifacts.SetupFile)));
         if (package is null)
         {
@@ -91,13 +92,17 @@ public sealed class PreviousPackage
         {
             var details = ReadDetails(script);
             var name = details.GetValueOrDefault("AppName", string.Empty);
+            var fallbackName = string.Equals(Path.GetFileName(root), "Package", StringComparison.OrdinalIgnoreCase)
+                && Path.GetDirectoryName(root) is { } parent && Path.GetFileName(parent) is { Length: > 0 } parentName
+                    ? parentName
+                    : Path.GetFileName(root);
             var sandbox = Path.Combine(Path.GetDirectoryName(package) ?? package, "Sandbox");
             var hasTest = File.Exists(Path.Combine(sandbox, "Test-Detection.ps1")) && File.Exists(Path.Combine(sandbox, "test-config.json"));
             return new PreviousPackage
             {
                 Folder = package,
                 Vendor = details.GetValueOrDefault("AppVendor", string.Empty),
-                Name = name.Length > 0 ? name : Path.GetFileName(root),
+                Name = name.Length > 0 ? name : fallbackName,
                 Version = details.GetValueOrDefault("AppVersion", string.Empty),
                 BuildId = hasTest ? ReadBuildId(sandbox) : null,
                 SandboxFolder = hasTest ? sandbox : null,
@@ -111,15 +116,39 @@ public sealed class PreviousPackage
         }
     }
 
+    private static readonly EnumerationOptions SafeEnumeration = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+    };
+
     /// <summary>A package rarely holds more than a few. One that can't be read doesn't stop the test.</summary>
     private static List<InstallerAnalysis> ReadMsis(string files) => !Directory.Exists(files) ? []
-        : Directory.EnumerateFiles(files, "*.msi", SearchOption.AllDirectories).Take(20).Select(InstallerAnalyzer.Analyze).Where(a => a.Kind == InstallerKind.Msi).ToList();
+        : Directory.EnumerateFiles(files, "*.msi", SafeEnumeration)
+            .Take(20)
+            .Select(TryAnalyzeMsi)
+            .OfType<InstallerAnalysis>()
+            .Where(a => a.Kind == InstallerKind.Msi)
+            .ToList();
+
+    private static InstallerAnalysis? TryAnalyzeMsi(string path)
+    {
+        try
+        {
+            return InstallerAnalyzer.Analyze(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The plain text values of $adtSession. The script is only parsed, never run.</summary>
     private static Dictionary<string, string> ReadDetails(string script)
     {
         var details = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var session = Parser.ParseFile(script, out _, out _)
+        var session = ScriptSyntax.Parse(File.ReadAllText(script), remember: false).Tree
             .FindAll(a => a is AssignmentStatementAst { Left: VariableExpressionAst { VariablePath.UserPath: "adtSession" } }, searchNestedScriptBlocks: false)
             .Cast<AssignmentStatementAst>()
             .Select(a => a.Right.Find(x => x is HashtableAst, searchNestedScriptBlocks: false) as HashtableAst)
@@ -128,7 +157,7 @@ public sealed class PreviousPackage
         {
             if (key is StringConstantExpressionAst name && value is PipelineAst { PipelineElements: [CommandExpressionAst { Expression: StringConstantExpressionAst text }] })
             {
-                details[name.Value] = text.Value.Trim();
+                details[ScriptSyntax.Restore(name.Value)] = ScriptSyntax.Restore(text.Value).Trim();
             }
         }
 
@@ -153,7 +182,7 @@ public sealed class PreviousPackage
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(File.ReadAllBytes(script));
-        foreach (var file in new DirectoryInfo(package).EnumerateFiles("*", SearchOption.AllDirectories).OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase))
+        foreach (var file in new DirectoryInfo(package).EnumerateFiles("*", SafeEnumeration).OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase))
         {
             hash.AppendData(Encoding.UTF8.GetBytes($"{Path.GetRelativePath(package, file.FullName).ToUpperInvariant()}|{file.Length}\n"));
         }
@@ -325,7 +354,7 @@ public static class UpgradeTest
             }
             else
             {
-                File.Delete(target);
+                FileTree.DeleteFile(target);
             }
         }
 

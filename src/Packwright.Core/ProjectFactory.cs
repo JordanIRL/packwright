@@ -74,9 +74,10 @@ public static partial class ProjectFactory
             project.Install.Main.Add(step);
         }
 
+        var insertIndex = 0;
         foreach (var step in scratch.Uninstall.Main)
         {
-            project.Uninstall.Main.Add(step);
+            project.Uninstall.Main.Insert(insertIndex++, step);
         }
 
         if (!project.RemediationOnly)

@@ -264,6 +264,22 @@ public sealed class TestReport
                 app.MainFileVersion ??= string.Empty;
             }
 
+            if (report.Sandbox is { } sandbox)
+            {
+                sandbox.Windows ??= string.Empty;
+                sandbox.Host ??= string.Empty;
+                sandbox.User ??= string.Empty;
+                sandbox.SmartAppControl ??= string.Empty;
+                sandbox.RealtimeScanning ??= string.Empty;
+                sandbox.Internet ??= string.Empty;
+                sandbox.WebView2 ??= string.Empty;
+                if (sandbox.SelfTest is { } selfTest)
+                {
+                    selfTest.Outcome ??= string.Empty;
+                    selfTest.Detail ??= string.Empty;
+                }
+            }
+
             report.Folder = Path.GetDirectoryName(file) ?? string.Empty;
             report.WrittenUtc = File.GetLastWriteTimeUtc(file);
             try
@@ -292,10 +308,28 @@ public sealed class TestReport
             return [];
         }
 
-        return Directory.EnumerateFiles(results, "results.json", SearchOption.AllDirectories)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
+        return Directory.EnumerateFiles(results, "results.json", options)
+            .OrderByDescending(SafeLastWriteTimeUtc)
             .Select(Read)
             .OfType<TestReport>()
             .ToList();
+    }
+
+    private static DateTime SafeLastWriteTimeUtc(string path)
+    {
+        try
+        {
+            return File.GetLastWriteTimeUtc(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return DateTime.MinValue;
+        }
     }
 }

@@ -65,6 +65,12 @@ public static class IntuneWinPacker
                     }
                 }
 
+                var existingTarget = new FileInfo(target);
+                if (existingTarget.Exists && (existingTarget.Attributes & FileAttributes.ReadOnly) != 0)
+                {
+                    existingTarget.Attributes &= ~FileAttributes.ReadOnly;
+                }
+
                 File.Move(tempTarget, target, overwrite: true);
             }
             catch

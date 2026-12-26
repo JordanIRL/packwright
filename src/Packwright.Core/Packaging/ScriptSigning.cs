@@ -83,8 +83,15 @@ public static partial class ScriptSigning
         var block = text[bare.Length..];
         try
         {
-            var lines = block.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Where(l => !l.StartsWith("# SIG #", StringComparison.Ordinal));
-            var content = new AsnReader(Convert.FromBase64String(string.Concat(lines.Select(l => l[2..]))), AsnEncodingRules.BER).ReadSequence();
+            var isXml = block.TrimStart().StartsWith("<!--", StringComparison.Ordinal);
+            var base64 = isXml
+                ? string.Concat(block.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                    .Where(l => !l.StartsWith("<!-- SIG #", StringComparison.Ordinal))
+                    .Select(l => l.StartsWith("<!-- ", StringComparison.Ordinal) && l.EndsWith(" -->", StringComparison.Ordinal) ? l[5..^4] : l))
+                : string.Concat(block.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                    .Where(l => !l.StartsWith("# SIG #", StringComparison.Ordinal))
+                    .Select(l => l[2..]));
+            var content = new AsnReader(Convert.FromBase64String(base64), AsnEncodingRules.BER).ReadSequence();
             content.ReadObjectIdentifier();
             var data = content.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0)).ReadSequence();
             data.ReadInteger();
@@ -219,7 +226,7 @@ public static partial class ScriptSigning
     /// UTF-16 for a file that starts with its byte order mark, as New-ModuleManifest in Windows PowerShell writes, and
     /// otherwise UTF-8. The mark stays part of the text, so writing it back gives the same bytes.
     /// </summary>
-    private static Encoding EncodingOf(ReadOnlySpan<byte> content) => content switch
+    internal static Encoding EncodingOf(ReadOnlySpan<byte> content) => content switch
     {
         [0xFF, 0xFE, ..] => new UnicodeEncoding(bigEndian: false, byteOrderMark: false),
         [0xFE, 0xFF, ..] => new UnicodeEncoding(bigEndian: true, byteOrderMark: false),

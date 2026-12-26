@@ -117,14 +117,15 @@ public static partial class PackageBuilder
                 throw new InvalidOperationException($"PSADT extension '{entry}' isn't valid: {extError}");
             }
 
-            var extName = Path.GetFileName(extPath);
+            var normalizedExtPath = Path.TrimEndingDirectorySeparator(extPath);
+            var extName = Path.GetFileName(normalizedExtPath);
             if (!seenExtensions.Add(extName))
             {
                 throw new InvalidOperationException($"PSADT extension '{extName}' is added more than once. Remove the duplicate under Overview → Extensions.");
             }
 
-            CheckSource(extPath, directory: true);
-            resolvedExtensions.Add((entry, extPath, extName));
+            CheckSource(normalizedExtPath, directory: true);
+            resolvedExtensions.Add((entry, normalizedExtPath, extName));
         }
         foreach (var rule in RegistryTarget.Markers(project, DeploymentType.Install))
         {

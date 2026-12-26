@@ -20,7 +20,7 @@ public static partial class OutputCleanup
         var removed = 0;
         foreach (var archive in OldArchives(project, intuneDir, archiveName))
         {
-            removed += TryDelete(() => File.Delete(archive));
+            removed += TryDelete(() => FileTree.DeleteFile(archive));
         }
 
         foreach (var folder in OldResults(project, sandboxDir, buildId))

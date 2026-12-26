@@ -521,6 +521,8 @@ public class InstallerIdentityTests
         var rule = Assert.Single(For(Patch(first)).Detection.Rules);
         Assert.Equal((DetectionKind.Msi, first, true, "26.003.22210"), (rule.Kind, rule.ProductCode, rule.CheckProductVersion, rule.ProductVersion));
 
+        Assert.False(RemovalPlan.For(For(Patch(first))).CanFind);
+
         var several = For(Patch(first, second));
         Assert.Equal((DetectionKind.UninstallEntry, "Contoso Reader*"), (Assert.Single(several.Detection.Rules).Kind, several.Detection.Rules[0].DisplayName));
         Assert.Equal([first, second], DetectionSuggestions.MsiCandidates(several).Select(c => c.ProductCode));

@@ -255,8 +255,9 @@ public sealed partial class RemovalPlan
             }
         }
 
-        // Detection finds the installed app too (ignored in remediation-only projects, which have no Detection UI).
-        if (!project.RemediationOnly)
+        // Detection finds the installed app too (ignored in remediation-only projects, which have no Detection UI). A patch's
+        // rule finds the app it updates, which removing the patch's package mustn't uninstall.
+        if (!project.RemediationOnly && installer is not { Kind: InstallerKind.Msp })
         {
             foreach (var rule in project.Detection.Rules)
             {

@@ -316,6 +316,11 @@ public sealed partial class FilesPageViewModel : PageViewModel
             app.Version = string.IsNullOrWhiteSpace(app.Version) ? analysis.BestVersion : app.Version;
         }
 
+        // Only for the installer the package is built around, not for another one that gets steps of its own.
+        if (project.Install.Main.Count == 0 && analysis.Icon is not null && InstallerSwitches.MainInstaller(project) == file.File)
+        {
+            ProjectFactory.TakeIcon(project, analysis);
+        }
         ProjectFactory.AddDefaultSteps(project, file.File, analysis);
         ProjectFactory.AddRepairs(project, file.File);
         if (project.Detection.Rules.Count == 0)

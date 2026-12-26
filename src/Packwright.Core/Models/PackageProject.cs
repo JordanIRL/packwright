@@ -178,11 +178,33 @@ public partial class AppInfo : ObservableObject
     [ObservableProperty] public partial bool RequireAdmin { get; set; } = true;
     [ObservableProperty] public partial string Description { get; set; } = string.Empty;
     [ObservableProperty] public partial string IconPath { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The app's icon as Packwright found it in the installer, as a PNG. It's kept here so the project doesn't need another
+    /// file. An image of the project's own, in <see cref="IconPath"/>, replaces it.
+    /// </summary>
+    [ObservableProperty] public partial byte[]? InstallerIcon { get; set; }
+
     [ObservableProperty] public partial string DarkIconPath { get; set; } = string.Empty;
     [ObservableProperty] public partial string TaskbarIconPath { get; set; } = string.Empty;
 
     [JsonIgnore]
     public string DisplayTitle => string.Join(' ', new[] { VendorAndName, Version }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    /// <summary>True when the app has an icon: an image of its own or the one from its installer.</summary>
+    [JsonIgnore]
+    public bool HasIcon => UsesInstallerIcon || !string.IsNullOrWhiteSpace(IconPath);
+
+    [JsonIgnore]
+    public bool UsesInstallerIcon => string.IsNullOrWhiteSpace(IconPath) && InstallerIcon is { Length: > 0 };
+
+    partial void OnIconPathChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            InstallerIcon = null;
+        }
+    }
 
     /// <summary>The app's name after its vendor, unless the name starts with that already, as Zoom Workplace does.</summary>
     [JsonIgnore]

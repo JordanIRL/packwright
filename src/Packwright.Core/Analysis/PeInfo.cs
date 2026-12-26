@@ -13,6 +13,7 @@ public sealed class PeInfo
     private const uint MaxResourceBytes = 4 * 1024 * 1024;
     private const int MaxDirectoryEntries = 4096;
     private const int MaxResourceLeaves = 64;
+    private const int MaxIconBytes = 16 * 1024 * 1024;
 
     public string Machine { get; private set; } = string.Empty;
 
@@ -149,26 +150,11 @@ public sealed class PeInfo
 
             uint? Child(uint directory, string wanted)
             {
-                if (!TryRvaToOffset(headers, stream.Length, (ulong)baseRva + directory, out var at, out var available) || ReadExact(stream, at, 16) is not { } header)
+                foreach (var (label, child) in Children(stream, headers, baseRva, directory))
                 {
-                    return null;
-                }
-
-                var count = (int)Math.Min(BitConverter.ToUInt16(header, 12) + BitConverter.ToUInt16(header, 14), Math.Min(MaxDirectoryEntries, (available - 16) / 8));
-                if (ReadExact(stream, at + 16, count * 8) is not { } entries)
-                {
-                    return null;
-                }
-
-                for (var i = 0; i < count; i++)
-                {
-                    var id = BitConverter.ToUInt32(entries, i * 8);
-                    var label = (id & 0x80000000u) == 0 ? "#" + id.ToString(CultureInfo.InvariantCulture)
-                        : TryRvaToOffset(headers, stream.Length, (ulong)baseRva + (id & 0x7FFFFFFFu), out var nameAt, out _) && ReadExact(stream, nameAt, 2) is { } length
-                            && ReadExact(stream, nameAt + 2, BitConverter.ToUInt16(length) * 2) is { } text ? Encoding.Unicode.GetString(text) : string.Empty;
                     if (string.Equals(label, wanted, StringComparison.OrdinalIgnoreCase))
                     {
-                        return BitConverter.ToUInt32(entries, (i * 8) + 4);
+                        return child;
                     }
                 }
 
@@ -218,6 +204,118 @@ public sealed class PeInfo
         catch (Exception ex) when (ex is BadImageFormatException or IOException or ArgumentException or OverflowException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The icon Windows shows for a program, which is its first one, put together as the contents of an .ico file. Null when it
+    /// has none.
+    /// </summary>
+    internal static byte[]? ReadIcon(Stream stream)
+    {
+        const string iconType = "#3";
+        const string groupType = "#14";
+        try
+        {
+            // The reader takes the current position as the start of the file.
+            stream.Position = 0;
+            using var pe = new PEReader(stream, PEStreamOptions.LeaveOpen);
+            var headers = pe.PEHeaders;
+            var baseRva = (uint)(headers.PEHeader?.ResourceTableDirectory.RelativeVirtualAddress ?? 0);
+            if (baseRva == 0)
+            {
+                return null;
+            }
+
+            byte[]? Data(uint target)
+            {
+                var leaves = new List<(uint LangId, uint DataEntryOffset)>();
+                if ((target & 0x80000000u) == 0)
+                {
+                    leaves.Add((0, target));
+                }
+                else
+                {
+                    CollectLeaves(stream, headers, baseRva, target & 0x7FFFFFFFu, 2, leaves, [0]);
+                }
+
+                return leaves.Count == 0 ? null : ReadResourceData(stream, headers, baseRva, leaves.MinBy(l => LanguagePriority(l.LangId)).DataEntryOffset);
+            }
+
+            List<(string Label, uint Target)> OfType(string type) =>
+                Children(stream, headers, baseRva, 0).FirstOrDefault(c => c.Label == type) is { Label: not null } found && (found.Target & 0x80000000u) != 0
+                    ? Children(stream, headers, baseRva, found.Target & 0x7FFFFFFFu).ToList()
+                    : [];
+
+            if (OfType(groupType) is not [var group, ..] || Data(group.Target) is not { Length: >= 6 } list)
+            {
+                return null;
+            }
+
+            // The group lists its pictures as an .ico file does, but with the ID of each instead of where it starts.
+            var icons = new Dictionary<string, uint>(StringComparer.Ordinal);
+            foreach (var (label, target) in OfType(iconType))
+            {
+                icons.TryAdd(label, target);
+            }
+
+            var pictures = new List<(byte[] Entry, byte[] Data)>();
+            var total = 0;
+            var count = Math.Min(Math.Min((int)BitConverter.ToUInt16(list, 4), MaxResourceLeaves), (list.Length - 6) / 14);
+            for (var i = 0; i < count; i++)
+            {
+                var entry = list.AsSpan(6 + (i * 14), 14);
+                if (icons.TryGetValue("#" + BitConverter.ToUInt16(entry[12..]).ToString(CultureInfo.InvariantCulture), out var target) && Data(target) is { } data
+                    && (total += data.Length) <= MaxIconBytes)
+                {
+                    pictures.Add((entry[..8].ToArray(), data));
+                }
+            }
+
+            using var ico = new MemoryStream();
+            using var writer = new BinaryWriter(ico);
+            writer.Write((ushort)0);
+            writer.Write((ushort)1);
+            writer.Write((ushort)pictures.Count);
+            var offset = 6 + (pictures.Count * 16);
+            foreach (var (entry, data) in pictures)
+            {
+                writer.Write(entry);
+                writer.Write(data.Length);
+                writer.Write(offset);
+                offset += data.Length;
+            }
+
+            pictures.ForEach(p => writer.Write(p.Data));
+            return pictures.Count == 0 ? null : ico.ToArray();
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or ArgumentException or OverflowException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>What a folder of the resources holds: a name, or # and an ID, and where it is. The highest bit is set for another folder.</summary>
+    private static IEnumerable<(string Label, uint Target)> Children(Stream stream, PEHeaders headers, uint baseRva, uint directory)
+    {
+        if (!TryRvaToOffset(headers, stream.Length, (ulong)baseRva + directory, out var at, out var available) || ReadExact(stream, at, 16) is not { } header)
+        {
+            yield break;
+        }
+
+        var count = (int)Math.Min(BitConverter.ToUInt16(header, 12) + BitConverter.ToUInt16(header, 14), Math.Min(MaxDirectoryEntries, (available - 16) / 8));
+        if (ReadExact(stream, at + 16, count * 8) is not { } entries)
+        {
+            yield break;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var id = BitConverter.ToUInt32(entries, i * 8);
+            var label = (id & 0x80000000u) == 0 ? "#" + id.ToString(CultureInfo.InvariantCulture)
+                : TryRvaToOffset(headers, stream.Length, (ulong)baseRva + (id & 0x7FFFFFFFu), out var nameAt, out _) && ReadExact(stream, nameAt, 2) is { } length
+                    && ReadExact(stream, nameAt + 2, BitConverter.ToUInt16(length) * 2) is { } text ? Encoding.Unicode.GetString(text) : string.Empty;
+            yield return (label, BitConverter.ToUInt32(entries, (i * 8) + 4));
         }
     }
 

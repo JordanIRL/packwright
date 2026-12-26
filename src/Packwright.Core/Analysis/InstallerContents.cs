@@ -51,6 +51,7 @@ public static partial class InstallerContents
         var texts = new List<(string Name, string Text)>();
         var programs = new List<(string File, BinaryStrings Strings)>();
         var msiOptions = new List<InstallerOption>();
+        var icons = analysis?.Icon is null ? new List<(string Product, byte[] Icon)>() : null;
         var ownNames = new List<string> { Path.GetFileNameWithoutExtension(path) };
         if (analysis is not null)
         {
@@ -103,7 +104,7 @@ public static partial class InstallerContents
                     {
                         try
                         {
-                            Read(entry, s, texts, programs, msiOptions, finding);
+                            Read(entry, s, texts, programs, msiOptions, finding, icons);
                         }
                         finally
                         {
@@ -127,6 +128,8 @@ public static partial class InstallerContents
         {
             TryDeleteFolder(tempFolder);
         }
+
+        finding.Icon = icons is null ? null : ChooseIcon(icons, analysis?.BestName ?? string.Empty);
 
         // The installer's own program, outside the cabinets it carries.
         programs.Add((Path.GetFileName(path), ReadOuterProgram(stream, cabinets)));
@@ -191,6 +194,13 @@ public static partial class InstallerContents
         return finding;
     }
 
+    /// <summary>The icon of the MSI that's most like the app. The one of a runtime the app needs says nothing about it.</summary>
+    private static byte[]? ChooseIcon(List<(string Product, byte[] Icon)> icons, string app) => icons
+        .Where(i => !InstalledAppNames.IsPrerequisite(i.Product) || InstalledAppNames.IsPrerequisite(app))
+        .OrderByDescending(i => i.Product.Length > 0 && app.Length > 0
+            && (i.Product.Contains(app, StringComparison.OrdinalIgnoreCase) || app.Contains(i.Product, StringComparison.OrdinalIgnoreCase)))
+        .FirstOrDefault().Icon;
+
     private const string HelpName = "the installer's help";
 
     /// <summary>Keeps the switches of the first usage text that lists a silent one.</summary>
@@ -250,7 +260,7 @@ public static partial class InstallerContents
         return FileKind.Skip;
     }
 
-    private static void Read(CabinetEntry entry, Stream stream, List<(string, string)> texts, List<(string, BinaryStrings)> programs, List<InstallerOption> msiOptions, OptionFinding finding)
+    private static void Read(CabinetEntry entry, Stream stream, List<(string, string)> texts, List<(string, BinaryStrings)> programs, List<InstallerOption> msiOptions, OptionFinding finding, List<(string, byte[])>? icons)
     {
         var name = Path.GetFileName(entry.Name);
         switch (Kind(entry))
@@ -265,6 +275,11 @@ public static partial class InstallerContents
                 try
                 {
                     var msi = MsiReader.Open(stream);
+                    if (icons is not null && InstallerIcon.FromMsi(stream, msi, unpack: false) is { } icon)
+                    {
+                        icons.Add((msi.Get("ProductName"), icon));
+                    }
+
                     msiOptions.AddRange(InstallerOptions.FromMsi(name, msi.Properties));
                     if (msi.Get("ProductCode") is { Length: > 0 } productCode)
                     {

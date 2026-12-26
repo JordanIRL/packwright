@@ -2,6 +2,7 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
+using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 
 namespace Packwright.App.ViewModels;
@@ -30,7 +31,7 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
 
     private void OnAppPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AppInfo.IconPath))
+        if (e.PropertyName is nameof(AppInfo.IconPath) or nameof(AppInfo.InstallerIcon))
         {
             Refresh();
         }
@@ -41,6 +42,18 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasEffectiveIcon { get; private set; }
 
     [ObservableProperty] public partial bool IsUsingDefaultLogo { get; private set; }
+
+    /// <summary>True when the icon in use is the one Packwright found in the installer.</summary>
+    [ObservableProperty] public partial bool IsFromInstaller { get; private set; }
+
+    /// <summary>True when the package has an installer to take the icon from, and doesn't use that icon now.</summary>
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(UseInstallerIconCommand))]
+    public partial bool CanUseInstallerIcon { get; private set; }
+
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(UseInstallerIconCommand)), NotifyPropertyChangedFor(nameof(InstallerIconLabel))]
+    public partial bool IsReadingInstaller { get; private set; }
+
+    public string InstallerIconLabel => IsReadingInstaller ? "Reading the installer…" : "Use installer's icon";
 
     [ObservableProperty] public partial bool IsMissing { get; private set; }
 
@@ -74,18 +87,24 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
 
     public void Refresh()
     {
-        var ownRaw = _session.Project.App.IconPath.Trim();
+        var fromInstaller = _session.Project.App.UsesInstallerIcon;
+        var canUseInstaller = !fromInstaller && InstallerFile is not null;
+        CanUseInstallerIcon = canUseInstaller;
+
+        var ownRaw = fromInstaller ? AppIcon.FileFor(_session.Project.App.InstallerIcon!) : _session.Project.App.IconPath.Trim();
         var defaultRaw = (_main.Settings.DefaultLogoPath ?? string.Empty).Trim();
-        var hasOwnIcon = ownRaw.Length > 0;
+        var hasOwnIcon = fromInstaller || ownRaw.Length > 0;
         var usingDefault = !hasOwnIcon && defaultRaw.Length > 0;
         var raw = hasOwnIcon ? ownRaw : defaultRaw;
-        var hasEffective = raw.Length > 0;
+        var hasEffective = hasOwnIcon || usingDefault;
         var fullPath = hasOwnIcon ? _session.Project.ResolvePath(ownRaw) : defaultRaw;
-        var fileName = hasEffective ? Path.GetFileName(raw) : string.Empty;
-        var invalidFormat = hasEffective && !AppIcon.IsSupportedPath(fullPath);
-        var missing = hasEffective && !invalidFormat && !File.Exists(fullPath);
+        var fileName = fromInstaller ? InstallerIconText : hasEffective ? Path.GetFileName(raw) : string.Empty;
+
+        // The project holds the installer's icon, so that one can't go missing. Only its preview can.
+        var invalidFormat = hasEffective && !fromInstaller && !AppIcon.IsSupportedPath(fullPath);
+        var missing = hasEffective && !fromInstaller && !invalidFormat && !File.Exists(fullPath);
         var hasProblem = invalidFormat || missing;
-        var hasPreview = hasEffective && !hasProblem;
+        var hasPreview = hasEffective && !hasProblem && fullPath.Length > 0;
 
         long stamp = 0;
         if (hasPreview)
@@ -103,7 +122,7 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
             }
         }
 
-        var cacheKey = (hasOwnIcon ? "own:" : "def:") + raw;
+        var cacheKey = (fromInstaller ? "installer:" : hasOwnIcon ? "own:" : canUseInstaller ? "def, or installer:" : "def:") + raw;
         if (_hasRefreshed
             && string.Equals(cacheKey, _lastRaw, StringComparison.Ordinal)
             && string.Equals(fullPath, _lastFullPath, StringComparison.Ordinal)
@@ -122,6 +141,7 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
         _lastStamp = stamp;
 
         HasIcon = hasOwnIcon;
+        IsFromInstaller = fromInstaller;
         HasEffectiveIcon = hasEffective;
         IsUsingDefaultLogo = usingDefault && !hasProblem;
         IsMissing = missing;
@@ -130,7 +150,7 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
         PreviewPath = hasPreview ? fullPath : string.Empty;
         PreviewStamp = stamp;
         FileName = fileName;
-        FullPath = fullPath;
+        FullPath = fromInstaller ? string.Empty : fullPath;
         BrowseLabel = hasOwnIcon ? "Change" : "Choose image";
         StatusText = hasOwnIcon
             ? fileName
@@ -141,7 +161,9 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
             ? "Used in installer dialogs and Company Portal. Drop a PNG or JPG here to replace it."
             : usingDefault
                 ? "Using the central default logo from Settings. Drop or choose a PNG or JPG to override for this app."
-                : "Used in installer dialogs and Company Portal. Drop a PNG or JPG here, or set a central default logo in Settings.";
+                : canUseInstaller
+                    ? "Used in installer dialogs and Company Portal. Drop a PNG or JPG here, or use the installer's icon."
+                    : "Used in installer dialogs and Company Portal. Drop a PNG or JPG here, or set a central default logo in Settings.";
         ProblemText = invalidFormat
             ? (usingDefault ? "The default logo in Settings must be a PNG or JPG image." : "Choose a PNG or JPG image for the app icon.")
             : missing
@@ -172,6 +194,12 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
                     : $"{fileName}\nShared with installer dialogs. Edit on Overview or in App details.")
                 : "No icon set. Add one on Overview, App details, or set a default logo in Settings.";
     }
+
+    private const string InstallerIconText = "Icon from the installer";
+
+    /// <summary>The installer the icon can come from. A patch, script or archive has none.</summary>
+    private PackageFile? InstallerFile =>
+        InstallerSwitches.MainInstaller(_session.Project) is { Analysis.Kind: InstallerKind.Msi or InstallerKind.Exe or InstallerKind.Msix } file ? file : null;
 
     public bool TrySetPath(string? path)
     {
@@ -217,12 +245,42 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Clear()
     {
-        if (_main.Session != _session || string.IsNullOrEmpty(_session.Project.App.IconPath))
+        if (_main.Session != _session || !_session.Project.App.HasIcon)
         {
             return;
         }
 
         _session.Project.App.IconPath = string.Empty;
+        _session.Project.App.InstallerIcon = null;
+
+        // A look inside the installer that's still going on doesn't bring one back.
+        if (InstallerFile?.Analysis is { } analysis)
+        {
+            analysis.WantsIcon = false;
+        }
+
         _main.RefreshSession();
+    }
+
+    private bool CanReadInstaller() => CanUseInstallerIcon && !IsReadingInstaller;
+
+    /// <summary>Takes the icon from the installer again, in place of another image or none.</summary>
+    [RelayCommand(CanExecute = nameof(CanReadInstaller))]
+    private async Task UseInstallerIconAsync()
+    {
+        if (_main.Session != _session || _main.InstallerPage is not { } page)
+        {
+            return;
+        }
+
+        IsReadingInstaller = true;
+        try
+        {
+            await page.ReadIconAsync();
+        }
+        finally
+        {
+            IsReadingInstaller = false;
+        }
     }
 }

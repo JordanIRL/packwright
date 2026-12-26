@@ -3,6 +3,7 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
+using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 
@@ -572,7 +573,17 @@ public sealed partial class InstallerPageViewModel
             }
 
             var before = a.SwitchCandidates.FirstOrDefault();
+
             InstallerContents.Apply(a, finding);
+            if (a.WantsIcon)
+            {
+                a.WantsIcon = false;
+                if (finding.Icon is not null && string.IsNullOrWhiteSpace(Project.App.IconPath))
+                {
+                    Project.App.InstallerIcon = finding.Icon;
+                }
+            }
+
             AdoptBetterSuggestion(f, before, "the usage text packed inside the installer");
         }
 

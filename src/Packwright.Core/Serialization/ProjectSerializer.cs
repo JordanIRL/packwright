@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 
 namespace Packwright.Core.Serialization;
@@ -36,7 +37,7 @@ public static class ProjectSerializer
         // Earlier projects omitted the user-only scope. Keep it when removal was already enabled.
         // Earlier projects also stored separate icon paths on Intune and Toolkit. Carry one into Application.
         var hasLegacyRemoval = json.Contains("\"buildRemovalRemediation\"", StringComparison.Ordinal);
-        var needsLegacyIcon = string.IsNullOrWhiteSpace(project.App.IconPath)
+        var needsLegacyIcon = !project.App.HasIcon
             && (json.Contains("\"iconPath\"", StringComparison.OrdinalIgnoreCase)
                 || json.Contains("\"logoPath\"", StringComparison.OrdinalIgnoreCase)
                 || json.Contains("\"logoDarkPath\"", StringComparison.OrdinalIgnoreCase));
@@ -109,6 +110,11 @@ public static class ProjectSerializer
         project.App.RebootExitCodes ??= string.Empty;
         project.App.Description ??= string.Empty;
         project.App.IconPath ??= string.Empty;
+        if (project.App.InstallerIcon is { } icon && !IconImage.IsPng(icon))
+        {
+            project.App.InstallerIcon = null;
+        }
+
         project.App.DarkIconPath ??= string.Empty;
         project.App.TaskbarIconPath ??= string.Empty;
 

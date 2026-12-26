@@ -88,9 +88,9 @@ public static partial class PackageBuilder
 
         CheckSource(toolkit.Path, directory: true);
         CheckSource(project.FilePath);
-        var hasOwnLightIcon = !string.IsNullOrWhiteSpace(project.App.IconPath);
-        var effectiveIcon = hasOwnLightIcon
-            ? project.ResolvePath(project.App.IconPath)
+        var hasOwnLightIcon = project.App.HasIcon;
+        var effectiveIcon = project.App.UsesInstallerIcon ? null
+            : hasOwnLightIcon ? project.ResolvePath(project.App.IconPath)
             : options.DefaultLogoPath;
         var effectiveDarkIcon = !string.IsNullOrWhiteSpace(project.App.DarkIconPath)
             ? project.ResolvePath(project.App.DarkIconPath)
@@ -240,9 +240,9 @@ public static partial class PackageBuilder
         staged.Add(new(stagedIcon));
         if (stagedIcon is not null)
         {
-            Report(string.IsNullOrWhiteSpace(project.App.IconPath)
-                ? "Added default logo from Settings for dialogs and Company Portal"
-                : "Added app icon for dialogs and Company Portal");
+            Report(project.App.UsesInstallerIcon ? "Added the installer's icon for dialogs and Company Portal"
+                : project.App.HasIcon ? "Added app icon for dialogs and Company Portal"
+                : "Added default logo from Settings for dialogs and Company Portal");
         }
 
         var stagedDarkIcon = CopyDarkLogo(project, options.DefaultDarkLogoPath, packageDir, assetNames, result);
@@ -623,6 +623,17 @@ public static partial class PackageBuilder
 
     private static string? CopyAppIcon(PackageProject project, string? defaultLogoPath, string packageDir, Dictionary<string, string> names, BuildResult result)
     {
+        var assets = Path.Combine(packageDir, "Assets");
+        if (project.App.UsesInstallerIcon)
+        {
+            Directory.CreateDirectory(assets);
+            var written = Path.Combine(assets, AppIcon.InstallerIconName);
+            File.WriteAllBytes(written, project.App.InstallerIcon!);
+            names["Logo"] = AppIcon.InstallerIconName;
+            names["LogoDark"] = AppIcon.InstallerIconName;
+            return written;
+        }
+
         var hasOwnIcon = !string.IsNullOrWhiteSpace(project.App.IconPath);
         var path = hasOwnIcon ? project.App.IconPath : (defaultLogoPath ?? string.Empty);
         if (string.IsNullOrWhiteSpace(path))
@@ -647,7 +658,6 @@ public static partial class PackageBuilder
             return null;
         }
 
-        var assets = Path.Combine(packageDir, "Assets");
         Directory.CreateDirectory(assets);
         var name = "Logo" + Path.GetExtension(source).ToLowerInvariant();
         var destination = Path.Combine(assets, name);
@@ -660,7 +670,7 @@ public static partial class PackageBuilder
     private static string? CopyDarkLogo(PackageProject project, string? defaultDarkLogoPath, string packageDir, Dictionary<string, string> names, BuildResult result)
     {
         var hasOwnDark = !string.IsNullOrWhiteSpace(project.App.DarkIconPath);
-        var hasOwnLight = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var hasOwnLight = project.App.HasIcon;
         var path = hasOwnDark ? project.App.DarkIconPath : (!hasOwnLight ? (defaultDarkLogoPath ?? string.Empty) : string.Empty);
         if (string.IsNullOrWhiteSpace(path))
         {

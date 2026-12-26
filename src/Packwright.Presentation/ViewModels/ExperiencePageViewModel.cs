@@ -171,7 +171,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
         {
             RefreshPreview();
         }
-        else if (e.PropertyName is nameof(AppInfo.IconPath) or nameof(AppInfo.DarkIconPath) or nameof(AppInfo.TaskbarIconPath))
+        else if (e.PropertyName is nameof(AppInfo.IconPath) or nameof(AppInfo.InstallerIcon) or nameof(AppInfo.DarkIconPath) or nameof(AppInfo.TaskbarIconPath))
         {
             RefreshBrandingAssets();
             ScheduleRealPreview(30);
@@ -949,7 +949,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
     private void RefreshBrandingAssets()
     {
         // Dark logo: own DarkIconPath > central DefaultDarkLogoPath (when no own Light icon) > fallback to Light logo
-        var hasOwnLight = !string.IsNullOrWhiteSpace(Project.App.IconPath);
+        var hasOwnLight = Project.App.HasIcon;
         var ownDark = Project.App.DarkIconPath.Trim();
         var defaultDark = (_main.Settings.DefaultDarkLogoPath ?? string.Empty).Trim();
         var hasOwnDark = ownDark.Length > 0;

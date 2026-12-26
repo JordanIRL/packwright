@@ -594,6 +594,7 @@ public static partial class ScriptImporter
     private static void CompleteFromInstallers(PackageProject project, string? packageFolder = null)
     {
         var installerSteps = project.Install.Main.Where(s => s.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install").ToList();
+        var installers = new List<InstallerAnalysis>();
         foreach (var step in installerSteps)
         {
             var rawPath = step.Get("FilePath").Length > 0 ? step.Get("FilePath") : step.Get("PackagePath");
@@ -602,6 +603,12 @@ public static partial class ScriptImporter
                 ?? project.Files.FirstOrDefault(f => f.Analysis is not null && f.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
             var analysis = file?.Analysis ?? TryAnalyzeSubfolderInstaller(packageFolder, rawPath);
             if (analysis is null)
+            {
+                continue;
+            }
+
+            installers.Add(analysis);
+            if (installers.Count > 1)
             {
                 continue;
             }
@@ -623,8 +630,16 @@ public static partial class ScriptImporter
             {
                 ProjectFactory.AddDefaultDetection(project, analysis);
             }
+        }
 
-            break;
+        // The first installer can be for a runtime or another app this one needs, whose icon would be wrong.
+        var name = project.App.Name.Trim();
+        bool IsApp(InstallerAnalysis a) => name.Length > 0 && a.BestName.Length > 0 && (a.BestName.Contains(name, StringComparison.OrdinalIgnoreCase) || name.Contains(a.BestName, StringComparison.OrdinalIgnoreCase));
+        var own = installers.FirstOrDefault(IsApp)
+            ?? (installers.Where(a => !InstalledAppNames.IsPrerequisite(a.BestName)).DistinctBy(a => a.FileName, StringComparer.OrdinalIgnoreCase).ToList() is [var only] ? only : null);
+        if (own is not null)
+        {
+            ProjectFactory.TakeIcon(project, own);
         }
     }
 

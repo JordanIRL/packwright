@@ -726,6 +726,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         Project.Files.Clear();
         if (IsRemediationOnly)
         {
+            Project.App.InstallerIcon = null;
             Project.Detection.Rules.Clear();
             Project.Install.Main.Clear();
             Project.Repair.Main.Clear();

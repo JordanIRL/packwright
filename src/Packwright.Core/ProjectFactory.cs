@@ -66,6 +66,7 @@ public static partial class ProjectFactory
         project.App.Vendor = CleanVendor(analysis.BestPublisher);
         project.App.Name = CleanProductName(analysis.BestName, project.App.Vendor, analysis.BestVersion);
         project.App.Version = analysis.BestVersion;
+        TakeIcon(project, analysis);
 
         var file = new PackageFile
         {
@@ -179,6 +180,11 @@ public static partial class ProjectFactory
             app.Language = analysis.Language;
         }
 
+        if (InstallerSwitches.MainInstaller(project) == file)
+        {
+            TakeIcon(project, analysis);
+        }
+
         AddExitCodes(project, analysis);
 
         var isNew = project.Install.Main.Count == 0;
@@ -193,6 +199,38 @@ public static partial class ProjectFactory
         project.Detection.Requirements.Architecture = ProjectLinks.RequirementFor(app.Architecture);
 
         return file;
+    }
+
+    /// <summary>
+    /// Gives the app the icon from its installer, in place of one from an installer it had before. An image of the project's own
+    /// stays.
+    /// </summary>
+    public static void TakeIcon(PackageProject project, InstallerAnalysis analysis)
+    {
+        if (string.IsNullOrWhiteSpace(project.App.IconPath))
+        {
+            project.App.InstallerIcon = analysis.Icon;
+            analysis.WantsIcon = analysis is { Kind: InstallerKind.Exe, Icon: null };
+        }
+    }
+
+    /// <summary>Lets an icon that came from the installer follow a new reading. One the reading doesn't have stays.</summary>
+    /// <returns>True when the icon changed.</returns>
+    public static bool FollowIcon(PackageProject project, InstallerAnalysis fresh)
+    {
+        if (!project.App.UsesInstallerIcon)
+        {
+            return false;
+        }
+
+        fresh.WantsIcon = fresh is { Kind: InstallerKind.Exe, Icon: null };
+        if (fresh.Icon is null || fresh.Icon.AsSpan().SequenceEqual(project.App.InstallerIcon))
+        {
+            return false;
+        }
+
+        project.App.InstallerIcon = fresh.Icon;
+        return true;
     }
 
     /// <summary>

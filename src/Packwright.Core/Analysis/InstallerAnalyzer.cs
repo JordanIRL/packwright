@@ -65,6 +65,18 @@ public static class InstallerAnalyzer
         return result;
     }
 
+    /// <summary>
+    /// The app's icon as a PNG, from the installer or else from an MSI packed inside it. Null when there's none, or only the
+    /// one of the tool that made the installer.
+    /// </summary>
+    public static byte[]? FindIcon(string path, CancellationToken cancellationToken = default)
+    {
+        // Analyze only notes that it couldn't read a file. Held open, one that's in use or out of reach is an error here.
+        using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var analysis = Analyze(path);
+        return analysis.Icon ?? (analysis.Kind == InstallerKind.Exe ? InstallerContents.FindOptions(path, analysis, cancellationToken: cancellationToken).Icon : null);
+    }
+
     // ------------------------------------------------------------------ MSI
 
     private static void AnalyzeMsi(string path, InstallerAnalysis result)
@@ -74,7 +86,9 @@ public static class InstallerAnalyzer
         result.Confidence = Confidence.High;
         result.Evidence.Add("It's a Windows Installer package. The toolkit runs it silently with msiexec, so no switches are needed.");
 
-        var msi = MsiReader.Open(path);
+        using var file = File.OpenRead(path);
+        var msi = MsiReader.Open(file);
+        result.Icon = InstallerIcon.FromMsi(file, msi);
         if (msi.ShortcutPrograms.Count > 0)
             result.ShortcutPrograms = msi.ShortcutPrograms.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         result.ProductName = msi.Get("ProductName");
@@ -328,6 +342,7 @@ public static class InstallerAnalyzer
     {
         using var s = entry.Open();
         var doc = XDocument.Load(s);
+        result.Icon = InstallerIcon.FromPackage(package, doc);
         var identity = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Identity");
         var props = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Properties");
         if (!keepIdentity)
@@ -382,6 +397,8 @@ public static class InstallerAnalyzer
             result.FileVersion = CleanVersion(pe.Get("FileVersion")) is { Length: > 0 } fv ? fv : FixedVersion(pe.FileVersion);
             result.ProductVersion = CleanVersion(pe.Get("ProductVersion")) is { Length: > 0 } pv ? pv : FixedVersion(pe.ProductVersion);
             result.Architecture = pe.Architecture;
+            using var program = File.OpenRead(path);
+            result.Icon = InstallerIcon.FromProgram(program);
         }
 
         var facts = pe is null ? null : InstallerFacts.Read(path, pe);

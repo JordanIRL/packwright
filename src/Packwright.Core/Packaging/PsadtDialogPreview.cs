@@ -110,9 +110,9 @@ public sealed record DialogPreviewRequest
         var defaultToolkitIcon = Path.Combine(toolkitPath, "Assets", "AppIcon.png");
         var defaultToolkitBanner = Path.Combine(toolkitPath, "Assets", "Banner.Classic.png");
 
-        var hasOwnLight = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var hasOwnLight = project.App.HasIcon;
         var appIcon = FirstExistingImage(
-            hasOwnLight ? project.ResolvePath(project.App.IconPath) : null,
+            project.App.UsesInstallerIcon ? AppIcon.FileFor(project.App.InstallerIcon!) : hasOwnLight ? project.ResolvePath(project.App.IconPath) : null,
             !hasOwnLight ? defaultLogoPath : null,
             defaultToolkitIcon,
             AppIcon.IsSupportedPath);

@@ -168,7 +168,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
     }
 
-    public bool IsCheckingInstaller => IsCheckingWinget || IsScanningOptions || IsReadingHelp || IsReadingInstaller;
+    public bool IsCheckingInstaller => IsCheckingWinget || IsScanningOptions || IsReadingHelp || IsReadingInstaller || IsReadingIcon;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
+    public partial bool IsReadingIcon { get; private set; }
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
     public partial bool IsCheckingWinget { get; set; }
@@ -307,7 +310,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         _checkScope = null;
         _optionScan = null;
         scope?.Retire();
-        IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = false;
+        IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = IsReadingIcon = false;
     }
 
     public override void Dispose() => StopChecks();
@@ -475,6 +478,47 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             error => _main.ShowToast($"Couldn't read {f.FileName}: {error}"));
     }
 
+    /// <summary>
+    /// Takes the app's icon from the installer again, in place of another image or none. It's one of the checks a build waits
+    /// for, as the package would lack the icon otherwise.
+    /// </summary>
+    internal async Task ReadIconAsync()
+    {
+        if (Installer is not { } f || IsReadingIcon || _main.IsHeldUpByBuild())
+        {
+            return;
+        }
+
+        var path = Project.ResolvePath(f.SourcePath);
+        if (!File.Exists(path))
+        {
+            _main.ShowToast("The installer file isn't where the project expects it. Check the Package files tab.");
+            return;
+        }
+
+        // Saving can make the path of an image relative, which doesn't make it another image.
+        var before = Project.ResolvePath(Project.App.IconPath);
+        void Apply(byte[]? icon)
+        {
+            if (Project.ResolvePath(Project.App.IconPath) != before)
+            {
+                return;
+            }
+
+            if (icon is null)
+            {
+                _main.ShowToast($"{f.FileName} has no icon of the app. Choose an image instead.");
+                return;
+            }
+
+            Project.App.IconPath = string.Empty;
+            Project.App.InstallerIcon = icon;
+        }
+
+        await RunCheckAsync(f, busy => IsReadingIcon = busy, token => Task.Run(() => InstallerAnalyzer.FindIcon(path, token), token), Apply,
+            error => _main.ShowToast($"Couldn't read {f.FileName}: {error}"));
+    }
+
     private void ReplaceAnalysis(PackageFile f, InstallerAnalysis old, InstallerAnalysis fresh)
     {
         if (!fresh.IsSameFileAs(old))
@@ -527,6 +571,8 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             changed = changed.Length > 0 ? "the uninstall step and detection" : "the uninstall step";
         }
 
+        fresh.WantsIcon = old.WantsIcon;
+        ProjectFactory.FollowIcon(Project, fresh);
         ProjectFactory.AddExitCodes(Project, fresh, old);
         _main.ShowToast(changed.Length > 0 ? $"Read {f.FileName} again and updated {changed}. Build and test the package again." : $"Read {f.FileName} again.");
     }

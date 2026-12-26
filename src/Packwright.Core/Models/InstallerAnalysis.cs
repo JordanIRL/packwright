@@ -200,6 +200,19 @@ public sealed partial class InstallerAnalysis
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? ShortcutPrograms { get; set; }
 
+    /// <summary>
+    /// The app's icon as a PNG, when the file has one. A project keeps the one it uses in <see cref="AppInfo.InstallerIcon"/>.
+    /// </summary>
+    [JsonIgnore]
+    public byte[]? Icon { get; set; }
+
+    /// <summary>
+    /// True until Packwright has looked inside an EXE without an icon that was just added or updated, as an MSI in it can have
+    /// one. It isn't saved, so opening a project never changes its icon.
+    /// </summary>
+    [JsonIgnore]
+    public bool WantsIcon { get; set; }
+
     /// <summary>Selected MSI Property table values (ALLUSERS, ARPSYSTEMCOMPONENT, ...).</summary>
     public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -585,4 +598,8 @@ public sealed class OptionFinding
 
     /// <summary>The MSI packages the installer carries, with their product codes.</summary>
     public List<PackedMsi> Msis { get; set; } = [];
+
+    /// <summary>The app's icon as a PNG, from an MSI inside the installer. Only looked for when the installer has none itself.</summary>
+    [JsonIgnore]
+    public byte[]? Icon { get; set; }
 }

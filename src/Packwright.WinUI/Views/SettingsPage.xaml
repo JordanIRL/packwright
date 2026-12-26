@@ -277,7 +277,7 @@
                             <StackPanel Spacing="3">
                                 <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Central default logos" />
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Used automatically by any package that doesn't have its own app logo — handy for keeping your company logo consistent." />
+                                           Text="Used by any package without an app icon of its own, such as one whose installer has none." />
                             </StackPanel>
 
                             <!-- Central default logo (Light) -->

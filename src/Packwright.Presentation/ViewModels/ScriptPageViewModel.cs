@@ -299,9 +299,9 @@ public sealed partial class ScriptPageViewModel : PageViewModel
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var optional = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var hasOwnLight = !string.IsNullOrWhiteSpace(project.App.IconPath);
-        var iconPath = hasOwnLight
-            ? project.App.IconPath.Trim()
+        var hasOwnLight = project.App.HasIcon;
+        var iconPath = project.App.UsesInstallerIcon ? AppIcon.InstallerIconName
+            : hasOwnLight ? project.App.IconPath.Trim()
             : (defaultLogoPath ?? string.Empty).Trim();
         if (AppIcon.IsSupportedPath(iconPath))
         {

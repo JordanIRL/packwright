@@ -4,8 +4,8 @@ using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Models;
 
-/// <summary>One input copied to a package. A null path represents an unused branding slot.</summary>
-public readonly record struct PackageSource(string? Path, bool IsDirectory = false, bool Optional = false);
+/// <summary>One input copied to a package: a path, or content the project holds itself. Neither is an unused branding slot.</summary>
+public readonly record struct PackageSource(string? Path, bool IsDirectory = false, bool Optional = false, byte[]? Content = null);
 
 public static class PackageSources
 {
@@ -22,7 +22,7 @@ public static class PackageSources
                 ? null
                 : (projectRelative ? project.ResolvePath(path) : path.Trim()), Optional: true);
 
-        var hasOwnLightIcon = !string.IsNullOrWhiteSpace(project.App.IconPath);
+        var hasOwnLightIcon = project.App.HasIcon;
         var hasOwnDarkIcon = !string.IsNullOrWhiteSpace(project.App.DarkIconPath);
         var hasOwnTaskbarIcon = !string.IsNullOrWhiteSpace(project.App.TaskbarIconPath);
         var effectiveIcon = hasOwnLightIcon ? project.App.IconPath : (defaultLogoPath ?? string.Empty);
@@ -39,7 +39,7 @@ public static class PackageSources
 
         return [
             .. project.Files.Select(f => new PackageSource(project.ResolvePath(f.SourcePath), f.IsDirectory)),
-            Image(effectiveIcon, hasOwnLightIcon, AppIcon.IsSupportedPath),
+            project.App.UsesInstallerIcon ? new(null, Content: project.App.InstallerIcon) : Image(effectiveIcon, hasOwnLightIcon, AppIcon.IsSupportedPath),
             Image(effectiveDarkIcon, hasOwnDarkIcon, AppIcon.IsSupportedPath),
             Image(project.Toolkit.BannerPath, projectRelative: true),
             Image(effectiveTaskbarIcon, hasOwnTaskbarIcon, AppIcon.IsSupportedTaskbarIconPath),
@@ -107,7 +107,13 @@ public static class PackageSources
         foreach (var source in sources)
         {
             ct.ThrowIfCancellationRequested();
-            if (source.Path is null || (source.Optional && !(source.IsDirectory ? Directory.Exists(source.Path) : File.Exists(source.Path))))
+            if (source.Content is { } content)
+            {
+                // The same as for a file with this content, so it matches the copy in the package.
+                Append("file");
+                hash.AppendData(SHA256.HashData(content));
+            }
+            else if (source.Path is null || (source.Optional && !(source.IsDirectory ? Directory.Exists(source.Path) : File.Exists(source.Path))))
             {
                 Append("none");
             }

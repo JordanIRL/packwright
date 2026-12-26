@@ -17,6 +17,18 @@ public sealed class MsiReader
 
     public List<string> ShortcutPrograms { get; } = [];
 
+    /// <summary>
+    /// The package's shortcuts: the name, the picture in the Icon table when it has its own, and the key in the File table of the
+    /// program it starts. The last two can be empty.
+    /// </summary>
+    internal List<(string Name, string Icon, string File)> Shortcuts { get; } = [];
+
+    /// <summary>The streams of the Icon table by the name of the picture.</summary>
+    private readonly Dictionary<string, string> _icons = new(StringComparer.Ordinal);
+
+    /// <summary>The streams that don't belong to a table, which is where a package keeps its cabinets.</summary>
+    private readonly List<string> _packed = [];
+
     public int Codepage { get; private set; }
 
     /// <summary>Raw names of the tables found in the database.</summary>
@@ -65,6 +77,14 @@ public sealed class MsiReader
             else
             {
                 streams["~" + decoded] = entry.Name;
+                if (decoded.StartsWith(IconPrefix, StringComparison.Ordinal))
+                {
+                    reader._icons[decoded[IconPrefix.Length..]] = entry.Name;
+                }
+                else if (!decoded.StartsWith("Binary.", StringComparison.Ordinal) && !decoded.StartsWith('\u0005'))
+                {
+                    reader._packed.Add(entry.Name);
+                }
             }
         }
 
@@ -78,7 +98,7 @@ public sealed class MsiReader
             {
                 try
                 {
-                    reader.ShortcutPrograms.AddRange(ReadShortcutPrograms(root, streams, strings, longRefs ? 3 : 2));
+                    reader.ShortcutPrograms.AddRange(ReadShortcutPrograms(root, streams, strings, longRefs ? 3 : 2, reader));
                 }
                 catch (Exception)
                 {
@@ -135,9 +155,61 @@ public sealed class MsiReader
         return reader;
     }
 
+    private const string IconPrefix = "Icon.";
+    private const long MaxIconBytes = 32L << 20;
+
+    /// <summary>A picture of the Icon table, which is an .ico file or a program with icons in it. Null when it isn't there.</summary>
+    internal byte[]? ReadIcon(Stream stream, string name)
+    {
+        if (!_icons.TryGetValue(name, out var entry))
+        {
+            return null;
+        }
+
+        stream.Position = 0;
+        using var root = RootStorage.Open(stream, StorageModeFlags.LeaveOpen);
+        using var icon = root.OpenStream(entry);
+        if (icon.Length is <= 0 or > MaxIconBytes)
+        {
+            return null;
+        }
+
+        var data = new byte[icon.Length];
+        icon.ReadExactly(data);
+        return data;
+    }
+
+    /// <summary>
+    /// A file of the package, by its key in the File table. Null when it isn't packed inside, is larger than
+    /// <paramref name="maxSize"/>, or needs more than <paramref name="maxUnpacked"/> bytes unpacked to reach it.
+    /// </summary>
+    internal byte[]? ReadFile(Stream stream, string key, long maxSize, long maxUnpacked)
+    {
+        stream.Position = 0;
+        using var root = RootStorage.Open(stream, StorageModeFlags.LeaveOpen);
+        foreach (var name in _packed)
+        {
+            using var packed = root.OpenStream(name);
+            if (Cabinet.TryOpen(packed, 0) is not { } cabinet || cabinet.Files.FirstOrDefault(f => f.Name == key) is not { } file)
+            {
+                continue;
+            }
+
+            byte[]? data = null;
+            if (file.Size > 0 && file.Size <= maxSize && file.Offset + file.Size <= maxUnpacked)
+            {
+                cabinet.Extract(f => f == file, _ => new MemoryStream(), (_, s) => data = ((MemoryStream)s).ToArray());
+            }
+
+            return data;
+        }
+
+        return null;
+    }
+
     // MSI streams are column-major. Use the actual schema for optional columns and long string references.
     private static IEnumerable<string> ReadShortcutPrograms(RootStorage root, Dictionary<string, string> streams,
-        List<string?> strings, int size)
+        List<string?> strings, int size, MsiReader reader)
     {
         string Lookup(int id) => id < strings.Count ? strings[id] ?? "" : "";
         var schema = ReadAll(root, streams["_Columns"]);
@@ -169,20 +241,30 @@ public sealed class MsiReader
                 yield return (Lookup(ReadRef(data, a + i * size, size)), Lookup(ReadRef(data, b + i * size, size)));
         }
 
+        var names = Pairs("Shortcut", 2, 3).Select(p => p.Item1.Split('|')[^1]).ToList();
+        var icons = Pairs("Shortcut", 2, 8).Select(p => p.Item2).ToList();
+
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (k, v) in Pairs("File", 0, 2))
             if (k.Length > 0) files[k] = v.Split('|')[^1];
+        var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, v) in files)
+            keys.TryAdd(v, k);
         var components = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (k, v) in Pairs("Component", 0, 5))
             if (k.Length > 0) components[k] = v;
+        var row = -1;
         foreach (var (component, target) in Pairs("Shortcut", 3, 4))
         {
+            row++;
             // Advertised shortcuts target a feature and launch the component's key file.
             var id = (target.StartsWith("[#") || target.StartsWith("[!")) && target.EndsWith(']') ? target[2..^1]
                 : target.Length > 0 && !target.Contains('[') ? components.GetValueOrDefault(component) : null;
             var program = id != null ? files.GetValueOrDefault(id) : target[(target.LastIndexOf(']') + 1)..].Split('\\', '/')[^1];
-            if (program?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true)
-                yield return program;
+            var isProgram = program?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true;
+            reader.Shortcuts.Add((names.ElementAtOrDefault(row) ?? "", icons.ElementAtOrDefault(row) ?? "", isProgram ? id ?? keys.GetValueOrDefault(program!) ?? "" : ""));
+            if (isProgram)
+                yield return program!;
         }
     }
 

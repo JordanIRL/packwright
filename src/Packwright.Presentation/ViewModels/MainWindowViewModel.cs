@@ -266,6 +266,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public AppIconViewModel? AppIcon => _appIcon;
 
+    /// <summary>The page that reads the open package's installer. A removal project has none of its own.</summary>
+    internal InstallerPageViewModel? InstallerPage => _installerHub?.Installer;
+
     public ObservableCollection<NavItem> NavItems { get; } = [];
 
     [ObservableProperty] public partial NavItem? SelectedNav { get; set; }

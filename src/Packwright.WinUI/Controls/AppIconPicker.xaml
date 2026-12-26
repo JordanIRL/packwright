@@ -55,9 +55,8 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Border Width="52" Height="52" CornerRadius="10"
+                        <Border Width="52" Height="52" CornerRadius="10" VerticalAlignment="Top"
                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                             <Grid>
@@ -79,15 +78,19 @@
                                        TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
                                        Text="{x:Bind ViewModel.GuidanceText, Mode=OneWay, FallbackValue=''}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button Command="{x:Bind ViewModel.BrowseCommand, Mode=OneWay, FallbackValue={x:Null}}"
-                                    Content="{x:Bind ViewModel.BrowseLabel, Mode=OneWay, FallbackValue='Choose image'}"
-                                    AutomationProperties.Name="Choose app icon" />
-                            <Button Style="{StaticResource SubtleButtonStyle}"
-                                    Command="{x:Bind ViewModel.ClearCommand, Mode=OneWay, FallbackValue={x:Null}}"
-                                    Visibility="{x:Bind local:Bind.Visible(ViewModel.HasIcon), Mode=OneWay, FallbackValue=Collapsed}"
-                                    Content="Remove" AutomationProperties.Name="Remove app icon" />
+                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8" Margin="0,8,0,0">
+                                <Button Command="{x:Bind ViewModel.BrowseCommand, Mode=OneWay, FallbackValue={x:Null}}"
+                                        Content="{x:Bind ViewModel.BrowseLabel, Mode=OneWay, FallbackValue='Choose image'}"
+                                        AutomationProperties.Name="Choose app icon" />
+                                <Button Command="{x:Bind ViewModel.UseInstallerIconCommand, Mode=OneWay, FallbackValue={x:Null}}"
+                                        Visibility="{x:Bind local:Bind.Visible(ViewModel.CanUseInstallerIcon), Mode=OneWay, FallbackValue=Collapsed}"
+                                        Content="{x:Bind ViewModel.InstallerIconLabel, Mode=OneWay, FallbackValue=''}"
+                                        AutomationProperties.Name="Use installer's icon" />
+                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{x:Bind ViewModel.ClearCommand, Mode=OneWay, FallbackValue={x:Null}}"
+                                        Visibility="{x:Bind local:Bind.Visible(ViewModel.HasIcon), Mode=OneWay, FallbackValue=Collapsed}"
+                                        Content="Remove" AutomationProperties.Name="Remove app icon" />
+                            </c:WrapPanel>
                         </StackPanel>
                     </Grid>
                 </Border>

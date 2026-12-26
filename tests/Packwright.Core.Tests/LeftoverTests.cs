@@ -452,6 +452,7 @@ public class LeftoverTests
         Assert.Equal(0, LeftoverAnalysis.Apply(cleanup, project));
 
         Assert.Equal(["uninstall-app", "uninstall-app", "remove-leftovers"], project.Uninstall.Post.Select(s => s.Type));
+        Assert.All(project.Uninstall.Post.Where(s => s.Type == "uninstall-app"), s => Assert.Equal(s.Get("ApplicationType") != "MSI", s.GetBool("WaitUntilRemoved")));
         Assert.Empty(ScriptAnalyzer.Analyze(ScriptGenerator.Generate(project)));
     }
 

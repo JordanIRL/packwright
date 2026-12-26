@@ -657,6 +657,10 @@ public sealed partial class LeftoverAnalysis
         {
             values["ApplicationType"] = "MSI";
         }
+        else
+        {
+            values["WaitUntilRemoved"] = "true";
+        }
 
         var step = StepCatalog.Create("uninstall-app", values);
         step.Note = app.Msi is false

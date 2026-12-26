@@ -817,7 +817,8 @@ internal sealed partial class Importer
 
         // The loop that Packwright writes after an uninstall step to wait until the app is gone.
         if (outcome is { Steps: [{ Type: "uninstall-app", Condition.IsActive: false, ContinueOnError: false, RetryCount: 0 } uninstall] }
-            && statements.ElementAtOrDefault(index + outcome.Consumed) is ForStatementAst wait)
+            && statements.ElementAtOrDefault(index + outcome.Consumed) is ForStatementAst wait
+            && !_comments.Any(c => c.Extent.StartOffset >= statements[index + outcome.Consumed - 1].Extent.EndOffset && c.Extent.EndOffset <= wait.Extent.StartOffset))
         {
             var waiting = uninstall.Clone();
             waiting.Set("WaitUntilRemoved", "true");

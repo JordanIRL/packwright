@@ -26,6 +26,9 @@ public static class RemovalRemediation
     /// <summary>How long one uninstaller may run before the remediation stops it.</summary>
     public const int UninstallMinutes = 15;
 
+    /// <summary>How long the remediation then waits for the app to go, as many uninstallers end before that.</summary>
+    public const int RemovalWaitMinutes = 5;
+
     /// <summary>Microsoft Intune's maximum size in bytes for a remediation detection or remediation script (200 KB).</summary>
     public const int MaxScriptBytes = 204_800;
 
@@ -814,6 +817,7 @@ public static class RemovalRemediation
             s.Line($"$processNames = {List(plan.Processes)}");
             s.Line($"$protectedProcesses = {List([.. Analysis.ProcessSuggestions.Protected, .. plan.ExcludedProcesses])}");
             s.Line($"$uninstallMinutes = {UninstallMinutes}");
+            s.Line($"$removalWaitMinutes = {RemovalWaitMinutes}");
             s.Line($"$doneExitCodes = @({DoneCodes})");
         }
 
@@ -2018,6 +2022,7 @@ public static class RemovalRemediation
                 $needsSignedOwnerCheck = $false
                 $untrustedOwnerSid = $null
                 $untrustedOwnerPath = $null
+                $userOwned = $false
                 $depth = 0
                 while ($item)
                 {
@@ -2054,6 +2059,8 @@ public static class RemovalRemediation
                     # A drive's root can't be deleted, and a freshly formatted drive gives everyone who signs in that right.
                     $mask = if ($depth -gt 0 -and !$item.Parent) { 0x100C0040 } else { 0x100D0040 }
                     if ($depth -lt 2) { $mask = $mask -bor 0x40000116 }
+                    # What a user owns may be something they made themselves, unless users can't add anything to the folder it's in.
+                    if ($userOwned) { $mask = $mask -bor 0x40000006 }
                     foreach ($ace in $rules)
                     {
                         if ($ace.AccessControlType -ne 'Allow' -or ($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
@@ -2063,6 +2070,7 @@ public static class RemovalRemediation
                             return $false
                         }
                     }
+                    $userOwned = $ownerSid -notin $trusted
                     $item = if ($depth -eq 0) { $item.Directory } else { $item.Parent }
                     $depth++
                 }
@@ -2568,7 +2576,8 @@ public static class RemovalRemediation
             }
 
             # A bootstrapper may return before its child finishes, which can take minutes for a big app. Never delete the registration to force success.
-            for ($waited = 0; $waited -lt 300 -and (Test-Path -LiteralPath $Copy.Key -ErrorAction Stop); $waited += 5) { Start-Sleep -Seconds 5 }
+            # A copy of the uninstaller in the temporary folder may still delete files when the app is no longer listed.
+            for ($waited = 0; $waited -lt ($removalWaitMinutes * 60) -and ((Test-Path -LiteralPath $Copy.Key -ErrorAction Stop) -or (!$Copy.Msi -and (Get-Process | Where-Object { $_.Path -match '\\(~nsu[^\\]*\.tmp|_uninstall[0-9A-F]+)\\' }))); $waited += 5) { Start-Sleep -Seconds 5 }
             if (Test-Path -LiteralPath $Copy.Key -ErrorAction Stop)
             {
                 Write-Log "Still in Installed apps: $(Get-CopyName $Copy)"

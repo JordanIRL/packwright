@@ -153,16 +153,22 @@ public class ImportFidelityTests
         Assert.False(again[1].GetBool("WaitUntilRemoved"));
         Assert.Equal(StepEmitter.Emit(step), StepEmitter.Emit(again[0]));
 
+        // A comment that someone wrote above the loop isn't lost.
+        var commented = ScriptImporter.ImportText(script.Replace("for ($waited", "# See ticket 12\n    for ($waited")).Project;
+        Assert.Contains("See ticket 12", ScriptGenerator.Generate(commented));
+
         // A loop of someone's own stays the script it was.
         var changed = ScriptImporter.ImportText(script.Replace("Start-Sleep -Seconds 2", "Start-Sleep -Seconds 9")).Project.Uninstall.Main;
         Assert.Contains(changed, s => s.Type == "custom" && s.Get("Script").Contains("Start-Sleep -Seconds 9"));
     }
 
     [Theory]
-    [InlineData(0, 0)]
-    [InlineData(3, 3)]
-    [InlineData(int.MaxValue, 150)]
-    public void TheWaitForAnAppToGoEndsWithTheAppOrAfterFiveMinutes(int gone, int sleeps)
+    [InlineData(0, 0, 0)]
+    [InlineData(3, 0, 3)]
+    [InlineData(1, 4, 4)]
+    [InlineData(int.MaxValue, 0, 150)]
+    [InlineData(0, int.MaxValue, 150)]
+    public void TheWaitForAnAppToGoEndsWithTheAppAndItsUninstallerOrAfterFiveMinutes(int gone, int ended, int sleeps)
     {
         var step = StepCatalog.Create("uninstall-app", new Dictionary<string, string> { ["Name"] = "Agent", ["WaitUntilRemoved"] = "true" });
         using var ps = PowerShell.Create(InitialSessionState.CreateDefault2());
@@ -170,11 +176,30 @@ public class ImportFidelityTests
             $script:slept = 0
             function Uninstall-ADTApplication($Name) { }
             function Get-ADTApplication($Name) { if ($Name -eq 'Agent' -and $script:slept -lt {{gone}}) { 'Agent' } }
+            function Get-Process { [pscustomobject]@{ Path = 'C:\Windows\explorer.exe' }; if ($script:slept -lt {{ended}}) { [pscustomobject]@{ Path = 'C:\Windows\TEMP\~nsu1.tmp\Un.exe' } } }
             function Start-Sleep($Seconds) { $script:slept++ }
 
             """ + string.Join('\n', StepEmitter.Emit(step)) + "\n$script:slept").Invoke<int>();
         Assert.Empty(ps.Streams.Error);
         Assert.Equal(sleeps, Assert.Single(slept));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Windows\TEMP\~nsu1.tmp\Un.exe", true)]
+    [InlineData(@"C:\Users\ann\AppData\Local\Temp\~nsu.tmp\Au_.exe", true)]
+    [InlineData(@"C:\Windows\TEMP\_uninstall33819A3E\_uninstall9088.000", true)]
+    [InlineData(@"C:\Program Files\HandBrake\uninst.exe", false)]
+    [InlineData(@"C:\Tools\_uninstaller\remove.exe", false)]
+    [InlineData(null, false)]
+    public void OnlyAnUninstallersCopyOfItselfIsWaitedFor(string? path, bool waits)
+    {
+        using var ps = PowerShell.Create(InitialSessionState.CreateDefault2());
+        ps.Runspace.SessionStateProxy.SetVariable("path", path);
+        Assert.Equal(waits, ps.AddScript("function Get-Process { [pscustomobject]@{ Path = $path } }\n[bool](" + StepCatalog.UninstallerCopies + ")").Invoke<bool>().Single());
+        Assert.Contains(StepCatalog.UninstallerCopies, UpgradeScript.Functions);
+        var project = ProjectFactory.CreateEmpty();
+        project.App.Name = "Agent";
+        Assert.Contains(StepCatalog.UninstallerCopies, RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
     }
 
     [Fact]

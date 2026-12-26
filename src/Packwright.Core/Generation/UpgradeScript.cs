@@ -243,9 +243,10 @@ internal static class UpgradeScript
                 }
                 catch { $reason = " $($_.Exception.Message)" }
 
-                # Some uninstallers hand over to a copy of themselves and return early.
+                # Some uninstallers hand over to a copy of themselves in the temporary folder and return early. The copy may
+                # still delete files when the app is no longer listed, and those could be the new version's.
                 $waitUntil = [System.DateTime]::UtcNow.AddMinutes(5)
-                while (-not $reason -and (Test-Path -LiteralPath $item.Path) -and [System.DateTime]::UtcNow -lt $waitUntil) { Start-Sleep -Seconds 2 }
+                while (-not $reason -and ((Test-Path -LiteralPath $item.Path) -or (Get-Process | Where-Object { $_.Path -match '\\(~nsu[^\\]*\.tmp|_uninstall[0-9A-F]+)\\' })) -and [System.DateTime]::UtcNow -lt $waitUntil) { Start-Sleep -Seconds 2 }
                 if (Test-Path -LiteralPath $item.Path)
                 {
                     Write-ADTLogEntry -Message "[$($item.Text)] is still installed, so the new version wasn't installed.$reason" -Severity 3

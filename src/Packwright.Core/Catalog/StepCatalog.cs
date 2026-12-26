@@ -1572,8 +1572,14 @@ public static class StepCatalog
     }
 
     /// <summary>
-    /// Looks for the apps an uninstall step names until they're gone. The time limit matters: an uninstaller can leave
-    /// something running, such as a browser or Explorer, that never ends by itself.
+    /// Finds the copies that NSIS and InstallBuilder uninstallers make of themselves in the temporary folder. Some take the
+    /// app out of Installed apps first and delete its files afterwards. The upgrade and removal scripts look the same way.
+    /// </summary>
+    internal const string UninstallerCopies = @"Get-Process | Where-Object { $_.Path -match '\\(~nsu[^\\]*\.tmp|_uninstall[0-9A-F]+)\\' }";
+
+    /// <summary>
+    /// Waits until the apps an uninstall step names are gone and their uninstallers have ended. The time limit matters: an
+    /// uninstaller can leave something running, such as a browser or Explorer, that never ends by itself.
     /// </summary>
     internal static IReadOnlyList<string> WaitUntilRemovedLines(Step s)
     {
@@ -1588,8 +1594,9 @@ public static class StepCatalog
             ? []
             :
             [
-                .. ScriptLines.Split($"for ($waited = 0; $waited -lt 300 -and ({CommandLine("Get-ADTApplication", parameters)}); $waited += 2)"),
+                .. ScriptLines.Split($"for ($waited = 0; $waited -lt 300 -and (({CommandLine("Get-ADTApplication", parameters)}) -or ({UninstallerCopies})); $waited += 2)"),
                 "{",
+                "    # The app is still listed, or a copy of its uninstaller in the temporary folder is still busy.",
                 "    Start-Sleep -Seconds 2",
                 "}",
             ];

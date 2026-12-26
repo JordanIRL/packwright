@@ -121,7 +121,7 @@ internal static class RemovalProfileRunner
                 [System.IO.File]::WriteAllBytes($helper, [System.IO.File]::ReadAllBytes($PSCommandPath))
 
                 $copiesForBudget = [Math]::Max(1, $CopyCount)
-                $limitMinutes = [Math]::Min(55, ($uninstallMinutes * $copiesForBudget) + 3)
+                $limitMinutes = [Math]::Min(55, (($uninstallMinutes + $removalWaitMinutes) * $copiesForBudget) + 3)
 
                 $scheduler = New-Object -ComObject 'Schedule.Service'
                 $null = $scheduler.Connect()

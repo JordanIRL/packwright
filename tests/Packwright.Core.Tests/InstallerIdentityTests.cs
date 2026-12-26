@@ -614,7 +614,7 @@ public class InstallerIdentityTests
         Assert.Equal(waits, step.GetBool("WaitUntilRemoved"));
         var script = ScriptGenerator.Generate(project);
         Assert.DoesNotContain("-WaitForChildProcesses", script, StringComparison.Ordinal);
-        Assert.Equal(waits, script.Contains("for ($waited = 0; $waited -lt 300 -and (Get-ADTApplication -Name 'Notes'", StringComparison.Ordinal));
+        Assert.Equal(waits, script.Contains("for ($waited = 0; $waited -lt 300 -and ((Get-ADTApplication -Name 'Notes'", StringComparison.Ordinal));
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
 
         // A step from before Packwright set this is still the same uninstall.

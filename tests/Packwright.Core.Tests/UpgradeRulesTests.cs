@@ -29,7 +29,7 @@ public class UpgradeRulesTests
 
     /// <summary>An entry in Installed apps, as Get-ADTApplication returns it.</summary>
     public sealed record Installed(string DisplayName, string DisplayVersion, string? Publisher = "Contoso Ltd.", string? ProductCode = null, bool SameFamily = false,
-        bool PerUser = false, bool Stuck = false, bool Complains = false, string? Key = null)
+        bool PerUser = false, bool Stuck = false, bool Complains = false, string? Key = null, bool StillDeletes = false)
     {
         public bool WindowsInstaller => ProductCode is not null;
 
@@ -59,7 +59,9 @@ public class UpgradeRulesTests
             $adtSession | Add-Member -MemberType ScriptMethod -Name SetExitCode -Value { param([int]$Code) $this.Code = $Code }
             function Write-ADTLogEntry($Message, $Severity) { $log.Add($Message) }
             function Close-ADTSession($ExitCode) { $did.Add("exit $ExitCode"); throw 'closed' }
-            function Start-Sleep {}
+            $script:busy = 0
+            function Start-Sleep { if ($script:busy) { $script:busy--; if (!$script:busy) { $did.Add('its copy ended') } } }
+            function Get-Process { if ($script:busy) { [pscustomobject]@{ Path = 'C:\Windows\TEMP\~nsu1.tmp\Un.exe' } } }
             function Test-Path($LiteralPath) { @($device | Where-Object { $_.PSPath -eq $LiteralPath }).Count -gt 0 }
             function Get-PackwrightRelatedProduct($UpgradeCode, [switch]$CurrentUser) { $device | Where-Object { $_.SameFamily } | ForEach-Object { $_.ProductCode } }
             function Get-ADTApplication($Name, $NameMatch, [guid[]]$ProductCode) {
@@ -76,6 +78,7 @@ public class UpgradeRulesTests
                     $did.Add(("uninstall $($InstalledApplication.DisplayName) $($InstalledApplication.DisplayVersion) $ArgumentList").Trim())
                     if ($InstalledApplication.Stuck) { throw 'The uninstaller returned 1603.' }
                     $null = $device.Remove($InstalledApplication)
+                    if ($InstalledApplication.StillDeletes) { $script:busy = 3 }
                     if ($InstalledApplication.Complains) { $adtSession.SetExitCode(19); throw 'The uninstaller returned 19.' }
                 }
             }
@@ -91,6 +94,13 @@ public class UpgradeRulesTests
     }
 
     // ------------------------------------------------------------------ defaults
+
+    [Fact]
+    public void TheNewVersionWaitsUntilTheOldUninstallersCopyHasEnded()
+    {
+        var (did, _) = Run(Agent(OlderVersionAction.Remove), new Installed("Contoso Agent 2.3.0", "2.3.0", StillDeletes: true));
+        Assert.Equal(["uninstall Contoso Agent 2.3.0 2.3.0", "its copy ended", "install"], did);
+    }
 
     [Fact]
     public void TheInstallerHandlesEveryVersionUntilSomeoneChoosesARule()

@@ -89,6 +89,28 @@ public class RemovalExecutionTests
     }
 
     [Fact]
+    public void CleanupWaitsForACopyOfTheUninstaller()
+    {
+        using var ps = Session();
+        Assert.Equal(["True", "3"], Run(ps, """
+            $script:slept = 0
+            function Start-Sleep([int]$Seconds) { if ($Seconds -eq 5) { $script:slept++ } }
+            function Get-Process { if ($script:slept -lt 3) { [pscustomobject]@{ Path = 'C:\Windows\TEMP\~nsu1.tmp\Un.exe' } } }
+            Remove-Copy $copy
+            $script:slept
+            """));
+    }
+
+    [Fact]
+    public void AProfileTaskHasTimeForTheUninstallAndTheWaitAfterIt()
+    {
+        var project = Project();
+        var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+        Assert.Contains("(($uninstallMinutes + $removalWaitMinutes) * $copiesForBudget) + 3", script);
+        Assert.Contains($"$removalWaitMinutes = {RemovalRemediation.RemovalWaitMinutes}", script);
+    }
+
+    [Fact]
     public void AnUnsafeQuietPathFallsBackToTheProtectedRegisteredCommand()
     {
         using var ps = Session();
@@ -263,7 +285,21 @@ public class RemovalExecutionTests
 
                 foreach ($script:mode in 'root', 'rootDelete', 'folder') { "${script:mode}:$(Test-MachineExecutable $exe $rule)" }
 
+                # Users may add folders to a drive's root, on C: too, so a folder that a user owns there may be their own.
+                $user = 'S-1-5-21-100-200-300-1001'; $locked = 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)'
+                $dataRoot = 'D:(A;OICIIO;SDGXGWGR;;;AU)(A;;0x1301bf;;;AU)(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)'
+                $systemRoot = 'D:PAI(A;;LC;;;AU)(A;OICIIO;SDGXGWGR;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
+                function Get-Acl([string]$LiteralPath, $ErrorAction) {
+                    if ($LiteralPath -match '^.:\\$') { return New-TestAcl 'SY' $script:rootAcl }
+                    if ($LiteralPath -match '^.:\\[^\\]+$') { return New-TestAcl $script:topOwner $locked }
+                    return New-TestAcl $script:owner $locked
+                }
+                foreach ($script:rootAcl in $dataRoot, $systemRoot) {
+                    foreach ($script:topOwner in 'SY', $user) { $script:owner = $user; "$($script:topOwner -eq 'SY'):$(Test-MachineExecutable $exe $rule)" }
+                }
+
                 # A file in the root itself can be replaced there.
+                function Get-Acl([string]$LiteralPath, $ErrorAction) { New-TestAcl 'SY' $dataRoot }
                 $script:mode = 'root'
                 $inRoot = [IO.Path]::GetPathRoot($tempDir) + 'uninst.exe'
                 function Get-Item([string]$LiteralPath, [switch]$Force, $ErrorAction) { [IO.FileInfo]::new($inRoot) | Add-Member -MemberType NoteProperty -Name Attributes -Value ([IO.FileAttributes]::Normal) -Force -PassThru }
@@ -287,6 +323,10 @@ public class RemovalExecutionTests
                 "root:True",
                 "rootDelete:False",
                 "folder:False",
+                "True:True",
+                "False:False",
+                "True:True",
+                "False:False",
                 "inRoot:False",
             ],
             results);

@@ -289,4 +289,49 @@ public class SharedRuntimeTests
             Assert.True(DetectionSuggestions.HasDefaultRule(project));
         }
     }
+
+    [Theory]
+    [InlineData("Contoso Paint 2.10.36-1", "2.10.36", "Contoso Paint 2.10.34-2", "Contoso Paint Tools 2.10.34")]
+    [InlineData("Contoso SSL 1.1.1w (64-bit)", "1.1.1w", "Contoso SSL 1.1.1u (64-bit)", "Contoso SSL 1.1.1u (32-bit)")]
+    [InlineData("Contoso JDK with Hotspot 17.0.9+9 (x64)", "17.0.9.9", "Contoso JDK with Hotspot 17.0.8+7 (x64)", "Contoso JDK with Hotspot 11.0.21+9 (x64)")]
+    [InlineData("Contoso Language amd64 lang1.23.4", "1.23.4", "Contoso Language amd64 lang1.22.0", "Contoso Language arm64 lang1.22.0")]
+    [InlineData("Contoso Browser 115.9.1 ESR (x64 de)", "115.9.1", "Contoso Browser 115.8.0 ESR (x64 de)", "Contoso Mail 115.8.0 ESR (x64 de)")]
+    public void AnUpgradeFindsTheOlderCopyWhateverItsVersionLooksLike(string name, string version, string older, string other)
+    {
+        foreach (var declared in new[] { true, false })
+        {
+            var project = Project(Analysis(name, version, declared));
+            project.Upgrade.Older = OlderVersionAction.Remove;
+            var rule = UpgradePlan.For(project).App;
+            Assert.True(rule.Matches(name, "Microsoft Corporation"), rule.NamePattern);
+            Assert.True(rule.Matches(older, "Microsoft Corporation"), rule.NamePattern);
+            Assert.False(rule.Matches(other, "Microsoft Corporation"), rule.NamePattern);
+            Assert.Empty(ScriptAnalyzer.SyntaxErrors(ScriptGenerator.Generate(project)));
+        }
+    }
+
+    [Fact]
+    public void FirefoxIsFoundInEveryLanguage()
+    {
+        // Its installer only calls itself Firefox. Installed apps shows the language too, and not every one has a country.
+        var analysis = new InstallerAnalysis
+        {
+            Kind = InstallerKind.Exe, Framework = InstallerFramework.SevenZipSfx, FileName = "Firefox Setup 133.0.exe", ProductName = "Firefox", ProductVersion = "133.0",
+            CompanyName = "Mozilla", Reader = InstallerAnalysis.CurrentReader,
+        };
+        var project = Project(analysis);
+        project.Upgrade.Older = OlderVersionAction.Remove;
+        var (upgrade, removal) = (UpgradePlan.For(project).App, RemovalPlan.For(project));
+        foreach (var name in new[] { "Mozilla Firefox (x64 en-US)", "Mozilla Firefox (x64 de)", "Mozilla Firefox (x86 fr)", "Mozilla Firefox ESR (x64 sv-SE)", "Mozilla Firefox 128.5.0 ESR (x64 nl)" })
+        {
+            Assert.True(upgrade.Matches(name, "Mozilla"), name);
+            Assert.True(removal.Names.Any(n => Regex.IsMatch(name, n.Pattern, RegexOptions.IgnoreCase)), name);
+        }
+
+        foreach (var name in new[] { "Mozilla Thunderbird (x64 de)", "Mozilla Firefox Developer Edition (x64 de)", "Mozilla Firefox (x64 kiosk)" })
+        {
+            Assert.False(upgrade.Matches(name, "Mozilla"), name);
+            Assert.DoesNotContain(removal.Names, n => Regex.IsMatch(name, n.Pattern, RegexOptions.IgnoreCase));
+        }
+    }
 }

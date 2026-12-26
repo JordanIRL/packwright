@@ -171,6 +171,21 @@ public sealed class UpgradePlan
             .Where(p => p.Length > 0)
             .Distinct(StringComparer.Ordinal)
             .ToList();
+
+        // The pattern reads versions such as 2.4.1. One with more to it, as in GIMP 2.10.36-1, has to be found as well, and
+        // so does another version of it.
+        if (analysis is { Kind: InstallerKind.Exe, InstalledApp: null } && patterns.Count > 0
+            && RemovalPlan.OwnNamePattern(analysis.EntryName, analysis.BestVersion) is { Pattern.Length: > 0 } own
+            && (own.IsJava || !patterns.Any(p => UpgradeRule.IsMatch(p, analysis.EntryName) && UpgradeRule.IsMatch(p, own.AnotherVersion))))
+        {
+            if (own.IsJava)
+            {
+                patterns.Clear();
+            }
+
+            patterns.Add(own.Pattern);
+        }
+
         var uninstall = InstallerSwitches.UninstallStep(project);
         return new UpgradeRule
         {

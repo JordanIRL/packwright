@@ -971,8 +971,8 @@ public sealed partial class RemovalPlan
 
     private const string Release = @"(?:[\s_-]+\(?|\()(?:v(?:ersion)?\.?\s*)?(?<number>\d+(?:\.\d+)*)\)?";
     private const string ReleaseChannel = @"(?:[\s_-]+\(?(?:LTSR|LTS|ESR|CR|CU\d+|SP\d+|Update\s+\d+|Hotfix\s+\d+|R\d+)\)?)+";
-    // Notepad++ writes it twice: (64-bit x64).
-    private const string Architecture = @"\s*\(?(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit)(?:[\s,]+(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit))?(?:\s+(?:edition|[A-Za-z]{2,3}-[A-Za-z]{2,4}))?\)?";
+    // Notepad++ writes it twice: (64-bit x64). Firefox adds its language, with or without a country: (x64 en-US), (x64 de).
+    private const string Architecture = @"\s*\(?(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit)(?:[\s,]+(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit))?(?:\s+(?:edition|[A-Za-z]{2,3}-[A-Za-z]{2,4}|[A-Za-z]{2}(?=\))))?\)?";
     private const string Trademark = @"(?:\s*(?:\u00AE|\u2122|\(R\)|\(TM\)))?";
 
     [GeneratedRegex(Release + @"(?=$|[\s_(*?-]|\.[*?])", RegexOptions.IgnoreCase)]
@@ -1146,6 +1146,32 @@ public sealed partial class RemovalPlan
         return ($"^{Escape(name[..at].TrimStart())}{InstalledAppNames.VersionText}{WildcardPart(name[(at + length)..].TrimEnd('*', ' '))}{InstalledAppNames.ReleaseText}$",
             $"named {InstalledAppNames.WithoutWildcards(name)}");
     }
+
+    /// <summary>
+    /// A pattern for the whole name an installer gives, with another version in it. Java keeps its first number, as 17 and
+    /// 21 are installed side by side. Empty when the name doesn't have the version.
+    /// </summary>
+    internal static (string Pattern, string AnotherVersion, bool IsJava) OwnNamePattern(string name, string version)
+    {
+        var number = Regex.Match(version.Trim(), @"\d+(?:\.\d+)*").Value;
+        var parts = number.Split('.');
+        for (var take = parts.Length; take > 0 && number.Length > 0; take--)
+        {
+            // "go1.23.4" and "2.10.36-1" too: the version ends at a space or a bracket, whatever is stuck to it.
+            var shown = Regex.Match(name, $@"(?<![\d.]){Regex.Escape(string.Join('.', parts.Take(take)))}(?![\d.])[^\s()]*");
+            if (shown.Success && (take > 1 || parts.Length == 1))
+            {
+                var isJava = JavaKit().IsMatch(name);
+                var (before, after) = (name[..shown.Index], name[(shown.Index + shown.Length)..]);
+                return ($@"^{Escape(before)}{(isJava ? parts[0] : @"\d+")}(?:\.\d+)*[^\s()]*{Escape(after)}$", $"{before}{parts[0]}.0{after}", isJava);
+            }
+        }
+
+        return (string.Empty, string.Empty, false);
+    }
+
+    [GeneratedRegex(@"\b(?:JDK|JRE|Java)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex JavaKit();
 
     /// <summary>
     /// A shared runtime only varies in what replaces it: a .NET runtime within its series, and Visual C++ in any version, both

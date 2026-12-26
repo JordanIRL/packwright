@@ -1913,7 +1913,8 @@ public static class StepCatalog
             case "MultiString":
                 var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 return $"@({string.Join(", ", parts.Select(p => Ps.ListItem(p, bare)))})";
-            case "Binary" or "None" when bare && Ps.IsOnlyVariable(value):
+            case "Binary" or "None" when !literal && Ps.IsOnlyVariable(value):
+                // In quotes, bytes become a text that can't be turned into bytes again.
                 return value.Trim();
             case "Binary" or "None":
                 var bytes = new List<string>();

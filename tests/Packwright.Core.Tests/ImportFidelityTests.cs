@@ -393,10 +393,10 @@ public class ImportFidelityTests
         Assert.Equal("$found = Get-ADTRegistryKey -LiteralPath 'HKLM\\SOFTWARE\\Contoso' -ErrorAction SilentlyContinue", Rewritten("$found = Get-RegistryKey -Key 'HKLM\\SOFTWARE\\Contoso'"));
         Assert.Equal("$found = Get-ADTRegistryKey -LiteralPath 'HKLM\\SOFTWARE\\Contoso' -EA 0", Rewritten("$found = Get-RegistryKey -Key 'HKLM\\SOFTWARE\\Contoso' -EA 0"));
         Assert.Equal("if ([version]($(try { Get-ADTFileVersion -File 'C:\\a.exe' -ErrorAction SilentlyContinue } catch { })) -lt '2.0') { 'old' }", Rewritten("if ([version](Get-FileVersion -File 'C:\\a.exe') -lt '2.0') { 'old' }"));
-        Assert.StartsWith("try\n{\n    $old = Get-ADTIniValue -FilePath 'C:\\a.ini' -Section 'a' -Key 'b'\n}\ncatch\n{", Rewritten("$old = Get-IniValue -FilePath 'C:\\a.ini' -Section 'a' -Key 'b'"));
+        Assert.StartsWith("try\n{\n    $old = Get-ADTIniValue -FilePath 'C:\\a.ini' -Section 'a' -Key 'b'\n}\ncatch\n{\n    $old = $null\n", Rewritten("$old = Get-IniValue -FilePath 'C:\\a.ini' -Section 'a' -Key 'b'"));
         Assert.Equal("$old = Get-ADTFileVersion -File 'C:\\a.exe'", Rewritten("$old = Get-FileVersion -File 'C:\\a.exe' -ContinueOnError $false"));
         Assert.Equal("foreach ($f in $files) { try { Remove-ADTFile -Path $f } catch { Write-ADTLogEntry -Message \"Remove-ADTFile failed and was skipped: $($_.Exception.Message)\" -Severity 2 } }", Rewritten("foreach ($f in $files) { Remove-File -Path $f }"));
-        Assert.Equal("try\n{\n    " + StepEmitter.SaveExitCode + "\n    $r = Start-ADTProcess -FilePath 'a.exe' -PassThru -ErrorAction $(if ($go) { 'SilentlyContinue' } else { 'Stop' })\n}\ncatch\n{\n    if (!($go)) { throw }\n    " + StepEmitter.RestoreExitCode
+        Assert.Equal("try\n{\n    " + StepEmitter.SaveExitCode + "\n    $r = Start-ADTProcess -FilePath 'a.exe' -PassThru -ErrorAction $(if ($go) { 'SilentlyContinue' } else { 'Stop' })\n}\ncatch\n{\n    if (!($go)) { throw }\n    $r = $null\n    " + StepEmitter.RestoreExitCode
             + "\n    Write-ADTLogEntry -Message \"Start-ADTProcess failed and was skipped: $($_.Exception.Message)\" -Severity 2\n}", Rewritten("$r = Execute-Process -Path 'a.exe' -PassThru -ContinueOnError $go"));
     }
 
@@ -441,6 +441,7 @@ public class ImportFidelityTests
         Assert.Contains("-Path \"$files\"", string.Join('\n', StepEmitter.Emit(step)));
         step.Set(StepCatalog.BareVariables, "Path");
         Assert.Contains("-Path $files", string.Join('\n', StepEmitter.Emit(step)));
+        Assert.Contains("-Value $bytes -Type Binary", string.Join('\n', StepEmitter.Emit(StepCatalog.Create("set-reg", new Dictionary<string, string> { ["LiteralPath"] = "HKLM:\\SOFTWARE\\Contoso", ["Name"] = "a", ["Value"] = "$bytes", ["Type"] = "Binary" }))).Replace("'", string.Empty));
         step.Set("Path", "$files\\a.txt");
         Assert.Contains("-Path \"$files\\a.txt\"", string.Join('\n', StepEmitter.Emit(step)));
     }
@@ -488,11 +489,13 @@ public class ImportFidelityTests
     [InlineData("$cfg = Get-Content $PSScriptRoot\\data\\a.txt -Raw", "data\\a.txt")]
     [InlineData("$cfg = Get-Content \"$PSScriptRoot\\SupportFiles\\a.txt\"", null)]
     [InlineData("$cfg = Get-Content -Path $PSScriptRoot\\a.txt,$env:TEMP\\b.txt", "a.txt")]
-    [InlineData("$cfg = Get-Date; Start-Transcript -Path \"$PSScriptRoot\\install.log\"", null)]
+    [InlineData("$cfg = 1; Set-Content -Path 'C:\\x.ini' -Value (Get-Content -Path \"$PSScriptRoot\\x.ini\" -Raw)", "x.ini", true)]
+    [InlineData("$cfg = 1; Set-Content -Path (Join-Path $PSScriptRoot 'state.txt') -Value 'x'", null, true)]
+    [InlineData("$cfg = 1; Start-Transcript -Path \"$PSScriptRoot\\install.log\"", null, true)]
     [InlineData("if ($true) { $cfg = 1; Set-Content -Path \"$PSScriptRoot\\state.txt\" -Value 'x' }", null)]
-    public void AFileThatIsNotImportedIsPointedOut(string set, string? file)
+    public void AFileThatIsNotImportedIsPointedOut(string set, string? file, bool isStep = false)
     {
-        var messages = Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"$cfg\"", set).Messages.Where(m => m.Message.Contains("the package's own folder")).ToList();
+        var messages = (isStep ? Import(TestPaths.V4Template, set) : Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"$cfg\"", set)).Messages.Where(m => m.Message.Contains("the package's own folder")).ToList();
         if (file is null)
         {
             Assert.Empty(messages);
@@ -504,8 +507,12 @@ public class ImportFidelityTests
     }
 
     [Fact]
-    public void AFileInAFieldIsNamedWhole() =>
-        Assert.Contains("uses Contoso Agent\\setup.exe from", Assert.Single(Import(TestPaths.V4Template, "Start-ADTProcess -FilePath \"$PSScriptRoot\\Contoso Agent\\setup.exe\"").Messages, m => m.Message.Contains("the package's own folder")).Message);
+    public void AFileInAFieldIsNamedWhole()
+    {
+        string Message(string command) => Assert.Single(Import(TestPaths.V4Template, command).Messages, m => m.Message.Contains("the package's own folder")).Message;
+        Assert.Contains("uses Contoso Agent\\setup.exe from", Message("Start-ADTProcess -FilePath \"$PSScriptRoot\\Contoso Agent\\setup.exe\""));
+        Assert.Contains("uses fix.cmd from", Message("Start-ADTProcess -FilePath 'cmd.exe' -ArgumentList \"$PSScriptRoot\\fix.cmd /quiet\""));
+    }
 
     [Fact]
     public void AnIniValueThatIsEmptyOrPaddedStaysAsItIs()

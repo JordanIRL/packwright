@@ -251,18 +251,22 @@ internal sealed partial class Importer
     private void ReportFilesLeftBehind()
     {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (step, text) in _project.AllSteps().SelectMany(s => TextsOf(s.Step).Select(t => (s.Step, t))))
+        var texts = _project.AllSteps().Select(s => s.Step).SelectMany(s => s.Values
+            .Select(v => (Text: v.Value, IsPath: StepCatalog.Find(s.Type)?.Fields.FirstOrDefault(f => f.Name == v.Key)?.Kind is FieldKind.Path or FieldKind.PackageFile or FieldKind.List))
+            .Append((Text: s.Condition.Value, IsPath: s.Condition.Kind is ConditionKind.FileExists or ConditionKind.FolderExists)));
+        foreach (var (text, isPath) in texts)
         {
             foreach (Match match in FileNextToScript().Matches(text))
             {
-                // A log that the script writes there itself isn't missing.
-                if (step.Type == "custom" && WritesFile().IsMatch(text[(text.LastIndexOfAny(['\n', ';', '|'], match.Index) + 1)..match.Index]))
+                // A log that the script writes there itself isn't missing. What a command in brackets reads for it is.
+                var before = match.Groups["joined"].Success ? JoinPathBefore().Replace(text[..match.Index], string.Empty) : text[..match.Index];
+                if (WritesFile().IsMatch(before[(before.LastIndexOfAny(['\n', ';', '|', '(', '{']) + 1)..]))
                 {
                     continue;
                 }
 
-                // Without quotes, a path ends at the first space, unless it's all there is in a field.
-                var isWhole = match.Groups["joined"].Success || (match.Index > 0 ? text[match.Index - 1] == '"' : step.Type != "custom");
+                // Without quotes, a path ends at the first space, unless it's all there is in a field for one.
+                var isWhole = match.Groups["joined"].Success || (match.Index > 0 && text[match.Index - 1] is not '\n' ? text[match.Index - 1] == '"' : isPath);
                 var file = match.Groups["file"].Success ? match.Groups["file"].Value : match.Groups["joined"].Value;
                 file = (isWhole ? file : file.Split(' ', '\t', ',')[0]).Trim().TrimEnd('\\', '/');
                 var folder = file.Split('\\', '/')[0];
@@ -284,6 +288,9 @@ internal sealed partial class Importer
 
     [GeneratedRegex(@"\b(?:Start-Transcript|Out-File|Set-Content|Add-Content|New-Item|Tee-Object|Export-\w+)\b|>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WritesFile();
+
+    [GeneratedRegex(@"\(\s*Join-Path\s+(?:-Path\s+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex JoinPathBefore();
 
     /// <summary>
     /// What a variable holds when the script sets it once at its top and writes the value out, or else the value itself. For
@@ -2633,6 +2640,9 @@ internal sealed partial class Importer
             string[] after =
             [
                 .. carriesOn == "true" ? Array.Empty<string>() : [$"if (!({carriesOn})) {{ throw }}"],
+
+                // It would still have what it was before, such as the version of the last file in a loop.
+                .. statement is AssignmentStatementAst { Operator: TokenKind.Equals, Left: var left } && !TextAt(left.Extent).Equals("$null", StringComparison.OrdinalIgnoreCase) ? [$"{RewriteV3(left.Extent)} = $null"] : Array.Empty<string>(),
                 .. setsExitCode ? [StepEmitter.RestoreExitCode] : Array.Empty<string>(),
                 $"Write-ADTLogEntry -Message \"{v4Name} failed and was skipped: $($_.Exception.Message)\" -Severity 2",
             ];

@@ -38,6 +38,10 @@ internal sealed class AppHarness : IDisposable
     /// <summary>Creates a package the way Start does, without looking its installer up online.</summary>
     public async Task<PackageProject> CreateAsync(string installer)
     {
+        // The checks that start with the installer change it when they finish. The app does that on the window's thread, so
+        // here they have to wait for their turn too, until they're stopped.
+        SynchronizationContext.SetSynchronizationContext(new OneAtATime());
+        await Task.Yield();
         await Vm.Home.OpenDroppedAsync(installer);
         Vm.GoToSection("installer");
         Assert.IsType<InstallerHubViewModel>(Vm.CurrentPage).Installer.StopChecks();
@@ -79,6 +83,27 @@ internal sealed class AppHarness : IDisposable
         File.WriteAllBytes(Path.Combine(folder, "Invoke-AppDeployToolkit.exe"), [0x4D, 0x5A]);
         File.WriteAllText(Path.Combine(folder, "PSAppDeployToolkit", "PSAppDeployToolkit.psd1"), $"@{{ ModuleVersion = '{version}' }}");
         library.Import(folder);
+    }
+
+    /// <summary>Runs what's posted to it in order and never two at once, as a window's thread does.</summary>
+    private sealed class OneAtATime : SynchronizationContext
+    {
+        private readonly TaskScheduler _turns = new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler;
+
+        public override void Post(SendOrPostCallback d, object? state) => Task.Factory.StartNew(
+            () =>
+            {
+                SetSynchronizationContext(this);
+                try
+                {
+                    d(state);
+                }
+                finally
+                {
+                    SetSynchronizationContext(null);
+                }
+            },
+            CancellationToken.None, TaskCreationOptions.HideScheduler, _turns);
     }
 
     private sealed class QuietPlatform : UiPlatform

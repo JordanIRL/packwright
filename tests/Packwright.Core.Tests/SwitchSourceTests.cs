@@ -319,6 +319,64 @@ public class WingetCatalogTests
     }
 
     [Fact]
+    public void ThePackageNamedLikeTheAppIsTriedBeforeOthersTheSearchFinds()
+    {
+        List<string> Order(string name, string company, string version, params string[] ids) =>
+            WingetCatalog.BestFirst(ids.Select(id => WingetCatalog.PathOf(id)!).ToList(), new InstallerAnalysis { ProductName = name, Manufacturer = company, ProductVersion = version });
+
+        Assert.Equal("manifests/f/Fabrikam/Browser", Order("Browser", "Fabrikam", "162.0.2", "Fabrikam.CrashBrowserIntentionally", "Fabrikam.Browser.DeveloperEdition", "Fabrikam.Browser")[0]);
+        Assert.Equal("manifests/c/Contoso/Stack/8/2", Order("Stack", "Contoso", "8.2.12", "Contoso.Stack.8.1", "Contoso.Stack.8.2")[0]);
+    }
+
+    [Fact]
+    public async Task APackageWithTheInstallersVersionBeatsOneFoundEarlier()
+    {
+        var repo = new FakeRepo();
+        foreach (var (id, version) in new[] { ("Notes", "3.0.0"), ("NotesPro", "2.4.1") })
+        {
+            repo.Folders[$"manifests/c/Contoso/{id}"] = [version];
+            repo.Files[$"manifests/c/Contoso/{id}/{version}/Contoso.{id}.installer.yaml"] = $"PackageIdentifier: Contoso.{id}\nPackageVersion: {version}\nInstallerType: exe\nInstallerSwitches:\n  Silent: /quiet\nInstallers:\n- Architecture: x64\n";
+        }
+
+        var a = new InstallerAnalysis { Kind = InstallerKind.Exe, FileName = "notes.exe", ProductName = "Notes", Manufacturer = "Contoso", ProductVersion = "2.4.1" };
+        Assert.Equal("Contoso.NotesPro", (await WingetCatalog.FindAsync(a, null, repo, ["Contoso.Notes", "Contoso.NotesPro"])).Id);
+        a.ProductVersion = "9.0";
+        Assert.Equal("Contoso.Notes", (await WingetCatalog.FindAsync(a, null, repo, ["Contoso.Notes", "Contoso.NotesPro"])).Id);
+    }
+
+    [Theory]
+    [InlineData(false, "/S /allusers", "machine")]
+    [InlineData(true, "/S /currentuser", "user")]
+    public async Task AFileListedForOneUserAndForTheDeviceGetsTheSwitchesThatFitThePackage(bool forOneUser, string silent, string scope)
+    {
+        using var temp = TestPaths.Temp();
+        var file = Path.Combine(temp, "notes.exe");
+        await File.WriteAllTextAsync(file, "pretend installer");
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("pretend installer")));
+        var repo = new FakeRepo();
+        repo.Folders["manifests/c/Contoso/Notes"] = ["1.15.1"];
+        repo.Files["manifests/c/Contoso/Notes/1.15.1/Contoso.Notes.installer.yaml"] = "PackageIdentifier: Contoso.Notes\nPackageVersion: 1.15.1\nInstallerType: nullsoft\nInstallers:\n"
+            + string.Concat(new[] { ("x64", "user", "/currentuser"), ("x64", "machine", "/allusers"), ("arm64", "machine", "/allusers") }
+                .Select(i => $"- Architecture: {i.Item1}\n  Scope: {i.Item2}\n  InstallerSha256: {hash}\n  InstallerSwitches:\n    Custom: {i.Item3}\n"));
+        var a = new InstallerAnalysis { Kind = InstallerKind.Exe, FileName = "notes.exe", ProductName = "Notes", Manufacturer = "Contoso", ProductVersion = "1.15.1" };
+        var finding = await WingetCatalog.FindAsync(a, file, repo, ["Contoso.Notes"], forOneUser: forOneUser);
+
+        Assert.True(finding.ExactFile);
+        Assert.Equal((silent, scope), (finding.Silent, finding.Scope));
+    }
+
+    [Fact]
+    public void SwitchesForOneUserDoNotReplaceTheOnesForTheWholeDevice()
+    {
+        var a = new InstallerAnalysis { Kind = InstallerKind.Exe, Framework = InstallerFramework.ElectronNsis, SilentInstallArgs = "/S /allusers" };
+        a.SwitchCandidates.Add(new SwitchCandidate { Install = "/S /allusers", Uninstall = "/S", Source = SwitchSource.Framework, Confidence = Confidence.High });
+        WingetCatalog.Apply(a, new WingetFinding { Found = true, ExactFile = true, VersionMatched = true, Id = "Contoso.Notes", Version = "1.15.1", InstallerType = "nullsoft", Scope = "user", Silent = "/S /currentuser" });
+
+        Assert.Equal("/S /allusers", a.SilentInstallArgs);
+        Assert.Contains(a.Notes, n => n.Contains("only lists this file for one user", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task SubPackagesAreFollowedWhenTheNameAsksForThem()
     {
         var repo = CitrixRepo();

@@ -247,7 +247,8 @@ public class LiveProgressTests
             function Test-ADTMutexAvailability { param([string]$MutexName, [TimeSpan]$MutexWaitTime) return $script:mutexAvailable }
             function Get-ADTMsiExitCodeMessage { param([uint32]$MsiExitCode) return "Code $MsiExitCode" }
             function Get-ADTMsiTableProperty { param([string]$LiteralPath, [string[]]$TransformPath, [string]$Table) return @{ ProductCode = '{6F1D2B3A-4C5D-4E6F-8A9B-0C1D2E3F4A5B}' } }
-            function Get-ADTApplication { param([Guid[]]$ProductCode, [switch]$IncludeUpdatesAndHotfixes) return $script:installedApps }
+            # The installed MSI is hidden from Installed apps, so it's only found with -Force.
+            function Get-ADTApplication { param([Guid[]]$ProductCode, [switch]$IncludeUpdatesAndHotfixes, [switch]$Force) if ($Force) { return $script:installedApps } }
             function Start-ADTMsiProcess { param([string]$Action, [string]$FilePath, [string]$ProductCode, [string[]]$ArgumentList, [string[]]$AdditionalArgumentList, [string[]]$Transforms, [switch]$SkipMSIAlreadyInstalledCheck) $script:fallbackMsiCalls.Add(@{} + $PSBoundParameters) }
             function Start-ADTProcess
             {

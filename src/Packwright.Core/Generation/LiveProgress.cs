@@ -578,6 +578,8 @@ public static class LiveProgress
                     {
                         $appCheck = @{ ProductCode = $parsedGuid }
                         if ($IncludeUpdatesAndHotfixes) { $appCheck.IncludeUpdatesAndHotfixes = $true }
+                        # As Start-ADTMsiProcess does from toolkit 4.2 on: an MSI hidden from Installed apps is still installed.
+                        if ((Get-Command -Name Get-ADTApplication).Parameters.ContainsKey('Force')) { $appCheck.Force = $true }
                         if (Get-ADTApplication @appCheck)
                         {
                             Write-ADTLogEntry -Message "The MSI [$target] is already installed. Skipping action [Install]."
@@ -605,6 +607,8 @@ public static class LiveProgress
                     {
                         $appCheck = @{ ProductCode = $parsedGuid }
                         if ($IncludeUpdatesAndHotfixes) { $appCheck.IncludeUpdatesAndHotfixes = $true }
+                        # As Start-ADTMsiProcess does from toolkit 4.2 on: an MSI hidden from Installed apps is still installed.
+                        if ((Get-Command -Name Get-ADTApplication).Parameters.ContainsKey('Force')) { $appCheck.Force = $true }
                         if (-not (Get-ADTApplication @appCheck))
                         {
                             Write-ADTLogEntry -Message "The MSI product [$codeText] is not installed. Skipping action [$Action]."

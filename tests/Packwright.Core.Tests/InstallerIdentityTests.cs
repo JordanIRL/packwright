@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using OpenMcdf;
@@ -321,6 +322,40 @@ public class InstallerIdentityTests
         Assert.Equal(("Field Notes", "Contoso", "7.7.1.0", "x64"), (project.App.Name, project.App.Vendor, project.App.Version, project.App.Architecture));
         Assert.Equal("2026.1204.1957.0", project.Files[0].Analysis!.ProvisionedVersion);
         Assert.Equal(DetectionScriptGenerator.MsixScript("Contoso.FieldNotes", "2026.1204.1957.0"), Assert.Single(project.Detection.Rules).Script);
+    }
+
+    [Fact]
+    public void APackageInABundleIsReadWhereItIs()
+    {
+        // The bundle says where its package starts. Its file name leads nowhere, so only reading in place can find the name.
+        var package = Zip(("AppxManifest.xml", "<Package><Identity Name=\"Contoso.Notes\" Version=\"7.7.1.0\" /><Properties><DisplayName>Notes in Place</DisplayName></Properties></Package>"u8.ToArray()));
+        byte[] Bundle(int offset)
+        {
+            using var stream = new MemoryStream();
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using (var stored = zip.CreateEntry("Notes_x64.msix", CompressionLevel.NoCompression).Open())
+                {
+                    stored.Write(package);
+                }
+
+                using var manifest = zip.CreateEntry("AppxMetadata/AppxBundleManifest.xml").Open();
+                manifest.Write(Encoding.UTF8.GetBytes($"<Bundle><Identity Name=\"Contoso.Notes\" Publisher=\"CN=Contoso\" Version=\"2026.1.0.0\" /><Packages><Package Type=\"application\" Version=\"7.7.1.0\" Architecture=\"x64\" FileName=\"Elsewhere.msix\" Offset=\"{offset}\" Size=\"{package.Length}\" /></Packages></Bundle>"));
+            }
+
+            return stream.ToArray();
+        }
+
+        using var temp = TestPaths.Temp();
+        var file = Path.Combine(temp, "Notes.msixbundle");
+        File.WriteAllBytes(file, Bundle(Bundle(0).AsSpan().IndexOf(package)));
+        var analysis = InstallerAnalyzer.Analyze(file);
+        Assert.Equal(("Notes in Place", "7.7.1.0"), (analysis.ProductName, analysis.ProductVersion));
+
+        // A wrong offset doesn't lose what the bundle itself says.
+        File.WriteAllBytes(file, Bundle(3));
+        analysis = InstallerAnalyzer.Analyze(file);
+        Assert.Equal(("Contoso.Notes", "7.7.1.0"), (analysis.ProductName, analysis.ProductVersion));
     }
 
     [Fact]

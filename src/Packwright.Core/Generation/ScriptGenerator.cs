@@ -357,7 +357,7 @@ public static class ScriptGenerator
 
             if (removesApps)
             {
-                WriteLines(w, UpgradeScript.RemoveLines());
+                WriteLines(w, UpgradeScript.RemoveLines(project, upgrade!));
             }
 
             foreach (var step in enabledSteps)

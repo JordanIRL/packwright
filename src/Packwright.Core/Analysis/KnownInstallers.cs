@@ -23,6 +23,9 @@ public sealed class KnownInstaller
     [JsonPropertyName("install")] public string Install { get; init; } = string.Empty;
     [JsonPropertyName("uninstall")] public string Uninstall { get; init; } = string.Empty;
 
+    /// <summary>Uninstall switches earlier releases recorded that need someone at the device.</summary>
+    [JsonPropertyName("earlierUninstall")] public string[] EarlierUninstall { get; init; } = [];
+
     /// <summary>EXE or MSI: how the installed product is removed.</summary>
     [JsonPropertyName("uninstallType")] public string UninstallType { get; init; } = "EXE";
 
@@ -38,7 +41,7 @@ public sealed class KnownInstaller
     /// <summary>Default process names (without .exe) closed before removal.</summary>
     [JsonPropertyName("processes")] public string[] Processes { get; init; } = [];
 
-    /// <summary>PowerShell lines that put right what the installer itself leaves broken. A new package runs them after the install.</summary>
+    /// <summary>PowerShell lines that put right what the installer itself leaves broken. A new package runs them after the install and before the uninstall.</summary>
     [JsonPropertyName("afterInstall")] public string[] AfterInstall { get; init; } = [];
 
     /// <summary>Says on that step why it's there.</summary>

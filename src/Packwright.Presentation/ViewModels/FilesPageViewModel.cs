@@ -317,6 +317,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
         }
 
         ProjectFactory.AddDefaultSteps(project, file.File, analysis);
+        ProjectFactory.AddRepairs(project, file.File);
         if (project.Detection.Rules.Count == 0)
         {
             ProjectFactory.AddDefaultDetection(project, analysis);

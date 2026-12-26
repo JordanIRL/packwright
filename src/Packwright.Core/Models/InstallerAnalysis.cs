@@ -109,7 +109,7 @@ public sealed partial class InstallerAnalysis
     /// <summary>
     /// Goes up when Packwright reads names, versions or publishers differently, so what two releases read isn't compared.
     /// </summary>
-    public const int CurrentReader = 2;
+    public const int CurrentReader = 3;
 
     /// <summary>The <see cref="CurrentReader"/> of the release that read the file. 0 for projects from before there was one.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

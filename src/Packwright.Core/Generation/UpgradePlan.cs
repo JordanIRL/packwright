@@ -142,19 +142,32 @@ public sealed class UpgradePlan
         var known = KnownInstallers.FindFor(project, analysis);
         var entry = DetectionSuggestions.Create(project, DetectionKind.UninstallEntry, installer).Rule;
 
-        // Someone may have corrected the name on Detection. A wildcard inside it would match other apps too.
+        // Someone may have corrected the name on Detection. A wildcard inside it would match other apps too. Only a version
+        // can take the place of the one Packwright puts there.
         var name = entry.DisplayName;
+        var match = RemovalPlan.HasVersionInside(name) ? RemovalPlan.VersionInside : "Detection";
+
+        // The name can end with more than the version, as in 3.34.12 'Prizren'. The uninstall step says
+        // where the version is and what comes after it.
+        if (analysis is { Kind: InstallerKind.Exe, InstalledApp: null } && ProjectFactory.UninstallName(analysis.EntryName, analysis.BestVersion).Name is var stepName
+            && stepName.Contains(InstalledAppNames.VersionWildcard, StringComparison.Ordinal)
+            && (InstalledAppNames.WithoutWildcards(stepName) + " ").StartsWith(InstalledAppNames.WithoutWildcards(name) + " ", StringComparison.OrdinalIgnoreCase))
+        {
+            (name, match) = (stepName, RemovalPlan.VersionInside);
+        }
+
         if (project.Detection.Rules.FirstOrDefault(r => r.Kind == DetectionKind.UninstallEntry) is { } detected
-            && detected.DisplayName.Trim() is { Length: > 0 } corrected && !HasWildcard(corrected.TrimEnd('*')))
+            && detected.DisplayName.Trim() is { Length: > 0 } corrected && corrected != entry.DisplayName && !HasWildcard(corrected.TrimEnd('*')))
         {
             name = corrected;
+            match = "Detection";
         }
 
         string[] publishers = [entry.PublisherFilter.Trim('*', ' '), analysis?.BestPublisher ?? string.Empty, project.App.Vendor, .. known?.Publishers ?? []];
         var version = DetectionScriptGenerator.ReadVersion(entry.MinimumVersion);
         var vendor = ProjectFactory.CleanVendor(project.App.Vendor);
         var patterns = new[] { name }.Concat(known?.Names ?? [])
-            .Select(n => RemovalPlan.ProductPattern(vendor, n.Trim(), "Detection", project.App.Version, analysis?.BestVersion, version))
+            .Select(n => RemovalPlan.ProductPattern(vendor, n.Trim(), n == name ? match : "Detection", project.App.Version, analysis?.BestVersion, version))
             .Where(p => p.Length > 0)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -162,7 +175,7 @@ public sealed class UpgradePlan
         return new UpgradeRule
         {
             IsApp = true,
-            Label = name.Trim().TrimEnd('*').Trim() is { Length: > 0 } label ? label : project.App.DefaultInstallTitle,
+            Label = InstalledAppNames.WithoutWildcards(name) is { Length: > 0 } label ? label : project.App.DefaultInstallTitle,
             NamePattern = patterns.Count > 1 ? $"(?:{string.Join("|", patterns)})" : patterns.FirstOrDefault() ?? string.Empty,
             Publisher = publishers.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p))?.Trim() ?? string.Empty,
             PublisherPattern = RemovalPlan.PublisherPattern(publishers),

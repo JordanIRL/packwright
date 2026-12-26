@@ -277,7 +277,8 @@ public sealed partial class RemovalPlan
                         : filter.Contains('*') || filter.Contains('?')
                             ? WildcardToRegex(filter)
                             : PublisherPattern(known is not null ? new[] { filter }.Concat(known.Publishers) : [filter]);
-                    plan.AddDisplayName(name, "Detection", publisher, string.Empty, plan.ArgumentsFor(name), rule.MinimumVersion, project.App.Version);
+                    plan.AddDisplayName(name, HasVersionInside(name) && DetectionSuggestions.IsFilledIn(project, rule) ? VersionInside : "Detection",
+                        publisher, string.Empty, plan.ArgumentsFor(name), rule.MinimumVersion, project.App.Version);
                 }
                 else if (rule.Kind == DetectionKind.Msi)
                 {
@@ -680,7 +681,7 @@ public sealed partial class RemovalPlan
     /// <summary>The switches the package's uninstall uses for an app with this name, so the remediation runs what the test checked.</summary>
     private (string? Arguments, string Additional) ArgumentsFor(string name)
     {
-        var sample = name.Replace("*", string.Empty, StringComparison.Ordinal).Trim();
+        var sample = InstalledAppNames.Sample(name);
         foreach (var rule in Names)
         {
             if (rule.Type != "MSI" && (rule.Arguments is not null || rule.AdditionalArguments.Length > 0) && Matches(rule.Pattern, sample))
@@ -1058,6 +1059,11 @@ public sealed partial class RemovalPlan
             return runtime;
         }
 
+        if (match == VersionInside || name.Contains(InstalledAppNames.VersionWildcard, StringComparison.Ordinal))
+        {
+            return VersionPattern(name);
+        }
+
         var release = ReleaseInName().Matches(name).LastOrDefault(m => IsRelease(m.Groups["number"].Value, versions));
         // Packwright's suggested detection wildcard accounts for version suffixes. It is too broad
         // for removal, as "Agent*" also covers "Agent Helper". Preserve explicit custom wildcards.
@@ -1125,6 +1131,22 @@ public sealed partial class RemovalPlan
         return ($"{start}{Part(effectiveStem)}{trademark}{version}{end}(?: +\\((?:User|Machine|System|All Users)\\))?$", $"named {stem}" + (arch ? "" : suffixWithoutChannel));
     }
 
+    /// <summary>How <see cref="ProductPattern"/> reads a name Packwright filled in with a wildcard for the version, as in "Contoso * Tools*".</summary>
+    internal const string VersionInside = "VersionInside";
+
+    /// <summary>True for a name with a wildcard before its last words.</summary>
+    internal static bool HasVersionInside(string name) => name.Trim().TrimEnd('*').Contains('*');
+
+    /// <summary>Only a version fits the wildcard inside the name, so "Contoso * Tools*" isn't Contoso Agent Tools or Contoso 2.4 Tools Helper.</summary>
+    private static (string Pattern, string Label) VersionPattern(string name)
+    {
+        var (at, length) = name.IndexOf(InstalledAppNames.VersionWildcard, StringComparison.Ordinal) is >= 0 and var number
+            ? (number, InstalledAppNames.VersionWildcard.Length)
+            : (name.IndexOf('*'), 1);
+        return ($"^{Escape(name[..at].TrimStart())}{InstalledAppNames.VersionText}{WildcardPart(name[(at + length)..].TrimEnd('*', ' '))}{InstalledAppNames.ReleaseText}$",
+            $"named {InstalledAppNames.WithoutWildcards(name)}");
+    }
+
     /// <summary>
     /// A shared runtime only varies in what replaces it: a .NET runtime within its series, and Visual C++ in any version, both
     /// for the same kind of processor. Null for any other app, and for a name that doesn't say which copy it means.
@@ -1145,14 +1167,20 @@ public sealed partial class RemovalPlan
         }
 
         var (before, after) = version.Success ? (bare[..version.Index], bare[(version.Index + version.Length)..]) : (bare, string.Empty);
-        var release = isDotNet ? version.Groups["dash"].Value + Escape(version.Groups["series"].Value) + @"(?:\.\d+)*" : string.Empty;
-        var tail = isDotNet ? string.Empty : @"(?:\s+-\s+\d+(?:\.\d+)*)?";
+
+        // SDK 8.0.404 replaces 8.0.401, but stays beside 8.0.112.
+        var patch = bare.Contains(" SDK ", StringComparison.OrdinalIgnoreCase) && version.Groups["band"].Success
+            ? $@"\.{version.Groups["band"].Value}\d\d" : @"(?:\.\d+)*";
+        var release = isDotNet ? version.Groups["dash"].Value + Escape(version.Groups["series"].Value) + patch : string.Empty;
+
+        // Visual C++ 2008 has only a space before its version.
+        var tail = isDotNet ? string.Empty : @"(?:\s+(?:-\s+)?\d+(?:\.\d+)*)?";
         var kind = AnyArchitecture().IsMatch(bare) ? string.Empty : $"(?:{Architecture})?";
         return ($"^{WildcardPart(before)}{release}{WildcardPart(after)}{kind}{tail}$",
             $"named {before}{(isDotNet ? version.Groups["dash"].Value + version.Groups["series"].Value : string.Empty)}{after}");
     }
 
-    [GeneratedRegex(@"(?<dash>\s+-\s+|\s+)(?<series>\d+\.\d+)(?:\.\d+)*\*?(?=\s|$)")]
+    [GeneratedRegex(@"(?<dash>\s+-\s+|\s+)(?<series>\d+\.\d+)(?:\.(?<band>\d)\d\d(?=\s|$)|(?:\.\d+)*)\*?(?=\s|$)")]
     private static partial Regex RuntimeVersion();
 
     [GeneratedRegex(Architecture, RegexOptions.IgnoreCase)]

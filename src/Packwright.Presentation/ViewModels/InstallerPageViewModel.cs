@@ -510,10 +510,25 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         // A rule nobody changed follows what the installer says now.
         var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
         var filledIn = DetectionSuggestions.FilledIn(Project);
+
+        // So do the uninstall step and the version, or the uninstall would look for a name the app doesn't have.
+        var uninstall = UninstallDefaults.FindUntouched(Project, old);
+        if (fresh.BestVersion.Length > 0 && Project.App.Version.Trim() == old.BestVersion)
+        {
+            // Before the new reading, which a detection script from the old one no longer matches.
+            Project.App.Version = fresh.BestVersion;
+        }
+
         f.Analysis = fresh;
-        _ = DetectionSuggestions.Improve(Project, defaultDetection) ?? DetectionSuggestions.Refill(Project, filledIn);
+        var changed = (DetectionSuggestions.Improve(Project, defaultDetection) ?? DetectionSuggestions.Refill(Project, filledIn)) is null ? string.Empty : "detection";
         AdoptBetterSuggestion(f, before, "the installer");
-        _main.ShowToast($"Read {f.FileName} again.");
+        if (uninstall is not null && UninstallDefaults.Follow(Project, uninstall, f, old, old.KeepSwitches))
+        {
+            changed = changed.Length > 0 ? "the uninstall step and detection" : "the uninstall step";
+        }
+
+        ProjectFactory.AddExitCodes(Project, fresh, old);
+        _main.ShowToast(changed.Length > 0 ? $"Read {f.FileName} again and updated {changed}. Build and test the package again." : $"Read {f.FileName} again.");
     }
 
     /// <summary>Checks the catalogue once on its own the first time an installer that needs switches is shown.</summary>

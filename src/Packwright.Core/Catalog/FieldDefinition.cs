@@ -74,6 +74,12 @@ public sealed class FieldDefinition
 
     public string DefaultValue { get; init; } = string.Empty;
 
+    /// <summary>
+    /// For a switch: keep "false" when someone turns it off, instead of no value. A step from an earlier release has no
+    /// value, and only that one gets a suggestion to turn it on.
+    /// </summary>
+    public bool RemembersOff { get; init; }
+
     public IReadOnlyList<string> Choices { get; init; } = [];
 
     /// <summary>File extensions offered by the package-file picker (for example ".msi").</summary>

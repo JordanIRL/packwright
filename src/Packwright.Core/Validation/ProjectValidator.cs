@@ -37,6 +37,19 @@ public sealed record ValidationIssue(IssueSeverity Severity, IssueArea Area, str
 {
     /// <summary>True for a mistake in the PowerShell typed into the step. The editor for it points these out itself.</summary>
     public bool IsInScript { get; init; }
+
+    /// <summary>The change that solves this, when Packwright can make it. It's only made when the person chooses it.</summary>
+    public IssueFix? Fix { get; init; }
+}
+
+/// <summary>A change that solves an issue.</summary>
+/// <param name="Label">What the button for it says.</param>
+/// <param name="Done">What to say once it's made.</param>
+/// <param name="Apply">Makes the change in the open project, to the step the issue is about when there is one.</param>
+public sealed record IssueFix(string Label, string Done, Action<PackageProject, Step?> Apply)
+{
+    /// <summary>True when the installer has to be read again instead, which the app does in the background.</summary>
+    public bool ReadsInstaller { get; init; }
 }
 
 /// <summary>Checks a project for problems before it is built.</summary>
@@ -171,6 +184,7 @@ public static class ProjectValidator
         ValidateExperience(project, issues, activeCatalog);
         ValidateSteps(project, issues, activeCatalog, checkFilesOnDisk, extensionLibraryRoot);
         UpgradeChecks.Validate(project, issues);
+        EarlierProjectChecks.Validate(project, issues, checkFilesOnDisk);
         ValidateDetection(project, issues);
         ValidateIntune(project, issues);
         ValidateSigning(project, issues, signer);
@@ -233,7 +247,7 @@ public static class ProjectValidator
         }
     }
 
-    private static IssueArea AreaOf(DeploymentType type) => type switch
+    internal static IssueArea AreaOf(DeploymentType type) => type switch
     {
         DeploymentType.Install => IssueArea.Install,
         DeploymentType.Uninstall => IssueArea.Uninstall,

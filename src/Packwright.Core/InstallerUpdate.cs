@@ -38,6 +38,7 @@ public sealed partial class InstallerUpdate
         var wasDefault = DetectionSuggestions.HasDefaultRule(project);
         var filledIn = project.Detection.Rules.Where(r => wasDefault || DetectionSuggestions.IsFilledIn(project, r)).ToHashSet();
         var oldEntry = DetectionSuggestions.Create(project, DetectionKind.UninstallEntry).Rule;
+        var uninstall = UninstallDefaults.FindUntouched(project, old);
         file.SourcePath = path;
         if (project.Files.Any(f => f != file && f.Folder == file.Folder && Same(f.RelativeTarget, file.RelativeTarget)))
         {
@@ -64,7 +65,8 @@ public sealed partial class InstallerUpdate
         }
 
         update.UpdateDetails(old, fresh);
-        update.UpdateSteps(file, previousTarget, old);
+        update.UpdateSteps(file, previousTarget, old, uninstall);
+        ProjectFactory.AddExitCodes(project, fresh, old);
         update.UpdateDetection(old, file, wasDefault, filledIn, oldEntry, current.App.Version);
         return update;
     }
@@ -113,7 +115,7 @@ public sealed partial class InstallerUpdate
         {
             Changes.Add(new("Product", old.BestName, fresh.BestName));
             Changes.Add(new("Publisher", old.BestPublisher, fresh.BestPublisher));
-            Warnings.Add("Check that this is the same app. The project keeps its name, publisher and uninstall filters.");
+            Warnings.Add("Check that this is the same app. The project keeps its name and publisher.");
         }
 
         if (fresh.Kind == InstallerKind.Exe && old.Framework != fresh.Framework)
@@ -136,7 +138,16 @@ public sealed partial class InstallerUpdate
         {
             // Earlier releases took a bundle's own version, such as 3001.25.3551.0, for the app's.
             var numbered = old.BundleVersion is null && fresh.BundleVersion is not null ? fresh.ProvisionedVersion : fresh.BestVersion;
-            if (Version.TryParse(old.BestVersion, out var previous) && Version.TryParse(numbered, out var selected) && selected < previous)
+
+            // Another release of Packwright can have read the version from somewhere else in an EXE. What Windows shows for
+            // the file is the same for both.
+            var earlier = old.BestVersion;
+            if (old.Kind == InstallerKind.Exe && old.Reader != fresh.Reader)
+            {
+                (earlier, numbered) = (old.FileVersion, fresh.FileVersion);
+            }
+
+            if (Version.TryParse(earlier, out var previous) && Version.TryParse(numbered, out var selected) && selected < previous)
             {
                 Warnings.Add("This installer is older than the current one.");
             }
@@ -177,9 +188,22 @@ public sealed partial class InstallerUpdate
     private static string CodeOf(InstallerAnalysis a) => a.Kind == InstallerKind.Msi ? a.ProductCode
         : a.Entry is { WindowsInstaller: true } entry ? entry.Key : string.Empty;
 
-    private void UpdateSteps(PackageFile file, string previousTarget, InstallerAnalysis old)
+    /// <param name="uninstall">The uninstall step nobody changed after Packwright filled it in for the old installer.</param>
+    private void UpdateSteps(PackageFile file, string previousTarget, InstallerAnalysis old, Step? uninstall)
     {
         var fresh = file.Analysis!;
+
+        // It looks for the app by name, and that can hold the old version: Python 3.13 or .NET 8.0.
+        if (uninstall is not null && UninstallDefaults.Follow(Updated, uninstall, file, old, keepSwitches: true))
+        {
+            StepsChanged++;
+        }
+
+        foreach (var step in Updated.Uninstall.Main.Concat(Updated.Uninstall.Post).Where(s => s.Enabled && s.Type == "uninstall-app" && NamesOldVersion(s.Get("Name"), old, fresh)))
+        {
+            Warnings.Add($"The uninstall still looks for {step.Get("Name").ReplaceLineEndings(", ").Trim()}, which names the old version. Check it under Deployment → Uninstall.");
+        }
+
         var linkedInstall = false;
         var review = false;
         var (oldCode, freshCode) = (CodeOf(old), CodeOf(fresh));
@@ -235,6 +259,15 @@ public sealed partial class InstallerUpdate
         {
             Warnings.Add("Some steps still mention the old filename or product code. Check these references before building.");
         }
+    }
+
+    private static bool NamesOldVersion(string name, InstallerAnalysis old, InstallerAnalysis fresh)
+    {
+        var whole = old.BestVersion.Trim();
+        var parts = whole.Split('.');
+        return whole.Contains('.') && whole != fresh.BestVersion.Trim()
+            && new[] { whole, string.Join('.', parts.Take(3)) }.Distinct().Any(v => v.Contains('.')
+                && Regex.IsMatch(name, $@"(?<![\d.]){Regex.Escape(v)}(?![\d.]*\d)") && !(fresh.BestVersion + ".").StartsWith(v + ".", StringComparison.Ordinal));
     }
 
     /// <param name="filledIn">The rules nobody changed after Packwright filled them in.</param>

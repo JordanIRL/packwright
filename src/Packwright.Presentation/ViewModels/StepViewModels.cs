@@ -131,7 +131,7 @@ public sealed partial class FieldViewModel : ObservableObject
                 return;
             }
 
-            Value = value ? "true" : string.Empty;
+            Value = value ? "true" : Definition.RemembersOff ? "false" : string.Empty;
         }
     }
 
@@ -447,6 +447,13 @@ public sealed partial class StepViewModel : ObservableObject
 
     public string ProblemText => string.Join("\n", Problems.Select(p => p.Message));
 
+    /// <summary>The first problem above the form that Packwright can solve itself.</summary>
+    internal ValidationIssue? Fixable => FormProblems.FirstOrDefault(p => p.Fix is not null);
+
+    public bool HasFix => Fixable is not null;
+
+    public string FixLabel => Fixable?.Fix?.Label ?? string.Empty;
+
     public bool Enabled
     {
         get => Step.Enabled;
@@ -682,6 +689,8 @@ public sealed partial class StepViewModel : ObservableObject
         OnPropertyChanged(nameof(HasFormErrors));
         OnPropertyChanged(nameof(FormProblemText));
         OnPropertyChanged(nameof(ProblemText));
+        OnPropertyChanged(nameof(HasFix));
+        OnPropertyChanged(nameof(FixLabel));
     }
 
     private void RefreshFields(FieldViewModel? source = null)

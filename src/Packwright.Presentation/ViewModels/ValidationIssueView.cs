@@ -13,6 +13,11 @@ public sealed record ValidationIssueView(ValidationIssue Issue)
 
     public string Icon => IsError ? "circle-x" : IsWarning ? "triangle-alert" : "info";
 
+    /// <summary>What the button beside the issue says. It makes the change when Packwright can, or else opens the place to fix it.</summary>
+    public string ActionLabel => Issue.Fix?.Label ?? "Fix";
+
+    public string ActionName => $"{ActionLabel}: {Message}";
+
     public string AreaName => Issue.Area switch
     {
         IssueArea.Application => "Application",

@@ -16,7 +16,7 @@ Download **Packwright-win-x64.zip** from the [latest release](https://github.com
 
 ![Reviewing a new Contoso Agent MSI before updating three steps and one detection rule](docs/images/installer-update.png)
 
-Packwright updates matching file paths, linked versions and MSI product codes in uninstall, repair and detection. It keeps your switches, prompts, supporting files and custom scripts. Review any warnings about old references or changed installer details. For an EXE, Packwright checks the new file and suggests switches without replacing yours.
+Packwright updates matching file paths, linked versions and MSI product codes in uninstall, repair and detection. The uninstall step looks for the new version too, unless you changed the name in it. Packwright keeps your switches, prompts, supporting files and custom scripts. Review any warnings about old references or changed installer details. For an EXE, Packwright checks the new file and suggests switches without replacing yours.
 
 **Apply update** leaves the changes unsaved. Select **Save and build** to update the open project, or **Save as…** to keep a separate project for the previous release. A copy gets its own default output folder, even when the original used the older shared `Output` folder. If you set a custom destination, check it on **Build & test** before building the copy.
 
@@ -37,7 +37,7 @@ Many EXE installers say how the app will show in Installed apps. Packwright read
 **Finds silent switches.** For EXE installers, Packwright checks the file and the winget catalogue in the background. **Skip checks** keeps the current settings and lets you build offline. Late results from skipped checks are ignored. **Installer & files** shows the switches in use alongside the sources Packwright checked, where you can review details or try other checks.
 
 - **Installer type.** The marks the tool that built the installer leaves in the file, mapped to the switches that tool always accepts.
-- **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC. For XAMPP, it also adds a step after the install that repairs two scripts, because its uninstaller never ends without them.
+- **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC. For XAMPP, it also adds a step after the install and before the uninstall that repairs two scripts, because its uninstaller never ends without them.
 - **Text inside the installer.** Usage messages many installers carry, such as `/silent` or `/quiet` with their explanation.
 - **The winget community catalogue.** The switches winget uses for the app, read from its manifest in the microsoft/winget-pkgs repository, for the installer's own version when it's listed and matched by SHA-256 when it's the exact same file. Checked automatically when the page opens.
 - **The installer's own help.** On Windows, **Read its help** runs the installer under your account with a help argument such as `/?` for a few seconds. Only use this optional check with an installer you trust.
@@ -138,6 +138,8 @@ If you only need the remediation, choose or drop an installer on **Removal remed
 ![The removal remediation on Intune: which copies to remove, and what it looks for and cleans up](docs/images/intune-removal.png)
 
 **Checks before it builds.** Every toolkit call is checked against the real commands and parameters of the toolkit version you build with, and the generated script is parsed as PowerShell. Problems link straight to the step or setting that needs fixing.
+
+Packages you made earlier or imported keep the steps they have. When something in one can stop the app from installing or uninstalling, a warning says so, with a button that fixes it. **Read again** reads the installer with this release of Packwright and updates the name, version, uninstall and detection that you haven't changed yourself. **Turn on** makes an EXE uninstall wait until the app is gone. If you turn that wait off in the step, Packwright doesn't ask again. Build and test the package after a fix.
 
 **Signs the scripts, if your devices need it.** Some organisations only let devices run signed scripts. Under **Build & test → Script signing**, turn on **Sign the scripts** and choose a code-signing certificate. Packwright lists the ones in your personal certificates in Windows that have their private key and haven't expired. Signing is off until you turn it on. The page shows the exact files the next build signs:
 

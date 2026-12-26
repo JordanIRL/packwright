@@ -476,7 +476,7 @@ public class InstallerIdentityTests
         Assert.Equal(expected, new PackageProject { App = { Vendor = vendor, Name = name, Version = "7.3" } }.App.DisplayTitle);
 
     [Theory]
-    [InlineData("Contoso 2.4 Tools", "2.4", "Contoso * Tools*", "Wildcard")]
+    [InlineData("Contoso 2.4 Tools", "2.4", "Contoso [0-9]* Tools*", "Wildcard")]
     [InlineData("Contoso Tools 2.4 (x64)", "2.4", "Contoso Tools", "")]
     [InlineData("Notepad++ (64-bit x64)", "8.9", "Notepad++", "")]
     public void TheUninstallLooksForANameTheEntryHas(string entry, string version, string name, string match) =>

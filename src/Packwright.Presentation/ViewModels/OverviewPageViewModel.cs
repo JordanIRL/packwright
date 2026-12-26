@@ -414,7 +414,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
     {
         if (item is not null)
         {
-            _main.GoTo(item.Issue);
+            _main.Fix(item.Issue);
         }
     }
 

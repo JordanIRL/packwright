@@ -301,6 +301,15 @@ public sealed partial class FlowPageViewModel : PageViewModel
     private void SelectStep(StepViewModel step) => SelectedStep = step;
 
     [RelayCommand]
+    private void FixProblem()
+    {
+        if (SelectedStep?.Fixable is { } issue)
+        {
+            _main.Fix(issue);
+        }
+    }
+
+    [RelayCommand]
     private void DismissImportSummary() => ImportSummary = null;
 
     [RelayCommand]
@@ -473,6 +482,12 @@ public sealed partial class FlowPageViewModel : PageViewModel
         if (definition.Id == "msi" && _session.Project.RemediationOnly)
         {
             step.Set("Action", "Uninstall");
+        }
+
+        if (definition.Id == "uninstall-app")
+        {
+            // Not a default of the step itself, as an imported script says whether it waits.
+            step.Set("WaitUntilRemoved", "true");
         }
 
         var vm = phase.Insert(step, phase.InsertIndex);

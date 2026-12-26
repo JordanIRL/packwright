@@ -553,7 +553,13 @@
                                 <InfoBar IsOpen="True" IsClosable="False"
                                          Severity="{x:Bind local:Bind.SeverityOf(Vm.SelectedStep.HasFormErrors, Vm.SelectedStep.HasFormProblems), Mode=OneWay, FallbackValue=Error}"
                                          Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasFormProblems), Mode=OneWay, FallbackValue=Collapsed}"
-                                         Message="{x:Bind Vm.SelectedStep.FormProblemText, Mode=OneWay, FallbackValue=''}" />
+                                         Message="{x:Bind Vm.SelectedStep.FormProblemText, Mode=OneWay, FallbackValue=''}">
+                                    <InfoBar.ActionButton>
+                                        <Button Content="{x:Bind Vm.SelectedStep.FixLabel, Mode=OneWay, FallbackValue=''}"
+                                                Command="{x:Bind Vm.FixProblemCommand}"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.SelectedStep.HasFix), Mode=OneWay, FallbackValue=Collapsed}" />
+                                    </InfoBar.ActionButton>
+                                </InfoBar>
 
                                 <ItemsControl ItemsSource="{x:Bind Vm.SelectedStep.Fields, Mode=OneWay, FallbackValue={x:Null}}"
                                               ItemTemplateSelector="{StaticResource FieldTemplates}">

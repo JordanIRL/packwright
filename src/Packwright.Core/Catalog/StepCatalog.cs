@@ -68,8 +68,8 @@ public static class StepCatalog
     private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, bool advanced = false, string? parameter = "", string? minToolkitVersion = null)
         => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false, string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
+    private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false, bool remembersOff = false, string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty, RemembersOff = remembersOff, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
 
     private static FieldDefinition Choice(string name, string label, string[] choices, string help = "", bool required = false, bool advanced = false, string defaultValue = "", string? parameter = "", string? minToolkitVersion = null)
         => new() { Name = name, Label = label, Kind = FieldKind.Choice, Choices = choices, Help = help, Required = required, Advanced = advanced, DefaultValue = defaultValue, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
@@ -354,7 +354,7 @@ public static class StepCatalog
                 Text("LoggingOptions", "msiexec logging options", advanced: true, placeholder: "/L*V"),
                 Text("LogFileName", "Log file name", advanced: true),
                 Switch("WaitForChildProcesses", "Wait for child processes", advanced: true),
-                Switch("WaitUntilRemoved", "Wait until the app is gone", advanced: true, parameter: null, help: "Some uninstallers end while the app is still being removed. This waits up to 5 minutes for it to leave Installed apps."),
+                Switch("WaitUntilRemoved", "Wait until the app is gone", advanced: true, parameter: null, remembersOff: true, help: "Some uninstallers end while the app is still being removed. This waits up to 5 minutes for it to leave Installed apps."),
                 .. ExitCodeFields(),
             ],
             Follow = WaitUntilRemovedLines,

@@ -213,7 +213,7 @@ internal static class UpgradeChecks
 
     private static bool Uninstalls(Step step, UpgradeRule rule) => step.Type switch
     {
-        "uninstall-app" => Ps.SplitList(step.Get("Name")).Any(n => rule.NamePattern.Length > 0 && UpgradeRule.IsMatch(rule.NamePattern, n.Trim('*', ' ')))
+        "uninstall-app" => Ps.SplitList(step.Get("Name")).Any(n => rule.NamePattern.Length > 0 && UpgradeRule.IsMatch(rule.NamePattern, Analysis.InstalledAppNames.Sample(n)))
             || Ps.SplitCsv(step.Get("ProductCode")).Any(rule.HasProductCode),
         "msi" or "msi-user" => step.Get("Action") == "Uninstall" && rule.HasProductCode(step.Get("ProductCode")),
         _ => false,

@@ -32,6 +32,7 @@ public static partial class ProjectFactory
         var project = CreateFromInstaller(installerPath, author, company);
         project.RemediationOnly = true;
         project.Detection.Rules.Clear();
+        RemoveRepairs(project);
         if (project.Files[0].Analysis is { } analysis && project.Uninstall.Main is [{ Type: "exe" }])
         {
             project.Uninstall.Main[0] = UninstallByName(analysis, project.App.Name);
@@ -53,6 +54,7 @@ public static partial class ProjectFactory
         project.Files.Clear();
         project.Install.Main.Clear();
         project.Detection.Rules.Clear();
+        RemoveRepairs(project);
         for (var i = project.Uninstall.Main.Count - 1; i >= 0; i--)
         {
             if (project.Uninstall.Main[i].Type is "uninstall-app" or "msi" or "msix-remove")
@@ -177,16 +179,13 @@ public static partial class ProjectFactory
             app.Language = analysis.Language;
         }
 
-        if (analysis.Framework == InstallerFramework.DellUpdatePackage)
-        {
-            AddDellExitCodes(project);
-        }
+        AddExitCodes(project, analysis);
 
         var isNew = project.Install.Main.Count == 0;
         AddDefaultSteps(project, file, analysis, onlyIntoEmpty: true);
-        if (isNew && KnownInstallers.FindByApp(analysis.KnownApp) is { AfterInstall.Length: > 0 } known)
+        if (isNew)
         {
-            project.Install.Post.Add(RepairAfterInstall(known));
+            AddRepairs(project, file);
         }
 
         AddDefaultDetection(project, analysis);
@@ -196,9 +195,18 @@ public static partial class ProjectFactory
         return file;
     }
 
-    /// <summary>Dell Update Packages end with 2 when a restart is needed and 6 when they started one. Both are a success.</summary>
-    private static void AddDellExitCodes(PackageProject project)
+    /// <summary>
+    /// Adds the exit codes that mean success for this kind of installer. Dell Update Packages end with 2 when a restart is
+    /// needed and 6 when they started one.
+    /// </summary>
+    /// <param name="earlier">An earlier reading. When that one knew the kind too, someone may have removed the codes.</param>
+    public static void AddExitCodes(PackageProject project, InstallerAnalysis analysis, InstallerAnalysis? earlier = null)
     {
+        if (analysis.Framework != InstallerFramework.DellUpdatePackage || earlier?.Framework == InstallerFramework.DellUpdatePackage)
+        {
+            return;
+        }
+
         foreach (var (code, type, note) in new[] { (2, "softReboot", "Restart required (Dell)"), (6, "hardReboot", "Restart initiated (Dell)") })
         {
             if (project.Intune.ReturnCodes.All(r => r.Code != code))
@@ -273,19 +281,7 @@ public static partial class ProjectFactory
                     ["FilePath"] = fileRef,
                     ["ArgumentList"] = analysis.SilentInstallArgs,
                 }));
-                if (analysis is { Entry.RegistersForAccount: true, InstallsForOneUser: false })
-                {
-                    // The bundle registers itself for the System account, with a path 64-bit programs can't find: Windows
-                    // keeps a 32-bit installer's files for that account in another folder. The installer finds its own copy.
-                    project.Uninstall.Main.Add(StepCatalog.Create("exe", new Dictionary<string, string>
-                    {
-                        ["FilePath"] = fileRef,
-                        ["ArgumentList"] = analysis.SilentUninstallArgs,
-                    }));
-                    break;
-                }
-
-                project.Uninstall.Main.Add(UninstallByName(analysis, appName));
+                project.Uninstall.Main.Add(UninstallStepFor(file, analysis, appName));
                 // EXEs have no standard repair command. Running setup again is already tested by Reinstall.
                 break;
             }
@@ -307,7 +303,7 @@ public static partial class ProjectFactory
     }
 
     /// <summary>The step that puts right what a known app's installer leaves broken.</summary>
-    internal static Step RepairAfterInstall(KnownInstaller known)
+    internal static Step RepairStep(KnownInstaller known)
     {
         var repair = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = string.Join('\n', known.AfterInstall) });
         repair.Note = known.AfterInstallNote;
@@ -315,14 +311,78 @@ public static partial class ProjectFactory
         return repair;
     }
 
-    /// <summary>The step that finds the app in Installed apps and runs the uninstaller it registered there.</summary>
-    internal static Step UninstallByName(InstallerAnalysis analysis, string appName)
+    /// <summary>
+    /// True when a deployment has the repair already. It can be changed or turned off, so its first line, which says what
+    /// it's for, is enough.
+    /// </summary>
+    internal static bool HasRepair(PackageProject project, KnownInstaller known, DeploymentType type) =>
+        project.AllSteps().Any(s => s.Type == type && s.Step.Type == "custom" && s.Step.Get("Script").Contains(known.AfterInstall[0], StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Adds the repair of a known app where it's missing: after the install, and before the uninstall for a copy that was
+    /// installed without this package.
+    /// </summary>
+    internal static void AddRepairs(PackageProject project, KnownInstaller known)
     {
-        var (name, match) = UninstallName(analysis.EntryName, analysis.BestVersion);
+        if (!HasRepair(project, known, DeploymentType.Install))
+        {
+            project.Install.Post.Add(RepairStep(known));
+        }
+
+        if (!HasRepair(project, known, DeploymentType.Uninstall))
+        {
+            project.Uninstall.Pre.Add(RepairStep(known));
+        }
+    }
+
+    /// <summary>Adds what a known app's installer needs put right, when the package installs with <paramref name="file"/>.</summary>
+    public static void AddRepairs(PackageProject project, PackageFile file)
+    {
+        if (!project.RemediationOnly && file.Analysis is { Kind: InstallerKind.Exe } analysis && InstallerSwitches.InstallStep(project, file) is not null
+            && KnownInstallers.FindFor(project, analysis) is { AfterInstall.Length: > 0 } known)
+        {
+            AddRepairs(project, known);
+        }
+    }
+
+    private static void RemoveRepairs(PackageProject project)
+    {
+        foreach (var known in KnownInstallers.All.Where(k => k.AfterInstall.Length > 0))
+        {
+            foreach (var steps in new[] { project.Install.Post, project.Uninstall.Pre })
+            {
+                foreach (var step in steps.Where(s => s.Type == "custom" && s.Get("Script").Contains(known.AfterInstall[0], StringComparison.OrdinalIgnoreCase)).ToList())
+                {
+                    steps.Remove(step);
+                }
+            }
+        }
+    }
+
+    /// <summary>The step that uninstalls what an EXE installs.</summary>
+    internal static Step UninstallStepFor(PackageFile file, InstallerAnalysis analysis, string appName) =>
+        analysis is not { Entry.RegistersForAccount: true, InstallsForOneUser: false }
+            ? UninstallByName(analysis, appName)
+
+            // The bundle registers itself for the System account, with a path 64-bit programs can't find: Windows keeps a
+            // 32-bit installer's files for that account in another folder. The installer finds its own copy.
+            : StepCatalog.Create("exe", new Dictionary<string, string>
+            {
+                ["FilePath"] = file.RelativeTarget,
+                ["ArgumentList"] = analysis.SilentUninstallArgs,
+            });
+
+    /// <summary>The step that finds the app in Installed apps and runs the uninstaller it registered there.</summary>
+    /// <param name="reader">The <see cref="InstallerAnalysis.Reader"/> of the release whose step this is, to recognise an earlier one.</param>
+    internal static Step UninstallByName(InstallerAnalysis analysis, string appName, int reader = InstallerAnalysis.CurrentReader)
+    {
+        var (name, match) = reader == 0
+            ? (EarlierProductName(analysis.EarlierName, analysis.EarlierVersion), string.Empty)
+            : UninstallName(analysis.EntryName, analysis.BestVersion, reader);
         var uninstallMsi = string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase);
 
         // The product code finds this app only. Adobe's Reader and Acrobat, for one, share a name.
-        var code = analysis.Entry is { WindowsInstaller: true } entry && DetectionSuggestions.IsProductCode(entry.Key) ? entry.Key : string.Empty;
+        var code = reader > 0 && analysis.Entry is { WindowsInstaller: true } entry && DetectionSuggestions.IsProductCode(entry.Key) ? entry.Key : string.Empty;
         return StepCatalog.Create("uninstall-app", new Dictionary<string, string>
         {
             ["Name"] = code.Length > 0 ? string.Empty : string.IsNullOrWhiteSpace(name) ? appName : name,
@@ -440,34 +500,55 @@ public static partial class ProjectFactory
             return name;
         }
 
+        // The version wildcard starts at a digit, so letters before it stay, as in v2.4 and R5.
+        string With(Match m) => replacement != InstalledAppNames.VersionWildcard ? replacement
+            : m.Value.IndexOfAny([.. "0123456789"]) is >= 0 and var digit ? m.Value[..digit] + replacement : "*";
         var revision = whole.Contains('.') ? @"(?:-\d{1,3})?" : string.Empty;
-        var n = Regex.Replace(name, $@"(?<=[\s_(-])v?{Regex.Escape(whole)}{revision}(?![A-Za-z0-9.])", replacement, RegexOptions.IgnoreCase);
+        var n = Regex.Replace(name, $@"(?<=[\s_(-])v?{Regex.Escape(whole)}{revision}(?![A-Za-z0-9.])", With, RegexOptions.IgnoreCase);
         var numbers = whole.TrimStart('v', 'V').Split(['-', '+', ' '], 2)[0];
         static bool Starts(string longer, string shorter) => (longer + ".").StartsWith(shorter + ".", StringComparison.Ordinal);
-        return VersionInName().Replace(n, m => m.Groups["number"].Value is var number && (Starts(numbers, number) || (numbers.Contains('.') && Starts(number, numbers))) ? replacement : m.Value);
+        return VersionInName().Replace(n, m => m.Groups["number"].Value is var number && (Starts(numbers, number) || (numbers.Contains('.') && Starts(number, numbers))) ? With(m) : m.Value);
     }
 
     /// <summary>
     /// What the uninstall step looks for. The toolkit finds entries that contain the name, so a name whose version was in the
-    /// middle needs a wildcard there: "Contoso Tools" isn't in "Contoso 2.4 Tools". A shared runtime keeps its series and
+    /// middle needs a wildcard there: "Contoso Tools" isn't in "Contoso 2.4 Tools". It only takes a version, so Contoso
+    /// Agent Tools stays. A shared runtime keeps its series and
     /// kind of processor, or the step would uninstall every copy, and with them what other apps on the PC need.
     /// </summary>
-    internal static (string Name, string Match) UninstallName(string entryName, string version)
+    internal static (string Name, string Match) UninstallName(string entryName, string version, int reader = InstallerAnalysis.CurrentReader)
     {
-        if (InstalledAppNames.StaysBesideOthers(entryName))
+        if (reader >= 2 && InstalledAppNames.StaysBesideOthers(entryName))
         {
             var runtime = InstalledAppNames.DetectionName(entryName, version).TrimEnd('*').TrimEnd();
             return runtime.Contains('*') ? (runtime + "*", "Wildcard") : (runtime, string.Empty);
         }
 
-        var name = CleanProductName(entryName, string.Empty, version);
+        var name = CleanProductName(entryName, string.Empty, version, reader);
         if (name.Length == 0 || entryName.Contains(name, StringComparison.OrdinalIgnoreCase))
         {
             return (name, string.Empty);
         }
 
-        return entryName.IndexOfAny(['[', ']', '*', '?']) >= 0 ? (entryName.Trim(), "Exact")
-            : (WithoutVersion(entryName.Trim(), version, "*").TrimEnd('*') + "*", "Wildcard");
+        if (entryName.IndexOfAny(['[', ']', '*', '?']) >= 0)
+        {
+            return (entryName.Trim(), "Exact");
+        }
+
+        if (reader < 3)
+        {
+            return (WithoutVersion(entryName.Trim(), version, "*").TrimEnd('*') + "*", "Wildcard");
+        }
+
+        // What comes after the version can change with it too, as in "2.4.1 Console (build 77)".
+        var wildcard = WithoutVersion(entryName.Trim(), version, InstalledAppNames.VersionWildcard);
+        if (wildcard.IndexOf(InstalledAppNames.VersionWildcard, StringComparison.Ordinal) is >= 0 and var at)
+        {
+            at += InstalledAppNames.VersionWildcard.Length;
+            wildcard = wildcard[..at] + InstalledAppNames.WithoutRelease(wildcard[at..]);
+        }
+
+        return (wildcard.TrimEnd('*', ' ') + "*", "Wildcard");
     }
 
     /// <summary>The name earlier releases made, for recognising the rules they filled in.</summary>

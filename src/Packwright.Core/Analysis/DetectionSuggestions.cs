@@ -266,6 +266,7 @@ public static partial class DetectionSuggestions
         [
             current.DisplayName,
             a.Reader == 0 ? ProjectFactory.EarlierProductName(a.EarlierName, a.EarlierVersion) + "*" : ProjectFactory.CleanProductName(a.BestName, string.Empty, a.BestVersion, a.Reader) + "*",
+            .. a.Reader >= 2 ? [ProjectFactory.UninstallName(a.BestName, a.BestVersion, a.Reader).Name.TrimEnd('*') + "*"] : Array.Empty<string>(),
             .. a.InstalledApp is { DisplayName.Length: > 0 } seen ? [EarlierWildcard(seen.DisplayName, seen.DisplayVersion, a.Reader)] : Array.Empty<string>(),
             .. a.Entry is { DisplayName.Length: > 0 } declared ? [EarlierWildcard(declared.DisplayName, FirstNonEmpty(declared.DisplayVersion, a.BestVersion), a.Reader)] : Array.Empty<string>(),
             .. a.Winget is { DisplayName.Length: > 0 } w ? [EarlierWildcard(w.DisplayName, w.Version, a.Reader), EarlierWildcard(w.DisplayName, w.DisplayVersion, a.Reader)] : Array.Empty<string>(),
@@ -372,7 +373,7 @@ public static partial class DetectionSuggestions
         foreach (var rule in untouched)
         {
             // What an update carried over from the old installer is better than anything the catalogue doesn't say.
-            if (project.Detection.Rules.Contains(rule) && Create(project, rule.Kind) is { IsFilled: true } fill && !SameRule(fill.Rule, rule)
+            if (project.Detection.Rules.Contains(rule) && Create(project, rule.Kind) is { IsFilled: true } fill && (!SameRule(fill.Rule, rule) || IsOlderScript(rule, fill.Rule))
                 && (!IsKept(rule) || (fill.FromCatalogue && !fill.IsGuess)))
             {
                 rule.CopyFrom(fill.Rule);
@@ -381,6 +382,13 @@ public static partial class DetectionSuggestions
         }
 
         return first;
+    }
+
+    /// <summary>True for a script Packwright wrote before it read versions such as "ad 9.8.6". It looks for the same app, but never finds it.</summary>
+    private static bool IsOlderScript(DetectionRule rule, DetectionRule current)
+    {
+        static string Lines(string script) => script.ReplaceLineEndings("\n").TrimEnd();
+        return rule.Kind == DetectionKind.Script && Lines(rule.Script) != Lines(current.Script);
     }
 
     /// <summary>
@@ -658,7 +666,7 @@ public static partial class DetectionSuggestions
         {
             // The uninstall step looks for the same name. "Contoso Tools*" isn't how "Contoso 2.4 Tools" starts.
             rule.DisplayName = ProjectFactory.UninstallName(a.BestName, a.BestVersion) is var (name, match) && match != "Exact"
-                ? name.TrimEnd('*') + "*"
+                ? name.Replace(InstalledAppNames.VersionWildcard, "*", StringComparison.Ordinal).TrimEnd('*', ' ') + "*"
                 : ProjectFactory.CleanProductName(a.BestName, string.Empty, a.BestVersion) + "*";
             return new DetectionFill
             {

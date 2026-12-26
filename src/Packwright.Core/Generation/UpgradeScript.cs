@@ -1,3 +1,4 @@
+using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 
 namespace Packwright.Core.Generation;
@@ -43,8 +44,16 @@ internal static class UpgradeScript
     }
 
     /// <summary>Uninstalls what the check found.</summary>
-    public static IEnumerable<string> RemoveLines()
+    public static IEnumerable<string> RemoveLines(PackageProject project, UpgradePlan plan)
     {
+        if (plan.Older == OlderVersionAction.Remove && KnownInstallers.FindFor(project, InstallerSwitches.MainInstaller(project)?.Analysis) is { AfterInstall.Length: > 0 } known)
+        {
+            foreach (var line in StepEmitter.Emit(ProjectFactory.RepairStep(known)))
+            {
+                yield return line;
+            }
+        }
+
         yield return "## Uninstall the older versions and replaced apps the check found.";
         yield return $"Remove-PackwrightUpgradeApp -Application ${AppsVariable}";
     }

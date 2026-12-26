@@ -898,6 +898,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Makes the change that solves a problem, or opens the place where the person can fix it.</summary>
+    public void Fix(ValidationIssue issue)
+    {
+        if (issue.Fix is not { } fix || Session is not { } s)
+        {
+            GoTo(issue);
+            return;
+        }
+
+        if (fix.ReadsInstaller)
+        {
+            _installerHub?.Installer.ReadInstallerAgainCommand.Execute(null);
+            return;
+        }
+
+        // The list can be older than the project: the step may be gone, solved by hand, or have other switches since then.
+        RefreshSession(force: true);
+        if (s.Issues.FirstOrDefault(i => i.Fix?.Label == fix.Label && i.Area == issue.Area && ReferenceEquals(i.Step, issue.Step)) is not { Fix: { } current } found)
+        {
+            return;
+        }
+
+        (fix, issue) = (current, found);
+        fix.Apply(s.Project, issue.Step);
+        RefreshSession(force: true);
+        ShowToast(fix.Done);
+    }
+
     /// <summary>Opens the exact hub, sub-tab and item where a validation problem can be fixed.</summary>
     public void GoTo(ValidationIssue issue)
     {
@@ -1930,6 +1958,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             ProjectFactory.AddDefaultSteps(s.Project, installer, installer.Analysis, onlyIntoEmpty: true);
+            ProjectFactory.AddRepairs(s.Project, installer);
             ProjectFactory.AddDefaultDetection(s.Project, installer.Analysis);
         }
 

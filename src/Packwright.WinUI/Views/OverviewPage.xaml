@@ -326,9 +326,9 @@
                                                          Tone="{x:Bind local:Bind.ToneOf(IsError, IsWarning)}"
                                                          Margin="0,2,0,0" VerticalAlignment="Top" />
                                             <TextBlock Grid.Column="1" FontSize="13" Text="{x:Bind Message}" TextWrapping="Wrap" />
-                                            <HyperlinkButton Grid.Column="2" Content="Fix" Padding="4,0" VerticalAlignment="Top"
+                                            <HyperlinkButton Grid.Column="2" Content="{x:Bind ActionLabel}" Padding="4,0" VerticalAlignment="Top"
                                                              Tag="{x:Bind}" Click="OnGoToIssue"
-                                                             AutomationProperties.Name="{x:Bind Message}" />
+                                                             AutomationProperties.Name="{x:Bind ActionName}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsRepeater.ItemTemplate>

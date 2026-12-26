@@ -1887,7 +1887,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private void OpenToolkitSettings() => _main.GoToSection("toolkit");
 
     [RelayCommand]
-    private void GoTo(ValidationIssueView issue) => _main.GoTo(issue.Issue);
+    private void GoTo(ValidationIssueView issue) => _main.Fix(issue.Issue);
 
     [RelayCommand]
     private void OpenOutput(string which)

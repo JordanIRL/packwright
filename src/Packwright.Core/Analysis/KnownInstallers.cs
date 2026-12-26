@@ -38,6 +38,12 @@ public sealed class KnownInstaller
     /// <summary>Default process names (without .exe) closed before removal.</summary>
     [JsonPropertyName("processes")] public string[] Processes { get; init; } = [];
 
+    /// <summary>PowerShell lines that put right what the installer itself leaves broken. A new package runs them after the install.</summary>
+    [JsonPropertyName("afterInstall")] public string[] AfterInstall { get; init; } = [];
+
+    /// <summary>Says on that step why it's there.</summary>
+    [JsonPropertyName("afterInstallNote")] public string AfterInstallNote { get; init; } = string.Empty;
+
     [JsonPropertyName("notes")] public string[] Notes { get; init; } = [];
 
     public bool Matches(InstallerAnalysis analysis)

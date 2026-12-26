@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
 using System.Text;
 using System.Text.RegularExpressions;
 using OpenMcdf;
@@ -597,6 +599,37 @@ public class InstallerIdentityTests
         Assert.Contains(RemovalPlan.For(project).Names, n => Regex.IsMatch("Contoso Script 3.13.17 (64-bit)", n.Pattern) && n.Arguments == "/uninstall /quiet");
         project.Upgrade.Older = OlderVersionAction.Remove;
         Assert.Equal("/uninstall /quiet", Assert.Single(UpgradePlan.For(project).Rules).Arguments);
+    }
+
+    [Fact]
+    public void WhatXamppsInstallerForgetsIsPutRightAfterTheInstall()
+    {
+        var analysis = new InstallerAnalysis { Kind = InstallerKind.Exe, Framework = InstallerFramework.InstallBuilder, FileName = "xampp.exe", ProductName = "XAMPP", CompanyName = "Apache Friends" };
+        KnownInstallers.Apply(analysis);
+        var project = Project(analysis);
+        var step = Assert.Single(project.Install.Post);
+        Assert.True(step.ContinueOnError);
+        Assert.NotEmpty(step.Note);
+        Assert.Empty(ScriptAnalyzer.SyntaxErrors(ScriptGenerator.Generate(project)));
+
+        var folder = Directory.CreateTempSubdirectory("packwright-xampp").FullName;
+        try
+        {
+            const string call = "cmd.exe /C start \"\" /MIN call \"{0}\\killprocess.bat\" \"httpd.exe\"\r\n";
+            File.WriteAllText(Path.Combine(folder, "apache_stop.bat"), string.Format(call, "@@BITROCK_INSTALLDIR@@"));
+            using var ps = PowerShell.Create(InitialSessionState.CreateDefault2());
+            ps.AddScript("function Get-ItemProperty($LiteralPath, $ErrorAction) { [pscustomobject]@{ InstallLocation = $args0 } }".Replace("$args0", $"'{folder}'") + "\n" + step.Get("Script")).Invoke();
+            Assert.Empty(ps.Streams.Error);
+            Assert.Equal(string.Format(call, folder), File.ReadAllText(Path.Combine(folder, "apache_stop.bat")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        // Another file added to the package later isn't a new install of it.
+        ProjectFactory.AddInstaller(project, "xampp-2.exe", analysis, populateMetadata: true);
+        Assert.Single(project.Install.Post);
     }
 
     [Theory]

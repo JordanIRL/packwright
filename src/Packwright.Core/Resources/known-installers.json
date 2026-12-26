@@ -128,5 +128,20 @@
     "processes": [ "Discord" ] },
   { "app": "Spotify", "product": "^Spotify$", "install": "/silent", "uninstall": "/uninstall /silent",
     "publishers": [ "Spotify", "Spotify AB" ],
-    "processes": [ "Spotify" ] }
+    "processes": [ "Spotify" ] },
+  { "app": "XAMPP", "product": "^XAMPP", "company": "Apache Friends", "install": "--mode unattended --unattendedmodeui none", "uninstall": "--mode unattended",
+    "processes": [ "xampp-control" ],
+    "afterInstallNote": "XAMPP's installer forgets to fill in its folder in these scripts. Its uninstaller runs them and then never ends.",
+    "afterInstall": [
+      "# Fill in the folder in two scripts that XAMPP's uninstaller runs",
+      "$xampp = (Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\xampp' -ErrorAction Ignore).InstallLocation",
+      "foreach ($name in 'apache_stop.bat', 'mysql_stop.bat')",
+      "{",
+      "    if ($xampp -and (Test-Path -LiteralPath \"$xampp\\$name\"))",
+      "    {",
+      "        $text = [System.IO.File]::ReadAllText(\"$xampp\\$name\")",
+      "        [System.IO.File]::WriteAllText(\"$xampp\\$name\", $text.Replace('@@BITROCK_INSTALLDIR@@', $xampp))",
+      "    }",
+      "}"
+    ] }
 ]

@@ -37,7 +37,7 @@ Many EXE installers say how the app will show in Installed apps. Packwright read
 **Finds silent switches.** For EXE installers, Packwright checks the file and the winget catalogue in the background. **Skip checks** keeps the current settings and lets you build offline. Late results from skipped checks are ignored. **Installer & files** shows the switches in use alongside the sources Packwright checked, where you can review details or try other checks.
 
 - **Installer type.** The marks the tool that built the installer leaves in the file, mapped to the switches that tool always accepts.
-- **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC.
+- **Packwright's list of known apps.** The switches of more than 35 widely deployed apps, such as Chrome, Teams, Microsoft 365 Apps, Adobe Acrobat Reader, Citrix Workspace, Git, Java and VLC. For XAMPP, it also adds a step after the install that repairs two scripts, because its uninstaller never ends without them.
 - **Text inside the installer.** Usage messages many installers carry, such as `/silent` or `/quiet` with their explanation.
 - **The winget community catalogue.** The switches winget uses for the app, read from its manifest in the microsoft/winget-pkgs repository, for the installer's own version when it's listed and matched by SHA-256 when it's the exact same file. Checked automatically when the page opens.
 - **The installer's own help.** On Windows, **Read its help** runs the installer under your account with a help argument such as `/?` for a few seconds. Only use this optional check with an installer you trust.

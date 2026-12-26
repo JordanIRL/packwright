@@ -182,7 +182,16 @@ public static partial class ProjectFactory
             AddDellExitCodes(project);
         }
 
+        var isNew = project.Install.Main.Count == 0;
         AddDefaultSteps(project, file, analysis, onlyIntoEmpty: true);
+        if (isNew && KnownInstallers.FindByApp(analysis.KnownApp) is { AfterInstall.Length: > 0 } known)
+        {
+            var repair = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = string.Join('\n', known.AfterInstall) });
+            repair.Note = known.AfterInstallNote;
+            repair.ContinueOnError = true;
+            project.Install.Post.Add(repair);
+        }
+
         AddDefaultDetection(project, analysis);
 
         project.Detection.Requirements.Architecture = ProjectLinks.RequirementFor(app.Architecture);

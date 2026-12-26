@@ -251,12 +251,12 @@ public static partial class DetectionSuggestions
         (Create(project, rule.Kind) is { IsFilled: true } fill && SameRule(fill.Rule, rule, ignoreTrailingZeros: true)) || IsFilledInEarlier(project, rule);
 
     /// <summary>
-    /// True for the rule a release from before Packwright read installers' own entries filled in. It got the name in other
-    /// ways, so the same installer gives another one now.
+    /// True for the rule an earlier release filled in. It got the name in other ways, so the same installer gives another
+    /// one now.
     /// </summary>
     private static bool IsFilledInEarlier(PackageProject project, DetectionRule rule)
     {
-        if (rule.Kind is not (DetectionKind.UninstallEntry or DetectionKind.Script) || InstallerSwitches.MainInstaller(project) is not { Analysis: { Reader: 0, Kind: InstallerKind.Exe or InstallerKind.Msi } a } installer)
+        if (rule.Kind is not (DetectionKind.UninstallEntry or DetectionKind.Script) || InstallerSwitches.MainInstaller(project) is not { Analysis: { Reader: < InstallerAnalysis.CurrentReader, Kind: InstallerKind.Exe or InstallerKind.Msi } a } installer)
         {
             return false;
         }
@@ -265,9 +265,10 @@ public static partial class DetectionSuggestions
         string[] names =
         [
             current.DisplayName,
-            ProjectFactory.EarlierProductName(a.EarlierName, a.EarlierVersion) + "*",
-            .. a.InstalledApp is { DisplayName.Length: > 0 } seen ? [EarlierWildcard(seen.DisplayName, seen.DisplayVersion)] : Array.Empty<string>(),
-            .. a.Winget is { DisplayName.Length: > 0 } w ? [EarlierWildcard(w.DisplayName, w.Version)] : Array.Empty<string>(),
+            a.Reader == 0 ? ProjectFactory.EarlierProductName(a.EarlierName, a.EarlierVersion) + "*" : ProjectFactory.CleanProductName(a.BestName, string.Empty, a.BestVersion, a.Reader) + "*",
+            .. a.InstalledApp is { DisplayName.Length: > 0 } seen ? [EarlierWildcard(seen.DisplayName, seen.DisplayVersion, a.Reader)] : Array.Empty<string>(),
+            .. a.Entry is { DisplayName.Length: > 0 } declared ? [EarlierWildcard(declared.DisplayName, FirstNonEmpty(declared.DisplayVersion, a.BestVersion), a.Reader)] : Array.Empty<string>(),
+            .. a.Winget is { DisplayName.Length: > 0 } w ? [EarlierWildcard(w.DisplayName, w.Version, a.Reader), EarlierWildcard(w.DisplayName, w.DisplayVersion, a.Reader)] : Array.Empty<string>(),
         ];
         string[] versions = [current.MinimumVersion, FirstNonEmpty(a.InstalledApp?.DisplayVersion, project.App.Version, a.EarlierVersion)];
         return (from name in names.Distinct(StringComparer.OrdinalIgnoreCase)
@@ -276,8 +277,8 @@ public static partial class DetectionSuggestions
             .Any(earlier => SameRule(rule.Kind == DetectionKind.Script ? ScriptFor(project, earlier) : earlier, rule, ignoreTrailingZeros: true));
     }
 
-    private static string EarlierWildcard(string name, string version) =>
-        InstalledAppNames.DetectionName(name, version, keepSeries: false) is var earlier && earlier.EndsWith('*') ? earlier : earlier + "*";
+    private static string EarlierWildcard(string name, string version, int reader) =>
+        InstalledAppNames.DetectionName(name, version, reader) is var earlier && earlier.EndsWith('*') ? earlier : earlier + "*";
 
     /// <summary>True for a rule with nothing to look for yet, because Packwright had nothing to fill in.</summary>
     public static bool IsBlank(DetectionRule rule) => rule.Kind switch
@@ -655,7 +656,10 @@ public static partial class DetectionSuggestions
 
         if (a is not null && a.Kind is InstallerKind.Msi or InstallerKind.Exe && !string.IsNullOrWhiteSpace(a.BestName))
         {
-            rule.DisplayName = ProjectFactory.CleanProductName(a.BestName, string.Empty, a.BestVersion) + "*";
+            // The uninstall step looks for the same name. "Contoso Tools*" isn't how "Contoso 2.4 Tools" starts.
+            rule.DisplayName = ProjectFactory.UninstallName(a.BestName, a.BestVersion) is var (name, match) && match != "Exact"
+                ? name.TrimEnd('*') + "*"
+                : ProjectFactory.CleanProductName(a.BestName, string.Empty, a.BestVersion) + "*";
             return new DetectionFill
             {
                 Rule = rule,

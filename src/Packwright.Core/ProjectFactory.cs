@@ -186,10 +186,7 @@ public static partial class ProjectFactory
         AddDefaultSteps(project, file, analysis, onlyIntoEmpty: true);
         if (isNew && KnownInstallers.FindByApp(analysis.KnownApp) is { AfterInstall.Length: > 0 } known)
         {
-            var repair = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = string.Join('\n', known.AfterInstall) });
-            repair.Note = known.AfterInstallNote;
-            repair.ContinueOnError = true;
-            project.Install.Post.Add(repair);
+            project.Install.Post.Add(RepairAfterInstall(known));
         }
 
         AddDefaultDetection(project, analysis);
@@ -309,6 +306,15 @@ public static partial class ProjectFactory
         }
     }
 
+    /// <summary>The step that puts right what a known app's installer leaves broken.</summary>
+    internal static Step RepairAfterInstall(KnownInstaller known)
+    {
+        var repair = StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = string.Join('\n', known.AfterInstall) });
+        repair.Note = known.AfterInstallNote;
+        repair.ContinueOnError = true;
+        return repair;
+    }
+
     /// <summary>The step that finds the app in Installed apps and runs the uninstaller it registered there.</summary>
     internal static Step UninstallByName(InstallerAnalysis analysis, string appName)
     {
@@ -391,10 +397,15 @@ public static partial class ProjectFactory
     /// Removes the vendor prefix, version and architecture from a product name. The vendor stays when what's left wouldn't
     /// say which app it is.
     /// </summary>
-    public static string CleanProductName(string name, string vendor, string version)
+    public static string CleanProductName(string name, string vendor, string version) => CleanProductName(name, vendor, version, InstallerAnalysis.CurrentReader);
+
+    /// <param name="reader">The <see cref="InstallerAnalysis.Reader"/> of the release whose name this is.</param>
+    internal static string CleanProductName(string name, string vendor, string version, int reader)
     {
         var n = WebAddress().Replace(name, string.Empty).Trim();
-        n = WithoutVersion(n, version, string.Empty);
+
+        // The series of a .NET runtime is part of its name, as 8.0 and 9.0 are installed side by side.
+        n = WithoutVersion(n, version, reader >= 2 ? InstalledAppNames.DotNetSeries(n, version) : string.Empty);
         n = ArchitectureSuffix().Replace(n, " ");
         n = TrimEdges(n);
         n = InstallerSuffix().Replace(n, string.Empty);
@@ -402,7 +413,7 @@ public static partial class ProjectFactory
         n = TrimEdges(n);
         n = SeriesOnly(n, version);
         if (!string.IsNullOrWhiteSpace(vendor) && n.StartsWith(vendor + " ", StringComparison.OrdinalIgnoreCase) && n.Length > vendor.Length + 1
-            && !n[(vendor.Length + 1)..].Split([' ', '|', '-', '(', ')'], StringSplitOptions.RemoveEmptyEntries).All(GenericWords.Contains))
+            && !n[(vendor.Length + 1)..].Split([' ', '|', '-', '(', ')'], StringSplitOptions.RemoveEmptyEntries).All(w => GenericWords.Contains(w) || w.All(c => char.IsDigit(c) || c == '.')))
         {
             n = n[(vendor.Length + 1)..].Trim();
         }
@@ -438,10 +449,17 @@ public static partial class ProjectFactory
 
     /// <summary>
     /// What the uninstall step looks for. The toolkit finds entries that contain the name, so a name whose version was in the
-    /// middle needs a wildcard there: "Contoso Tools" isn't in "Contoso 2.4 Tools".
+    /// middle needs a wildcard there: "Contoso Tools" isn't in "Contoso 2.4 Tools". A shared runtime keeps its series and
+    /// kind of processor, or the step would uninstall every copy, and with them what other apps on the PC need.
     /// </summary>
     internal static (string Name, string Match) UninstallName(string entryName, string version)
     {
+        if (InstalledAppNames.StaysBesideOthers(entryName))
+        {
+            var runtime = InstalledAppNames.DetectionName(entryName, version).TrimEnd('*').TrimEnd();
+            return runtime.Contains('*') ? (runtime + "*", "Wildcard") : (runtime, string.Empty);
+        }
+
         var name = CleanProductName(entryName, string.Empty, version);
         if (name.Length == 0 || entryName.Contains(name, StringComparison.OrdinalIgnoreCase))
         {

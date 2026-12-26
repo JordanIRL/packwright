@@ -1053,6 +1053,11 @@ public sealed partial class RemovalPlan
             return (name, $"matching {name}");
         }
 
+        if (RuntimePattern(name) is { } runtime)
+        {
+            return runtime;
+        }
+
         var release = ReleaseInName().Matches(name).LastOrDefault(m => IsRelease(m.Groups["number"].Value, versions));
         // Packwright's suggested detection wildcard accounts for version suffixes. It is too broad
         // for removal, as "Agent*" also covers "Agent Helper". Preserve explicit custom wildcards.
@@ -1119,6 +1124,39 @@ public sealed partial class RemovalPlan
         var trademark = wildcard && (effectiveStem.Contains('*') || effectiveStem.Contains('?')) ? string.Empty : Trademark;
         return ($"{start}{Part(effectiveStem)}{trademark}{version}{end}(?: +\\((?:User|Machine|System|All Users)\\))?$", $"named {stem}" + (arch ? "" : suffixWithoutChannel));
     }
+
+    /// <summary>
+    /// A shared runtime only varies in what replaces it: a .NET runtime within its series, and Visual C++ in any version, both
+    /// for the same kind of processor. Null for any other app, and for a name that doesn't say which copy it means.
+    /// </summary>
+    private static (string Pattern, string Label)? RuntimePattern(string name)
+    {
+        var bare = name.Trim().TrimEnd('*').TrimEnd();
+        if (!InstalledAppNames.StaysBesideOthers(bare))
+        {
+            return null;
+        }
+
+        var version = RuntimeVersion().Match(bare);
+        var isDotNet = InstalledAppNames.IsDotNet(bare);
+        if (isDotNet && !version.Success)
+        {
+            return null;
+        }
+
+        var (before, after) = version.Success ? (bare[..version.Index], bare[(version.Index + version.Length)..]) : (bare, string.Empty);
+        var release = isDotNet ? version.Groups["dash"].Value + Escape(version.Groups["series"].Value) + @"(?:\.\d+)*" : string.Empty;
+        var tail = isDotNet ? string.Empty : @"(?:\s+-\s+\d+(?:\.\d+)*)?";
+        var kind = AnyArchitecture().IsMatch(bare) ? string.Empty : $"(?:{Architecture})?";
+        return ($"^{WildcardPart(before)}{release}{WildcardPart(after)}{kind}{tail}$",
+            $"named {before}{(isDotNet ? version.Groups["dash"].Value + version.Groups["series"].Value : string.Empty)}{after}");
+    }
+
+    [GeneratedRegex(@"(?<dash>\s+-\s+|\s+)(?<series>\d+\.\d+)(?:\.\d+)*\*?(?=\s|$)")]
+    private static partial Regex RuntimeVersion();
+
+    [GeneratedRegex(Architecture, RegexOptions.IgnoreCase)]
+    private static partial Regex AnyArchitecture();
 
     /// <summary>Allow legal forms of the same publisher, never a partial match on a single company word.</summary>
     public static string PublisherPattern(string? company) =>

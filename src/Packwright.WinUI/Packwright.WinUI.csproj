@@ -46,6 +46,10 @@
     <HoursBetweenUpdateChecks Condition="'$(HoursBetweenUpdateChecks)' == ''">0</HoursBetweenUpdateChecks>
   </PropertyGroup>
 
+  <!-- An MSIX package is called Packwright, from CN=Packwright, unless private\packaging.props sets PackageIdentityName,
+       PackagePublisher and PackagePublisherName. Git ignores that folder. -->
+  <Import Project="..\..\private\packaging.props" Condition="'$(WindowsPackageType)' == 'MSIX' and Exists('..\..\private\packaging.props')" />
+
   <!-- The package version follows <Version> in Directory.Build.props, so the package and the app can't drift apart.
        The fourth part is always 0. -->
   <Target Name="SetPackageVersionFromAppVersion"
@@ -55,12 +59,28 @@
            Text="Version '$(Version)' in Directory.Build.props must be three numbers, such as 1.1.0, to make the MSIX package version." />
     <PropertyGroup>
       <_VersionedAppxManifest>$(IntermediateOutputPath)Package.appxmanifest</_VersionedAppxManifest>
+      <_ManifestNamespace>&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;</_ManifestNamespace>
     </PropertyGroup>
     <Copy SourceFiles="@(AppxManifest)" DestinationFiles="$(_VersionedAppxManifest)" />
     <XmlPoke XmlInputPath="$(_VersionedAppxManifest)"
              Query="/m:Package/m:Identity/@Version"
              Value="$(Version).0"
-             Namespaces="&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;" />
+             Namespaces="$(_ManifestNamespace)" />
+    <XmlPoke Condition="'$(PackageIdentityName)' != ''"
+             XmlInputPath="$(_VersionedAppxManifest)"
+             Query="/m:Package/m:Identity/@Name"
+             Value="$(PackageIdentityName)"
+             Namespaces="$(_ManifestNamespace)" />
+    <XmlPoke Condition="'$(PackagePublisher)' != ''"
+             XmlInputPath="$(_VersionedAppxManifest)"
+             Query="/m:Package/m:Identity/@Publisher"
+             Value="$(PackagePublisher)"
+             Namespaces="$(_ManifestNamespace)" />
+    <XmlPoke Condition="'$(PackagePublisherName)' != ''"
+             XmlInputPath="$(_VersionedAppxManifest)"
+             Query="/m:Package/m:Properties/m:PublisherDisplayName"
+             Value="$(PackagePublisherName)"
+             Namespaces="$(_ManifestNamespace)" />
     <ItemGroup>
       <AppxManifest Remove="@(AppxManifest)" />
       <AppxManifest Include="$(_VersionedAppxManifest)" />

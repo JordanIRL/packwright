@@ -225,6 +225,10 @@ public class RemovalExecutionTests
                     if ($script:mode -eq 'ga') { return New-TestAcl 'SY' 'D:P(A;;GA;;;BU)(A;;FA;;;SY)' }
                     if ($script:mode -eq 'gw') { return New-TestAcl 'SY' 'D:P(A;;GW;;;AU)(A;;FA;;;SY)' }
                     if ($script:mode -eq 'empty') { return New-TestAcl 'SY' 'D:P' }
+                    # What Windows gives the root of a drive it formats, and the same plus the right to delete what's inside.
+                    if ($script:mode -eq 'root' -and $LiteralPath -match '^.:\\$') { return New-TestAcl 'SY' 'D:(A;OICIIO;SDGXGWGR;;;AU)(A;;0x1301bf;;;AU)(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)' }
+                    if ($script:mode -eq 'rootDelete' -and $LiteralPath -match '^.:\\$') { return New-TestAcl 'SY' 'D:(A;;0x1301ff;;;AU)(A;;FA;;;SY)' }
+                    if ($script:mode -eq 'folder' -and $LiteralPath -match '^.:\\[^\\]+$') { return New-TestAcl 'SY' 'D:(A;;0x1301bf;;;AU)(A;;FA;;;SY)' }
                     if ($script:mode -eq 'cis') { return New-TestAcl 'S-1-5-21-100-200-300-1001' 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)' }
                     return New-TestAcl 'SY' 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)'
                 }
@@ -256,6 +260,14 @@ public class RemovalExecutionTests
                 "cisSigned:$(Test-MachineExecutable $exe $rule)"
 
                 "cisNoRule:$(Test-MachineExecutable $exe $null)"
+
+                foreach ($script:mode in 'root', 'rootDelete', 'folder') { "${script:mode}:$(Test-MachineExecutable $exe $rule)" }
+
+                # A file in the root itself can be replaced there.
+                $script:mode = 'root'
+                $inRoot = [IO.Path]::GetPathRoot($tempDir) + 'uninst.exe'
+                function Get-Item([string]$LiteralPath, [switch]$Force, $ErrorAction) { [IO.FileInfo]::new($inRoot) | Add-Member -MemberType NoteProperty -Name Attributes -Value ([IO.FileAttributes]::Normal) -Force -PassThru }
+                "inRoot:$(Test-MachineExecutable $inRoot $rule)"
             }
             finally
             {
@@ -272,6 +284,10 @@ public class RemovalExecutionTests
                 "cisUnsigned:False",
                 "cisSigned:True",
                 "cisNoRule:False",
+                "root:True",
+                "rootDelete:False",
+                "folder:False",
+                "inRoot:False",
             ],
             results);
     }

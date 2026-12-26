@@ -2051,7 +2051,8 @@ public static class RemovalRemediation
                     }
                     # Delete, delete children, write ACL, take ownership, and unmapped GENERIC_ALL (0x10000000).
                     # Also check write access and unmapped GENERIC_WRITE (0x40000000) at the file and its parent.
-                    $mask = 0x100D0040
+                    # A drive's root can't be deleted, and a freshly formatted drive gives everyone who signs in that right.
+                    $mask = if ($depth -gt 0 -and !$item.Parent) { 0x100C0040 } else { 0x100D0040 }
                     if ($depth -lt 2) { $mask = $mask -bor 0x40000116 }
                     foreach ($ace in $rules)
                     {

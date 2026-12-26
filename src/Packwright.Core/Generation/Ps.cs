@@ -494,9 +494,27 @@ public static class Ps
             .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(s => s.Length > 0);
 
+    /// <summary>
+    /// True for text that is one variable, such as $files, or one $( ), and nothing else. In quotes, the items of a list in
+    /// it would become one text.
+    /// </summary>
+    public static bool IsOnlyVariable(string? value)
+    {
+        value = value?.Trim() ?? string.Empty;
+        return value switch
+        {
+            ['$', '(' or '{', ..] => TryMatchVariable(value, 0, out var end) && end == value.Length - 1,
+            ['$', '_' or (>= 'a' and <= 'z') or (>= 'A' and <= 'Z'), ..] => value.AsSpan(1).Count(':') <= 1 && value[^1] != ':' && value.Skip(1).All(c => c is '_' or ':' || char.IsLetterOrDigit(c)),
+            _ => false,
+        };
+    }
+
+    /// <summary>A value for a parameter that takes a list. A variable on its own goes in as it is, so that a list stays one.</summary>
+    public static string ListItem(string value) => IsOnlyVariable(value) ? value.Trim() : Quote(value);
+
     public static string QuoteList(IEnumerable<string> values)
     {
-        var items = values.Select(Quote).ToList();
+        var items = values.Select(ListItem).ToList();
         return items.Count switch
         {
             0 => "@()",

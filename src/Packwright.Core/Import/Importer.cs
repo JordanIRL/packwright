@@ -83,6 +83,7 @@ internal sealed partial class Importer
         }
 
         CarryOverVariables();
+        ReportFilesLeftBehind();
         foreach (var (_, _, step) in _project.AllSteps())
         {
             _result.StepCount++;
@@ -105,7 +106,7 @@ internal sealed partial class Importer
         var statements = AtTheTop(_ast.EndBlock?.Statements ?? [], deployment)
             .Where(s => s is AssignmentStatementAst or IfStatementAst or SwitchStatementAst or LoopStatementAst or TryStatementAst or PipelineAst
                 && !Contains(s, deployment) && !TextAt(s.Extent).Contains("AppDeployToolkitMain", StringComparison.OrdinalIgnoreCase))
-            .Select(s => (Names: ScriptVariables.SetBy(s).Select(ScriptSyntax.Restore).ToHashSet(StringComparer.OrdinalIgnoreCase), Statement: s))
+            .Select(s => (Names: ScriptVariables.SetBy(s).Concat(ChangedBy(s)).Select(ScriptSyntax.Restore).Where(n => !n.Equals("null", StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase), Statement: s))
             .ToList();
         foreach (var (_, statement) in statements.Where(s => s.Names.Count == 0 && s.Statement.Find(a => a is CommandAst { InvocationOperator: TokenKind.Dot }, searchNestedScriptBlocks: true) is not null))
         {
@@ -138,6 +139,14 @@ internal sealed partial class Importer
             var steps = _project.AllSteps().Where(s => s.Type == type).Select(s => s.Step).ToList();
             var needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var texts = new Queue<(string Text, bool IsStep)>(steps.SelectMany(TextsOf).Select(t => (t, true)));
+
+            // Everything that's started gets the environment variables, also when no step mentions them.
+            foreach (var (names, statement) in statements.Where(s => steps.Count > 0 && s.Names.Any(IsEnvironment)))
+            {
+                needed.UnionWith(names.Where(IsEnvironment));
+                texts.Enqueue((TextAt(statement.Extent), false));
+            }
+
             while (texts.TryDequeue(out var next))
             {
                 foreach (var name in UsedVariables(next.Text))
@@ -206,7 +215,86 @@ internal sealed partial class Importer
     /// <summary>A part of the script as it was written.</summary>
     private string TextAt(IScriptExtent extent) => _text[extent.StartOffset..extent.EndOffset];
 
-    private static IEnumerable<string> UsedVariables(string text) => UsedVariable().Matches(text).Select(m => m.Groups["name"].Value);
+    private static IEnumerable<string> UsedVariables(string text) =>
+        UsedVariable().Matches(text).Select(m => m.Groups["scope"].Value.Equals("env", StringComparison.OrdinalIgnoreCase) ? "env:" + m.Groups["name"].Value : m.Groups["name"].Value);
+
+    private static bool IsEnvironment(string name) => name.StartsWith("env:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What a statement changes without giving a variable a new value: $list in $list.Add('x'), and env:NAME in $env:NAME = 'x'.</summary>
+    private static IEnumerable<string> ChangedBy(StatementAst statement)
+    {
+        foreach (var call in statement.FindAll(a => a is InvokeMemberExpressionAst { Static: false, Expression: VariableExpressionAst }, searchNestedScriptBlocks: true).Cast<InvokeMemberExpressionAst>())
+        {
+            // In $b = $a.Trim() nothing happens to $a.
+            var use = call.Parent;
+            while (use is ConvertExpressionAst or ParenExpressionAst or CommandExpressionAst or PipelineAst)
+            {
+                use = use.Parent;
+            }
+
+            if (use is NamedBlockAst or StatementBlockAst or null || use is AssignmentStatementAst { Left: VariableExpressionAst { VariablePath.UserPath: var target } } && target.Equals("null", StringComparison.OrdinalIgnoreCase))
+            {
+                yield return ScriptVariables.Name(((VariableExpressionAst)call.Expression).VariablePath);
+            }
+        }
+
+        foreach (var assignment in statement.FindAll(a => a is AssignmentStatementAst, searchNestedScriptBlocks: true).Cast<AssignmentStatementAst>())
+        {
+            foreach (var variable in ScriptVariables.Targets(assignment.Left).Where(v => IsEnvironment(v.VariablePath.UserPath)))
+            {
+                yield return "env:" + ScriptVariables.Name(variable.VariablePath);
+            }
+        }
+    }
+
+    /// <summary>Only Files and SupportFiles are imported, so a script step that uses another file next to the script won't find it.</summary>
+    private void ReportFilesLeftBehind()
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var text in _project.AllSteps().SelectMany(s => TextsOf(s.Step)))
+        {
+            foreach (Match match in FileNextToScript().Matches(text))
+            {
+                var isQuoted = match.Index > 0 && text[match.Index - 1] == '"' || match.Groups["joined"].Success;
+                var file = match.Groups["file"].Success ? match.Groups["file"].Value : match.Groups["joined"].Value;
+                file = (isQuoted ? file : file.Split(' ', '\t')[0]).Trim().TrimEnd('\\', '/');
+                var folder = file.Split('\\', '/')[0];
+                if (folder.Length > 0 && !PackageFolders.Contains(folder) && !folder.StartsWith("PSAppDeployToolkit", StringComparison.OrdinalIgnoreCase) && files.Add(file))
+                {
+                    _result.Add(IssueSeverity.Warning, $"A script step uses {file} from the package's own folder, which wasn't imported. Add it to the support files under Installer & files, and change its path in the step.");
+                }
+            }
+        }
+    }
+
+    private static readonly HashSet<string> PackageFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Files", "SupportFiles", "Assets", "Config", "Strings", "AppDeployToolkit", "Invoke-AppDeployToolkit.ps1", "Invoke-AppDeployToolkit.exe", "Deploy-Application.ps1", "Deploy-Application.exe",
+    };
+
+    [GeneratedRegex(@"(?:\$\{?PSScriptRoot\}?|\$\(\$adtSession\.ScriptDirectory\)|\$adtSession\.ScriptDirectory|\$\{?scriptDirectory\}?)(?:[\\/]+(?<file>[^""'`$(){};|<>\r\n]+)|""?\s+(?:-ChildPath\s+)?['""][\\/]*(?<joined>[^""'`$\r\n]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FileNextToScript();
+
+    /// <summary>
+    /// What a variable holds when the script sets it once at its top and writes the value out, or else the value itself. For
+    /// settings, where a variable wouldn't work.
+    /// </summary>
+    private ExpressionAst? Known(ExpressionAst? value)
+    {
+        if (Unwrap(value) is not VariableExpressionAst { VariablePath: { IsDriveQualified: false } path })
+        {
+            return value;
+        }
+
+        var name = ScriptVariables.Name(path);
+        bool IsIt(Ast ast) => ast is VariableExpressionAst v && ScriptVariables.Name(v.VariablePath).Equals(name, StringComparison.OrdinalIgnoreCase);
+        var changes = _ast.FindAll(a => a is InvokeMemberExpressionAst { Static: false, Expression: var list, Member: StringConstantExpressionAst { Value: var method } } && IsIt(list) && method.ToLowerInvariant() is "add" or "addrange" or "insert" or "remove" or "removeat" or "clear"
+            || a is AssignmentStatementAst x && ScriptVariables.Targets(x.Left).Any(IsIt), searchNestedScriptBlocks: true).ToList();
+        return changes is [AssignmentStatementAst { Operator: TokenKind.Equals } only] && AssignedVariable(only.Left) is not null
+            && AtTheTop(_ast.EndBlock?.Statements ?? [], IsV3 ? ScriptImporter.FindV3DeploymentIf(_ast) : null).Contains(only)
+            && ScriptImporter.PureExpression(only.Right) is { } known && (Unwrap(known) is ConstantExpressionAst or ArrayLiteralAst or ArrayExpressionAst || BoolValue(known) is not null)
+            ? known : value;
+    }
 
     private static IEnumerable<string> TextsOf(Step step) => step.Values.Values.Append(step.Condition.Value).Append(step.Condition.Value2);
 
@@ -223,7 +311,7 @@ internal sealed partial class Importer
             && assignment.Right.Find(IsIt, searchNestedScriptBlocks: true) is null;
     }
 
-    [GeneratedRegex(@"(?<!`)[$@]\{?(?:(?<scope>script|global|local|private):)?(?<name>\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<!`)[$@]\{?(?:(?<scope>script|global|local|private|env):)?(?<name>\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UsedVariable();
 
     // ================================================================== v4
@@ -387,7 +475,7 @@ internal sealed partial class Importer
         foreach (var (keyAst, valueAst) in table.KeyValuePairs)
         {
             var key = keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text;
-            var value = ScriptImporter.PureExpression(valueAst);
+            var value = Known(ScriptImporter.PureExpression(valueAst));
             var text = value is null ? null : PlainText(value);
             switch (key.ToLowerInvariant())
             {
@@ -441,7 +529,7 @@ internal sealed partial class Importer
             return;
         }
 
-        foreach (var element in Elements(value))
+        foreach (var element in Elements(Known(value) ?? value).Select(e => Known(e) ?? e))
         {
             switch (element)
             {
@@ -554,7 +642,7 @@ internal sealed partial class Importer
                 continue;
             }
 
-            var value = ScriptImporter.PureExpression(assignment.Right);
+            var value = Known(ScriptImporter.PureExpression(assignment.Right));
             var text = value is null ? null : PlainText(value);
             switch (name.ToLowerInvariant())
             {
@@ -1472,6 +1560,12 @@ internal sealed partial class Importer
             && call.Positional.Count == 0 && OnlyArgs(call, "StatusMessage", "StatusMessageDetail", "StatusBarPercentage", "WindowLocation", "NotTopMost", "AllowMove")
             && (call.Arg("StatusBarPercentage") is null || ArgInt(call, "StatusBarPercentage") == 0))
         {
+            // What can't be read stays a script step.
+            if (new[] { "StatusMessage", "StatusMessageDetail", "WindowLocation" }.Any(n => call.Has(n) && ArgText(call, n) is null))
+            {
+                return null;
+            }
+
             var progress = _project.Experience.GetProgress(type);
             progress.Enabled = true;
             progress.StatusMessage = ArgText(call, "StatusMessage") ?? string.Empty;
@@ -1649,11 +1743,6 @@ internal sealed partial class Importer
                 return null;
             }
 
-            // In a field, several values in a variable would become one text.
-            if (catalogCommand?.Find(arg.Name)?.Type is { } takes && takes.EndsWith("[]", StringComparison.Ordinal) && !HoldsOneValue(arg.Value))
-            {
-                return null;
-            }
 
             var raw = definition.Id is "set-reg" && field.Name == "Value"
                 ? textList is not null ? string.Join('\n', textList) : RegistryValue(arg, ArgText(call, "Type"))
@@ -1662,7 +1751,9 @@ internal sealed partial class Importer
                     : definition.Id == "restart-prompt" && field.Name is "CountdownSeconds" or "CountdownNoHideSeconds" or "SilentCountdownSeconds"
                         ? SecondsOf(arg, allowBareInteger: true)?.ToString(CultureInfo.InvariantCulture)
                         : FieldValue(arg, field);
-            if (raw is null)
+
+            // A step leaves out an empty value, and INI files can need one.
+            if (raw is null || (raw.Length == 0 && field.Required && definition.Id != "set-reg") || (definition.Id == "ini-set" && field.Name == "Value" && raw != raw.Trim()))
             {
                 return null;
             }
@@ -1811,8 +1902,30 @@ internal sealed partial class Importer
     private bool ApplyWelcome(DeploymentType type, ParsedCall call, bool whenAppsToClose)
     {
         var o = new WelcomeOptions { Mode = whenAppsToClose ? WelcomeMode.WhenAppsToClose : WelcomeMode.Always };
-        foreach (var arg in call.Args)
+        void NotRead(ParsedArg a) => _result.Add(IssueSeverity.Warning, $"The welcome option -{a.Name} ({type}) couldn't be read from {(a.Value is null ? a.Raw : TextAt(a.Value.Extent))}. Set it under User experience → Welcome & apps.", a.Value?.Extent.StartLineNumber ?? 0);
+        bool On(ParsedArg a)
         {
+            if (a.Raw is null && a.Value is not null && BoolValue(a.Value) is null)
+            {
+                NotRead(a);
+            }
+
+            return SwitchOn(a);
+        }
+
+        T? Read<T>(ParsedArg a, T? value)
+        {
+            if (value is null)
+            {
+                NotRead(a);
+            }
+
+            return value;
+        }
+
+        foreach (var given in call.Args)
+        {
+            var arg = given with { Value = Known(given.Value) };
             switch (arg.Name.ToLowerInvariant())
             {
                 case "closeprocesses":
@@ -1830,37 +1943,37 @@ internal sealed partial class Importer
                     }
 
                     break;
-                case "silent": o.Silent = SwitchOn(arg); break;
-                case "allowdefer": o.AllowDefer = SwitchOn(arg); break;
-                case "allowdefercloseprocesses": o.AllowDeferOnlyWhenAppsOpen = SwitchOn(arg); break;
-                case "defertimes": o.DeferTimes = IntOf(arg); break;
-                case "deferdays": o.DeferDays = double.TryParse(TextOf(arg), NumberStyles.Float, CultureInfo.InvariantCulture, out var days) ? days : null; break;
-                case "deferdeadline": o.DeferDeadline = ParseDate(TextOf(arg)); break;
-                case "deferruninterval": o.DeferRunIntervalMinutes = SecondsOf(arg) is { } s ? Math.Max(1, s / 60) : null; break;
-                case "closeprocessescountdown": o.CloseProcessesCountdown = SecondsOf(arg, allowBareInteger: true); break;
-                case "forcecloseprocessescountdown": o.ForceCloseProcessesCountdown = SecondsOf(arg, allowBareInteger: true); break;
-                case "forcecountdown": o.ForceCountdown = SecondsOf(arg, allowBareInteger: true); break;
-                case "prompttosave": o.PromptToSave = SwitchOn(arg); break;
-                case "persistprompt": o.PersistPrompt = SwitchOn(arg); break;
-                case "continueonprocessclosure": o.ContinueOnProcessClosure = SwitchOn(arg); break;
-                case "blockexecution": o.BlockExecution = SwitchOn(arg); break;
-                case "minimizewindows": o.MinimizeWindows = SwitchOn(arg); break;
+                case "silent": o.Silent = On(arg); break;
+                case "allowdefer": o.AllowDefer = On(arg); break;
+                case "allowdefercloseprocesses": o.AllowDeferOnlyWhenAppsOpen = On(arg); break;
+                case "defertimes": o.DeferTimes = Read(arg, IntOf(arg)); break;
+                case "deferdays": o.DeferDays = Read<double?>(arg, double.TryParse(TextOf(arg), NumberStyles.Float, CultureInfo.InvariantCulture, out var days) ? days : null); break;
+                case "deferdeadline": o.DeferDeadline = Read(arg, ParseDate(TextOf(arg))); break;
+                case "deferruninterval": o.DeferRunIntervalMinutes = Read<int?>(arg, SecondsOf(arg) is { } s ? Math.Max(1, s / 60) : null); break;
+                case "closeprocessescountdown": o.CloseProcessesCountdown = Read(arg, SecondsOf(arg, allowBareInteger: true)); break;
+                case "forcecloseprocessescountdown": o.ForceCloseProcessesCountdown = Read(arg, SecondsOf(arg, allowBareInteger: true)); break;
+                case "forcecountdown": o.ForceCountdown = Read(arg, SecondsOf(arg, allowBareInteger: true)); break;
+                case "prompttosave": o.PromptToSave = On(arg); break;
+                case "persistprompt": o.PersistPrompt = On(arg); break;
+                case "continueonprocessclosure": o.ContinueOnProcessClosure = On(arg); break;
+                case "blockexecution": o.BlockExecution = On(arg); break;
+                case "minimizewindows": o.MinimizeWindows = On(arg); break;
                 case "nominimizewindows":
-                    if (SwitchOn(arg))
+                    if (On(arg))
                     {
                         o.MinimizeWindows = false;
                     }
 
                     break;
-                case "allowminimize": o.AllowMinimize = SwitchOn(arg); break;
-                case "hideclosebutton": o.HideCloseButton = SwitchOn(arg); break;
-                case "nottopmost": o.NotTopMost = SwitchOn(arg); break;
-                case "allowmove": o.AllowMove = SwitchOn(arg); break;
-                case "windowlocation": o.WindowLocation = TextOf(arg) ?? string.Empty; break;
-                case "checkdiskspace": o.CheckDiskSpace = SwitchOn(arg); break;
-                case "requireddiskspace": o.RequiredDiskSpaceMB = IntOf(arg); break;
+                case "allowminimize": o.AllowMinimize = On(arg); break;
+                case "hideclosebutton": o.HideCloseButton = On(arg); break;
+                case "nottopmost": o.NotTopMost = On(arg); break;
+                case "allowmove": o.AllowMove = On(arg); break;
+                case "windowlocation": o.WindowLocation = Read(arg, TextOf(arg)) ?? string.Empty; break;
+                case "checkdiskspace": o.CheckDiskSpace = On(arg); break;
+                case "requireddiskspace": o.RequiredDiskSpaceMB = Read(arg, IntOf(arg)); break;
                 case "customtext" or "custommessage": break;
-                case "custommessagetext": SetIfValue(TextOf(arg), v => _project.Experience.WelcomeCustomMessage = Ps.UnescapeVariables(v)); break;
+                case "custommessagetext": SetIfValue(Read(arg, TextOf(arg)), v => _project.Experience.WelcomeCustomMessage = Ps.UnescapeVariables(v)); break;
                 default:
                     _result.Add(IssueSeverity.Warning, $"The welcome option -{arg.Name} ({type}) isn't available in Packwright and was not imported.", arg.Value?.Extent.StartLineNumber ?? 0);
                     break;
@@ -1935,6 +2048,12 @@ internal sealed partial class Importer
 
                 if (call.Arg("IgnoreExitCodes") is { } ignore && TextOf(ignore) is { } codes)
                 {
+                    // 3.x takes one text with commas in it, and only the device knows what a variable holds.
+                    if (Ps.ContainsVariable(codes))
+                    {
+                        return false;
+                    }
+
                     call.Set("IgnoreExitCodes", codes);
                 }
 
@@ -1947,6 +2066,11 @@ internal sealed partial class Importer
 
                 if (call.Arg("IgnoreExitCodes") is { } ignoreCodes && TextOf(ignoreCodes) is { } list)
                 {
+                    if (Ps.ContainsVariable(list))
+                    {
+                        return false;
+                    }
+
                     call.Set("IgnoreExitCodes", list);
                 }
 
@@ -1992,7 +2116,7 @@ internal sealed partial class Importer
                 call.Set("ApplicationType", "MSI");
                 break;
             case "show-installationwelcome":
-                if (call.Arg("CloseProcesses") is { } apps && TextOf(apps) is { } appList)
+                if (call.Arg("CloseProcesses") is { } apps && TextOf(apps with { Value = Known(apps.Value) }) is { } appList && !Ps.ContainsVariable(appList))
                 {
                     call.Set("CloseProcesses", appList);
                 }
@@ -2280,6 +2404,25 @@ internal sealed partial class Importer
             var isCopyFile = nameAst.Value.Equals("Copy-File", StringComparison.OrdinalIgnoreCase)
                 || nameAst.Value.Equals("Copy-FileToUserProfiles", StringComparison.OrdinalIgnoreCase);
             var sawWaitSwitch = false;
+
+            // "true", or what the script says decides it.
+            string? carriesOn = null;
+            bool Has(string name) => command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            void Replace(int from, int to, string replacement)
+            {
+                if (replacement.Length == 0)
+                {
+                    // Also remove the space in front of the parameter.
+                    while (from > start && _text[from - 1] == ' ')
+                    {
+                        from--;
+                    }
+                }
+
+                edits.Add((from, to - from, replacement));
+                removed.Add((from, to));
+            }
+
             var v4Name = isEdge
                 ? (command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase) && (p.Argument is null || BoolValue(p.Argument) != false)) ? "Remove-ADTEdgeExtension" : "Add-ADTEdgeExtension")
                 : map.V4Name;
@@ -2290,6 +2433,24 @@ internal sealed partial class Importer
                 if (elements[i] is not CommandParameterAst parameter)
                 {
                     continue;
+                }
+
+                var value = parameter.Argument ?? (i + 1 < elements.Count && elements[i + 1] is ExpressionAst following && !IsSwitch(nameAst.Value, parameter.ParameterName) ? following : null);
+                if (value is not null && map.BoolParameters.Contains(parameter.ParameterName) && BoolValue(value) is { } isOn && V3Bools.TryGetValue(parameter.ParameterName, out var switches))
+                {
+                    Replace(parameter.Extent.StartOffset, value.Extent.EndOffset, isOn ? switches.On : switches.Off);
+                    continue;
+                }
+
+                if (value is not null && RewriteV3Value(nameAst.Value, parameter.ParameterName, value) is { } rewritten)
+                {
+                    edits.Add((value.Extent.StartOffset, value.Extent.EndOffset - value.Extent.StartOffset, rewritten));
+                }
+                else if (value is not null && parameter.Argument is null && map.BoolParameters.Contains(parameter.ParameterName)
+                    && _catalog.Get(v4Name)?.Find(map.Parameters.TryGetValue(parameter.ParameterName, out var renamed) ? renamed ?? string.Empty : parameter.ParameterName)?.IsSwitch == true)
+                {
+                    // It's a switch now, which only takes a value after a colon.
+                    edits.Add((parameter.Extent.EndOffset, value.Extent.StartOffset - parameter.Extent.EndOffset, ":"));
                 }
 
                 var isEdgeActionSwitch = isEdge && (parameter.ParameterName.Equals("Add", StringComparison.OrdinalIgnoreCase) || parameter.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase));
@@ -2303,6 +2464,11 @@ internal sealed partial class Importer
                 {
                     continue;
                 }
+                else if (parameter.ParameterName.Equals("PassThru", StringComparison.OrdinalIgnoreCase) && _catalog.Get(v4Name)?.Find("PassThru") is not null)
+                {
+                    // A step has no use for what comes back, but a script can.
+                    continue;
+                }
 
                 if (to is null)
                 {
@@ -2313,8 +2479,6 @@ internal sealed partial class Importer
                         argument = next;
                     }
 
-                    var removeStart = parameter.Extent.StartOffset;
-                    var removeEnd = argument?.Extent.EndOffset ?? parameter.Extent.EndOffset;
                     var replacement = string.Empty;
                     if (isCopyContinueParam)
                     {
@@ -2323,9 +2487,13 @@ internal sealed partial class Importer
                             replacement = "-ContinueFileCopyOnError";
                         }
                     }
-                    else if (parameter.ParameterName.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase) && argument is not null && BoolValue(argument) == true)
+                    else if (parameter.ParameterName.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase) && argument is not null)
                     {
-                        replacement = "-ErrorAction SilentlyContinue";
+                        carriesOn = BoolValue(argument) switch { true => "true", false => carriesOn, null => RewriteV3(argument.Extent) };
+                    }
+                    else if (parameter.ParameterName.Equals("ExitOnProcessFailure", StringComparison.OrdinalIgnoreCase) && argument is not null && BoolValue(argument) == false)
+                    {
+                        carriesOn = "true";
                     }
                     else if (isRunAsUser && parameter.ParameterName.Equals("RunLevel", StringComparison.OrdinalIgnoreCase))
                     {
@@ -2364,17 +2532,7 @@ internal sealed partial class Importer
                         }
                     }
 
-                    if (replacement.Length == 0)
-                    {
-                        // Also remove the space in front of the parameter.
-                        while (removeStart > start && _text[removeStart - 1] == ' ')
-                        {
-                            removeStart--;
-                        }
-                    }
-
-                    edits.Add((removeStart, removeEnd - removeStart, replacement));
-                    removed.Add((removeStart, removeEnd));
+                    Replace(parameter.Extent.StartOffset, argument?.Extent.EndOffset ?? parameter.Extent.EndOffset, replacement);
                 }
                 else if (!to.Equals(parameter.ParameterName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -2385,6 +2543,51 @@ internal sealed partial class Importer
             if (isRunAsUser && !sawWaitSwitch)
             {
                 edits.Add((command.Extent.EndOffset, 0, " -NoWait"));
+            }
+
+            // It only ever removed MSI apps, and many functions carried on after an error unless they were told not to.
+            if (nameAst.Value.Equals("Remove-MSIApplications", StringComparison.OrdinalIgnoreCase))
+            {
+                edits.Add((command.Extent.EndOffset, 0, " -ApplicationType 'MSI'"));
+            }
+
+            if (map.ContinueOnErrorByDefault && !Has("ContinueOnError") && !Has("ErrorAction"))
+            {
+                carriesOn = "true";
+            }
+
+            if (carriesOn is null)
+            {
+                continue;
+            }
+
+            // With -ErrorAction alone, 4.x still stops for some errors, such as a program that isn't there.
+            StatementAst? statement = command.Parent is PipelineAst { PipelineElements.Count: 1 } pipeline ? pipeline.Parent as AssignmentStatementAst ?? (StatementAst)pipeline : null;
+            if (statement?.Parent is not (NamedBlockAst or StatementBlockAst) || statement.Extent.StartOffset < start || statement.Extent.EndOffset > end || v4Name.StartsWith("Get-", StringComparison.OrdinalIgnoreCase))
+            {
+                edits.Add((command.Extent.EndOffset, 0, carriesOn == "true" ? " -ErrorAction SilentlyContinue" : $" -ErrorAction $(if ({carriesOn}) {{ 'SilentlyContinue' }} else {{ 'Stop' }})"));
+                continue;
+            }
+
+            var setsExitCode = StepEmitter.ProcessCommand().IsMatch(v4Name);
+            string[] before = setsExitCode ? [StepEmitter.SaveExitCode] : [];
+            string[] after =
+            [
+                .. carriesOn == "true" ? Array.Empty<string>() : [$"if (!({carriesOn})) {{ throw }}"],
+                .. setsExitCode ? [StepEmitter.RestoreExitCode] : Array.Empty<string>(),
+                $"Write-ADTLogEntry -Message \"{v4Name} failed and was skipped: $($_.Exception.Message)\" -Severity 2",
+            ];
+            var indent = _text[(_text.LastIndexOf('\n', Math.Max(0, statement.Extent.StartOffset - 1)) + 1)..statement.Extent.StartOffset];
+            if (string.IsNullOrWhiteSpace(indent))
+            {
+                var line = "\n" + indent;
+                edits.Add((statement.Extent.StartOffset, 0, $"try{line}{{{string.Concat(before.Select(b => $"{line}    {b}"))}{line}    "));
+                edits.Add((statement.Extent.EndOffset, 0, $"{line}}}{line}catch{line}{{{string.Concat(after.Select(a => $"{line}    {a}"))}{line}}}"));
+            }
+            else
+            {
+                edits.Add((statement.Extent.StartOffset, 0, $"try {{ {string.Concat(before.Select(b => b + "; "))}"));
+                edits.Add((statement.Extent.EndOffset, 0, $" }} catch {{ {string.Join("; ", after)} }}"));
             }
         }
 
@@ -2410,7 +2613,7 @@ internal sealed partial class Importer
         // Discard edits nested inside a wider removal/replacement so offsets never overlap.
         var nonOverlapping = new List<(int Start, int Length, string Replacement)>();
         var lastEnd = -1;
-        foreach (var edit in edits.OrderBy(e => e.Start).ThenByDescending(e => e.Length))
+        foreach (var edit in edits.OrderBy(e => e.Start).ThenBy(e => e.Length > 0).ThenByDescending(e => e.Length))
         {
             if (edit.Start < lastEnd)
             {
@@ -2429,6 +2632,47 @@ internal sealed partial class Importer
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>True or false for these in 3.x is a switch, or the lack of one, in 4.x.</summary>
+    private static readonly Dictionary<string, (string On, string Off)> V3Bools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["TopMost"] = (string.Empty, "-NotTopMost"),
+        ["NoSilentRestart"] = (string.Empty, "-SilentRestart"),
+        ["ExitOnTimeout"] = (string.Empty, "-NoExitOnTimeout"),
+        ["UseRobocopy"] = ("-FileCopyMode 'Robocopy'", "-FileCopyMode 'Native'"),
+        ["ExcludeSystemProfiles"] = (string.Empty, "-IncludeSystemProfiles"),
+        ["ExcludeServiceProfiles"] = (string.Empty, "-IncludeServiceProfiles"),
+        ["ExecuteForCurrentUser"] = (string.Empty, "-NoExecuteForCurrentUser"),
+    };
+
+    /// <summary>A value that 4.x takes in another form: a list where 3.x had one text with commas or semicolons in it.</summary>
+    private string? RewriteV3Value(string command, string parameter, ExpressionAst value)
+    {
+        if (command.Equals("Set-ItemPermission", StringComparison.OrdinalIgnoreCase))
+        {
+            return parameter.Equals("Method", StringComparison.OrdinalIgnoreCase) && Unwrap(value) is StringConstantExpressionAst { Value: var method }
+                ? Ps.Literal(Regex.Replace(method, "^(Add|Set|Reset|Remove)(Specific|All)?$", "$1AccessRule$2", RegexOptions.IgnoreCase)) : null;
+        }
+
+        var separator = !command.StartsWith("Execute-", StringComparison.OrdinalIgnoreCase) ? null
+            : parameter.ToLowerInvariant() switch { "ignoreexitcodes" => ",", "transform" or "patch" => ";", _ => null };
+        if (separator is null)
+        {
+            return null;
+        }
+
+        switch (Unwrap(value))
+        {
+            case StringConstantExpressionAst text:
+                var items = ScriptSyntax.Restore(text.Value).Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                return items.Length > 1 ? string.Join(", ", items.Select(Ps.Literal)) : null;
+            case ConstantExpressionAst or ArrayLiteralAst or ArrayExpressionAst:
+            case ExpandableStringExpressionAst expandable when !expandable.Extent.Text.Contains(separator, StringComparison.Ordinal):
+                return null;
+            default:
+                return $"({RewriteV3(value.Extent)} -split '{separator}')";
+        }
     }
 
     private static bool HasAncestor<T>(Ast ast, Type? stopAt = null)
@@ -2597,7 +2841,7 @@ internal sealed partial class Importer
         {
             var key = k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text;
             var val = ScriptImporter.PureExpression(v) is { } ve ? Scalar(ve) : null;
-            if (val is null || val.Contains('\n') || val != val.Trim() || key.Contains('='))
+            if (val is null || val.Contains('\n') || val != val.Trim() || key.Contains('=') || key.StartsWith('#') || key != key.Trim())
             {
                 return null;
             }
@@ -2627,7 +2871,7 @@ internal sealed partial class Importer
                 // The field takes hexadecimal numbers, and 10 in a script is ten.
                 var items = value is ConvertExpressionAst { Type.TypeName: var name } convert && name.FullName.ToLowerInvariant() is "byte[]" or "system.byte[]" ? Elements(convert.Child) : Elements(value);
                 var bytes = items.Select(i => Unwrap(i) is ConstantExpressionAst { Value: int and >= 0 and <= 255 and var number } ? $"0x{number:X2}" : null).ToList();
-                return bytes.Contains(null) ? null : string.Join(", ", bytes);
+                return !bytes.Contains(null) ? string.Join(", ", bytes) : value is VariableExpressionAst or MemberExpressionAst ? Scalar(value) : null;
             case "multistring":
                 // A field with one item on each line can't hold them all. Without variables, TextList takes care of those.
                 return ListOf(value) is { } list && !list.Any(NeedsLiteralList) ? string.Join('\n', list) : null;
@@ -2824,7 +3068,7 @@ internal sealed partial class Importer
         var items = new List<string>();
         foreach (var element in Elements(value))
         {
-            if (!HoldsOneValue(element) || Scalar(element) is not { } text)
+            if (Scalar(element) is not { } text)
             {
                 return null;
             }
@@ -2835,34 +3079,6 @@ internal sealed partial class Importer
         return items;
     }
 
-    private static readonly HashSet<string> ToolkitLists = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "_", "PSItem", "args", "input", "Error", "Matches", "envLogicalDrives", "LoggedOnUserSessions", "usersLoggedOn",
-        "AppProcessesToClose", "AppSuccessExitCodes", "AppRebootExitCodes", "DefaultMspFiles",
-    };
-
-    /// <summary>False for a variable that can hold several values, because the script makes it a list or doesn't say what it is.</summary>
-    private bool HoldsOneValue(ExpressionAst? value)
-    {
-        switch (Unwrap(value))
-        {
-            case VariableExpressionAst { VariablePath: var path }:
-                var name = ScriptVariables.Name(path);
-                return path.IsDriveQualified || (!ToolkitLists.Contains(name) && (ScriptVariables.IsProvided(name) || (IsV3 && V3CommandMap.Variables.ContainsKey(name)) || IsOnlyEverText(name)));
-            case MemberExpressionAst { Expression: VariableExpressionAst { VariablePath: var owner }, Member: StringConstantExpressionAst { Value: var member } }:
-                return ScriptVariables.Name(owner).Equals("adtSession", StringComparison.OrdinalIgnoreCase) && !ToolkitLists.Contains(member);
-            default:
-                return true;
-        }
-    }
-
-    private bool IsOnlyEverText(string name)
-    {
-        var assignments = _ast.FindAll(a => a is AssignmentStatementAst x && ScriptVariables.Targets(x.Left).Any(v => ScriptVariables.Name(v.VariablePath).Equals(name, StringComparison.OrdinalIgnoreCase)), searchNestedScriptBlocks: true)
-            .Cast<AssignmentStatementAst>().ToList();
-        return assignments.Count > 0 && assignments.All(a => a.Operator == TokenKind.Equals && AssignedVariable(a.Left) is not null
-            && Unwrap(ScriptImporter.PureExpression(a.Right)) is ConstantExpressionAst or ExpandableStringExpressionAst);
-    }
 
     private string? IntListText(ExpressionAst? value) => value is not null && ListOf(value) is { } list && list.All(v => int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) ? string.Join(", ", list) : null;
 
@@ -2891,7 +3107,7 @@ internal sealed partial class Importer
             UnaryExpressionAst { TokenKind: TokenKind.Plus } u when Unwrap(u.Child) is ConstantExpressionAst { Value: int or long or double } pos =>
                 Convert.ToString(pos.Value, CultureInfo.InvariantCulture),
             VariableExpressionAst v when v.VariablePath.UserPath.ToLowerInvariant() is "true" or "false" or "null" => null,
-            VariableExpressionAst v => "$" + v.VariablePath.UserPath,
+            VariableExpressionAst v => v.VariablePath.UserPath.All(c => c is '_' or ':' || char.IsLetterOrDigit(c)) ? "$" + v.VariablePath.UserPath : $"${{{v.VariablePath.UserPath}}}",
             MemberExpressionAst { Static: false, Expression: VariableExpressionAst, Member: StringConstantExpressionAst } m when !m.Extent.Text.Contains('"') && !m.Extent.Text.Contains('\'') => $"$({m.Extent.Text})",
             _ => null,
         };

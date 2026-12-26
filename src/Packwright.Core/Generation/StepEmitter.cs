@@ -124,7 +124,7 @@ public static partial class StepEmitter
     }
 
     [GeneratedRegex(@"\b(?:Start-ADTMs[ip]Process|Start-ADTProcess|Uninstall-ADTApplication|Invoke-PackwrightMsi|Invoke-PackwrightProcess)(?:AsUser)?\b", RegexOptions.IgnoreCase)]
-    private static partial Regex ProcessCommand();
+    internal static partial Regex ProcessCommand();
 
     /// <summary>The command and parameters a standard step passes, for validation.</summary>
     public static (string Command, List<(string Name, string Value)> Parameters)? GetInvocation(Step step)

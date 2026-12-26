@@ -1903,7 +1903,9 @@ public static class StepCatalog
                 return quote(value);
             case "MultiString":
                 var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-                return $"@({string.Join(", ", parts.Select(Ps.Quote))})";
+                return $"@({string.Join(", ", parts.Select(Ps.ListItem))})";
+            case "Binary" or "None" when !literal && Ps.IsOnlyVariable(value):
+                return value.Trim();
             case "Binary" or "None":
                 var bytes = new List<string>();
                 foreach (var token in value.Split([',', ' ', '\t', '\r', '\n', '-'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -1950,7 +1952,7 @@ public static class StepCatalog
 
             var raw = step.Get(field.Name);
             var formatted = step.Type == "remove-reg" && step.GetBool("LiteralData") && field.Name is ("LiteralPath" or "Name") && raw.Length > 0
-                ? Ps.Literal(raw) : FormatValue(field, raw);
+                ? Ps.Literal(raw) : TakesList(def, field) && Ps.IsOnlyVariable(raw) ? raw.Trim() : FormatValue(field, raw);
             if (formatted is null)
             {
                 continue;
@@ -1961,6 +1963,14 @@ public static class StepCatalog
 
         return result;
     }
+
+    /// <summary>
+    /// True for a field with one line of text whose parameter takes a list, such as the arguments of a process. Not for the
+    /// log, where a variable that's empty would end the deployment.
+    /// </summary>
+    private static bool TakesList(StepDefinition def, FieldDefinition field) =>
+        field.Kind is FieldKind.Text or FieldKind.Path && def.Id != "log" && def.Command is { } command
+        && PsadtCommandCatalog.Default.Get(command)?.Find(field.Parameter!)?.Type.EndsWith("[]", StringComparison.Ordinal) == true;
 
     /// <summary>Converts a raw field value into a PowerShell argument. Null means "omit the parameter".</summary>
     public static string? FormatValue(FieldDefinition field, string raw)

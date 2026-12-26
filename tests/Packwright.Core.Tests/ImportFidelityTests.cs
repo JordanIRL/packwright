@@ -327,10 +327,163 @@ public class ImportFidelityTests
     [Fact]
     public void ListsReachTheToolkitAsTheyWere()
     {
-        string[] values = ["$list", "@($list)", "$one", "@($one, 'x')", "'a', 'b'", "@('a, b', 'c d')", "@(Get-Items)", "@('a'; Get-Items)", "@($list + 'x')", "$cfg.Items", "\"$one\\x\"", "@('a;b')"];
+        string[] values = ["${env:ProgramFiles(x86)}", "$list", "@($list)", "$one", "@($one, 'x')", "'a', 'b'", "@('a, b', 'c d')", "@(Get-Items)", "@('a'; Get-Items)", "@($list + 'x')", "$cfg.Items", "\"$one\\x\"", "@('a;b')"];
         string[] commands = ["Remove-ADTFile -LiteralPath", "Remove-ADTFile -Path", "Copy-ADTFile -Destination 'C:\\x' -Path", "Block-ADTAppExecution -Processes", "Start-ADTProcess -FilePath 'a.exe' -ArgumentList", "Start-ADTProcess -FilePath 'a.exe' -IgnoreExitCodes"];
         string[] codes = ["$codes", "0, 3010", "@(Get-Codes)", "@(0; Get-Codes)", "5", "@($codes)", "@(0, $codes[0])"];
         ArriveUnchanged([.. commands.SelectMany(c => values.Select(v => $"{c} {v}")), .. codes.Select(c => $"Start-ADTProcess -FilePath 'a.exe' -SuccessExitCodes {c}")]);
+    }
+
+    [Fact]
+    public void AToolkit3CommandDoesTheSameInAScriptStepAsInAStepOfItsOwn()
+    {
+        string[] commands =
+        [
+            "Remove-MSIApplications -Name $product", "Remove-MSIApplications -Name 'Contoso' -Exact", "Remove-MSIApplications -Name 'Contoso' -ContinueOnError $false",
+            "Remove-File -Path $files", "Remove-File -Path 'C:\\a.txt' -ContinueOnError $false", "Copy-File -Path $files -Destination 'C:\\x'", "Copy-File -Path 'a' -Destination 'C:\\x' -UseRobocopy $false",
+            "Copy-File -Path \"$dirFiles\\a.txt\" -Destination ${env:ProgramFiles(x86)}", "Remove-Folder -Path $folder", "New-Folder -Path $folder",
+            "Execute-Process -Path 'a.exe' -Parameters $arguments -IgnoreExitCodes '1,2'", "Execute-Process -Path 'a.exe' -IgnoreExitCodes '*'", "Execute-Process -Path 'a.exe' -ContinueOnError $true", "Execute-Process -Path 'a.exe' -ExitOnProcessFailure $false",
+            "Execute-MSI -Action 'Install' -Path 'a.msi' -Transform 'a.mst;b.mst' -AddParameters $arguments", "Execute-MSI -Action 'Repair' -Path 'a.msi' -RepairFromSource $true", "Execute-MSI -Action 'Install' -Path 'a.msi' -IgnoreExitCodes '1,2'",
+            "Set-RegistryKey -Key 'HKLM\\SOFTWARE\\Contoso' -Name 'a' -Value $files -Type 'MultiString'", "Set-RegistryKey -Key 'HKLM\\SOFTWARE\\Contoso' -Name 'a' -Value 'b'", "Set-IniValue -FilePath 'C:\\x.ini' -Section 'a' -Key 'b' -Value 'c'",
+            "Remove-FileFromUserProfiles -Path 'a' -ExcludeSystemProfiles $false", "Stop-ServiceAndDependencies -Name 'Contoso'", "Set-ItemPermission -Path 'C:\\x' -User 'Users' -Permission 'Modify' -Method 'Add'",
+        ];
+        const string top = "$product = $appName + ' x'\r\n$files = 'C:\\a.txt', 'C:\\b c.txt'\r\n$folder = Join-Path 'C:\\Contoso' 'x'\r\n$arguments = '/D={0}' -f 'x'\r\n$arguments += ' /S'";
+
+        // Every toolkit command shows what it gets, and whether an error in it would end the deployment.
+        const string stubs = """
+            $adtSession = [pscustomobject]@{ AppName = 'Contoso'; DirFiles = 'C:\Files'; AppRebootExitCodes = @(3010) } | Add-Member -PassThru ScriptMethod GetExitCode { 0 } | Add-Member -PassThru ScriptMethod SetExitCode { }
+            function Write-ADTLogEntry { }
+            function Resolve-ADTErrorRecord { }
+            foreach ($name in 'Uninstall-ADTApplication', 'Remove-ADTFile', 'Copy-ADTFile', 'Remove-ADTFolder', 'New-ADTFolder', 'Start-ADTProcess', 'Start-ADTMsiProcess', 'Set-ADTRegistryKey', 'Set-ADTIniValue', 'Remove-ADTFileFromUserProfiles', 'Stop-ADTServiceAndDependencies', 'Set-ADTItemPermission') {
+                Set-Item "function:$name" {
+                    $given = @{}; for ($i = 0; $i -lt $args.Count; $i++) {
+                        if ("$($args[$i])" -notmatch '^-[A-Za-z]+:?$') { throw "$($args[$i]) has no name" }
+                        $next = if ($i + 1 -lt $args.Count) { $args[$i + 1] }
+                        $parameter = "$($args[$i])".Trim('-', ':')
+                        $given[$parameter] = if ($i + 1 -lt $args.Count -and "$next" -notmatch '^-[A-Za-z]+:?$') { (@($next) | ForEach-Object { "<$_>" }) -join ''; $i++ } else { '<True>' } }
+                    $carriesOn = $given['ErrorAction'] -eq '<SilentlyContinue>'; $given.Remove('ErrorAction')
+                    $script:shown += "$($MyInvocation.MyCommand.Name) " + (($given.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' ')
+                    if (!$carriesOn) { throw 'stop' } }
+            }
+
+            """;
+        string Shown(IEnumerable<Step> steps)
+        {
+            using var ps = PowerShell.Create(InitialSessionState.CreateDefault());
+            return string.Join('\n', ps.AddScript(stubs + "$shown = @()\ntry {\n" + string.Join('\n', steps.SelectMany(s => StepEmitter.Emit(s))) + "\n$shown += 'went on' } catch { $shown += \"$_\" }\n$shown").Invoke().Select(o => o?.ToString()));
+        }
+
+        var changed = new List<string>();
+        foreach (var command in commands)
+        {
+            var step = Import(TestPaths.V3Template, command, top).Project.Install;
+            var script = Import(TestPaths.V3Template, "$null = 'something that is no step'\r\n" + command, top).Project.Install;
+            Assert.NotEqual("custom", Assert.Single(step.Main).Type);
+            Assert.Equal("custom", Assert.Single(script.Main).Type);
+            var (one, other) = (Shown(step.Pre.Concat(step.Main)), Shown(script.Pre.Concat(script.Main)));
+            if (one != other || !one.Contains("-ADT"))
+            {
+                changed.Add($"{command}\n  step:   {one}\n  script: {other}\n  {script.Main[0].Get("Script")}");
+            }
+        }
+
+        Assert.True(changed.Count == 0, string.Join("\n\n", changed));
+
+        // In the middle of something else, and when the script decides it.
+        string Rewritten(string line) => Assert.Single(Import(TestPaths.V3Template, "$null = 'x'\r\n" + line, top).Project.Install.Main).Get("Script").Split('\n', 2)[1];
+        Assert.Equal("$found = Get-ADTRegistryKey -LiteralPath 'HKLM\\SOFTWARE\\Contoso' -ErrorAction SilentlyContinue", Rewritten("$found = Get-RegistryKey -Key 'HKLM\\SOFTWARE\\Contoso'"));
+        Assert.Equal("foreach ($f in $files) { try { Remove-ADTFile -Path $f } catch { Write-ADTLogEntry -Message \"Remove-ADTFile failed and was skipped: $($_.Exception.Message)\" -Severity 2 } }", Rewritten("foreach ($f in $files) { Remove-File -Path $f }"));
+        Assert.Equal("try\n{\n    " + StepEmitter.SaveExitCode + "\n    $r = Start-ADTProcess -FilePath 'a.exe' -PassThru\n}\ncatch\n{\n    if (!($go)) { throw }\n    " + StepEmitter.RestoreExitCode
+            + "\n    Write-ADTLogEntry -Message \"Start-ADTProcess failed and was skipped: $($_.Exception.Message)\" -Severity 2\n}", Rewritten("$r = Execute-Process -Path 'a.exe' -PassThru -ContinueOnError $go"));
+    }
+
+    [Theory]
+    [InlineData("$msiArgs = 'INSTALLDIR=\"' + $dir + '\"'")]
+    [InlineData("$msiArgs = '/D={0}' -f $dir")]
+    [InlineData("$msiArgs = '/S'\r\n$msiArgs += ' /D=C:\\x'")]
+    [InlineData("$msiArgs = Join-Path $envProgramFiles 'Contoso'")]
+    [InlineData("$msiArgs = $dir.TrimEnd('\\')")]
+    [InlineData("$msiArgs = $appVersion")]
+    [InlineData("$msiArgs = 'a', 'b c'")]
+    public void AVariableInAStepIsNoReasonForAScript(string set)
+    {
+        var project = Import(TestPaths.V3Template, "Execute-MSI -Action Install -Path 'agent.msi' -AddParameters $msiArgs\r\nCopy-File -Path $msiArgs -Destination 'C:\\x'\r\nRemove-Folder -Path $msiArgs", "$dir = 'C:\\x'\r\n" + set).Project;
+        Assert.Equal(["msi", "copy-file", "remove-folder"], project.Install.Main.Select(s => s.Type));
+        Assert.All(project.Install.Main, s => Assert.Contains(" $msiArgs", string.Join("\n", StepEmitter.Emit(s, includeComment: false))));
+        var again = ScriptImporter.ImportText(ScriptGenerator.Generate(project)).Project;
+        Assert.Equal(project.Install.Main.Select(s => string.Join(";", s.Values)), again.Install.Main.Select(s => string.Join(";", s.Values)));
+    }
+
+    [Theory]
+    [InlineData("$files", true)]
+    [InlineData(" $script:files ", true)]
+    [InlineData("${env:ProgramFiles(x86)}", true)]
+    [InlineData("$($cfg.Items)", true)]
+    [InlineData("$env:TEMP", true)]
+    [InlineData("$files\\x", false)]
+    [InlineData("$a $b", false)]
+    [InlineData("$(1) $(2)", false)]
+    [InlineData("$($a", false)]
+    [InlineData("`$files", false)]
+    [InlineData("$", false)]
+    [InlineData("$5", false)]
+    [InlineData("files", false)]
+    [InlineData("", false)]
+    public void OnlyAVariableOnItsOwnGoesInWithoutQuotes(string text, bool isVariable) => Assert.Equal(isVariable, Ps.IsOnlyVariable(text));
+
+    [Fact]
+    public void WelcomeOptionsInVariablesAreReadOrPointedOut()
+    {
+        const string top = "[string]$closeApps = 'excel,winword=Microsoft Word'\r\n[int]$countdown = 300\r\n$defer = $true\r\n$times = Get-Times";
+        var text = File.ReadAllText(TestPaths.V3Template);
+        var start = text.IndexOf("Show-InstallationWelcome", StringComparison.Ordinal);
+        text = text[..start] + "Show-InstallationWelcome -CloseApps $closeApps -CloseAppsCountdown $countdown -AllowDefer:$defer -DeferTimes $times" + text[text.IndexOfAny(['\r', '\n'], start)..];
+        text = text.Insert(text.IndexOf("##* Do not modify section below", StringComparison.Ordinal), top + "\r\n");
+        var result = ScriptImporter.ImportText(text);
+
+        // The template closes one app itself when it uninstalls.
+        Assert.Equal(["excel", "winword", "iexplore"], result.Project.Experience.ProcessesToClose.Select(p => p.Name));
+        Assert.Equal((300, true, null), (result.Project.Experience.InstallWelcome.CloseProcessesCountdown, result.Project.Experience.InstallWelcome.AllowDefer, result.Project.Experience.InstallWelcome.DeferTimes));
+        Assert.Contains("-DeferTimes (Install) couldn't be read from $times", Assert.Single(result.Messages, m => m.Message.Contains("welcome option")).Message);
+
+        // Without a value of its own, the variable is no app.
+        result = ScriptImporter.ImportText(text.Replace("[string]$closeApps = 'excel,winword=Microsoft Word'", "$closeApps = Get-Apps"));
+        Assert.Equal(["iexplore"], result.Project.Experience.ProcessesToClose.Select(p => p.Name));
+        Assert.Contains(result.Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("The apps to close couldn't be read from $closeApps"));
+    }
+
+    [Fact]
+    public void WhatFillsAListOrTheEnvironmentAtTheTopComesAlong()
+    {
+        const string top = "$features = New-Object System.Collections.ArrayList\r\n[void]$features.Add('Core')\r\n$null = $features.Add('Help')\r\n$opts = @{ LANG = 'en' }\r\n$opts.Add('KEY', 'ABC')\r\n$other = $features.Count\r\n$env:SEE_MASK_NOZONECHECKS = 1";
+        var pre = Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"/f=$($features -join ',') /key=$($opts.KEY)\"", top).Project.Install.Pre;
+        Assert.Equal(top.Replace("\r\n", "\n").Replace("$other = $features.Count\n", string.Empty), Assert.Single(pre).Get("Script"));
+    }
+
+    [Theory]
+    [InlineData("$cfg = . \"$PSScriptRoot\\Get-Config.ps1\"", "Get-Config.ps1")]
+    [InlineData("$cfg = Get-Content (Join-Path $PSScriptRoot 'My Settings.json')", "My Settings.json")]
+    [InlineData("$cfg = Get-Content $PSScriptRoot\\data\\a.txt -Raw", "data\\a.txt")]
+    [InlineData("$cfg = Get-Content \"$PSScriptRoot\\SupportFiles\\a.txt\"", null)]
+    public void AFileThatIsNotImportedIsPointedOut(string set, string? file)
+    {
+        var messages = Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"$cfg\"", set).Messages.Where(m => m.Message.Contains("the package's own folder")).ToList();
+        if (file is null)
+        {
+            Assert.Empty(messages);
+        }
+        else
+        {
+            Assert.Contains($"uses {file} from", Assert.Single(messages).Message);
+        }
+    }
+
+    [Fact]
+    public void AnIniValueThatIsEmptyOrPaddedStaysAsItIs()
+    {
+        foreach (var value in new[] { "''", "' c '" })
+        {
+            Assert.Contains($"-Value {value}", Assert.Single(Import(TestPaths.V4Template, $"Set-ADTIniValue -FilePath 'C:\\x.ini' -Section 'a' -Key 'b' -Value {value}").Project.Install.Main).Get("Script"));
+        }
     }
 
     [Fact]

@@ -95,8 +95,6 @@ internal static class ScriptVariables
         _ => [],
     };
 
-    /// <summary>True for a variable that PowerShell, the deployment script or the toolkit sets.</summary>
-    public static bool IsProvided(string name) => Provided.Contains(name);
 
     /// <summary>Set-Variable and New-Variable, and parameters such as -OutVariable.</summary>
     private static IEnumerable<string> SetByCommand(CommandAst command)

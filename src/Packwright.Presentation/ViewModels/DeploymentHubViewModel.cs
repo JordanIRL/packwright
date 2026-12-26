@@ -61,11 +61,11 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
 
     public bool IsScriptTab => SelectedTab == DeploymentHubTab.Script;
 
-    public string InstallTabLabel => $"Install ({Install.StepCount})";
+    public string InstallTabLabel => $"Install ({CountSteps(DeploymentType.Install)})";
 
-    public string UninstallTabLabel => $"Uninstall ({Uninstall.StepCount})";
+    public string UninstallTabLabel => $"Uninstall ({CountSteps(DeploymentType.Uninstall)})";
 
-    public string RepairTabLabel => $"Repair ({Repair.StepCount})";
+    public string RepairTabLabel => $"Repair ({CountSteps(DeploymentType.Repair)})";
 
     public bool InstallHasErrors => HasIssue(IssueArea.Install, IssueSeverity.Error);
 
@@ -218,6 +218,9 @@ public sealed partial class DeploymentHubViewModel : PageViewModel
         DeploymentHubTab.Upgrade => Upgrade,
         _ => Script,
     };
+
+    /// <summary>Counts in the project, as a tab only lists the steps that other pages added once it's opened.</summary>
+    private int CountSteps(DeploymentType type) => _session.Project.AllSteps().Count(s => s.Type == type);
 
     private bool HasIssue(IssueArea area, IssueSeverity severity) =>
         _session.Issues.Any(i => i.Area == area && i.Severity == severity);

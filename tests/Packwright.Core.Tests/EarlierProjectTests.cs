@@ -216,6 +216,23 @@ public class EarlierProjectTests
     }
 
     [Fact]
+    public async Task TheTabsCountTheStepsAFixAddsBeforeTheyreOpened()
+    {
+        using var app = new AppHarness();
+        var project = await app.CreateAsync(TestPaths.NsisExe);
+        app.OpenFlow(DeploymentType.Install);
+        var hub = Assert.IsType<DeploymentHubViewModel>(app.Vm.CurrentPage);
+        Assert.Equal(("Install (1)", "Uninstall (1)"), (hub.InstallTabLabel, hub.UninstallTabLabel));
+        (project.Files[0].Analysis!.ProductName, project.Files[0].Analysis!.CompanyName) = ("XAMPP", "Apache Friends");
+        app.Vm.RefreshSession(force: true);
+
+        app.Vm.GoToSection("overview");
+        app.Vm.Fix(Assert.Single(app.Vm.Session!.Issues, i => i.Fix?.Label == "Add steps"));
+        app.OpenFlow(DeploymentType.Install);
+        Assert.Equal((1, 1), (project.Install.Post.Count, project.Uninstall.Pre.Count));
+        Assert.Equal(("Install (2)", "Uninstall (2)", "Repair (0)"), (hub.InstallTabLabel, hub.UninstallTabLabel, hub.RepairTabLabel));
+    }
+    [Fact]
     public async Task AnUninstallStepAddedByHandWaitsFromTheStart()
     {
         using var app = new AppHarness();

@@ -151,6 +151,7 @@ internal static class InstallerWriter
     {
         var texts = Enumerable.Repeat(string.Empty, 30).ToArray();
         (texts[0], texts[1], texts[2], texts[4], texts[9], texts[10], texts[14]) = (name, nameWithVersion, id, publisher, version, folder, uninstallName);
+        (texts[24], texts[25]) = ("yes", "yes");
         return texts;
     }
 

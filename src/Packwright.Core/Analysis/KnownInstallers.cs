@@ -50,7 +50,7 @@ public sealed class KnownInstaller
         static bool Match(string? pattern, params string[] values) =>
             pattern is null || values.Any(v => !string.IsNullOrWhiteSpace(v) && Regex.IsMatch(v, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
 
-        return Match(Product, analysis.ProductName, analysis.FileDescription)
+        return Match(Product, analysis.ProductName, analysis.FileDescription, ProjectFactory.CleanProductName(analysis.ProductName, string.Empty, analysis.BestVersion))
             && Match(File, analysis.FileName)
             && Match(Company, analysis.CompanyName, analysis.Manufacturer);
     }

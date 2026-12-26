@@ -104,7 +104,12 @@ public sealed partial class InstallerUpdate
     {
         var app = Updated.App;
         static string Product(InstallerAnalysis a) => ProjectFactory.CleanProductName(a.BestName, "", a.BestVersion);
-        if (!Same(Product(old), Product(fresh)) || !Same(old.BestPublisher, fresh.BestPublisher))
+
+        // Another release of Packwright can read the same app's name and publisher differently. The file's own details, or an
+        // MSIX's identity, still say whether it's the same app.
+        var alike = old.Reader != fresh.Reader && (old.Kind == InstallerKind.Msix
+            || (old.FileDescription.Length > 0 && Same(old.FileDescription, fresh.FileDescription) && Same(old.CompanyName, fresh.CompanyName)));
+        if (!alike && (!Same(Product(old), Product(fresh)) || !Same(old.BestPublisher, fresh.BestPublisher)))
         {
             Changes.Add(new("Product", old.BestName, fresh.BestName));
             Changes.Add(new("Publisher", old.BestPublisher, fresh.BestPublisher));
@@ -129,7 +134,9 @@ public sealed partial class InstallerUpdate
         }
         else
         {
-            if (Version.TryParse(old.BestVersion, out var previous) && Version.TryParse(fresh.BestVersion, out var selected) && selected < previous)
+            // Earlier releases took a bundle's own version, such as 3001.25.3551.0, for the app's.
+            var numbered = old.BundleVersion is null && fresh.BundleVersion is not null ? fresh.ProvisionedVersion : fresh.BestVersion;
+            if (Version.TryParse(old.BestVersion, out var previous) && Version.TryParse(numbered, out var selected) && selected < previous)
             {
                 Warnings.Add("This installer is older than the current one.");
             }
@@ -144,9 +151,9 @@ public sealed partial class InstallerUpdate
             }
         }
 
-        if (old.Kind == InstallerKind.Msi && !SameCode(old.ProductCode, fresh.ProductCode))
+        if (old.Kind is InstallerKind.Msi or InstallerKind.Exe && CodeOf(old).Length > 0 && !SameCode(CodeOf(old), CodeOf(fresh)))
         {
-            Changes.Add(new("Product code", old.ProductCode, fresh.ProductCode));
+            Changes.Add(new("Product code", CodeOf(old), CodeOf(fresh)));
         }
 
         if (!Same(old.Architecture, fresh.Architecture))
@@ -166,17 +173,22 @@ public sealed partial class InstallerUpdate
         }
     }
 
+    /// <summary>The app's product code: an MSI's own, or the one an EXE says its MSI has, as Adobe Reader's does.</summary>
+    private static string CodeOf(InstallerAnalysis a) => a.Kind == InstallerKind.Msi ? a.ProductCode
+        : a.Entry is { WindowsInstaller: true } entry ? entry.Key : string.Empty;
+
     private void UpdateSteps(PackageFile file, string previousTarget, InstallerAnalysis old)
     {
         var fresh = file.Analysis!;
         var linkedInstall = false;
         var review = false;
-        var newCode = old.Kind == InstallerKind.Msi && DetectionSuggestions.IsProductCode(old.ProductCode)
-            && !SameCode(old.ProductCode, fresh.ProductCode);
+        var (oldCode, freshCode) = (CodeOf(old), CodeOf(fresh));
+        var newCode = DetectionSuggestions.IsProductCode(oldCode) && !SameCode(oldCode, freshCode)
+            && (old.Kind == InstallerKind.Msi || DetectionSuggestions.IsProductCode(freshCode));
         var newPath = !Same(previousTarget, file.RelativeTarget);
         bool MentionsOldTarget(string value) =>
             (newPath && previousTarget.Length > 0 && value.Replace('/', '\\').Contains(previousTarget, StringComparison.OrdinalIgnoreCase))
-            || (newCode && value.Contains(old.ProductCode.Trim('{', '}'), StringComparison.OrdinalIgnoreCase));
+            || (newCode && value.Contains(oldCode.Trim('{', '}'), StringComparison.OrdinalIgnoreCase));
 
         foreach (var (type, _, step) in Updated.AllSteps())
         {
@@ -199,9 +211,9 @@ public sealed partial class InstallerUpdate
 
             // Pre-install removal of an earlier release must still target the earlier code.
             if (newCode && type is DeploymentType.Uninstall or DeploymentType.Repair
-                && step.Type is "msi" or "msi-user" or "uninstall-app" && SameCode(step.Get("ProductCode"), old.ProductCode))
+                && step.Type is "msi" or "msi-user" or "uninstall-app" && SameCode(step.Get("ProductCode"), oldCode))
             {
-                step.Set("ProductCode", fresh.ProductCode);
+                step.Set("ProductCode", freshCode);
                 changed = true;
             }
 
@@ -235,9 +247,17 @@ public sealed partial class InstallerUpdate
             && DetectionSuggestions.Default(Updated, file) is { } fallback)
         {
             // An MSI code learned from winget or Sandbox belongs to the old EXE.
-            rules[0] = fallback.Rule;
-            RulesChanged++;
-            Warnings.Add("Detection will use Installed apps until a product code is confirmed for this EXE.");
+            if (!DetectionSuggestions.SameRule(rules[0], fallback.Rule))
+            {
+                rules[0] = fallback.Rule;
+                RulesChanged++;
+            }
+
+            if (fallback.Rule.Kind != DetectionKind.Msi)
+            {
+                Warnings.Add("Detection will use Installed apps until a product code is confirmed for this EXE.");
+            }
+
             return;
         }
 

@@ -16,7 +16,7 @@ public static class InstallerAnalyzer
     public static InstallerAnalysis Analyze(string path)
     {
         var info = new FileInfo(path);
-        var result = new InstallerAnalysis { FileName = info.Name, FileSize = info.Exists ? info.Length : 0 };
+        var result = new InstallerAnalysis { FileName = info.Name, FileSize = info.Exists ? info.Length : 0, Reader = InstallerAnalysis.CurrentReader };
         var ext = info.Extension.ToLowerInvariant();
 
         try
@@ -266,7 +266,7 @@ public static class InstallerAnalyzer
             ReadAppxManifest(zip, manifest, result, keepIdentity: true);
             return true;
         }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException)
         {
             return false;
         }
@@ -417,7 +417,7 @@ public static class InstallerAnalyzer
             result.ProductVersion = package.Version.Length > 0 ? package.Version : result.ProductVersion;
             result.Manufacturer = package.Publisher;
         }
-        else if (facts?.Entry is { } entry)
+        else if (facts?.Packed is null && facts?.Entry is { } entry)
         {
             result.ProductName = entry.DisplayName;
             result.ProductVersion = CleanVersion(entry.DisplayVersion) is { Length: > 0 } version ? version : result.ProductVersion;

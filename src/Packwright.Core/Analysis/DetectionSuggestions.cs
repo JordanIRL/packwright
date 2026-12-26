@@ -248,7 +248,36 @@ public static partial class DetectionSuggestions
     /// earlier versions of Packwright left them on.
     /// </summary>
     public static bool IsFilledIn(PackageProject project, DetectionRule rule) =>
-        Create(project, rule.Kind) is { IsFilled: true } fill && SameRule(fill.Rule, rule, ignoreTrailingZeros: true);
+        (Create(project, rule.Kind) is { IsFilled: true } fill && SameRule(fill.Rule, rule, ignoreTrailingZeros: true)) || IsFilledInEarlier(project, rule);
+
+    /// <summary>
+    /// True for the rule a release from before Packwright read installers' own entries filled in. It got the name in other
+    /// ways, so the same installer gives another one now.
+    /// </summary>
+    private static bool IsFilledInEarlier(PackageProject project, DetectionRule rule)
+    {
+        if (rule.Kind is not (DetectionKind.UninstallEntry or DetectionKind.Script) || InstallerSwitches.MainInstaller(project) is not { Analysis: { Reader: 0, Kind: InstallerKind.Exe or InstallerKind.Msi } a } installer)
+        {
+            return false;
+        }
+
+        var current = UninstallEntry(project, installer).Rule;
+        string[] names =
+        [
+            current.DisplayName,
+            ProjectFactory.EarlierProductName(a.EarlierName, a.EarlierVersion) + "*",
+            .. a.InstalledApp is { DisplayName.Length: > 0 } seen ? [EarlierWildcard(seen.DisplayName, seen.DisplayVersion)] : Array.Empty<string>(),
+            .. a.Winget is { DisplayName.Length: > 0 } w ? [EarlierWildcard(w.DisplayName, w.Version)] : Array.Empty<string>(),
+        ];
+        string[] versions = [current.MinimumVersion, FirstNonEmpty(a.InstalledApp?.DisplayVersion, project.App.Version, a.EarlierVersion)];
+        return (from name in names.Distinct(StringComparer.OrdinalIgnoreCase)
+                from version in versions.Distinct(StringComparer.Ordinal)
+                select new DetectionRule { Kind = DetectionKind.UninstallEntry, DisplayName = name, PublisherFilter = current.PublisherFilter, MinimumVersion = version, Operator = ComparisonOperator.GreaterThanOrEqual })
+            .Any(earlier => SameRule(rule.Kind == DetectionKind.Script ? ScriptFor(project, earlier) : earlier, rule, ignoreTrailingZeros: true));
+    }
+
+    private static string EarlierWildcard(string name, string version) =>
+        InstalledAppNames.DetectionName(name, version, keepSeries: false) is var earlier && earlier.EndsWith('*') ? earlier : earlier + "*";
 
     /// <summary>True for a rule with nothing to look for yet, because Packwright had nothing to fill in.</summary>
     public static bool IsBlank(DetectionRule rule) => rule.Kind switch
@@ -273,7 +302,8 @@ public static partial class DetectionSuggestions
     {
         var installer = InstallerSwitches.MainInstaller(project);
         return project.Detection.Rules is [var only] && Default(project, installer) is { Rule: var original }
-            && (SameRule(original, only, ignoreTrailingZeros: true) || SameRule(EarlierDefault(project, installer!.Analysis!, original), only));
+            && (SameRule(original, only, ignoreTrailingZeros: true) || SameRule(EarlierDefault(project, installer!.Analysis!, original), only)
+                || (original.Kind == only.Kind && IsFilledInEarlier(project, only)));
     }
 
     /// <summary>
@@ -984,7 +1014,7 @@ public static partial class DetectionSuggestions
             DetectionKind.UninstallEntry => Same(a.DisplayName, b.DisplayName),
             DetectionKind.File => Same(a.Path, b.Path) && Same(a.Item, b.Item),
             DetectionKind.Registry => Same(a.Path, b.Path) && (Same(a.Item, b.Item) || (IsAppsEntry(a) && IsAppsEntry(b))),
-            _ => Same(a.Script, b.Script),
+            _ => Same(DetectionScriptGenerator.Comparable(a.Script), DetectionScriptGenerator.Comparable(b.Script)),
         };
     }
 

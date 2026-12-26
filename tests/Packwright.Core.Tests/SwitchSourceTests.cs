@@ -329,19 +329,25 @@ public class WingetCatalogTests
     }
 
     [Fact]
-    public async Task APackageWithTheInstallersVersionBeatsOneFoundEarlier()
+    public async Task AnotherAppWithTheSameVersionNumberIsNotTakenForThisOne()
     {
         var repo = new FakeRepo();
-        foreach (var (id, version) in new[] { ("Notes", "3.0.0"), ("NotesPro", "2.4.1") })
+        void Add(string path, string id, string version)
         {
-            repo.Folders[$"manifests/c/Contoso/{id}"] = [version];
-            repo.Files[$"manifests/c/Contoso/{id}/{version}/Contoso.{id}.installer.yaml"] = $"PackageIdentifier: Contoso.{id}\nPackageVersion: {version}\nInstallerType: exe\nInstallerSwitches:\n  Silent: /quiet\nInstallers:\n- Architecture: x64\n";
+            repo.Folders[path] = [version];
+            repo.Files[$"{path}/{version}/{id}.installer.yaml"] = $"PackageIdentifier: {id}\nPackageVersion: {version}\nInstallerType: exe\nInstallerSwitches:\n  Silent: /quiet\nInstallers:\n- Architecture: x64\n";
         }
 
-        var a = new InstallerAnalysis { Kind = InstallerKind.Exe, FileName = "notes.exe", ProductName = "Notes", Manufacturer = "Contoso", ProductVersion = "2.4.1" };
-        Assert.Equal("Contoso.NotesPro", (await WingetCatalog.FindAsync(a, null, repo, ["Contoso.Notes", "Contoso.NotesPro"])).Id);
-        a.ProductVersion = "9.0";
-        Assert.Equal("Contoso.Notes", (await WingetCatalog.FindAsync(a, null, repo, ["Contoso.Notes", "Contoso.NotesPro"])).Id);
+        Add("manifests/c/Contoso/Notes", "Contoso.Notes", "1.1");
+        Add("manifests/c/Contoso/NotesServer", "Contoso.NotesServer", "1.2");
+        Add("manifests/c/Contoso/Stack/8/1", "Contoso.Stack.8.1", "8.1.25");
+        Add("manifests/c/Contoso/Stack/8/2", "Contoso.Stack.8.2", "8.2.12");
+        InstallerAnalysis App(string name, string version) => new() { Kind = InstallerKind.Exe, FileName = "setup.exe", ProductName = name, Manufacturer = "Contoso", ProductVersion = version };
+
+        var finding = await WingetCatalog.FindAsync(App("Notes", "1.2"), null, repo, ["Contoso.NotesServer", "Contoso.Notes"]);
+        Assert.Equal(("Contoso.Notes", false), (finding.Id, finding.VersionMatched));
+        finding = await WingetCatalog.FindAsync(App("Stack", "8.2.12"), null, repo, ["Contoso.Stack.8.1", "Contoso.Stack.8.2"]);
+        Assert.Equal(("Contoso.Stack.8.2", true), (finding.Id, finding.VersionMatched));
     }
 
     [Theory]
@@ -374,6 +380,19 @@ public class WingetCatalogTests
 
         Assert.Equal("/S /allusers", a.SilentInstallArgs);
         Assert.Contains(a.Notes, n => n.Contains("only lists this file for one user", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(Confidence.Medium, false, "/silent /launch=0")]
+    [InlineData(Confidence.High, true, "/silent /launch=0")]
+    [InlineData(Confidence.High, false, "-y")]
+    public void SwitchesListedForTheExactFileBeatAGuess(Confidence framework, bool forOneUser, string expected)
+    {
+        var a = new InstallerAnalysis { Kind = InstallerKind.Exe, Framework = InstallerFramework.SevenZipSfx, SilentInstallArgs = "-y" };
+        a.SwitchCandidates.Add(new SwitchCandidate { Install = "-y", Source = SwitchSource.Framework, Confidence = framework });
+        WingetCatalog.Apply(a, new WingetFinding { Found = true, ExactFile = true, VersionMatched = true, SwitchesListed = true, Id = "Contoso.Notes", Version = "1.0", InstallerType = "exe", Scope = "user", Silent = "/silent /launch=0" }, forOneUser);
+
+        Assert.Equal(expected, a.SilentInstallArgs);
     }
 
     [Fact]

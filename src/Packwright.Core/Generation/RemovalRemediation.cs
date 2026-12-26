@@ -2149,7 +2149,13 @@ public static class RemovalRemediation
                 {
                     $file = Expand-CopyPath -Path $command.FilePath -Hive $Copy.Hive
                     if (!$file -or $file -notmatch '^[a-z]:\\[^:]+\.exe$') { continue }
-                    if (!(Test-Path -LiteralPath $file -PathType Leaf -ErrorAction SilentlyContinue)) { continue }
+                    if (!(Test-Path -LiteralPath $file -PathType Leaf -ErrorAction SilentlyContinue))
+                    {
+                        # A 32-bit installer that ran as System wrote System32, but Windows put its files in SysWOW64.
+                        $redirected = $file -replace '\\system32\\(?=config\\systemprofile\\)', '\SysWOW64\'
+                        if ($redirected -eq $file -or !(Test-Path -LiteralPath $redirected -PathType Leaf -ErrorAction SilentlyContinue)) { continue }
+                        $file = $redirected
+                    }
                     if (!$Copy.Hive -and !(Test-MachineExecutable $file $Copy.Rule))
                     {
                         Write-Log "Skipped an unprotected or unreadable uninstaller: $file"

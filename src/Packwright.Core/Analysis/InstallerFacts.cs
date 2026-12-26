@@ -24,17 +24,44 @@ internal sealed partial record InstallerFacts
 
     private static readonly InstallerFacts None = new();
 
+    /// <summary>
+    /// Whatever goes wrong while reading only means knowing less about the app. The file's own details and the kind of
+    /// installer still come from elsewhere.
+    /// </summary>
     public static InstallerFacts Read(string path, PeInfo pe)
     {
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
-            return Read(stream, pe);
+            return Checked(Read(stream, pe));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception)
         {
             return None;
         }
+    }
+
+    /// <summary>Leaves out texts Installed apps couldn't show, which are damaged or made up.</summary>
+    internal static InstallerFacts Checked(InstallerFacts facts)
+    {
+        static string Text(string text) => UntrustedData.IsText(text) ? text : string.Empty;
+        static PackedApp? App(PackedApp? app) => app is null || !UntrustedData.IsText(app.Name) ? null
+            : new PackedApp(app.Name, Text(app.Version), Text(app.Publisher), Text(app.EntryName));
+        if (facts.Entry is { } entry)
+        {
+            entry.Key = Text(entry.Key);
+            entry.DisplayVersion = Text(entry.DisplayVersion);
+            entry.Publisher = Text(entry.Publisher);
+        }
+
+        var vendor = App(facts.VendorPackage);
+        return facts with
+        {
+            Entry = UntrustedData.IsText(facts.Entry?.DisplayName) ? facts.Entry : null,
+            Packed = App(facts.Packed),
+            VendorPackage = vendor,
+            VendorFramework = vendor is null ? InstallerFramework.None : facts.VendorFramework,
+        };
     }
 
     private static InstallerFacts Read(Stream stream, PeInfo pe)
@@ -70,11 +97,12 @@ internal sealed partial record InstallerFacts
             return new InstallerFacts { VendorPackage = dell, VendorFramework = InstallerFramework.DellUpdatePackage };
         }
 
-        return SelfExtractor.TryRead(stream, pe.OverlayOffset) is { } packed ? new InstallerFacts { Packed = packed } : None;
+        return SelfExtractor.TryRead(stream, pe.OverlayOffset) is not { } packed ? None : new InstallerFacts
+        {
+            Packed = packed,
+            Entry = packed.EntryName.Length == 0 ? null : new DeclaredEntry { DisplayName = packed.EntryName, DisplayVersion = packed.Version, Publisher = packed.Publisher, Source = "the app inside it" },
+        };
     }
-
-    [GeneratedRegex(@"^(?<name>DisplayName|SetupFiles|ProductCode)=(?<value>.*?)\s*$", RegexOptions.Multiline)]
-    private static partial Regex AdobeSetting();
 
     /// <summary>AcroRdrDCx64Upd2600322210_MUI.msp brings 26.003.22210.</summary>
     [GeneratedRegex(@"Upd(?<major>\d{2})(?<minor>\d{3})(?<build>\d{5})(?!\d)")]
@@ -89,7 +117,7 @@ internal sealed partial record InstallerFacts
 
     internal static InstallerFacts? AdobePackage(string settings, bool x64)
     {
-        var values = AdobeSetting().Matches(settings).GroupBy(m => m.Groups["name"].Value).ToDictionary(g => g.Key, g => g.First().Groups["value"].Value.Trim());
+        var values = UntrustedData.Settings(settings);
         var name = AdobeTrack().Replace(values.GetValueOrDefault("DisplayName", string.Empty), string.Empty);
 
         // Acrobat and the free Reader share one 64-bit installer and its name. Only Reader's files are called AcroRdr.
@@ -160,7 +188,7 @@ internal sealed partial record InstallerFacts
 
     private static string? ReadText(Stream stream, string type, string? name = null)
     {
-        if (PeInfo.FindResource(stream, type, name) is not { Size: > 4 and <= 8 << 20 } found)
+        if (PeInfo.FindResource(stream, type, name) is not { Size: > 4 and <= 2 << 20 } found)
         {
             return null;
         }

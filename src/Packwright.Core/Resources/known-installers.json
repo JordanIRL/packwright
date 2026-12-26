@@ -81,7 +81,7 @@
     "notes": [ "Npcap can't be installed silently with its free licence. Install it separately with an Npcap OEM licence, or leave it out." ] },
   { "app": "Greenshot", "product": "^Greenshot", "install": "/VERYSILENT /NORESTART /SUPPRESSMSGBOXES", "uninstall": "/VERYSILENT /NORESTART",
     "processes": [ "Greenshot" ] },
-  { "app": "Dell Command | Update", "product": "Dell Command", "company": "Dell", "install": "/s", "uninstall": "", "uninstallType": "MSI" },
+  { "app": "Dell Command | Update", "product": "Dell Command \\| Update", "company": "Dell", "install": "/s", "uninstall": "", "uninstallType": "MSI" },
   { "app": "Lenovo System Update", "product": "System Update", "company": "Lenovo", "install": "/VERYSILENT /NORESTART", "uninstall": "/VERYSILENT /NORESTART" },
   { "app": "NordPass", "product": "^NordPass$", "install": "/S", "uninstall": "/S",
     "publishers": [ "NordPass Team", "Nord Security", "NordSec", "NordPass", "Tefincom" ],

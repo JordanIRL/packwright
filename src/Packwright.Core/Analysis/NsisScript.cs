@@ -13,6 +13,11 @@ namespace Packwright.Core.Analysis;
 internal sealed partial class NsisScript
 {
     private const int MaxHeaderBytes = 64 << 20;
+
+    /// <summary>How much text to decode in all. Texts can refer to each other, so a small script could ask for gigabytes.</summary>
+    private const int MaxDecodedCharacters = 32 << 20;
+
+    private const int MaxKeyLength = 512;
     private const int EntryBytes = 28;
     private const uint CurrentUser = 0x80000001;
     private const uint LocalMachine = 0x80000002;
@@ -28,6 +33,8 @@ internal sealed partial class NsisScript
     private readonly int _language = -1;
     private readonly int _languageEnd;
     private readonly bool _unicode;
+    private readonly bool _usesLowCodes;
+    private int _decoded;
 
     private NsisScript(byte[] header, bool is64Bit)
     {
@@ -46,15 +53,29 @@ internal sealed partial class NsisScript
         }
 
         _unicode = header[_strings] == 0 && header[_strings + 1] == 0;
+        var texts = header.AsSpan(_strings, _stringsEnd - _strings);
+
+        // NSIS 3 puts characters from 1 to 4 before the number of a variable, a folder or a text in another language.
+        _usesLowCodes = _unicode
+            ? System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(texts).IndexOfAnyInRange('\u0001', '\u0004') >= 0
+            : texts.IndexOfAnyInRange((byte)1, (byte)4) >= 0;
+
         var next = Block(5).Offset;
-        if (languageCount > 0 && languages > 0 && next > languages && next <= header.Length)
+        if (languageCount > 0 && languages > 0 && next > languages && next <= header.Length && (next - languages) / languageCount is >= 10 and var size)
         {
             // Every table has the same size and starts with its language. English reads best here.
-            var size = (next - languages) / languageCount;
-            var tables = Enumerable.Range(0, languageCount).Select(i => languages + (i * size)).ToList();
-            var english = tables.FirstOrDefault(t => BitConverter.ToUInt16(header, t) == 1033, tables[0]);
-            _language = english + 10;
-            _languageEnd = english + size;
+            var table = languages;
+            for (var i = 0; i < languageCount; i++)
+            {
+                if (BitConverter.ToUInt16(header, languages + (i * size)) == 1033)
+                {
+                    table = languages + (i * size);
+                    break;
+                }
+            }
+
+            _language = table + 10;
+            _languageEnd = table + size;
         }
 
         ReadRegistryValues(entries, entryCount);
@@ -110,8 +131,9 @@ internal sealed partial class NsisScript
             return size is > 100 and <= MaxHeaderBytes ? new NsisScript(Unpack(stream, offset + 28, first.AsSpan(28), size), is64Bit) : null;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException
-            or SharpCompress.Common.SharpCompressException or OverflowException)
+            or NullReferenceException or SharpCompress.Common.SharpCompressException or OverflowException)
         {
+            // The library fails in its own ways on damaged data.
             return null;
         }
     }
@@ -120,13 +142,14 @@ internal sealed partial class NsisScript
 
     /// <summary>
     /// The header is either the start of one stream that holds everything, after its own length, or a block of its own with
-    /// the top bit of its length set when it's compressed. NSIS packs with LZMA, deflate or its own bzip2, which isn't read.
+    /// the top bit of its length set when it's compressed. A header is smaller than 16 MB, so the last byte of such a length
+    /// is exactly 0x80. NSIS packs with LZMA, deflate or its own bzip2, which isn't read.
     /// </summary>
     private static byte[] Unpack(Stream stream, long at, ReadOnlySpan<byte> start, int size)
     {
         var solid = IsLzma(start);
         var length = BitConverter.ToUInt32(start);
-        var packed = (length & 0x80000000) != 0;
+        var packed = length >> 24 == 0x80;
         if (!solid && !packed && length == size)
         {
             stream.Position = at + 4;
@@ -163,7 +186,7 @@ internal sealed partial class NsisScript
         var properties = new byte[5];
         stream.Position = at;
         stream.ReadExactly(properties);
-        using var lzma = new LzmaStream(properties, new SubStream(stream, at + 5, packedSize - 5), packedSize - 5, -1);
+        using var lzma = UntrustedData.OpenLzma(properties, new SubStream(stream, at + 5, packedSize - 5), packedSize - 5, size + skip);
         return Take(lzma, size, skip);
     }
 
@@ -187,14 +210,14 @@ internal sealed partial class NsisScript
 
     /// <summary>
     /// A string of the script. A negative position is the number of a text in the language table. Inside a string, a code
-    /// stands for a variable, a folder or such a text.
+    /// stands for a variable, a folder or such a text. A text longer than <paramref name="max"/> ends as if a variable followed.
     /// </summary>
-    private string? String(int position, int depth = 0)
+    private string? String(int position, int max = UntrustedData.MaxTextLength, int depth = 0)
     {
         if (position < 0)
         {
             var at = _language + ((-(long)position - 1) * 4);
-            return _language < 0 || at + 4 > _languageEnd || depth > 4 ? null : String(Int((int)at), depth + 1);
+            return _language < 0 || at + 4 > _languageEnd || depth > 4 ? null : String(Int((int)at), max, depth + 1);
         }
 
         var width = _unicode ? 2 : 1;
@@ -218,11 +241,22 @@ internal sealed partial class NsisScript
             return c;
         }
 
-        // NSIS 3 and every Unicode installer use 1 to 4 for the codes, older ones 252 to 255.
-        var old = !_unicode && !UsesLowCodes;
         while (Next() is not 0 and var c)
         {
-            var code = old ? c switch { 255 => 1, 254 => 2, 253 => 3, 252 => 4, _ => 0 } : c <= 4 ? c : 0;
+            if (++_decoded > MaxDecodedCharacters)
+            {
+                throw new InvalidDataException("The NSIS script has more text than it should.");
+            }
+
+            if (text.Length > max)
+            {
+                return text.Append(Unknown).ToString();
+            }
+
+            // NSIS 2 uses 252 to 255 instead, and its Unicode edition U+E000 to U+E003.
+            var code = _usesLowCodes ? c <= 4 ? c : 0
+                : _unicode ? c switch { 0xE003 => 1, 0xE002 => 2, 0xE001 => 3, 0xE000 => 4, _ => 0 }
+                : c switch { 255 => 1, 254 => 2, 253 => 3, 252 => 4, _ => 0 };
             switch (code)
             {
                 case 0:
@@ -233,8 +267,8 @@ internal sealed partial class NsisScript
                     break;
                 default:
                     var low = Next();
-                    var number = _unicode ? (low & 0x7F) | ((low & 0x7F00) >> 1) : (low & 0x7F) | ((Next() & 0x7F) << 7);
-                    text.Append(code == 1 ? String(-number - 1, depth + 1) ?? Unknown.ToString() : Unknown.ToString());
+                    var number = !_unicode ? (low & 0x7F) | ((Next() & 0x7F) << 7) : _usesLowCodes ? (low & 0x7F) | ((low & 0x7F00) >> 1) : low & 0x7FFF;
+                    text.Append(code == 1 ? String(-number - 1, max, depth + 1) ?? Unknown.ToString() : Unknown.ToString());
                     break;
             }
         }
@@ -242,39 +276,45 @@ internal sealed partial class NsisScript
         return text.ToString();
     }
 
-    private bool? _usesLowCodes;
-
-    /// <summary>Only the codes of NSIS 3 put a character below 5 in the text of an installer that isn't Unicode.</summary>
-    private bool UsesLowCodes => _usesLowCodes ??= _header.AsSpan(_strings, _stringsEnd - _strings).IndexOfAnyInRange((byte)1, (byte)4) >= 0;
-
     private void ReadRegistryValues(int entries, int count)
     {
-        var found = new List<(string Key, DeclaredEntry Entry)>();
+        var found = new Dictionary<string, (DeclaredEntry Entry, uint Root)>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < count; i++)
         {
             // Writing a value takes the root, the key, the value's name, its data and its type: 1 for text, 2 for expandable text.
             var at = entries + (i * EntryBytes);
             if (Int(at + 20) is not (1 or 2)
-                || String(Int(at + 12)) is not { } name || name is not ("DisplayName" or "DisplayVersion" or "Publisher")
-                || String(Int(at + 8)) is not { } path
+                || String(Int(at + 12), "DisplayVersion".Length) is not { } name || name is not ("DisplayName" or "DisplayVersion" or "Publisher")
+                || String(Int(at + 8), MaxKeyLength) is not { } path
                 || UninstallKey().Match(path) is not { Success: true } match)
             {
                 continue;
             }
 
             var key = match.Groups["key"].Value;
-            var entry = found.FirstOrDefault(f => f.Key == key).Entry;
-            if (entry is null)
+
+            // HKLM64 and the like add a bit for the registry view.
+            var root = (uint)Int(at + 4) & ~0x60000000u;
+            if (found.TryGetValue(key, out var known))
             {
-                entry = new DeclaredEntry
+                // A script that writes the entry in both places installs for one user or for everyone.
+                if (known.Root != root)
+                {
+                    known.Entry.Scope = string.Empty;
+                }
+            }
+            else
+            {
+                known = (new DeclaredEntry
                 {
                     Key = key.Contains(Unknown) ? string.Empty : key,
-                    Scope = (uint)Int(at + 4) switch { LocalMachine => DeclaredEntry.Machine, CurrentUser => DeclaredEntry.User, _ => string.Empty },
+                    Scope = root switch { LocalMachine => DeclaredEntry.Machine, CurrentUser => DeclaredEntry.User, _ => string.Empty },
                     Source = "the install script inside it",
-                };
-                found.Add((key, entry));
+                }, root);
+                found.Add(key, known);
             }
 
+            var entry = known.Entry;
             var value = String(Int(at + 16)) ?? string.Empty;
             switch (name)
             {
@@ -291,7 +331,7 @@ internal sealed partial class NsisScript
             }
         }
 
-        Entry = found.Select(f => f.Entry)
+        Entry = found.Values.Select(f => f.Entry)
             .Where(e => e.DisplayName.Length > 1)
             .OrderByDescending(e => (e.DisplayVersion.Length > 0 ? 2 : 0) + (e.Publisher.Length > 0 ? 1 : 0))
             .FirstOrDefault();

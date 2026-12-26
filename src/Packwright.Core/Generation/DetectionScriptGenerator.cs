@@ -128,6 +128,19 @@ public static class DetectionScriptGenerator
     /// <summary>The name an Installed apps script looks for, as the script writes it. Empty for any other script.</summary>
     internal static string NameIn(string script) => Regex.Match(script, @"^\$displayName = (.+?)\r?$", RegexOptions.Multiline).Groups[1].Value;
 
+    private static readonly string[] TextBeforeLines =
+    [
+        "    # Some apps write text before their version, such as \"ad 9.8.6\".",
+        "    $Value = $Value.Trim() -replace '^[^0-9]+(?=[0-9]+\\.[0-9])', ''",
+    ];
+
+    /// <summary>
+    /// The script without the lines earlier releases didn't write, so a script one of them filled in still counts as
+    /// Packwright's own.
+    /// </summary>
+    internal static string Comparable(string script) =>
+        TextBeforeLines.Aggregate(script.ReplaceLineEndings("\n"), (text, line) => text.Replace(line + "\n", string.Empty, StringComparison.Ordinal)).Trim();
+
     /// <summary>AnyDesk shows its version as "ad 9.8.6".</summary>
     private static readonly Regex TextBeforeVersion = new(@"^[^0-9]+(?=[0-9]+\.[0-9])", RegexOptions.CultureInvariant);
 
@@ -145,8 +158,10 @@ public static class DetectionScriptGenerator
         sb.AppendLine("{");
         if (textBefore)
         {
-            sb.AppendLine("    # Some apps write text before their version, such as \"ad 9.8.6\".");
-            sb.AppendLine("    $Value = $Value.Trim() -replace '^[^0-9]+(?=[0-9]+\\.[0-9])', ''");
+            foreach (var line in TextBeforeLines)
+            {
+                sb.AppendLine(line);
+            }
         }
 
         sb.AppendLine("    $clean = (($Value.Trim() -replace '^[vV](?=\\d)', '') -replace '[^0-9\\.].*$', '').Trim('.')");

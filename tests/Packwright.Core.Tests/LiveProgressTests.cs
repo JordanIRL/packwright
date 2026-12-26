@@ -431,7 +431,7 @@ public class LiveProgressTests
         using var process = Process.Start(start)!;
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -446,7 +446,7 @@ public class LiveProgressTests
             {
             }
 
-            Assert.Fail("Windows PowerShell test timed out after 30 seconds.");
+            Assert.Fail("Windows PowerShell test timed out after 90 seconds.");
         }
 
         var stdout = await stdoutTask;

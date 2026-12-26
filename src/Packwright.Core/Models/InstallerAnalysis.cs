@@ -106,6 +106,15 @@ public sealed partial class InstallerAnalysis
     public string FileName { get; set; } = string.Empty;
     public long FileSize { get; set; }
 
+    /// <summary>
+    /// Goes up when Packwright reads names, versions or publishers differently, so what two releases read isn't compared.
+    /// </summary>
+    public const int CurrentReader = 1;
+
+    /// <summary>The <see cref="CurrentReader"/> of the release that read the file. 0 for projects from before there was one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Reader { get; set; }
+
     public string ProductName { get; set; } = string.Empty;
     public string ProductVersion { get; set; } = string.Empty;
     public string Manufacturer { get; set; } = string.Empty;
@@ -241,6 +250,11 @@ public sealed partial class InstallerAnalysis
 
     public string BestVersion => FirstNonEmpty(ProductVersion, FileVersion, WingetDownload().Match(Path.GetFileNameWithoutExtension(FileName ?? string.Empty)).Groups["version"].Value);
 
+    /// <summary>The name earlier releases gave the app, for the rules they filled in.</summary>
+    internal string EarlierName => FirstNonEmpty(ProductName, FileDescription, KnownApp, DisplayNameFromFile(FileName, knowsWinget: false));
+
+    internal string EarlierVersion => FirstNonEmpty(ProductVersion, FileVersion);
+
     /// <summary>The name the app should have in Installed apps, which can differ from the name the installer gives itself.</summary>
     [JsonIgnore]
     public string EntryName => FirstNonEmpty(Entry?.DisplayName ?? string.Empty, BestName);
@@ -259,11 +273,10 @@ public sealed partial class InstallerAnalysis
     public bool IsSameFileAs(InstallerAnalysis earlier)
     {
         static bool Same(string? a, string? b) => string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b) || string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-        var readAlike = Entry is null == earlier.Entry is null && BundleVersion is null == earlier.BundleVersion is null;
         return (FileSize == 0 || earlier.FileSize == 0 || FileSize == earlier.FileSize) && Kind == earlier.Kind
             && Same(ProductCode, earlier.ProductCode) && Same(PackageCode, earlier.PackageCode) && Same(PackageIdentityName, earlier.PackageIdentityName)
             && Same(FileDescription, earlier.FileDescription) && Same(CompanyName, earlier.CompanyName)
-            && (!readAlike || (Same(BestName, earlier.BestName) && Same(BestVersion, earlier.BestVersion)));
+            && (Reader != earlier.Reader || (Same(BestName, earlier.BestName) && Same(BestVersion, earlier.BestVersion)));
     }
 
     public string BestPublisher => FirstNonEmpty(Manufacturer, CompanyName, PackagePublisher);
@@ -290,7 +303,7 @@ public sealed partial class InstallerAnalysis
     private static partial Regex WingetDownload();
 
     /// <summary>Turns a filename fallback like CitrixWorkspaceFullInstaller_x64.exe into a readable name.</summary>
-    internal static string DisplayNameFromFile(string fileName)
+    internal static string DisplayNameFromFile(string fileName, bool knowsWinget = true)
     {
         var stem = Path.GetFileNameWithoutExtension(fileName ?? string.Empty).Trim();
         if (stem.Length == 0)
@@ -298,7 +311,7 @@ public sealed partial class InstallerAnalysis
             return string.Empty;
         }
 
-        if (WingetDownload().Match(stem) is { Success: true } download)
+        if (knowsWinget && WingetDownload().Match(stem) is { Success: true } download)
         {
             return download.Groups["name"].Value.Replace(" _ ", " | ", StringComparison.Ordinal).Trim();
         }

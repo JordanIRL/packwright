@@ -65,7 +65,7 @@ internal static class BurnManifest
                 "" when Value(registration, "PerMachine").Equals("yes", StringComparison.OrdinalIgnoreCase) => DeclaredEntry.Machine,
 
                 // A bundle registered for one user can still carry packages for the whole device, as Python's does.
-                "" when !manifest.Descendants().Any(e => e.Name.LocalName is "MsiPackage" or "ExePackage" && Value(e, "PerMachine").Equals("yes", StringComparison.OrdinalIgnoreCase)
+                "" when !manifest.Descendants().Any(e => e.Name.LocalName is "MsiPackage" or "ExePackage" or "BundlePackage" or "MspPackage" && Value(e, "PerMachine").Equals("yes", StringComparison.OrdinalIgnoreCase)
                     && !Value(e, "Permanent").Equals("yes", StringComparison.OrdinalIgnoreCase)) => DeclaredEntry.User,
                 _ => string.Empty,
             },

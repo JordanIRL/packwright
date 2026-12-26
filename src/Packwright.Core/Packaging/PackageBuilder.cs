@@ -358,7 +358,7 @@ public static partial class PackageBuilder
         result.SourceHash = PackageSources.Compute(staged, ct);
         result.Fingerprint = ProjectFingerprint.Compute(project, result.SourceHash);
 
-        var intunewinName = SafeFileName($"{project.App.Vendor} {project.App.Name} {project.App.Version}".Trim()) is { Length: > 0 } safe
+        var intunewinName = SafeFileName($"{project.App.VendorAndName} {project.App.Version}".Trim()) is { Length: > 0 } safe
             ? safe.Replace(' ', '_') + ".intunewin"
             : "Invoke-AppDeployToolkit.intunewin";
 

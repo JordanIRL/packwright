@@ -78,6 +78,106 @@ public class InstallerIdentityTests
     }
 
     [Fact]
+    public void AScriptForOneUserOrEveryoneDoesNotSayWhichFirst()
+    {
+        NsisValue[] Write(uint root) => [new(root, Key, "DisplayName", "Contoso Notes"), new(root, Key, "DisplayVersion", "1.0")];
+        string Scope(params uint[] roots)
+        {
+            using var stream = new MemoryStream(Nsis(roots.SelectMany(Write).ToList(), Packing.Deflate));
+            return NsisScript.TryRead(stream, 512)!.Entry!.Scope;
+        }
+
+        Assert.Equal("", Scope(CurrentUser, LocalMachine));
+        Assert.Equal("", Scope(LocalMachine, CurrentUser));
+        Assert.Equal(DeclaredEntry.User, Scope(0xA0000001));
+        Assert.Equal(DeclaredEntry.Machine, Scope(0xA0000002));
+    }
+
+    [Fact]
+    public void AnOlderUnicodeScriptUsesItsOwnCodes()
+    {
+        // U+E003 and a number is a text of the language table, U+E001 a variable.
+        using var stream = new MemoryStream(Nsis([new(LocalMachine, Key, "DisplayName", "\uE003\u8002"), new(LocalMachine, Key, "Publisher", "Contoso \uE001\u8016")], Packing.Deflate,
+            languages: [(1033, ["", "Setup", "Contoso Notes 1.12.0"])]));
+        var entry = NsisScript.TryRead(stream, 512)!.Entry!;
+
+        Assert.Equal(("Contoso Notes 1.12.0", ""), (entry.DisplayName, entry.Publisher));
+    }
+
+    [Fact]
+    public void AScriptMadeToTakeForeverIsGivenUpQuickly()
+    {
+        // Each text is made of a thousand others.
+        var nested = string.Concat(Enumerable.Repeat("\u0001\u8081", 1000));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var data in new[]
+        {
+            Nsis([new(LocalMachine, Key, "DisplayName", "\u0001\u8081")], Packing.Deflate, languages: [(1033, ["", nested])]),
+            Nsis(Enumerable.Repeat(new NsisValue(LocalMachine, new string('k', 20_000), new string('n', 20_000), "x"), 300).ToList(), Packing.Deflate),
+        })
+        {
+            using var stream = new MemoryStream(data);
+            Assert.Null(NsisScript.TryRead(stream, 512)?.Entry);
+        }
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Took {watch.Elapsed}.");
+    }
+
+    [Fact]
+    public void SettingsOfAnyLengthAreReadInOneGo()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(InstallerFacts.Checked(InstallerFacts.AdobePackage("DisplayName=Reader" + new string(' ', 1_000_000) + "x", x64: true)!).VendorPackage);
+        Assert.Equal("setup.exe", UntrustedData.Settings(new string('\n', 1_000_000) + "RunProgram=\"setup.exe\"")["RunProgram"]);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"Took {watch.Elapsed}.");
+    }
+
+    [Fact]
+    public void TextsInstalledAppsCouldNotShowAreLeftOut()
+    {
+        InstallerFacts With(string name, string version = "1.0") => InstallerFacts.Checked(new InstallerFacts { Entry = new DeclaredEntry { DisplayName = name, DisplayVersion = version, Key = "Notes" } });
+
+        Assert.Null(With("a" + new string(' ', 300_000) + "b").Entry);
+        Assert.Null(With("Notes \uE001").Entry);
+        Assert.Null(With("Notes\u0007").Entry);
+        Assert.Equal(("Notes", ""), (With("Notes", new string('1', 300)).Entry!.DisplayName, With("Notes", new string('1', 300)).Entry!.DisplayVersion));
+    }
+
+    [Theory]
+    [InlineData("no", "yes")]
+    [InlineData("yes", "no")]
+    public void ASetupThatAddsNoEntryHasNone(string registers, string uninstallable)
+    {
+        var texts = InnoTexts("Notes Patch", "Notes Patch 2.4", "NotesPatch", "Contoso", "2.4", @"{pf}\Notes");
+        (texts[24], texts[25]) = (registers, uninstallable);
+        using var stream = new MemoryStream(Inno("6.4.0.1", texts));
+        Assert.Null(InnoSetupHeader.TryRead(stream));
+    }
+
+    [Fact]
+    public void AnInnoSetupNameAndKeyAreWrittenAsSetupWritesThem()
+    {
+        using var stream = new MemoryStream(Inno("6.4.0.1", InnoTexts("Contoso Notes", "", "Contoso Notes for Windows Desktop, Enterprise Edition, 64-bit", "Contoso", "2.4", @"{pf}\Notes")));
+        var entry = InnoSetupHeader.TryRead(stream)!;
+
+        Assert.Equal(("Contoso Notes version 2.4", "Contoso Notes for Windows Desktop, Enterprise Ed~2899412F_is1"), (entry.DisplayName, entry.Key));
+    }
+
+    [Fact]
+    public void ASquirrelPackageWithoutATitleShowsItsDescription()
+    {
+        using var stream = new MemoryStream(Squirrel("<package><metadata><id>ContosoNotes</id><version>1.0</version><authors>Contoso</authors><description>Contoso Notes for teams</description></metadata></package>"));
+        Assert.Equal("Contoso Notes for teams", SquirrelPackage.TryRead(stream)?.DisplayName);
+    }
+
+    [Fact]
+    public void ASquirrelPackageThatUnpacksToGigabytesIsGivenUp()
+    {
+        using var stream = new MemoryStream(Squirrel($"<package><metadata><id>Notes</id><title>{new string('a', 3 << 20)}</title></metadata></package>"));
+        Assert.Null(SquirrelPackage.TryRead(stream));
+    }
+
+    [Fact]
     public void DamagedInstallersGiveNoEntryInsteadOfFailing()
     {
         var nsis = Nsis(Values, Packing.SolidLzma);
@@ -143,6 +243,7 @@ public class InstallerIdentityTests
               </Registration>
               <Chain>
                 <ExePackage Id="Runtime" PerMachine="yes" Permanent="yes" />
+                <BundlePackage Id="Parts" PerMachine="{packagePerMachine}" />
                 <MsiPackage Id="Toys" PerMachine="{packagePerMachine}" Permanent="no" />
               </Chain>
             </BurnManifest>
@@ -182,6 +283,31 @@ public class InstallerIdentityTests
         Assert.Equal(new PackedApp("Browser", "162.0.2", "Contoso"), Analysis.SelfExtractor.TryRead(stream, 256));
     }
 
+    [Theory]
+    [InlineData("firefox", "Mozilla Firefox")]
+    [InlineData("firefox-dev", "Firefox Developer Edition")]
+    [InlineData("something-new", "")]
+    public void EachFirefoxEditionHasItsOwnNameInInstalledApps(string channel, string expected) =>
+        Assert.Equal(expected, Analysis.SelfExtractor.Mozilla($"[App]\nVendor=Mozilla\nName=Firefox\nRemotingName={channel}\nVersion=162.0.2\n")?.EntryName);
+
+    [Fact]
+    public void AnArchiveThatCountsMoreFilesThanFitIsNotOpened()
+    {
+        var installer = SelfExtractor("RunProgram=\"setup.exe\"", ("setup.exe", new byte[40]));
+        var archive = installer.AsSpan().IndexOf(new byte[] { 0x37, 0x7A, 0xBC, 0xAF });
+        using (var good = new MemoryStream(installer[archive..]))
+        {
+            Assert.True(SevenZipHeader.IsPlausible(good));
+        }
+
+        // The file count comes after the marker for the list of files, 05. This one claims four billion files.
+        var at = Array.LastIndexOf(installer, (byte)5, installer.Length - 1);
+        byte[] huge = [.. installer[archive..(at + 1)], 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, .. installer[(at + 2)..]];
+        BitConverter.GetBytes(BitConverter.ToInt64(huge, 20) + 4).CopyTo(huge, 20);
+        using var bad = new MemoryStream(huge);
+        Assert.False(SevenZipHeader.IsPlausible(bad));
+    }
+
     [Fact]
     public void ASelfExtractorThatOnlyUnpacksHasNoApp()
     {
@@ -200,6 +326,10 @@ public class InstallerIdentityTests
     [InlineData("Microsoft Visual Studio Code", "Microsoft", "1.151.1", "Visual Studio Code")]
     [InlineData("Notepad++ (64-bit x64)", "Notepad++ Team", "8.9.9.1", "Notepad++")]
     [InlineData("SoapUI 5.10.1", "SmartBear Software", "5.10.1", "SoapUI")]
+    [InlineData("GIMP 2.10.36-1", "The GIMP Team", "2.10.36", "GIMP")]
+    [InlineData("GIMP 3.0.8", "The GIMP Team", "3.0.8.0", "GIMP")]
+    [InlineData("Beyond Compare 5.0.1", "Scooter Software", "5.0.1.29877", "Beyond Compare")]
+    [InlineData("Windows 11 Agent", "Contoso", "11.2", "Windows 11 Agent")]
     [InlineData("Contoso Notes version 2.4", "Fabrikam", "2.4", "Contoso Notes")]
     [InlineData("PowerShell 7-x64", "Microsoft", "7.6.11.0", "PowerShell 7")]
     [InlineData("Contoso Agent (2.4.1)", "Contoso", "2.4.1", "Agent")]
@@ -294,11 +424,61 @@ public class InstallerIdentityTests
             Entry = new DeclaredEntry { DisplayName = "Contoso Desktop" },
         };
 
+        now.Reader = InstallerAnalysis.CurrentReader;
         Assert.True(now.IsSameFileAs(earlier));
         now.FileSize = 101;
         Assert.False(now.IsSameFileAs(earlier));
         Assert.False(new InstallerAnalysis { Kind = InstallerKind.Exe, FileSize = 100, ProductName = "Other" }.IsSameFileAs(new InstallerAnalysis { Kind = InstallerKind.Exe, FileSize = 100, ProductName = "Contoso" }));
     }
+
+    [Theory]
+    [InlineData("Python 3.13.17 (64-bit)", "3.13.17150.0", "Python 3.13.17*", "Python 3.13*")]
+    [InlineData("Contoso Toys (Preview) x64", "0.103.3551.0", "Contoso Toys (Preview*", "Contoso Toys (Preview)*")]
+    public void ARuleAnEarlierReleaseFilledInStillFollowsTheInstaller(string name, string version, string earlier, string now)
+    {
+        var project = Project(new InstallerAnalysis { Kind = InstallerKind.Exe, FileName = "setup.exe", ProductName = name, ProductVersion = version });
+        project.Detection.Rules[0].DisplayName = earlier;
+        Assert.True(DetectionSuggestions.HasDefaultRule(project));
+        Assert.Single(DetectionSuggestions.FilledIn(project));
+
+        project.Detection.Rules[0].DisplayName = "Something else*";
+        Assert.False(DetectionSuggestions.HasDefaultRule(project));
+
+        // What this release reads is only compared with what this release fills in.
+        project.Files[0].Analysis!.Reader = InstallerAnalysis.CurrentReader;
+        project.Detection.Rules[0].DisplayName = earlier;
+        Assert.False(DetectionSuggestions.HasDefaultRule(project));
+        project.Detection.Rules[0].DisplayName = now;
+        Assert.True(DetectionSuggestions.HasDefaultRule(project));
+    }
+
+    [Fact]
+    public void AScriptAnEarlierReleaseFilledInStillFollowsTheVersion()
+    {
+        var project = Project(new InstallerAnalysis { Kind = InstallerKind.Exe, FileName = "setup.exe", ProductName = "Notes", ProductVersion = "22.5.0" });
+        var script = DetectionSuggestions.Create(project, DetectionKind.Script).Rule;
+        script.Script = string.Join("\r\n", script.Script.Split("\r\n").Where(l => !l.Contains("text before their version", StringComparison.Ordinal) && !l.TrimStart().StartsWith("$Value = $Value.Trim()", StringComparison.Ordinal)));
+        Assert.NotEqual(DetectionSuggestions.Create(project, DetectionKind.Script).Rule.Script, script.Script);
+
+        Assert.True(DetectionSuggestions.IsFilledIn(project, script));
+        script.Script += "# mine";
+        Assert.False(DetectionSuggestions.IsFilledIn(project, script));
+    }
+
+    [Theory]
+    [InlineData("Zoom", "Zoom Workplace", "Zoom Workplace 7.3")]
+    [InlineData("Obsidian", "Obsidian", "Obsidian 7.3")]
+    [InlineData("Microsoft", "Visual Studio Code", "Microsoft Visual Studio Code 7.3")]
+    [InlineData("Zoo", "Zoom Workplace", "Zoo Zoom Workplace 7.3")]
+    public void TheVendorIsNotSaidTwice(string vendor, string name, string expected) =>
+        Assert.Equal(expected, new PackageProject { App = { Vendor = vendor, Name = name, Version = "7.3" } }.App.DisplayTitle);
+
+    [Theory]
+    [InlineData("Contoso 2.4 Tools", "2.4", "Contoso * Tools*", "Wildcard")]
+    [InlineData("Contoso Tools 2.4 (x64)", "2.4", "Contoso Tools", "")]
+    [InlineData("Notepad++ (64-bit x64)", "8.9", "Notepad++", "")]
+    public void TheUninstallLooksForANameTheEntryHas(string entry, string version, string name, string match) =>
+        Assert.Equal((name, match), ProjectFactory.UninstallName(entry, version));
 
     [Fact]
     public void ABundleShowsTheAppsVersionAndIsDetectedByItsOwn()
@@ -401,6 +581,7 @@ public class InstallerIdentityTests
         var project = Project(new InstallerAnalysis
         {
             Kind = InstallerKind.Exe, Framework = InstallerFramework.WixBurn, FileName = "python.exe", ProductName = "Contoso Script 3.13.17 (64-bit)", ProductVersion = "3.13.17150.0",
+            SilentUninstallArgs = "/uninstall /quiet", Manufacturer = "Contoso",
             Entry = new DeclaredEntry { Key = "{9b3415f5-afcc-46ea-9954-a8000df10f86}", DisplayName = "Contoso Script 3.13.17 (64-bit)", DisplayVersion = "3.13.17150.0", RegistersForAccount = true },
         });
 
@@ -408,7 +589,14 @@ public class InstallerIdentityTests
         Assert.True(registry.IsGuess);
         Assert.Contains("registers the app for the account that runs it", registry.Caution, StringComparison.Ordinal);
         Assert.Equal("Contoso Script 3.13*", Assert.Single(project.Detection.Rules).DisplayName);
-        Assert.Equal("Contoso Script 3.13", project.App.Name);
+        Assert.Equal("Script 3.13", project.App.Name);
+
+        // Its uninstall command names a folder that 64-bit programs don't see, so the installer removes its own app.
+        var uninstall = Assert.Single(project.Uninstall.Main);
+        Assert.Equal(("exe", "python.exe", "/uninstall /quiet"), (uninstall.Type, uninstall.Get("FilePath"), uninstall.Get("ArgumentList")));
+        Assert.Contains(RemovalPlan.For(project).Names, n => Regex.IsMatch("Contoso Script 3.13.17 (64-bit)", n.Pattern) && n.Arguments == "/uninstall /quiet");
+        project.Upgrade.Older = OlderVersionAction.Remove;
+        Assert.Equal("/uninstall /quiet", Assert.Single(UpgradePlan.For(project).Rules).Arguments);
     }
 
     [Theory]

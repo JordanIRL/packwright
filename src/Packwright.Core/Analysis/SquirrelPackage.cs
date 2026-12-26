@@ -18,6 +18,9 @@ internal static partial class SquirrelPackage
 
     private const long MaxManifestBytes = 1 << 20;
 
+    /// <summary>What an entry says about its size can't be relied on, so these are limits for what's really unpacked.</summary>
+    private const long MaxUnpackedBytes = 64 << 20;
+
     [GeneratedRegex(@"\.(?:nupkg)$", RegexOptions.IgnoreCase)]
     private static partial Regex PackageFile();
 
@@ -32,15 +35,21 @@ internal static partial class SquirrelPackage
             }
 
             // Read from the start only as far as the manifest, as the package can be hundreds of megabytes.
-            using var packed = package.Open();
+            using var packed = new LimitedStream(package.Open(), MaxUnpackedBytes);
             using var reader = ZipReader.Open(packed);
+            var left = MaxUnpackedBytes;
             for (var i = 0; i < MaxEntries && reader.MoveToNextEntry(); i++)
             {
                 if (reader.Entry.Key?.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase) == true && reader.Entry.Size <= MaxManifestBytes)
                 {
                     using var manifest = reader.OpenEntryStream();
-                    return Parse(XDocument.Load(manifest));
+                    return Parse(XDocument.Load(new LimitedStream(manifest, MaxManifestBytes)));
                 }
+
+                // Going on to the next file unpacks this one. A few kilobytes can unpack to gigabytes.
+                using var skipped = new LimitedStream(reader.OpenEntryStream(), left);
+                skipped.CopyTo(Stream.Null);
+                left -= skipped.Position;
             }
 
             return null;
@@ -56,11 +65,13 @@ internal static partial class SquirrelPackage
     {
         string Value(string name) => nuspec.Descendants().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim() ?? string.Empty;
         var id = Value("id");
-        var title = Value("title");
+
+        // Squirrel shows the first of these that the package has.
+        var title = new[] { Value("title"), Value("description"), Value("summary") }.FirstOrDefault(v => v.Length > 0) ?? id;
         return id.Length == 0 ? null : new DeclaredEntry
         {
             Key = id,
-            DisplayName = title.Length > 0 ? title : id,
+            DisplayName = title,
             DisplayVersion = Value("version"),
             Publisher = Value("authors"),
             Scope = DeclaredEntry.User,

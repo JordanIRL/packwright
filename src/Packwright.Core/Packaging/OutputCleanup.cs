@@ -32,9 +32,14 @@ public static partial class OutputCleanup
     }
 
     /// <summary>The app's archives from earlier builds, such as an earlier version's, named as Packwright names them.</summary>
-    public static IEnumerable<string> OldArchives(PackageProject project, string intuneDir, string archiveName)
+    public static IEnumerable<string> OldArchives(PackageProject project, string intuneDir, string archiveName) =>
+        new[] { project.App.VendorAndName, $"{project.App.Vendor} {project.App.Name}".Trim() }.Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(title => OldArchives(title, intuneDir, archiveName)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Earlier releases wrote the vendor before every name, so an app can have archives under both.</summary>
+    private static IEnumerable<string> OldArchives(string title, string intuneDir, string archiveName)
     {
-        var name = PackageBuilder.SafeFileName($"{project.App.Vendor} {project.App.Name}".Trim()).Replace(' ', '_');
+        var name = PackageBuilder.SafeFileName(title).Replace(' ', '_');
         if (name.Length == 0 || !Directory.Exists(intuneDir))
         {
             return [];

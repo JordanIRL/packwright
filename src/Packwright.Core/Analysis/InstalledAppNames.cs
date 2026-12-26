@@ -21,7 +21,10 @@ public static partial class InstalledAppNames
     private static partial Regex TrailingVersionPrefix();
 
     /// <summary>Display name with the version replaced by a wildcard, so detection keeps working after updates.</summary>
-    public static string DetectionName(string displayName, string displayVersion)
+    public static string DetectionName(string displayName, string displayVersion) => DetectionName(displayName, displayVersion, keepSeries: true);
+
+    /// <param name="keepSeries">False gives the name earlier releases made, which left the series out.</param>
+    internal static string DetectionName(string displayName, string displayVersion, bool keepSeries)
     {
         var name = displayName.Trim();
         if (!string.IsNullOrWhiteSpace(displayVersion))
@@ -42,7 +45,7 @@ public static partial class InstalledAppNames
                 // Python 3.13.17 has the version 3.13.17150.0. Without the series, the name would also find Python 3.14 and the
                 // Python Launcher.
                 var numeric = trimmedVersion.TrimStart('v', 'V').Split(['-', '+', ' '], 2)[0];
-                if (Regex.Match(name[index..], @"^(\d+\.\d+)((?:\.\d+)+)") is { Success: true } own
+                if (keepSeries && Regex.Match(name[index..], @"^(\d+\.\d+)((?:\.\d+)+)") is { Success: true } own
                     && !(numeric + ".").StartsWith(own.Value + ".", StringComparison.Ordinal)
                     && !(own.Value + ".").StartsWith(numeric + ".", StringComparison.Ordinal))
                 {

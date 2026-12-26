@@ -26,7 +26,7 @@ internal static class PackageResources
         var file = Path.Combine(Path.GetTempPath(), "packwright-" + Guid.NewGuid().ToString("N") + ".pri");
         try
         {
-            using (var packed = entry.Open())
+            using (var packed = new LimitedStream(entry.Open(), MaxResourceBytes))
             using (var copy = File.Create(file))
             {
                 packed.CopyTo(copy);

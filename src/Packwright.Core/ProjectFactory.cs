@@ -32,6 +32,11 @@ public static partial class ProjectFactory
         var project = CreateFromInstaller(installerPath, author, company);
         project.RemediationOnly = true;
         project.Detection.Rules.Clear();
+        if (project.Files[0].Analysis is { } analysis && project.Uninstall.Main is [{ Type: "exe" }])
+        {
+            project.Uninstall.Main[0] = UninstallByName(analysis, project.App.Name);
+        }
+
         return project;
     }
 
@@ -78,7 +83,7 @@ public static partial class ProjectFactory
         var insertIndex = 0;
         foreach (var step in scratch.Uninstall.Main)
         {
-            project.Uninstall.Main.Insert(insertIndex++, step);
+            project.Uninstall.Main.Insert(insertIndex++, step.Type == "exe" ? UninstallByName(analysis, project.App.Name) : step);
         }
 
         if (!project.RemediationOnly)
@@ -262,19 +267,19 @@ public static partial class ProjectFactory
                     ["FilePath"] = fileRef,
                     ["ArgumentList"] = analysis.SilentInstallArgs,
                 }));
-                var name = CleanProductName(analysis.EntryName, string.Empty, analysis.BestVersion);
-                var uninstallMsi = string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase);
-
-                // The product code finds this app only. Adobe's Reader and Acrobat, for one, share a name.
-                var code = analysis.Entry is { WindowsInstaller: true } entry && DetectionSuggestions.IsProductCode(entry.Key) ? entry.Key : string.Empty;
-                project.Uninstall.Main.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+                if (analysis is { Entry.RegistersForAccount: true, InstallsForOneUser: false })
                 {
-                    ["Name"] = code.Length > 0 ? string.Empty : string.IsNullOrWhiteSpace(name) ? appName : name,
-                    ["ProductCode"] = code,
-                    ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
-                    ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
-                    ["WaitForChildProcesses"] = !uninstallMsi && HandsOver(analysis) ? "true" : string.Empty,
-                }));
+                    // The bundle registers itself for the System account, with a path 64-bit programs can't find: Windows
+                    // keeps a 32-bit installer's files for that account in another folder. The installer finds its own copy.
+                    project.Uninstall.Main.Add(StepCatalog.Create("exe", new Dictionary<string, string>
+                    {
+                        ["FilePath"] = fileRef,
+                        ["ArgumentList"] = analysis.SilentUninstallArgs,
+                    }));
+                    break;
+                }
+
+                project.Uninstall.Main.Add(UninstallByName(analysis, appName));
                 // EXEs have no standard repair command. Running setup again is already tested by Reinstall.
                 break;
             }
@@ -293,6 +298,25 @@ public static partial class ProjectFactory
                 project.Install.Main.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = fileRef }));
                 break;
         }
+    }
+
+    /// <summary>The step that finds the app in Installed apps and runs the uninstaller it registered there.</summary>
+    internal static Step UninstallByName(InstallerAnalysis analysis, string appName)
+    {
+        var (name, match) = UninstallName(analysis.EntryName, analysis.BestVersion);
+        var uninstallMsi = string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase);
+
+        // The product code finds this app only. Adobe's Reader and Acrobat, for one, share a name.
+        var code = analysis.Entry is { WindowsInstaller: true } entry && DetectionSuggestions.IsProductCode(entry.Key) ? entry.Key : string.Empty;
+        return StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = code.Length > 0 ? string.Empty : string.IsNullOrWhiteSpace(name) ? appName : name,
+            ["NameMatch"] = code.Length > 0 ? string.Empty : match,
+            ["ProductCode"] = code,
+            ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
+            ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
+            ["WaitForChildProcesses"] = !uninstallMsi && HandsOver(analysis) ? "true" : string.Empty,
+        });
     }
 
     /// <summary>
@@ -365,17 +389,7 @@ public static partial class ProjectFactory
     public static string CleanProductName(string name, string vendor, string version)
     {
         var n = WebAddress().Replace(name, string.Empty).Trim();
-        if (!string.IsNullOrWhiteSpace(version))
-        {
-            var trimmedVersion = version.Trim();
-            n = Regex.Replace(n, $@"(?<=[\s_(-])v?{Regex.Escape(trimmedVersion)}(?![A-Za-z0-9.])", string.Empty, RegexOptions.IgnoreCase);
-            var shortVersion = string.Join('.', trimmedVersion.Split('.').Take(2));
-            if (shortVersion.Contains('.'))
-            {
-                n = Regex.Replace(n, $@"(?<=[\s_(-])v?{Regex.Escape(shortVersion)}(?![A-Za-z0-9.])", string.Empty, RegexOptions.IgnoreCase);
-            }
-        }
-
+        n = WithoutVersion(n, version, string.Empty);
         n = ArchitectureSuffix().Replace(n, " ");
         n = TrimEdges(n);
         n = InstallerSuffix().Replace(n, string.Empty);
@@ -393,6 +407,67 @@ public static partial class ProjectFactory
 
     [GeneratedRegex(@"\s*[-|(]?\s*https?://\S+", RegexOptions.IgnoreCase)]
     private static partial Regex WebAddress();
+
+    /// <summary>A version in a name, with a revision such as the -1 of GIMP 2.10.36-1.</summary>
+    [GeneratedRegex(@"(?<=[\s_(-])v?(?<number>\d+(?:\.\d+)+)(?:-\d{1,3})?(?![A-Za-z0-9.])", RegexOptions.IgnoreCase)]
+    private static partial Regex VersionInName();
+
+    /// <summary>
+    /// Replaces the app's version in its name. The name may have less of it, as in GIMP 3.0.8 for 3.0.8.0, or more. A number
+    /// that isn't the version, as in Windows 11 Agent, stays.
+    /// </summary>
+    private static string WithoutVersion(string name, string version, string replacement)
+    {
+        var whole = version.Trim();
+        if (whole.Length == 0)
+        {
+            return name;
+        }
+
+        var revision = whole.Contains('.') ? @"(?:-\d{1,3})?" : string.Empty;
+        var n = Regex.Replace(name, $@"(?<=[\s_(-])v?{Regex.Escape(whole)}{revision}(?![A-Za-z0-9.])", replacement, RegexOptions.IgnoreCase);
+        var numbers = whole.TrimStart('v', 'V').Split(['-', '+', ' '], 2)[0];
+        static bool Starts(string longer, string shorter) => (longer + ".").StartsWith(shorter + ".", StringComparison.Ordinal);
+        return VersionInName().Replace(n, m => m.Groups["number"].Value is var number && (Starts(numbers, number) || (numbers.Contains('.') && Starts(number, numbers))) ? replacement : m.Value);
+    }
+
+    /// <summary>
+    /// What the uninstall step looks for. The toolkit finds entries that contain the name, so a name whose version was in the
+    /// middle needs a wildcard there: "Contoso Tools" isn't in "Contoso 2.4 Tools".
+    /// </summary>
+    internal static (string Name, string Match) UninstallName(string entryName, string version)
+    {
+        var name = CleanProductName(entryName, string.Empty, version);
+        if (name.Length == 0 || entryName.Contains(name, StringComparison.OrdinalIgnoreCase))
+        {
+            return (name, string.Empty);
+        }
+
+        return entryName.IndexOfAny(['[', ']', '*', '?']) >= 0 ? (entryName.Trim(), "Exact")
+            : (WithoutVersion(entryName.Trim(), version, "*").TrimEnd('*') + "*", "Wildcard");
+    }
+
+    /// <summary>The name earlier releases made, for recognising the rules they filled in.</summary>
+    internal static string EarlierProductName(string name, string version)
+    {
+        var n = name.Trim();
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            var trimmed = version.Trim();
+            n = Regex.Replace(n, $@"(?<=[\s_(-])v?{Regex.Escape(trimmed)}(?![A-Za-z0-9.])", string.Empty, RegexOptions.IgnoreCase);
+            if (string.Join('.', trimmed.Split('.').Take(2)) is var shorter && shorter.Contains('.'))
+            {
+                n = Regex.Replace(n, $@"(?<=[\s_(-])v?{Regex.Escape(shorter)}(?![A-Za-z0-9.])", string.Empty, RegexOptions.IgnoreCase);
+            }
+        }
+
+        n = Regex.Replace(n, @"[\s_\-]*\(?(?<![a-zA-Z0-9])(x64|x86|64-bit|32-bit|amd64|arm64)(?![a-zA-Z0-9])\)?", " ", RegexOptions.IgnoreCase);
+        n = Regex.Replace(n, @"\s{2,}", " ").Trim(' ', '-', '_', '(', ')');
+        n = InstallerSuffix().Replace(n, string.Empty);
+        n = Regex.Replace(n, @"\s+v\.?$", string.Empty, RegexOptions.IgnoreCase);
+        n = Regex.Replace(n, @"\s{2,}", " ").Trim(' ', '-', '_', '(', ')');
+        return n.Length == 0 ? name.Trim() : n;
+    }
 
     /// <summary>Drops what removing the version leaves behind, but not the closing bracket of a name such as "PowerToys (Preview)".</summary>
     private static string TrimEdges(string text)

@@ -22,7 +22,8 @@ internal static partial class InnoSetupHeader
     private const int TailBytes = 24 << 20;
 
     // Where the texts are in the header, from Inno Setup 5.1.13 on.
-    private const int AppName = 0, AppVerName = 1, AppId = 2, AppPublisher = 4, AppVersion = 9, DefaultDirName = 10, UninstallDisplayName = 14;
+    private const int AppName = 0, AppVerName = 1, AppId = 2, AppPublisher = 4, AppVersion = 9, DefaultDirName = 10, UninstallDisplayName = 14,
+        CreateUninstallRegKey = 24, Uninstallable = 25;
 
     [GeneratedRegex(@"^Inno Setup Setup Data \((?<version>\d+\.\d+)(?:\.\d+)*[a-z]?\)", RegexOptions.IgnoreCase)]
     private static partial Regex Version();
@@ -48,7 +49,8 @@ internal static partial class InnoSetupHeader
 
             return null;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or OverflowException or SharpCompress.Common.SharpCompressException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or OverflowException or NullReferenceException
+            or SharpCompress.Common.SharpCompressException)
         {
             return null;
         }
@@ -119,7 +121,7 @@ internal static partial class InnoSetupHeader
 
                 var properties = new byte[5];
                 packed.ReadExactly(properties);
-                using var lzma = new LzmaStream(properties, packed, packed.Length - 5, -1);
+                using var lzma = UntrustedData.OpenLzma(properties, packed, packed.Length - 5, HeaderBytes);
                 return ReadUpTo(lzma, HeaderBytes);
             }
         }
@@ -139,7 +141,7 @@ internal static partial class InnoSetupHeader
                 read += n;
             }
         }
-        catch (Exception ex) when (read > 0 && ex is IOException or SharpCompress.Common.SharpCompressException)
+        catch (Exception ex) when (read > 0 && ex is IOException or NullReferenceException or SharpCompress.Common.SharpCompressException)
         {
         }
 
@@ -149,7 +151,7 @@ internal static partial class InnoSetupHeader
     private static DeclaredEntry? Parse(byte[] header)
     {
         var texts = new List<string>();
-        for (var at = 0; texts.Count <= UninstallDisplayName && at + 4 <= header.Length;)
+        for (var at = 0; texts.Count <= Uninstallable && at + 4 <= header.Length;)
         {
             var length = BitConverter.ToInt32(header, at);
             at += 4;
@@ -162,7 +164,13 @@ internal static partial class InnoSetupHeader
             at += length;
         }
 
-        if (texts.Count <= UninstallDisplayName || texts[AppName].Length == 0 || texts[AppName].Any(char.IsControl))
+        if (texts.Count <= Uninstallable || !UntrustedData.IsText(texts[AppName]))
+        {
+            return null;
+        }
+
+        // Add-ons and patches often leave the entry out.
+        if (IsNo(texts[CreateUninstallRegKey]) || IsNo(texts[Uninstallable]))
         {
             return null;
         }
@@ -174,19 +182,29 @@ internal static partial class InnoSetupHeader
             return plain.Contains('{') ? string.Empty : plain.Replace('\u0001', '{');
         }
 
-        // Installed apps shows the script's own name for it, or else the app's name with its version.
-        var name = FirstNonEmpty(Fixed(FirstNonEmpty(texts[UninstallDisplayName], texts[AppVerName])), Fixed(texts[AppName]));
+        // Installed apps shows the script's own name for it, or else the app's name with its version. When the script gives
+        // neither, setup writes "Contoso Notes version 2.4".
+        var app = Fixed(texts[AppName]);
+        var appVersion = Fixed(texts[AppVersion]);
+        var given = FirstNonEmpty(texts[UninstallDisplayName], texts[AppVerName]);
+        var name = given.Length == 0 && app.Length > 0 && appVersion.Length > 0 ? $"{app} version {appVersion}" : FirstNonEmpty(Fixed(given), app);
         var id = Fixed(FirstNonEmpty(texts[AppId], texts[AppName]));
         return name.Length == 0 ? null : new DeclaredEntry
         {
-            Key = id.Length == 0 ? string.Empty : id + "_is1",
+            Key = id.Length == 0 ? string.Empty : ShortId(id) + "_is1",
             DisplayName = name,
-            DisplayVersion = Fixed(texts[AppVersion]),
+            DisplayVersion = appVersion,
             Publisher = Fixed(texts[AppPublisher]),
             Scope = ScopeOf(texts[DefaultDirName]),
             Source = "the setup script inside it",
         };
     }
+
+    private static bool IsNo(string value) => value.Trim().ToLowerInvariant() is "no" or "false" or "0";
+
+    /// <summary>Setup keeps the start of an ID that's too long for a registry key, with a checksum of all of it.</summary>
+    private static string ShortId(string id) => id.Length <= 57 ? id
+        : $"{id[..48]}~{Crc32(id.All(c => c <= 126) ? Encoding.ASCII.GetBytes(id) : Encoding.Unicode.GetBytes(id)):X8}";
 
     /// <summary>
     /// The install folder shows who the setup installs for: {pf} is Program Files, {userpf} and {localappdata} are one

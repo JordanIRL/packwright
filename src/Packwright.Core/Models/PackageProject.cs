@@ -182,7 +182,14 @@ public partial class AppInfo : ObservableObject
     [ObservableProperty] public partial string TaskbarIconPath { get; set; } = string.Empty;
 
     [JsonIgnore]
-    public string DisplayTitle => string.Join(' ', new[] { Vendor, Name, Version }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    public string DisplayTitle => string.Join(' ', new[] { VendorAndName, Version }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    /// <summary>The app's name after its vendor, unless the name starts with that already, as Zoom Workplace does.</summary>
+    [JsonIgnore]
+    public string VendorAndName => Name.Trim() is { Length: > 0 } name && Vendor.Trim() is { Length: > 0 } vendor
+        && (name.Equals(vendor, StringComparison.OrdinalIgnoreCase) || name.StartsWith(vendor + " ", StringComparison.OrdinalIgnoreCase))
+            ? name
+            : string.Join(' ', new[] { Vendor, Name }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
     /// <summary>The app's own name, such as "Citrix Workspace", used in Intune and as the default dialog title.</summary>
     [JsonIgnore]

@@ -368,6 +368,8 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
     }
 
+    private bool InstallsAsUser => string.Equals(Project.Intune.InstallExperience.Trim(), "user", StringComparison.OrdinalIgnoreCase);
+
     [RelayCommand]
     private async Task CheckWinget()
     {
@@ -381,8 +383,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             var path = Project.ResolvePath(f.SourcePath);
             var ids = await WingetCatalog.SearchWithWingetAsync(a, token);
             token.ThrowIfCancellationRequested();
-            return await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids, token,
-                string.Equals(Project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase));
+            return await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids, token, InstallsAsUser);
         }
 
         void Apply(WingetFinding finding)
@@ -390,7 +391,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             var before = a.SwitchCandidates.FirstOrDefault();
             var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
             var filledIn = DetectionSuggestions.FilledIn(Project);
-            WingetCatalog.Apply(a, finding);
+            WingetCatalog.Apply(a, finding, InstallsAsUser);
             AdoptBetterSuggestion(f, before, "the winget catalogue");
             var previousMethod = Project.Detection.Rules.FirstOrDefault()?.Kind;
             if ((DetectionSuggestions.Improve(Project, defaultDetection) ?? DetectionSuggestions.Refill(Project, filledIn)) is { } detection)
@@ -486,7 +487,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         var before = old.SwitchCandidates.FirstOrDefault();
         if (old.Winget is { } w)
         {
-            WingetCatalog.Apply(fresh, w);
+            WingetCatalog.Apply(fresh, w, InstallsAsUser);
         }
 
         if (old.Help is { } h)
@@ -505,7 +506,12 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
 
         fresh.InstalledApp = old.InstalledApp;
+
+        // A rule nobody changed follows what the installer says now.
+        var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
+        var filledIn = DetectionSuggestions.FilledIn(Project);
         f.Analysis = fresh;
+        _ = DetectionSuggestions.Improve(Project, defaultDetection) ?? DetectionSuggestions.Refill(Project, filledIn);
         AdoptBetterSuggestion(f, before, "the installer");
         _main.ShowToast($"Read {f.FileName} again.");
     }

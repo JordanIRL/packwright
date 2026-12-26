@@ -169,7 +169,8 @@ public sealed class UpgradePlan
             EntryKey = RemovalPlan.KeyWithoutPublisher(analysis),
             UpgradeCodes = UpgradeCodesOf(project, analysis),
             Below = version,
-            Arguments = uninstall?.Get("ArgumentList").Trim() ?? string.Empty,
+            Arguments = uninstall is not null ? uninstall.Get("ArgumentList").Trim()
+                : analysis is { Entry.RegistersForAccount: true } ? analysis.SilentUninstallArgs : string.Empty,
             AdditionalArguments = uninstall?.Get("AdditionalArgumentList").Trim() ?? string.Empty,
             WaitForChildProcesses = uninstall?.GetBool("WaitForChildProcesses") == true,
         };

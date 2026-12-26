@@ -35,12 +35,16 @@ internal sealed class SubStream(Stream source, long start, long length) : Stream
         return read;
     }
 
-    public override long Seek(long offset, SeekOrigin origin) => _position = origin switch
+    public override long Seek(long offset, SeekOrigin origin)
     {
-        SeekOrigin.Begin => offset,
-        SeekOrigin.Current => _position + offset,
-        _ => length + offset,
-    };
+        var position = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => _position + offset,
+            _ => length + offset,
+        };
+        return _position = position >= 0 ? position : throw new IOException("The position is before the start of the data.");
+    }
 
     public override void Flush()
     {

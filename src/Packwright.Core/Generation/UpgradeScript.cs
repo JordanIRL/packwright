@@ -230,7 +230,17 @@ internal static class UpgradeScript
                 }
                 $reason = ''
                 $exitCodeBefore = $adtSession.GetExitCode()
-                try { $item.App | Uninstall-ADTApplication @uninstallParams }
+                try
+                {
+                    # A 32-bit installer that ran as System wrote System32 in its entry, but Windows put its files in SysWOW64.
+                    $registered = [System.String]$item.App.UninstallStringFilePath
+                    $redirected = $registered -replace '\\system32\\(?=config\\systemprofile\\)', '\SysWOW64\'
+                    if ($uninstallParams.ArgumentList -and $redirected -ne $registered -and -not (Test-Path -LiteralPath $registered) -and (Test-Path -LiteralPath $redirected))
+                    {
+                        Start-ADTProcess -FilePath $redirected -ArgumentList $uninstallParams.ArgumentList -ErrorAction Stop
+                    }
+                    else { $item.App | Uninstall-ADTApplication @uninstallParams }
+                }
                 catch { $reason = " $($_.Exception.Message)" }
 
                 # Some uninstallers hand over to a copy of themselves and return early.

@@ -255,6 +255,13 @@ public sealed partial class RemovalPlan
             }
         }
 
+        // A bundle that registers itself for the System account is uninstalled with its own installer, which says nothing
+        // about its name in Installed apps.
+        if (primaryUninstall is null && installer is { Kind: InstallerKind.Exe, Entry.RegistersForAccount: true } && project.Uninstall.Main.Any(s => s.Enabled && s.Type == "exe"))
+        {
+            plan.AddStep(ProjectFactory.UninstallByName(installer, project.App.Name), vendor, installer, project.App.Version, isPrimaryAutoExe: true);
+        }
+
         // Detection finds the installed app too (ignored in remediation-only projects, which have no Detection UI). A patch's
         // rule finds the app it updates, which removing the patch's package mustn't uninstall.
         if (!project.RemediationOnly && installer is not { Kind: InstallerKind.Msp })
@@ -418,6 +425,8 @@ public sealed partial class RemovalPlan
         return !string.IsNullOrWhiteSpace(reportName) && title.Length > 0
             && (reportName.Equals(project.App.DisplayTitle, StringComparison.OrdinalIgnoreCase)
                 || reportName.Equals(title, StringComparison.OrdinalIgnoreCase)
+                || reportName.Equals($"{title} {project.App.Version}".Trim(), StringComparison.OrdinalIgnoreCase)
+                || reportName.Equals(project.App.VendorAndName, StringComparison.OrdinalIgnoreCase)
                 || (reportName.StartsWith(title + " ", StringComparison.OrdinalIgnoreCase)
                     && ReportVersionSuffix().IsMatch(reportName[(title.Length + 1)..].Trim())));
     }
@@ -539,7 +548,8 @@ public sealed partial class RemovalPlan
                     // ProjectFactory strips "Installer" or "Setup" from a suggested step name. A bundle can
                     // register the original name. Keep both identities with the same silent switches.
                     if (match.Length == 0 && installer is { Kind: InstallerKind.Exe, ProductName.Length: > 0 }
-                        && name.Equals(ProjectFactory.CleanProductName(installer.ProductName, string.Empty, installer.BestVersion), StringComparison.OrdinalIgnoreCase))
+                        && (name.Equals(ProjectFactory.CleanProductName(installer.ProductName, string.Empty, installer.BestVersion), StringComparison.OrdinalIgnoreCase)
+                            || installer.ProductName.Contains(name, StringComparison.OrdinalIgnoreCase)))
                     {
                         AddDisplayName(installer.ProductName, match, vendor, type, (arguments, additional), installer.BestVersion);
                     }

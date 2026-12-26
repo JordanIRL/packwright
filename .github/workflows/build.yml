@@ -52,6 +52,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
 
@@ -59,6 +61,11 @@ jobs:
         with:
           name: Packwright
           path: artifacts
+
+      - name: Attest the release ZIP
+        uses: actions/attest@v4
+        with:
+          subject-path: artifacts/Packwright-win-x64.zip
 
       - name: Update the latest release
         shell: bash
@@ -72,6 +79,8 @@ jobs:
           Built from ${GITHUB_SHA::7} on \`main\`: ${subject}
 
           Download **Packwright-win-x64.zip**. Extract it and run \`Packwright.exe\`. It runs without installing .NET.
+
+          Verify the downloaded ZIP's build provenance with the GitHub CLI: \`gh attestation verify Packwright-win-x64.zip -R ${GITHUB_REPOSITORY}\`. This confirms it was built by this repository's GitHub Actions workflow; it does not provide Windows code signing.
 
           Packwright isn't signed, so Windows SmartScreen may say it protected your PC. Select **More info**, then **Run anyway**.
 

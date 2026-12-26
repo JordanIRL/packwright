@@ -87,7 +87,10 @@ public static class RegistryImport
                 if (data.StartsWith('"'))
                 {
                     // Text with line breaks goes on until the closing quote.
-                    data = raw[raw.IndexOf(data, StringComparison.Ordinal)..];
+                    var lead = raw.Length - raw.TrimStart().Length;
+                    var eq = raw.IndexOf('=', lead + offset);
+                    var quote = raw.IndexOf('"', eq + 1);
+                    data = raw[quote..];
                     while (!IsClosed(data) && reader.ReadLine() is { } next)
                     {
                         number++;

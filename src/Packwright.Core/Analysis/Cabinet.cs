@@ -125,6 +125,7 @@ public sealed class Cabinet
             }
 
             var cab = new Cabinet(stream, offset) { Size = size };
+            var cabEnd = offset + size;
             var folderReserve = 0;
             if ((flags & 4) != 0)
             {
@@ -132,21 +133,22 @@ public sealed class Cabinet
                 folderReserve = r.ReadByte();
                 cab._dataReserve = r.ReadByte();
                 stream.Position += headerReserve;
+                if (stream.Position > cabEnd)
+                {
+                    return null;
+                }
             }
 
-            if ((flags & 1) != 0)
+            if ((flags & 1) != 0 && (!SkipString(r, cabEnd) || !SkipString(r, cabEnd)))
             {
-                SkipString(r);
-                SkipString(r);
+                return null;
             }
 
-            if ((flags & 2) != 0)
+            if ((flags & 2) != 0 && (!SkipString(r, cabEnd) || !SkipString(r, cabEnd)))
             {
-                SkipString(r);
-                SkipString(r);
+                return null;
             }
 
-            var cabEnd = offset + size;
             for (var i = 0; i < folders; i++)
             {
                 var dataStart = r.ReadUInt32();
@@ -171,8 +173,8 @@ public sealed class Cabinet
                 r.ReadUInt16();
                 r.ReadUInt16();
                 var attributes = r.ReadUInt16();
-                var name = ReadName(r, (attributes & 0x80) != 0);
-                if (stream.Position > cabEnd)
+                var name = ReadName(r, (attributes & 0x80) != 0, cabEnd);
+                if (name is null || stream.Position > cabEnd)
                 {
                     return null;
                 }
@@ -200,28 +202,44 @@ public sealed class Cabinet
         }
     }
 
-    private static void SkipString(BinaryReader r)
+    private static bool SkipString(BinaryReader r, long cabEnd)
     {
-        for (var i = 0; i < 256 && r.ReadByte() != 0; i++)
+        for (var i = 0; i < 256; i++)
         {
+            if (r.BaseStream.Position >= cabEnd)
+            {
+                return false;
+            }
+
+            if (r.ReadByte() == 0)
+            {
+                return true;
+            }
         }
+
+        return false;
     }
 
-    private static string ReadName(BinaryReader r, bool utf8)
+    private static string? ReadName(BinaryReader r, bool utf8, long cabEnd)
     {
         var bytes = new List<byte>();
         for (var i = 0; i < 1024; i++)
         {
+            if (r.BaseStream.Position >= cabEnd)
+            {
+                return null;
+            }
+
             var b = r.ReadByte();
             if (b == 0)
             {
-                break;
+                return (utf8 ? Encoding.UTF8 : Encoding.Latin1).GetString(bytes.ToArray()).Replace('\\', '/');
             }
 
             bytes.Add(b);
         }
 
-        return (utf8 ? Encoding.UTF8 : Encoding.Latin1).GetString(bytes.ToArray()).Replace('\\', '/');
+        return null;
     }
 
     /// <summary>
@@ -328,9 +346,14 @@ public sealed class Cabinet
                 switch (folder.Type)
                 {
                     case 0:
-                        while (position < end && reader.NextBlock(out var block, out _))
+                        while (position < end && reader.NextBlock(out var block, out var unpacked))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
+                            if (block.Length != unpacked)
+                            {
+                                throw new CompressedDataException("The cabinet data is truncated or damaged.");
+                            }
+
                             Write(block);
                         }
 

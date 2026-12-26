@@ -124,6 +124,11 @@ public sealed class BinaryStrings
         }
 
         var magic = BitConverter.ToUInt16(data[optional..]);
+        if (magic is not (0x10B or 0x20B))
+        {
+            return;
+        }
+
         var numDirsOffset = optional + (magic == 0x20B ? 108 : 92);
         var directories = optional + (magic == 0x20B ? 112 : 96);
         if ((long)directories + 15 * 8 > (long)optional + optionalSize || (long)directories + 15 * 8 > data.Length)
@@ -299,7 +304,7 @@ public sealed class BinaryStrings
 
             if (length > 0 && (long)q + length <= userStrings.Length)
             {
-                var text = Encoding.Unicode.GetString(userStrings.Slice(q, length - 1));
+                var text = Encoding.Unicode.GetString(userStrings.Slice(q, (length - 1) & ~1));
                 Literals.Add(text);
                 byOffset[entry] = text;
             }

@@ -173,10 +173,18 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
     {
         var switches = Child(node, "InstallerSwitches") as YamlMappingNode;
         string Pick(string value, string? fallback) => string.IsNullOrWhiteSpace(value) ? fallback ?? string.Empty : value.Trim();
-        var entry = Child(node, "AppsAndFeaturesEntries") is YamlSequenceNode entries && entries.Children.OfType<YamlMappingNode>().FirstOrDefault() is { } first
-            ? new WingetAppsEntry(Scalar(first, "DisplayName").Trim(), Scalar(first, "Publisher").Trim(), Scalar(first, "ProductCode").Trim(), Scalar(first, "InstallerType").Trim().ToLowerInvariant())
+        var entries = (Child(node, "AppsAndFeaturesEntries") as YamlSequenceNode)?.Children.OfType<YamlMappingNode>().ToList();
+        var first = entries?.FirstOrDefault(e => Scalar(e, "DisplayName").Trim() is var dn && dn.Length > 0 && !InstalledAppNames.IsPrerequisite(dn))
+            ?? entries?.FirstOrDefault(e => !InstalledAppNames.IsPrerequisite(Scalar(e, "DisplayName").Trim()) && Scalar(e, "ProductCode").Trim().Length > 0)
+            ?? entries?.FirstOrDefault(e => !InstalledAppNames.IsPrerequisite(Scalar(e, "DisplayName").Trim()));
+        var entry = first is not null
+            ? new WingetAppsEntry(
+                Pick(Scalar(first, "DisplayName"), shared?.Entry?.DisplayName),
+                Pick(Scalar(first, "Publisher"), shared?.Entry?.Publisher),
+                Pick(Scalar(first, "ProductCode"), shared?.Entry?.ProductCode),
+                Pick(Scalar(first, "InstallerType"), shared?.Entry?.InstallerType).ToLowerInvariant())
             {
-                DisplayVersion = Scalar(first, "DisplayVersion").Trim(),
+                DisplayVersion = Pick(Scalar(first, "DisplayVersion"), shared?.Entry?.DisplayVersion),
             }
             : shared?.Entry;
         return new WingetInstaller(

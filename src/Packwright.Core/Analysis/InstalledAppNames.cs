@@ -27,16 +27,14 @@ public static partial class InstalledAppNames
         if (!string.IsNullOrWhiteSpace(displayVersion))
         {
             var trimmedVersion = displayVersion.Trim();
-            var parts = trimmedVersion.Split('.');
-            var index = FindVersionIndex(name, trimmedVersion);
-            if (index < 0 && parts.Length > 3)
+            var index = FindMatchingVersionIndex(name, trimmedVersion);
+            if (index < 0)
             {
-                index = FindVersionIndex(name, string.Join('.', parts.Take(3)));
-            }
-
-            if (index < 0 && parts.Length >= 2)
-            {
-                index = FindVersionIndex(name, string.Join('.', parts.Take(2)));
+                var numeric = trimmedVersion.TrimStart('v', 'V').Split(['-', '+', ' '], 2)[0];
+                if (numeric != trimmedVersion && numeric.Length > 0)
+                {
+                    index = FindMatchingVersionIndex(name, numeric);
+                }
             }
 
             if (index > 0)
@@ -50,6 +48,23 @@ public static partial class InstalledAppNames
         }
 
         return name;
+    }
+
+    private static int FindMatchingVersionIndex(string name, string version)
+    {
+        var parts = version.Split('.');
+        var index = FindVersionIndex(name, version);
+        if (index < 0 && parts.Length > 3)
+        {
+            index = FindVersionIndex(name, string.Join('.', parts.Take(3)));
+        }
+
+        if (index < 0 && parts.Length >= 2)
+        {
+            index = FindVersionIndex(name, string.Join('.', parts.Take(2)));
+        }
+
+        return index;
     }
 
     private static int FindVersionIndex(string name, string version)

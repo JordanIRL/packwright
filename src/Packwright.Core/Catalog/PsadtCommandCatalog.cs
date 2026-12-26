@@ -3,6 +3,7 @@ using System.Management.Automation.Language;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Packwright.Core.Import;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Catalog;
 
@@ -180,7 +181,7 @@ public sealed class PsadtCommandCatalog
 
     internal static PsadtCommandCatalog? LoadFromModuleFiles(string psd1Path, string psm1Path)
     {
-        var manifest = Psd1Reader.Read(File.ReadAllText(psd1Path));
+        var manifest = Psd1Reader.Read(TextFiles.Read(psd1Path));
         var moduleVersion = Psd1Reader.GetString(manifest, "ModuleVersion")?.Trim();
         var prerelease = (Psd1Reader.GetString(manifest, "PrivateData.PSData.Prerelease")
             ?? Psd1Reader.GetString(manifest, "Prerelease"))?.Trim();
@@ -194,8 +195,9 @@ public sealed class PsadtCommandCatalog
             return null;
         }
 
-        var ast = Parser.ParseFile(psm1Path, out _, out var errors);
-        if (errors.Length > 0 && ast.EndBlock is null)
+        var parsed = ScriptSyntax.Parse(TextFiles.Read(psm1Path), remember: false);
+        var ast = parsed.Tree;
+        if (parsed.Errors.Count > 0 && ast.EndBlock is null)
         {
             return null;
         }
@@ -207,17 +209,18 @@ public sealed class PsadtCommandCatalog
 
         foreach (var fn in functions)
         {
-            if (!exportAll && !exported.Contains(fn.Name))
+            var fnName = ScriptSyntax.Restore(fn.Name);
+            if (!exportAll && !exported.Contains(fnName))
             {
                 continue;
             }
 
-            if (commands.ContainsKey(fn.Name))
+            if (commands.ContainsKey(fnName))
             {
                 continue;
             }
 
-            commands[fn.Name] = ExtractCommand(fn);
+            commands[fnName] = ExtractCommand(fn, fnName);
         }
 
         return commands.Count > 0 ? new PsadtCommandCatalog(version, commands, isFromToolkit: true) : null;
@@ -260,7 +263,7 @@ public sealed class PsadtCommandCatalog
         return exported;
     }
 
-    private static CommandInfo ExtractCommand(FunctionDefinitionAst fn)
+    private static CommandInfo ExtractCommand(FunctionDefinitionAst fn, string fnName)
     {
         var paramBlock = fn.Body.ParamBlock;
         string? defaultSet = null;
@@ -268,14 +271,14 @@ public sealed class PsadtCommandCatalog
         {
             foreach (var attr in paramBlock.Attributes.OfType<AttributeAst>())
             {
-                if (!IsAttributeName(attr.TypeName.Name, "CmdletBinding"))
+                if (!IsAttributeName(ScriptSyntax.Restore(attr.TypeName.Name), "CmdletBinding"))
                 {
                     continue;
                 }
 
                 foreach (var named in attr.NamedArguments)
                 {
-                    if (named.ArgumentName.Equals("DefaultParameterSetName", StringComparison.OrdinalIgnoreCase)
+                    if (ScriptSyntax.Restore(named.ArgumentName).Equals("DefaultParameterSetName", StringComparison.OrdinalIgnoreCase)
                         && ReadStringConstant(named.Argument) is { Length: > 0 } setName)
                     {
                         defaultSet = setName;
@@ -310,12 +313,12 @@ public sealed class PsadtCommandCatalog
             }
         }
 
-        return new CommandInfo(fn.Name, defaultSet, parameters);
+        return new CommandInfo(fnName, defaultSet, parameters);
     }
 
     private static ParameterInfo ExtractParameter(ParameterAst p)
     {
-        var name = p.Name.VariablePath.UserPath;
+        var name = ScriptSyntax.Restore(p.Name.VariablePath.UserPath);
         var type = "System.Object";
         var sets = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var validValues = new List<string>();
@@ -325,7 +328,7 @@ public sealed class PsadtCommandCatalog
         {
             if (attr is TypeConstraintAst tc)
             {
-                type = NormalizeTypeName(tc.TypeName.FullName);
+                type = NormalizeTypeName(ScriptSyntax.Restore(tc.TypeName.FullName));
                 continue;
             }
 
@@ -334,18 +337,20 @@ public sealed class PsadtCommandCatalog
                 continue;
             }
 
-            if (IsAttributeName(a.TypeName.Name, "Parameter"))
+            var attrName = ScriptSyntax.Restore(a.TypeName.Name);
+            if (IsAttributeName(attrName, "Parameter"))
             {
                 var setName = AllSets;
                 var mandatory = false;
                 foreach (var named in a.NamedArguments)
                 {
-                    if (named.ArgumentName.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
+                    var argName = ScriptSyntax.Restore(named.ArgumentName);
+                    if (argName.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
                         && ReadStringConstant(named.Argument) is { Length: > 0 } psn)
                     {
                         setName = psn;
                     }
-                    else if (named.ArgumentName.Equals("Mandatory", StringComparison.OrdinalIgnoreCase))
+                    else if (argName.Equals("Mandatory", StringComparison.OrdinalIgnoreCase))
                     {
                         mandatory = named.ExpressionOmitted || ReadBoolConstant(named.Argument) == true;
                     }
@@ -353,7 +358,7 @@ public sealed class PsadtCommandCatalog
 
                 sets[setName] = sets.TryGetValue(setName, out var existing) ? existing || mandatory : mandatory;
             }
-            else if (IsAttributeName(a.TypeName.Name, "Alias"))
+            else if (IsAttributeName(attrName, "Alias"))
             {
                 foreach (var arg in a.PositionalArguments)
                 {
@@ -405,7 +410,7 @@ public sealed class PsadtCommandCatalog
             }
 
             var type = call.Arguments[1] is TypeExpressionAst paramType
-                ? NormalizeTypeName(paramType.TypeName.FullName)
+                ? NormalizeTypeName(ScriptSyntax.Restore(paramType.TypeName.FullName))
                 : "System.Object";
 
             var sets = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -551,7 +556,7 @@ public sealed class PsadtCommandCatalog
             var mandatory = false;
             foreach (var (keyAst, valueAst) in table.KeyValuePairs)
             {
-                var key = keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text;
+                var key = ScriptSyntax.Restore(keyAst is StringConstantExpressionAst k ? k.Value : keyAst.Extent.Text);
                 var expr = ScriptImporter.PureExpression(valueAst);
                 if (key.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
                     && ReadStringConstant(expr) is { Length: > 0 } psn)
@@ -629,7 +634,7 @@ public sealed class PsadtCommandCatalog
 
     private static string? ReadStringConstant(Ast? ast) => ast switch
     {
-        StringConstantExpressionAst s => s.Value,
+        StringConstantExpressionAst s => ScriptSyntax.Restore(s.Value),
         ParenExpressionAst { Pipeline: PipelineAst p } => ReadStringConstant(p.GetPureExpression()),
         _ => null,
     };
@@ -750,7 +755,15 @@ public sealed record CommandInfo(string Name, string? DefaultParameterSet, IRead
     public IReadOnlyList<(ParameterInfo Parameter, ParameterNeed Need)> Remaining(IReadOnlyCollection<ParameterInfo> used)
     {
         static bool InEverySet(ParameterInfo p) => p.Sets.ContainsKey(PsadtCommandCatalog.AllSets);
-        var sets = Parameters.SelectMany(p => p.Sets.Keys).Where(s => s != PsadtCommandCatalog.AllSets).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var sets = Parameters.SelectMany(p => p.Sets.Keys)
+            .Where(s => !s.Equals(PsadtCommandCatalog.AllSets, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (DefaultParameterSet is { Length: > 0 } defaultSet && !sets.Any(s => s.Equals(defaultSet, StringComparison.OrdinalIgnoreCase)))
+        {
+            sets.Insert(0, defaultSet);
+        }
+
         var open = sets.Where(s => used.All(p => InEverySet(p) || p.Sets.ContainsKey(s))).ToList();
 
         // The parameters already there don't go together, so nothing is ruled out until that's put right.

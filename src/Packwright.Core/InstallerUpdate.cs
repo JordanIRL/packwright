@@ -375,7 +375,8 @@ public sealed partial class InstallerUpdate
         rule.Kind == DetectionKind.Registry && old is { Kind: InstallerKind.Exe, Winget: { Found: true, ProductCode.Length: > 0 } w }
         && !DetectionSuggestions.IsCodeKey(w.ProductCode) && Same(KeyName(rule), w.ProductCode.Trim());
 
-    private static string KeyName(DetectionRule rule) => rule.Path.Trim()[(rule.Path.Trim().LastIndexOf('\\') + 1)..];
+    private static string KeyName(DetectionRule rule) =>
+        rule.Path.Trim().TrimEnd('\\') is var trimmed ? trimmed[(trimmed.LastIndexOf('\\') + 1)..] : string.Empty;
 
     /// <summary>
     /// Moves a version in the name of an EXE's Installed apps key to the new one. A product code there usually belongs to
@@ -388,6 +389,7 @@ public sealed partial class InstallerUpdate
             return false;
         }
 
+        var trimmedPath = rule.Path.Trim().TrimEnd('\\');
         var key = KeyName(rule);
         if (DetectionSuggestions.IsCodeKey(key))
         {
@@ -395,7 +397,7 @@ public sealed partial class InstallerUpdate
             return false;
         }
 
-        var named = new[] { old.Winget?.Version, DetectionSuggestions.ShownVersion(old), old.BestVersion }
+        var named = new[] { old.Winget?.Version, DetectionSuggestions.ShownVersion(old), old.BestVersion, DetectionRules.WithoutTrailingZeros(old.BestVersion) }
             .FirstOrDefault(v => DetectionRules.IsVersion(v) && key.Contains(v!.Trim(), StringComparison.OrdinalIgnoreCase))?.Trim();
         if (named is null && !DetectionSuggestions.NamesVersion(key))
         {
@@ -408,7 +410,7 @@ public sealed partial class InstallerUpdate
             return false;
         }
 
-        rule.Path = rule.Path.Trim()[..^key.Length] + key.Replace(named, next, StringComparison.OrdinalIgnoreCase);
+        rule.Path = trimmedPath[..^key.Length] + key.Replace(named, next, StringComparison.OrdinalIgnoreCase);
         Warnings.Add($"Detection now looks for the registry key {KeyName(rule)}, as the old one named the old version. Check it on a PC where the app is installed.");
         return true;
     }

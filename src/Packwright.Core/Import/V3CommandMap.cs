@@ -47,10 +47,10 @@ public static partial class V3CommandMap
         V3Variable().Replace(text, m =>
         {
             var name = m.Groups["b"].Success ? m.Groups["b"].Value : m.Groups["n"].Value;
-            return Variables.TryGetValue(name, out var replacement) ? $"$({"$" + replacement})" : m.Value;
+            return Variables.TryGetValue(name, out var replacement) ? $"{m.Groups["ticks"].Value}$(${replacement})" : m.Value;
         });
 
-    [GeneratedRegex(@"(?<!`)\$(?:\{(?<b>[A-Za-z]+)\}|(?<n>[A-Za-z]+)\b)(?!:)")]
+    [GeneratedRegex(@"(?<!`)(?<ticks>(?:``)*)\$(?:\{(?<b>[A-Za-z]+)\}|(?<n>[A-Za-z]+)\b(?!:))")]
     private static partial Regex V3Variable();
 
     private static Dictionary<string, Mapping> Build()

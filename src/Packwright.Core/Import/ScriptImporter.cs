@@ -558,7 +558,11 @@ public static partial class ScriptImporter
     {
         if (raw is long l)
         {
-            return "#" + (l & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture);
+            var u = (uint)l;
+            var alpha = u >> 24;
+            return alpha is 0 or 0xFF
+                ? "#" + (u & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture)
+                : "#" + u.ToString("X8", CultureInfo.InvariantCulture);
         }
 
         var text = (raw?.ToString() ?? string.Empty).Trim();

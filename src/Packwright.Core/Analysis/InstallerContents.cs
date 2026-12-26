@@ -63,9 +63,17 @@ public static partial class InstallerContents
         stream.Position = 0;
         if (head.AsSpan().SequenceEqual(new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 }))
         {
-            var msi = MsiReader.Open(stream);
-            finding.Options = InstallerOptions.FromMsi(Path.GetFileName(path), msi.Properties);
-            finding.FilesRead.Add(Path.GetFileName(path));
+            try
+            {
+                var msi = MsiReader.Open(stream);
+                finding.Options = InstallerOptions.FromMsi(Path.GetFileName(path), msi.Properties);
+                finding.FilesRead.Add(Path.GetFileName(path));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or ArgumentException or OpenMcdf.FileFormatException)
+            {
+                finding.Problem = "The MSI package is truncated or damaged.";
+            }
+
             return finding;
         }
 
@@ -348,12 +356,12 @@ public static partial class InstallerContents
 
         if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
         {
-            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            return Encoding.Unicode.GetString(bytes, 2, (bytes.Length - 2) & ~1);
         }
 
         if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
         {
-            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, (bytes.Length - 2) & ~1);
         }
 
         var zeros = 0;
@@ -368,7 +376,7 @@ public static partial class InstallerContents
             }
         }
 
-        return pairs >= 8 && zeros * 4 >= pairs * 3 ? Encoding.Unicode.GetString(bytes) : Encoding.UTF8.GetString(bytes);
+        return pairs >= 8 && zeros * 4 >= pairs * 3 ? Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1) : Encoding.UTF8.GetString(bytes);
     }
 
     private static FileStream CreateTempFile(string folder, string name)

@@ -328,7 +328,7 @@ internal sealed partial class Importer
             && assignment.Right.Find(IsIt, searchNestedScriptBlocks: true) is null;
     }
 
-    [GeneratedRegex(@"(?<!`)[$@]\{?(?:(?<scope>script|global|local|private|env):)?(?<name>\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<!`)(?:``)*[$@]\{?(?:(?<scope>script|global|local|private|env):)?(?<name>\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UsedVariable();
 
     // ================================================================== v4
@@ -1405,9 +1405,19 @@ internal sealed partial class Importer
         for (var j = index + 1; j < statements.Count; j++)
         {
             var st = statements[j];
-            if (SplatAddition(st, variable) is { } added)
+            if (SplatAddition(st, variable, out var overwrites) is { } added)
             {
+                if (overwrites)
+                {
+                    args.RemoveAll(a => a.Name.Equals(added.Name, StringComparison.OrdinalIgnoreCase));
+                }
+                else if (args.Any(a => a.Name.Equals(added.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    representable = false;
+                }
+
                 args.Add(added);
+                representable &= added.Value is not null;
                 continue;
             }
 
@@ -1418,7 +1428,17 @@ internal sealed partial class Importer
                 var conditionText = Regex.Replace(conditional.Clauses[0].Item1.Extent.Text, @"\s+", " ").Trim();
                 var harmless = Regex.IsMatch(conditionText, @"^\$adtSession\.AppProcessesToClose\.Count -gt 0$|^\$(adtSession\.)?defaultMstFile$", RegexOptions.IgnoreCase);
                 representable &= harmless;
-                args.AddRange(conditional.Clauses[0].Item2.Statements.Select(s => SplatAddition(s, variable)!));
+                foreach (var s in conditional.Clauses[0].Item2.Statements)
+                {
+                    var condAdded = SplatAddition(s, variable, out var condOverwrites)!;
+                    if (condOverwrites)
+                    {
+                        args.RemoveAll(a => a.Name.Equals(condAdded.Name, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    args.Add(condAdded);
+                }
+
                 continue;
             }
 
@@ -1442,7 +1462,7 @@ internal sealed partial class Importer
             {
                 consumed = j - index + 1;
                 var parsed = ParseCommand(splatTarget);
-                if (parsed is null || !representable)
+                if (parsed is null || !representable || IsVariableUsedBeforeReassignment(st, variable))
                 {
                     return true;
                 }
@@ -1476,15 +1496,20 @@ internal sealed partial class Importer
         return false;
     }
 
-    private static ParsedArg? SplatAddition(StatementAst statement, string variable)
+    private static ParsedArg? SplatAddition(StatementAst statement, string variable) =>
+        SplatAddition(statement, variable, out _);
+
+    private static ParsedArg? SplatAddition(StatementAst statement, string variable, out bool overwrites)
     {
+        overwrites = false;
+
         // $x.Add('Key', value)
         if (ScriptImporter.PureExpression(statement) is InvokeMemberExpressionAst { Expression: VariableExpressionAst target, Member: StringConstantExpressionAst { Value: var method }, Arguments.Count: 2 } invoke
             && target.VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase)
             && method.Equals("Add", StringComparison.OrdinalIgnoreCase)
             && invoke.Arguments[0] is StringConstantExpressionAst key)
         {
-            return new ParsedArg(key.Value, invoke.Arguments[1]);
+            return new ParsedArg(ScriptSyntax.Restore(key.Value), invoke.Arguments[1]);
         }
 
         // $x.Key = value  /  $x['Key'] = value
@@ -1498,11 +1523,65 @@ internal sealed partial class Importer
             };
             if (name is not null && ScriptImporter.PureExpression(assignment.Right) is { } value)
             {
-                return new ParsedArg(name, value);
+                overwrites = true;
+                return new ParsedArg(ScriptSyntax.Restore(name), value);
             }
         }
 
         return null;
+    }
+
+    private bool IsVariableUsedBeforeReassignment(StatementAst afterStatement, string variable)
+    {
+        var deploymentIf = IsV3 ? ScriptImporter.FindV3DeploymentIf(_ast) : null;
+        var cleanVar = ScriptSyntax.Restore(variable);
+        bool ReferencesVar(Ast node) =>
+            node.Find(a => a is VariableExpressionAst v
+                && ScriptSyntax.Restore(v.VariablePath.UserPath).Equals(cleanVar, StringComparison.OrdinalIgnoreCase), searchNestedScriptBlocks: true) is not null;
+
+        bool IsCleanReassignment(StatementAst stmt) =>
+            stmt is AssignmentStatementAst { Operator: TokenKind.Equals } assign
+            && AssignedVariable(assign.Left) is { } target
+            && ScriptSyntax.Restore(target).Equals(cleanVar, StringComparison.OrdinalIgnoreCase)
+            && !ReferencesVar(assign.Right);
+
+        for (Ast? current = afterStatement; current?.Parent is not null; current = current.Parent)
+        {
+            IReadOnlyList<StatementAst>? siblings = current.Parent switch
+            {
+                StatementBlockAst block => block.Statements,
+                NamedBlockAst named => named.Statements,
+                _ => null,
+            };
+            if (siblings is not null)
+            {
+                foreach (var stmt in siblings)
+                {
+                    if (stmt.Extent.StartOffset < current.Extent.EndOffset)
+                    {
+                        continue;
+                    }
+
+                    if (IsCleanReassignment(stmt))
+                    {
+                        return false;
+                    }
+
+                    if (ReferencesVar(stmt))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (current.Parent is FunctionDefinitionAst or ScriptBlockAst
+                || (deploymentIf is not null && current.Parent is StatementBlockAst && ReferenceEquals(current.Parent.Parent, deploymentIf)))
+            {
+                break;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsWelcome(string command) =>
@@ -1770,8 +1849,13 @@ internal sealed partial class Importer
                         ? SecondsOf(arg, allowBareInteger: true)?.ToString(CultureInfo.InvariantCulture)
                         : FieldValue(arg, field);
 
-            // A step leaves out an empty value, and INI files can need one.
-            if (raw is null || (raw.Length == 0 && field.Required && definition.Id != "set-reg") || (definition.Id == "ini-set" && field.Name == "Value" && raw != raw.Trim()))
+            // A step leaves out an empty value, and trims outer spaces on single-line fields.
+            var keepsEmpty = definition.Id == "set-reg" && field.Name == "Value"
+                && !string.IsNullOrWhiteSpace(ArgText(call, "Name"));
+            if (raw is null
+                || (field.Kind != FieldKind.Switch && string.IsNullOrWhiteSpace(raw) && !keepsEmpty)
+                || (definition.Id == "ini-set" && field.Name is "Section" or "Key" or "Value" && raw != raw.Trim())
+                || (definition.Id == "remove-reg" && field.Name == "Name" && raw != raw.Trim()))
             {
                 return null;
             }
@@ -1858,6 +1942,10 @@ internal sealed partial class Importer
 
         var innerCatalog = _catalog.Get(innerCall.Command);
         var definition = StepCatalog.Get(id);
+        var textList = id == "set-reg-allusers" && ArgText(innerCall, "Type")?.Equals("MultiString", StringComparison.OrdinalIgnoreCase) == true
+            && !Ps.ContainsVariable($"{ArgText(innerCall, "LiteralPath") ?? ArgText(innerCall, "Key")} {ArgText(innerCall, "Name")}")
+            ? TextList(innerCall.Arg("Value"))
+            : null;
         var step = StepCatalog.Create(id);
         foreach (var field in definition.Fields)
         {
@@ -1886,9 +1974,14 @@ internal sealed partial class Importer
                 }
             }
 
-            var raw = field is null ? null : field.Name == "Value" ? RegistryValue(arg, ArgText(innerCall, "Type")) : FieldValue(arg, field);
+            var raw = field is null ? null
+                : field.Name == "Value" ? (textList is not null ? string.Join('\n', textList) : RegistryValue(arg, ArgText(innerCall, "Type")))
+                : FieldValue(arg, field);
+            var keepsEmpty = id == "set-reg-allusers" && field?.Name == "Value"
+                && !string.IsNullOrWhiteSpace(ArgText(innerCall, "Name"));
             var isBare = field?.Name == "Value" ? HasBareVariable(arg) : false;
-            if (field is null || raw is null || isBare is null)
+            if (field is null || raw is null || isBare is null
+                || (field.Kind != FieldKind.Switch && string.IsNullOrWhiteSpace(raw) && !keepsEmpty))
             {
                 return null;
             }
@@ -1898,7 +1991,12 @@ internal sealed partial class Importer
                 step.Set(StepCatalog.BareVariables, field.Name);
             }
 
-            step.Set(field.Name, raw);
+            step.Set(field.Name, textList is not null && field.Name is "LiteralPath" or "Name" ? Ps.UnescapeVariables(raw) : raw);
+        }
+
+        if (textList is not null)
+        {
+            step.Set("LiteralData", "true");
         }
 
         step.ContinueOnError = call.ContinueOnError || innerCall.ContinueOnError;
@@ -2100,7 +2198,7 @@ internal sealed partial class Importer
 
                 break;
             case "execute-process":
-                if (call.Arg("MsiExecWaitTime") is { } wait && IntOf(wait) is { } seconds)
+                if (call.Arg("MsiExecWaitTime") is { } wait && SecondsOf(wait, allowBareInteger: true) is { } seconds)
                 {
                     call.Set("MsiExecWaitTime", seconds.ToString(CultureInfo.InvariantCulture));
                 }
@@ -2228,6 +2326,13 @@ internal sealed partial class Importer
             case "remove-filefromuserprofiles":
                 ConvertExcludeProfiles(call);
                 break;
+            case "stop-serviceanddependencies" or "start-serviceanddependencies":
+                if (call.Arg("PendingStatusWait") is { } pendingWait && SecondsOf(pendingWait, allowBareInteger: true) is { } waitSeconds)
+                {
+                    call.Set("PendingStatusWait", waitSeconds.ToString(CultureInfo.InvariantCulture));
+                }
+
+                break;
             case "set-activesetup":
                 if (call.Arg("ExecuteForCurrentUser") is { } forCurrentUser)
                 {
@@ -2345,7 +2450,8 @@ internal sealed partial class Importer
             return new StepCondition { Kind = ConditionKind.PendingRestart };
         }
 
-        if (pipeline is not { PipelineElements.Count: 1 } || pipeline.PipelineElements[0] is not CommandAst command || ParseCommand(command) is not { } call || call.Positional.Count > 0)
+        if (pipeline is not { PipelineElements.Count: 1 } || pipeline.PipelineElements[0] is not CommandAst command
+            || ParseCommand(command) is not { Positional.Count: 0, UnresolvedSplat: false } call)
         {
             return new StepCondition { Kind = ConditionKind.Expression };
         }
@@ -2354,11 +2460,11 @@ internal sealed partial class Importer
         var names = call.Args.Select(a => a.Name.ToLowerInvariant()).ToHashSet();
         switch (call.Command.ToLowerInvariant())
         {
-            case "get-adtapplication" or "get-installedapplication" when A("Name") is { } app && names.IsSubsetOf(["name", "namematch", "exact", "wildcard", "regex"]):
+            case "get-adtapplication" or "get-installedapplication" when A("Name") is { Length: > 0 } app && (!call.Has("NameMatch") || A("NameMatch") is not null) && names.IsSubsetOf(["name", "namematch", "exact", "wildcard", "regex"]):
                 var nameMatch = A("NameMatch")
                     ?? (SwitchOn(call, "Exact") ? "Exact" : SwitchOn(call, "WildCard") ? "Wildcard" : SwitchOn(call, "RegEx") ? "Regex" : string.Empty);
                 return new StepCondition { Kind = ConditionKind.ApplicationInstalled, Value = app, Value2 = nameMatch };
-            case "test-path" when (A("LiteralPath") ?? A("Path")) is { } path && names.IsSubsetOf(["literalpath", "path", "pathtype"]):
+            case "test-path" when (A("LiteralPath") ?? A("Path")) is { Length: > 0 } path && (!call.Has("PathType") || A("PathType") is not null) && names.IsSubsetOf(["literalpath", "path", "pathtype"]):
                 if (A("LiteralPath") is null && (path.Contains('*') || path.Contains('?')))
                 {
                     return new StepCondition { Kind = ConditionKind.Expression };
@@ -2373,13 +2479,13 @@ internal sealed partial class Importer
                 return pathType?.Equals("Leaf", StringComparison.OrdinalIgnoreCase) == true ? new StepCondition { Kind = ConditionKind.FileExists, Value = path }
                     : pathType?.Equals("Container", StringComparison.OrdinalIgnoreCase) == true ? new StepCondition { Kind = ConditionKind.FolderExists, Value = path }
                     : new StepCondition { Kind = ConditionKind.Expression };
-            case "test-adtregistryvalue" or "test-registryvalue" when A("Key") is { } key && A("Value") is null && A("Name") is { } valueName && names.IsSubsetOf(["key", "name"]):
+            case "test-adtregistryvalue" or "test-registryvalue" when A("Key") is { Length: > 0 } key && A("Value") is null && A("Name") is { } valueName && names.IsSubsetOf(["key", "name"]):
                 return new StepCondition { Kind = ConditionKind.RegistryValueExists, Value = key, Value2 = valueName };
-            case "test-adtregistryvalue" or "test-registryvalue" when A("Key") is { } key && A("Value") is { } valueName && names.IsSubsetOf(["key", "value"]):
+            case "test-adtregistryvalue" or "test-registryvalue" when A("Key") is { Length: > 0 } key && A("Value") is { } valueName && names.IsSubsetOf(["key", "value"]):
                 return new StepCondition { Kind = ConditionKind.RegistryValueExists, Value = key, Value2 = valueName };
-            case "get-process" when A("Name") is { } process && names.IsSubsetOf(["name", "erroraction"]):
+            case "get-process" when A("Name") is { Length: > 0 } process && (!call.Has("ErrorAction") || A("ErrorAction")?.ToLowerInvariant() is "ignore" or "silentlycontinue" or "0" or "4") && names.IsSubsetOf(["name", "erroraction"]):
                 return new StepCondition { Kind = ConditionKind.ProcessRunning, Value = process };
-            case "test-adtserviceexists" or "test-serviceexists" when A("Name") is { } service && names.IsSubsetOf(["name"]):
+            case "test-adtserviceexists" or "test-serviceexists" when A("Name") is { Length: > 0 } service && names.IsSubsetOf(["name"]):
                 return new StepCondition { Kind = ConditionKind.ServiceExists, Value = service };
             case "test-adtbattery" or "test-battery" when names.Count == 0:
                 return new StepCondition { Kind = ConditionKind.OnAcPower };
@@ -2503,6 +2609,12 @@ internal sealed partial class Importer
                 if (isEdgeActionSwitch || isCopyContinueParam)
                 {
                     to = null;
+                }
+                else if (nameAst.Value.Equals("Execute-MSI", StringComparison.OrdinalIgnoreCase)
+                    && parameter.ParameterName.Equals("Path", StringComparison.OrdinalIgnoreCase)
+                    && value is not null && Scalar(value) is { } msiTarget && Guid.TryParse(msiTarget, out _))
+                {
+                    to = "ProductCode";
                 }
                 else if (!map.Parameters.TryGetValue(parameter.ParameterName, out to))
                 {
@@ -2724,6 +2836,34 @@ internal sealed partial class Importer
                 ? Ps.Literal(Regex.Replace(method, "^(Add|Set|Reset|Remove)(Specific|All)?$", "$1AccessRule$2", RegexOptions.IgnoreCase)) : null;
         }
 
+        if (((command.Equals("Execute-Process", StringComparison.OrdinalIgnoreCase) && parameter.Equals("MsiExecWaitTime", StringComparison.OrdinalIgnoreCase))
+                || ((command.Equals("Stop-ServiceAndDependencies", StringComparison.OrdinalIgnoreCase) || command.Equals("Start-ServiceAndDependencies", StringComparison.OrdinalIgnoreCase))
+                    && parameter.Equals("PendingStatusWait", StringComparison.OrdinalIgnoreCase))
+                || (command.Equals("Install-SCCMSoftwareUpdates", StringComparison.OrdinalIgnoreCase) && parameter.Equals("WaitForPendingUpdatesTimeout", StringComparison.OrdinalIgnoreCase)))
+            && Unwrap(value) is ConstantExpressionAst { Value: int or long } secsConst)
+        {
+            return Ps.TimeSpanFromSeconds(Convert.ToInt32(secsConst.Value, CultureInfo.InvariantCulture));
+        }
+
+        if (command.Equals("Show-InstallationWelcome", StringComparison.OrdinalIgnoreCase)
+            && parameter.Equals("CloseApps", StringComparison.OrdinalIgnoreCase)
+            && Unwrap(value) is StringConstantExpressionAst closeAppsText)
+        {
+            var entries = ScriptSyntax.Restore(closeAppsText.Value)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (entries.Length > 1 || entries.Any(e => e.Contains('=')))
+            {
+                return string.Join(", ", entries.Select(e =>
+                {
+                    var parts = e.Split('=', 2, StringSplitOptions.TrimEntries);
+                    var proc = parts[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? parts[0][..^4] : parts[0];
+                    return parts.Length == 2 && parts[1].Length > 0
+                        ? $"@{{ Name = {Ps.Literal(proc)}; Description = {Ps.Literal(parts[1])} }}"
+                        : Ps.Literal(proc);
+                }));
+            }
+        }
+
         var separator = !command.StartsWith("Execute-", StringComparison.OrdinalIgnoreCase) ? null
             : parameter.ToLowerInvariant() switch { "ignoreexitcodes" => ",", "transform" or "patch" => ";", _ => null };
         if (separator is null)
@@ -2884,7 +3024,7 @@ internal sealed partial class Importer
     {
         foreach (var prefix in new[] { "$($adtSession.DirFiles)\\", "$($adtSession.DirFiles)/" })
         {
-            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !path[prefix.Length..].Contains('$'))
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !Ps.ContainsVariable(path[prefix.Length..]))
             {
                 return path[prefix.Length..];
             }
@@ -3184,7 +3324,13 @@ internal sealed partial class Importer
     /// <summary>The value of a literal, variable or simple member expression, written the way a user would type it into a field.</summary>
     private string? Scalar(ExpressionAst value)
     {
-        string? text = Unwrap(value) switch
+        var unwrapped = Unwrap(value);
+        if (unwrapped is ExpandableStringExpressionAst expandable && !expandable.NestedExpressions.All(n => Ps.IsOnlyVariable(n.Extent.Text)))
+        {
+            return null;
+        }
+
+        string? text = unwrapped switch
         {
             // PowerShell never looks for variables in these, so a $ in a password has to stay one.
             StringConstantExpressionAst s => Ps.EscapeVariables(s.Value),

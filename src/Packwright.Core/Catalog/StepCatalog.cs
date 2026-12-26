@@ -1825,10 +1825,10 @@ public static class StepCatalog
     {
         var trimmed = value.Trim();
         if ((trimmed.Contains('\\') || trimmed.Contains('/'))
-            && !trimmed.Contains('$') && !System.IO.Path.IsPathRooted(trimmed) && !trimmed.StartsWith("\\\\", StringComparison.Ordinal)
+            && !Ps.ContainsVariable(trimmed) && !System.IO.Path.IsPathRooted(trimmed) && !trimmed.StartsWith("\\\\", StringComparison.Ordinal)
             && !(trimmed.Length > 1 && trimmed[1] == ':'))
         {
-            var relative = trimmed.Replace('/', '\\').TrimStart('\\');
+            var relative = Ps.UnescapeVariables(trimmed).Replace('/', '\\').TrimStart('\\');
             return "\"$($adtSession.DirFiles)\\" + Ps.DoubleQuote(relative, literal: true)[1..];
         }
 
@@ -1838,17 +1838,19 @@ public static class StepCatalog
     /// <summary>Path expression for a file shipped in the Files folder.</summary>
     internal static string FilesPath(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        var trimmed = value.Trim();
+        if (trimmed.Length == 0)
         {
             return "''";
         }
 
-        if (value.Contains('$') || System.IO.Path.IsPathRooted(value) || value.StartsWith("\\\\", StringComparison.Ordinal))
+        if (Ps.ContainsVariable(trimmed) || System.IO.Path.IsPathRooted(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal)
+            || (trimmed.Length > 1 && trimmed[1] == ':'))
         {
-            return Ps.Quote(value);
+            return Ps.Quote(trimmed);
         }
 
-        var relative = value.TrimStart('\\', '/');
+        var relative = Ps.UnescapeVariables(trimmed).Replace('/', '\\').TrimStart('\\');
         return "\"$($adtSession.DirFiles)\\" + Ps.DoubleQuote(relative, literal: true)[1..];
     }
 

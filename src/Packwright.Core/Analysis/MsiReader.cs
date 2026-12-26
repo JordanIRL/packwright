@@ -138,24 +138,30 @@ public sealed class MsiReader
         {
             if (!streams.TryGetValue(table, out var stream) || !widths.TryGetValue(table, out var columns)
                 || columns.Count <= second || columns.Values.Any(w => w is < 2 or > 4)) yield break;
+            var colWidths = columns.Values.ToList();
+            if (colWidths[first] != size || colWidths[second] != size) yield break;
             var data = ReadAll(root, stream);
-            var stride = columns.Values.Sum();
+            var stride = colWidths.Sum();
             if (data.Length % stride != 0) yield break;
             var rows = data.Length / stride;
-            var a = columns.Values.Take(first).Sum() * rows;
-            var b = columns.Values.Take(second).Sum() * rows;
+            var a = colWidths.Take(first).Sum() * rows;
+            var b = colWidths.Take(second).Sum() * rows;
             for (int i = 0; i < rows; i++)
                 yield return (Lookup(ReadRef(data, a + i * size, size)), Lookup(ReadRef(data, b + i * size, size)));
         }
 
-        var files = Pairs("File", 0, 2).ToDictionary(p => p.Item1, p => p.Item2.Split('|')[^1]);
-        var components = Pairs("Component", 0, 5).ToDictionary(p => p.Item1, p => p.Item2);
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (k, v) in Pairs("File", 0, 2))
+            if (k.Length > 0) files[k] = v.Split('|')[^1];
+        var components = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (k, v) in Pairs("Component", 0, 5))
+            if (k.Length > 0) components[k] = v;
         foreach (var (component, target) in Pairs("Shortcut", 3, 4))
         {
             // Advertised shortcuts target a feature and launch the component's key file.
             var id = (target.StartsWith("[#") || target.StartsWith("[!")) && target.EndsWith(']') ? target[2..^1]
                 : target.Length > 0 && !target.Contains('[') ? components.GetValueOrDefault(component) : null;
-            var program = id != null ? files.GetValueOrDefault(id) : target[(target.LastIndexOf(']') + 1)..].Split('\\')[^1];
+            var program = id != null ? files.GetValueOrDefault(id) : target[(target.LastIndexOf(']') + 1)..].Split('\\', '/')[^1];
             if (program?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true)
                 yield return program;
         }
@@ -383,7 +389,7 @@ public sealed class MsiReader
                     var len = BitConverter.ToUInt32(bytes, p + 4);
                     if (len > 0 && len <= int.MaxValue && pos + 8 + len <= bytes.Length)
                     {
-                        target[pid] = encoding.GetString(bytes, p + 8, (int)len).TrimEnd('\0');
+                        target[pid] = TrimAtNull(encoding.GetString(bytes, p + 8, (int)len));
                     }
 
                     break;
@@ -391,7 +397,7 @@ public sealed class MsiReader
                     var wlen = (long)BitConverter.ToUInt32(bytes, p + 4) * 2;
                     if (wlen > 0 && wlen <= int.MaxValue && pos + 8 + wlen <= bytes.Length)
                     {
-                        target[pid] = Encoding.Unicode.GetString(bytes, p + 8, (int)wlen).TrimEnd('\0');
+                        target[pid] = TrimAtNull(Encoding.Unicode.GetString(bytes, p + 8, (int)wlen));
                     }
 
                     break;
@@ -416,4 +422,6 @@ public sealed class MsiReader
             }
         }
     }
+
+    private static string TrimAtNull(string text) => text.IndexOf('\0') is >= 0 and var nul ? text[..nul] : text;
 }

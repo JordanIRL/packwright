@@ -122,6 +122,7 @@ public static class Psd1Reader
             return value;
         }
 
+        var collapseDoubledQuotes = x.StringConstantType == StringConstantType.DoubleQuoted;
         var baseOffset = x.Extent.StartOffset;
         var sb = new StringBuilder(innerEnd - innerStart);
         var cursor = innerStart;
@@ -134,7 +135,7 @@ public static class Psd1Reader
                 return value;
             }
 
-            AppendUnescaped(sb, raw.AsSpan(cursor, nStart - cursor), forField);
+            AppendUnescaped(sb, raw.AsSpan(cursor, nStart - cursor), forField, collapseDoubledQuotes);
             if (forField)
             {
                 sb.Append('`', Generation.Ps.TrailingBackticks(sb));
@@ -144,16 +145,24 @@ public static class Psd1Reader
             cursor = nEnd;
         }
 
-        AppendUnescaped(sb, raw.AsSpan(cursor, innerEnd - cursor), forField);
+        AppendUnescaped(sb, raw.AsSpan(cursor, innerEnd - cursor), forField, collapseDoubledQuotes);
         return sb.ToString();
     }
 
-    private static void AppendUnescaped(StringBuilder target, ReadOnlySpan<char> span, bool forField)
+    private static bool IsDoubleQuote(char c) => c is '"' or '“' or '”' or '„';
+
+    private static void AppendUnescaped(StringBuilder target, ReadOnlySpan<char> span, bool forField, bool collapseDoubledQuotes)
     {
         var sb = new StringBuilder(span.Length);
         for (var i = 0; i < span.Length; i++)
         {
             var c = span[i];
+            if (collapseDoubledQuotes && IsDoubleQuote(c) && i + 1 < span.Length && IsDoubleQuote(span[i + 1]))
+            {
+                sb.Append(span[++i]);
+                continue;
+            }
+
             if (c != '`' || i + 1 >= span.Length)
             {
                 sb.Append(c);

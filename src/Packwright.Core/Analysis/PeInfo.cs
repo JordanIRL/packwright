@@ -68,58 +68,65 @@ public sealed class PeInfo
 
     public static PeInfo? Read(Stream stream)
     {
-        using var pe = new PEReader(stream, PEStreamOptions.LeaveOpen);
-        var headers = pe.PEHeaders;
-        if (headers.PEHeader is null)
+        try
+        {
+            using var pe = new PEReader(stream, PEStreamOptions.LeaveOpen);
+            var headers = pe.PEHeaders;
+            if (headers.PEHeader is null)
+            {
+                return null;
+            }
+
+            var info = new PeInfo
+            {
+                Machine = headers.CoffHeader.Machine.ToString(),
+                SectionNames = headers.SectionHeaders.Select(s => s.Name).ToList(),
+                IsDotNet = headers.CorHeader is not null,
+                OverlayOffset = headers.SectionHeaders.Length == 0
+                    ? 0
+                    : headers.SectionHeaders.Max(s => (long)(uint)s.PointerToRawData + (uint)s.SizeOfRawData),
+            };
+
+            var resDir = headers.PEHeader.ResourceTableDirectory;
+            if (resDir.RelativeVirtualAddress == 0 || resDir.Size == 0 || !stream.CanSeek)
+            {
+                return info;
+            }
+
+            var resBaseRva = (uint)resDir.RelativeVirtualAddress;
+
+            try
+            {
+                // Walk only the resource directory nodes and leaf payloads for RT_VERSION and RT_MANIFEST,
+                // so installers with multi-hundred-MB payloads in .rsrc never read the whole section into RAM.
+                foreach (var leaf in FindResourceLeaves(stream, headers, resBaseRva, VersionResourceType))
+                {
+                    if (ReadResourceData(stream, headers, resBaseRva, leaf.DataEntryOffset) is { } version)
+                    {
+                        info.ParseVersionInfo(version);
+                    }
+                }
+
+                foreach (var leaf in FindResourceLeaves(stream, headers, resBaseRva, ManifestResourceType))
+                {
+                    if (ReadResourceData(stream, headers, resBaseRva, leaf.DataEntryOffset) is { } manifest)
+                    {
+                        info.Manifest = DecodeManifest(manifest);
+                        break;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Damaged resources only mean less metadata.
+            }
+
+            return info;
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or ArgumentException)
         {
             return null;
         }
-
-        var info = new PeInfo
-        {
-            Machine = headers.CoffHeader.Machine.ToString(),
-            SectionNames = headers.SectionHeaders.Select(s => s.Name).ToList(),
-            IsDotNet = headers.CorHeader is not null,
-            OverlayOffset = headers.SectionHeaders.Length == 0
-                ? 0
-                : headers.SectionHeaders.Max(s => (long)(uint)s.PointerToRawData + (uint)s.SizeOfRawData),
-        };
-
-        var resDir = headers.PEHeader.ResourceTableDirectory;
-        if (resDir.RelativeVirtualAddress == 0 || resDir.Size == 0 || !stream.CanSeek)
-        {
-            return info;
-        }
-
-        var resBaseRva = (uint)resDir.RelativeVirtualAddress;
-
-        try
-        {
-            // Walk only the resource directory nodes and leaf payloads for RT_VERSION and RT_MANIFEST,
-            // so installers with multi-hundred-MB payloads in .rsrc never read the whole section into RAM.
-            foreach (var leaf in FindResourceLeaves(stream, headers, resBaseRva, VersionResourceType))
-            {
-                if (ReadResourceData(stream, headers, resBaseRva, leaf.DataEntryOffset) is { } version)
-                {
-                    info.ParseVersionInfo(version);
-                }
-            }
-
-            foreach (var leaf in FindResourceLeaves(stream, headers, resBaseRva, ManifestResourceType))
-            {
-                if (ReadResourceData(stream, headers, resBaseRva, leaf.DataEntryOffset) is { } manifest)
-                {
-                    info.Manifest = DecodeManifest(manifest);
-                    break;
-                }
-            }
-        }
-        catch (Exception)
-        {
-            // Damaged resources only mean less metadata.
-        }
-
-        return info;
     }
 
     private static bool TryRvaToOffset(PEHeaders headers, long streamLength, ulong rva, out long fileOffset, out long available)

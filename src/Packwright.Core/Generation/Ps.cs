@@ -494,10 +494,7 @@ public static class Ps
             .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(s => s.Length > 0);
 
-    /// <summary>
-    /// True for text that is one variable, such as $files, or one $( ), and nothing else. In quotes, the items of a list in
-    /// it would become one text.
-    /// </summary>
+    /// <summary>True for text that is one variable, such as $files, or one $( ), and nothing else.</summary>
     public static bool IsOnlyVariable(string? value)
     {
         value = value?.Trim() ?? string.Empty;
@@ -509,12 +506,15 @@ public static class Ps
         };
     }
 
-    /// <summary>A value for a parameter that takes a list. A variable on its own goes in as it is, so that a list stays one.</summary>
-    public static string ListItem(string value) => IsOnlyVariable(value) ? value.Trim() : Quote(value);
+    /// <summary>
+    /// A value for a parameter that takes a list. With <paramref name="bare"/>, a variable on its own goes in without quotes,
+    /// so that a list in it stays one. In quotes, its items become one text.
+    /// </summary>
+    public static string ListItem(string value, bool bare) => bare && IsOnlyVariable(value) ? value.Trim() : Quote(value);
 
-    public static string QuoteList(IEnumerable<string> values)
+    public static string QuoteList(IEnumerable<string> values, bool bare = false)
     {
-        var items = values.Select(ListItem).ToList();
+        var items = values.Select(v => ListItem(v, bare)).ToList();
         return items.Count switch
         {
             0 => "@()",

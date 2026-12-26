@@ -251,13 +251,20 @@ internal sealed partial class Importer
     private void ReportFilesLeftBehind()
     {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var text in _project.AllSteps().SelectMany(s => TextsOf(s.Step)))
+        foreach (var (step, text) in _project.AllSteps().SelectMany(s => TextsOf(s.Step).Select(t => (s.Step, t))))
         {
             foreach (Match match in FileNextToScript().Matches(text))
             {
-                var isQuoted = match.Index > 0 && text[match.Index - 1] == '"' || match.Groups["joined"].Success;
+                // A log that the script writes there itself isn't missing.
+                if (step.Type == "custom" && WritesFile().IsMatch(text[(text.LastIndexOfAny(['\n', ';', '|'], match.Index) + 1)..match.Index]))
+                {
+                    continue;
+                }
+
+                // Without quotes, a path ends at the first space, unless it's all there is in a field.
+                var isWhole = match.Groups["joined"].Success || (match.Index > 0 ? text[match.Index - 1] == '"' : step.Type != "custom");
                 var file = match.Groups["file"].Success ? match.Groups["file"].Value : match.Groups["joined"].Value;
-                file = (isQuoted ? file : file.Split(' ', '\t')[0]).Trim().TrimEnd('\\', '/');
+                file = (isWhole ? file : file.Split(' ', '\t', ',')[0]).Trim().TrimEnd('\\', '/');
                 var folder = file.Split('\\', '/')[0];
                 if (folder.Length > 0 && !PackageFolders.Contains(folder) && !folder.StartsWith("PSAppDeployToolkit", StringComparison.OrdinalIgnoreCase) && files.Add(file))
                 {
@@ -274,6 +281,9 @@ internal sealed partial class Importer
 
     [GeneratedRegex(@"(?:\$\{?PSScriptRoot\}?|\$\(\$adtSession\.ScriptDirectory\)|\$adtSession\.ScriptDirectory|\$\{?scriptDirectory\}?)(?:[\\/]+(?<file>[^""'`$(){};|<>\r\n]+)|""?\s+(?:-ChildPath\s+)?['""][\\/]*(?<joined>[^""'`$\r\n]+))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FileNextToScript();
+
+    [GeneratedRegex(@"\b(?:Start-Transcript|Out-File|Set-Content|Add-Content|New-Item|Tee-Object|Export-\w+)\b|>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WritesFile();
 
     /// <summary>
     /// What a variable holds when the script sets it once at its top and writes the value out, or else the value itself. For
@@ -1728,6 +1738,7 @@ internal sealed partial class Importer
         // The other fields of a step that keeps text exactly as it is can't hold variables either.
         var textList = definition.Id == "set-reg" && ArgText(call, "Type")?.Equals("MultiString", StringComparison.OrdinalIgnoreCase) == true
             && !Ps.ContainsVariable($"{ArgText(call, "LiteralPath") ?? ArgText(call, "Key")} {ArgText(call, "Name")}") ? TextList(call.Arg("Value")) : null;
+        var bare = new List<string>();
         foreach (var arg in call.Args)
         {
             var field = definition.Fields.FirstOrDefault(f => f.Parameter is not null && f.Parameter.Equals(arg.Name, StringComparison.OrdinalIgnoreCase));
@@ -1758,10 +1769,27 @@ internal sealed partial class Importer
                 return null;
             }
 
+            if (TakesList(catalogCommand, arg.Name) || (definition.Id == "set-reg" && field.Name == "Value"))
+            {
+                if (HasBareVariable(arg) is not { } isBare)
+                {
+                    return null;
+                }
+
+                if (isBare)
+                {
+                    bare.Add(field.Name);
+                }
+            }
+
             values[field.Name] = raw;
         }
 
         var step = StepCatalog.Create(definition.Id);
+        if (bare.Count > 0)
+        {
+            step.Set(StepCatalog.BareVariables, string.Join(',', bare));
+        }
 
         // Imported steps only carry what the script set, not the catalogue's suggested defaults.
         foreach (var field in definition.Fields)
@@ -1852,9 +1880,15 @@ internal sealed partial class Importer
             }
 
             var raw = field is null ? null : field.Name == "Value" ? RegistryValue(arg, ArgText(innerCall, "Type")) : FieldValue(arg, field);
-            if (field is null || raw is null)
+            var isBare = field?.Name == "Value" ? HasBareVariable(arg) : false;
+            if (field is null || raw is null || isBare is null)
             {
                 return null;
+            }
+
+            if (isBare == true)
+            {
+                step.Set(StepCatalog.BareVariables, field.Name);
             }
 
             step.Set(field.Name, raw);
@@ -2408,6 +2442,9 @@ internal sealed partial class Importer
             // "true", or what the script says decides it.
             string? carriesOn = null;
             bool Has(string name) => command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+            // PowerShell takes -EA and -ErrorA for it too, but never two of them.
+            var hasErrorAction = Has("EA") || command.CommandElements.OfType<CommandParameterAst>().Any(p => p.ParameterName.Length > 5 && "ErrorAction".StartsWith(p.ParameterName, StringComparison.OrdinalIgnoreCase));
             void Replace(int from, int to, string replacement)
             {
                 if (replacement.Length == 0)
@@ -2551,7 +2588,7 @@ internal sealed partial class Importer
                 edits.Add((command.Extent.EndOffset, 0, " -ApplicationType 'MSI'"));
             }
 
-            if (map.ContinueOnErrorByDefault && !Has("ContinueOnError") && !Has("ErrorAction"))
+            if (map.ContinueOnErrorByDefault && !Has("ContinueOnError") && !hasErrorAction)
             {
                 carriesOn = "true";
             }
@@ -2561,12 +2598,34 @@ internal sealed partial class Importer
                 continue;
             }
 
-            // With -ErrorAction alone, 4.x still stops for some errors, such as a program that isn't there.
-            StatementAst? statement = command.Parent is PipelineAst { PipelineElements.Count: 1 } pipeline ? pipeline.Parent as AssignmentStatementAst ?? (StatementAst)pipeline : null;
-            if (statement?.Parent is not (NamedBlockAst or StatementBlockAst) || statement.Extent.StartOffset < start || statement.Extent.EndOffset > end || v4Name.StartsWith("Get-", StringComparison.OrdinalIgnoreCase))
+            // Two of them never stop with this. For most others it isn't enough, for example when a file isn't there.
+            var errorAction = hasErrorAction ? string.Empty : carriesOn == "true" ? " -ErrorAction SilentlyContinue" : $" -ErrorAction $(if ({carriesOn}) {{ 'SilentlyContinue' }} else {{ 'Stop' }})";
+            if (v4Name.Equals("Get-ADTRegistryKey", StringComparison.OrdinalIgnoreCase) || v4Name.StartsWith("Test-", StringComparison.OrdinalIgnoreCase))
             {
-                edits.Add((command.Extent.EndOffset, 0, carriesOn == "true" ? " -ErrorAction SilentlyContinue" : $" -ErrorAction $(if ({carriesOn}) {{ 'SilentlyContinue' }} else {{ 'Stop' }})"));
+                edits.Add((command.Extent.EndOffset, 0, errorAction));
                 continue;
+            }
+
+            StatementAst? statement = command.Parent is PipelineAst { PipelineElements.Count: 1 } pipeline ? pipeline.Parent as AssignmentStatementAst ?? (StatementAst)pipeline : null;
+            if (statement?.Parent is not (NamedBlockAst or StatementBlockAst) || statement.Extent.StartOffset < start || statement.Extent.EndOffset > end)
+            {
+                if (command.Parent is PipelineAst { PipelineElements: [var firstElement, ..] } && ReferenceEquals(firstElement, command))
+                {
+                    edits.Add((command.Extent.StartOffset, 0, "$(try { "));
+                    edits.Add((command.Extent.EndOffset, 0, errorAction + (carriesOn == "true" ? " } catch { })" : $" }} catch {{ if (!({carriesOn})) {{ throw }} }})")));
+                }
+                else
+                {
+                    edits.Add((command.Extent.EndOffset, 0, errorAction));
+                }
+
+                continue;
+            }
+
+            if (Has("PassThru"))
+            {
+                // Only then does the result come back when the process fails.
+                edits.Add((command.Extent.EndOffset, 0, errorAction));
             }
 
             var setsExitCode = StepEmitter.ProcessCommand().IsMatch(v4Name);
@@ -2878,6 +2937,25 @@ internal sealed partial class Importer
             default:
                 return Scalar(value);
         }
+    }
+
+    private static bool TakesList(CommandInfo? command, string parameter) => command?.Find(parameter)?.Type.EndsWith("[]", StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// True when the variables that stand alone in a value have no quotes around them, and false when they do or there are
+    /// none. Null when there are both, which one field can't tell apart.
+    /// </summary>
+    private bool? HasBareVariable(ParsedArg arg)
+    {
+        if (arg.Raw is not null || arg.Value is null)
+        {
+            return false;
+        }
+
+        var items = Elements(arg.Value).Select(Unwrap).ToList();
+        var isBare = items.Any(i => i is VariableExpressionAst or MemberExpressionAst);
+        var isQuoted = items.Any(i => i is ExpandableStringExpressionAst && Ps.IsOnlyVariable(Scalar(i)));
+        return isBare && isQuoted ? null : isBare;
     }
 
     private static bool NeedsLiteralList(string item) => item.Length == 0 || item.AsSpan().ContainsAny(";\r\n") || item != item.Trim();

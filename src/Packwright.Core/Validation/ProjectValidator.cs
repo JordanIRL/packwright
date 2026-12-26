@@ -489,7 +489,7 @@ public static class ProjectValidator
         {
             if (step.Type == "uninstall-app")
             {
-                foreach (var code in Ps.SplitCsv(step.Get("ProductCode")))
+                foreach (var code in Ps.SplitCsv(step.Get("ProductCode")).Where(c => !Ps.ContainsVariable(c)))
                 {
                     if (!Guid.TryParse(code, out _))
                     {
@@ -772,7 +772,7 @@ public static class ProjectValidator
 
             if (validateUninstallProductCodes && step.Type == "uninstall-app")
             {
-                foreach (var code in Ps.SplitCsv(step.Get("ProductCode")))
+                foreach (var code in Ps.SplitCsv(step.Get("ProductCode")).Where(c => !Ps.ContainsVariable(c)))
                 {
                     if (!Guid.TryParse(code, out _))
                     {

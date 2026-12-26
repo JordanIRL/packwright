@@ -1865,7 +1865,7 @@ public static class StepCatalog
         {
             var type = s.Get("Type");
             var value = s.Get("Value");
-            yield return ("Value", FormatRegistryValue(type, value, s.GetBool("LiteralData")));
+            yield return ("Value", FormatRegistryValue(type, value, s.GetBool("LiteralData"), IsBare(s, "Value")));
             if (!string.IsNullOrEmpty(type))
             {
                 // Known types are written bare. Imported scripts can use a variable instead, which still works in quotes.
@@ -1884,7 +1884,16 @@ public static class StepCatalog
         }
     }
 
-    private static string FormatRegistryValue(string type, string value, bool literal)
+    /// <summary>
+    /// A value of an imported step that names the fields, with commas, where the script had a variable without quotes. The
+    /// toolkit gets a list from $files and one text from "$files", and a field shows $files for both. What people type into a
+    /// field has always been put in quotes.
+    /// </summary>
+    public const string BareVariables = "BareVariables";
+
+    private static bool IsBare(Step step, string field) => Ps.SplitCsv(step.Get(BareVariables)).Contains(field, StringComparer.OrdinalIgnoreCase);
+
+    private static string FormatRegistryValue(string type, string value, bool literal, bool bare)
     {
         if (literal && type == "MultiString")
             return value.Length == 0 ? "([string[]]@())" : $"([string[]]@({string.Join(", ", value.ReplaceLineEndings("\n").Split('\n').Select(Ps.Literal))}))";
@@ -1903,8 +1912,8 @@ public static class StepCatalog
                 return quote(value);
             case "MultiString":
                 var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-                return $"@({string.Join(", ", parts.Select(Ps.ListItem))})";
-            case "Binary" or "None" when !literal && Ps.IsOnlyVariable(value):
+                return $"@({string.Join(", ", parts.Select(p => Ps.ListItem(p, bare)))})";
+            case "Binary" or "None" when bare && Ps.IsOnlyVariable(value):
                 return value.Trim();
             case "Binary" or "None":
                 var bytes = new List<string>();
@@ -1952,7 +1961,7 @@ public static class StepCatalog
 
             var raw = step.Get(field.Name);
             var formatted = step.Type == "remove-reg" && step.GetBool("LiteralData") && field.Name is ("LiteralPath" or "Name") && raw.Length > 0
-                ? Ps.Literal(raw) : TakesList(def, field) && Ps.IsOnlyVariable(raw) ? raw.Trim() : FormatValue(field, raw);
+                ? Ps.Literal(raw) : FormatValue(field, raw, IsBare(step, field.Name));
             if (formatted is null)
             {
                 continue;
@@ -1964,16 +1973,8 @@ public static class StepCatalog
         return result;
     }
 
-    /// <summary>
-    /// True for a field with one line of text whose parameter takes a list, such as the arguments of a process. Not for the
-    /// log, where a variable that's empty would end the deployment.
-    /// </summary>
-    private static bool TakesList(StepDefinition def, FieldDefinition field) =>
-        field.Kind is FieldKind.Text or FieldKind.Path && def.Id != "log" && def.Command is { } command
-        && PsadtCommandCatalog.Default.Get(command)?.Find(field.Parameter!)?.Type.EndsWith("[]", StringComparison.Ordinal) == true;
-
     /// <summary>Converts a raw field value into a PowerShell argument. Null means "omit the parameter".</summary>
-    public static string? FormatValue(FieldDefinition field, string raw)
+    public static string? FormatValue(FieldDefinition field, string raw, bool bare = false)
     {
         switch (field.Kind)
         {
@@ -1999,13 +2000,13 @@ public static class StepCatalog
                 return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, inv, out var min) ? Ps.TimeSpanFromMinutes(min) : null;
             case FieldKind.List:
                 var items = Ps.SplitList(raw).ToList();
-                return items.Count == 0 ? null : Ps.QuoteList(items);
+                return items.Count == 0 ? null : Ps.QuoteList(items, bare);
             case FieldKind.IntList:
                 var ints = Ps.SplitCsv(raw).ToList();
                 return ints.Count == 0 ? null : Ps.IntList(ints);
             case FieldKind.CsvStrings:
                 var csv = Ps.SplitCsv(raw).ToList();
-                return csv.Count == 0 ? null : Ps.QuoteList(csv);
+                return csv.Count == 0 ? null : Ps.QuoteList(csv, bare);
             case FieldKind.Guid:
                 return Ps.Guid(raw);
             case FieldKind.Code:
@@ -2018,7 +2019,7 @@ public static class StepCatalog
             case FieldKind.PackageFile:
                 return PackageFileArgument(raw);
             default:
-                return Ps.Quote(raw.Trim());
+                return Ps.ListItem(raw.Trim(), bare);
         }
     }
 }

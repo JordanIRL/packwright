@@ -312,7 +312,7 @@ public class ImportFidelityTests
     [Fact]
     public void TheRegistryGetsTheSameValueFromTheRebuiltPackage()
     {
-        string[] texts = ["$list", "@($list)", "([string[]]$list)", "$one", "@($one, 'x')", "'a;b'", "\"a;b\"", "@('a;b', 'c')", "'x', 'y'", "@('x', 'y')", "@(Get-Items)", "([string[]]@(Get-Items))", "@('a'; Get-Items)",
+        string[] texts = ["\"$list\"", "@(\"$list\")", "@(\"$list\", $one)", "$list", "@($list)", "([string[]]$list)", "$one", "@($one, 'x')", "'a;b'", "\"a;b\"", "@('a;b', 'c')", "'x', 'y'", "@('x', 'y')", "@(Get-Items)", "([string[]]@(Get-Items))", "@('a'; Get-Items)",
             "@($list | Sort-Object)", "@()", "@('')", "''", "' a '", "\"x`ny\"", "@(\"$one;z\", 'b')", "\"$one z\"", "'plain'", "$cfg.Items", "@($cfg.Items)", "5", "([string[]]'a;b')"];
         string[] numbers = ["([byte[]](1, 10, 20))", "([byte[]](144, 18, 3, 10))", "([byte[]]@(0x01, 0x10))", "@(1, 10)", "1, 10", "10", "$bytes", "([byte[]]$bytes)", "([byte[]]@())", "([byte[]](Get-Codes))", "'10'", "([byte[]](1, 300))"];
         IEnumerable<(string Value, string Type)> cases = texts.Select(t => (t, "MultiString")).Concat(numbers.SelectMany(n => new[] { (n, "Binary"), (n, "None") }))
@@ -327,7 +327,7 @@ public class ImportFidelityTests
     [Fact]
     public void ListsReachTheToolkitAsTheyWere()
     {
-        string[] values = ["${env:ProgramFiles(x86)}", "$list", "@($list)", "$one", "@($one, 'x')", "'a', 'b'", "@('a, b', 'c d')", "@(Get-Items)", "@('a'; Get-Items)", "@($list + 'x')", "$cfg.Items", "\"$one\\x\"", "@('a;b')"];
+        string[] values = ["\"$list\"", "\"$($cfg.Items)\"", "@(\"$list\", 'x')", "@(\"$list\", $list)", "${env:ProgramFiles(x86)}", "$list", "@($list)", "$one", "@($one, 'x')", "'a', 'b'", "@('a, b', 'c d')", "@(Get-Items)", "@('a'; Get-Items)", "@($list + 'x')", "$cfg.Items", "\"$one\\x\"", "@('a;b')"];
         string[] commands = ["Remove-ADTFile -LiteralPath", "Remove-ADTFile -Path", "Copy-ADTFile -Destination 'C:\\x' -Path", "Block-ADTAppExecution -Processes", "Start-ADTProcess -FilePath 'a.exe' -ArgumentList", "Start-ADTProcess -FilePath 'a.exe' -IgnoreExitCodes"];
         string[] codes = ["$codes", "0, 3010", "@(Get-Codes)", "@(0; Get-Codes)", "5", "@($codes)", "@(0, $codes[0])"];
         ArriveUnchanged([.. commands.SelectMany(c => values.Select(v => $"{c} {v}")), .. codes.Select(c => $"Start-ADTProcess -FilePath 'a.exe' -SuccessExitCodes {c}")]);
@@ -391,8 +391,12 @@ public class ImportFidelityTests
         // In the middle of something else, and when the script decides it.
         string Rewritten(string line) => Assert.Single(Import(TestPaths.V3Template, "$null = 'x'\r\n" + line, top).Project.Install.Main).Get("Script").Split('\n', 2)[1];
         Assert.Equal("$found = Get-ADTRegistryKey -LiteralPath 'HKLM\\SOFTWARE\\Contoso' -ErrorAction SilentlyContinue", Rewritten("$found = Get-RegistryKey -Key 'HKLM\\SOFTWARE\\Contoso'"));
+        Assert.Equal("$found = Get-ADTRegistryKey -LiteralPath 'HKLM\\SOFTWARE\\Contoso' -EA 0", Rewritten("$found = Get-RegistryKey -Key 'HKLM\\SOFTWARE\\Contoso' -EA 0"));
+        Assert.Equal("if ([version]($(try { Get-ADTFileVersion -File 'C:\\a.exe' -ErrorAction SilentlyContinue } catch { })) -lt '2.0') { 'old' }", Rewritten("if ([version](Get-FileVersion -File 'C:\\a.exe') -lt '2.0') { 'old' }"));
+        Assert.StartsWith("try\n{\n    $old = Get-ADTIniValue -FilePath 'C:\\a.ini' -Section 'a' -Key 'b'\n}\ncatch\n{", Rewritten("$old = Get-IniValue -FilePath 'C:\\a.ini' -Section 'a' -Key 'b'"));
+        Assert.Equal("$old = Get-ADTFileVersion -File 'C:\\a.exe'", Rewritten("$old = Get-FileVersion -File 'C:\\a.exe' -ContinueOnError $false"));
         Assert.Equal("foreach ($f in $files) { try { Remove-ADTFile -Path $f } catch { Write-ADTLogEntry -Message \"Remove-ADTFile failed and was skipped: $($_.Exception.Message)\" -Severity 2 } }", Rewritten("foreach ($f in $files) { Remove-File -Path $f }"));
-        Assert.Equal("try\n{\n    " + StepEmitter.SaveExitCode + "\n    $r = Start-ADTProcess -FilePath 'a.exe' -PassThru\n}\ncatch\n{\n    if (!($go)) { throw }\n    " + StepEmitter.RestoreExitCode
+        Assert.Equal("try\n{\n    " + StepEmitter.SaveExitCode + "\n    $r = Start-ADTProcess -FilePath 'a.exe' -PassThru -ErrorAction $(if ($go) { 'SilentlyContinue' } else { 'Stop' })\n}\ncatch\n{\n    if (!($go)) { throw }\n    " + StepEmitter.RestoreExitCode
             + "\n    Write-ADTLogEntry -Message \"Start-ADTProcess failed and was skipped: $($_.Exception.Message)\" -Severity 2\n}", Rewritten("$r = Execute-Process -Path 'a.exe' -PassThru -ContinueOnError $go"));
     }
 
@@ -428,7 +432,26 @@ public class ImportFidelityTests
     [InlineData("$5", false)]
     [InlineData("files", false)]
     [InlineData("", false)]
-    public void OnlyAVariableOnItsOwnGoesInWithoutQuotes(string text, bool isVariable) => Assert.Equal(isVariable, Ps.IsOnlyVariable(text));
+    public void OnlyAVariableOnItsOwnCanGoInWithoutQuotes(string text, bool isVariable)
+    {
+        Assert.Equal(isVariable, Ps.IsOnlyVariable(text));
+
+        // Only when it had none in an imported script. What people type has always been put in quotes.
+        var step = StepCatalog.Create("remove-file", new Dictionary<string, string> { ["Path"] = "$files" });
+        Assert.Contains("-Path \"$files\"", string.Join('\n', StepEmitter.Emit(step)));
+        step.Set(StepCatalog.BareVariables, "Path");
+        Assert.Contains("-Path $files", string.Join('\n', StepEmitter.Emit(step)));
+        step.Set("Path", "$files\\a.txt");
+        Assert.Contains("-Path \"$files\\a.txt\"", string.Join('\n', StepEmitter.Emit(step)));
+    }
+
+    [Fact]
+    public void ProductCodesInAVariableDontStopTheBuild()
+    {
+        var project = Import(TestPaths.V4Template, "Uninstall-ADTApplication -ProductCode $codes -ApplicationType 'MSI'", "$codes = '{11111111-1111-1111-1111-111111111111}', '{22222222-2222-2222-2222-222222222222}'").Project;
+        Assert.Contains("-ProductCode $codes", string.Join('\n', StepEmitter.Emit(Assert.Single(project.Install.Main))));
+        Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Message.Contains("product code"));
+    }
 
     [Fact]
     public void WelcomeOptionsInVariablesAreReadOrPointedOut()
@@ -464,6 +487,9 @@ public class ImportFidelityTests
     [InlineData("$cfg = Get-Content (Join-Path $PSScriptRoot 'My Settings.json')", "My Settings.json")]
     [InlineData("$cfg = Get-Content $PSScriptRoot\\data\\a.txt -Raw", "data\\a.txt")]
     [InlineData("$cfg = Get-Content \"$PSScriptRoot\\SupportFiles\\a.txt\"", null)]
+    [InlineData("$cfg = Get-Content -Path $PSScriptRoot\\a.txt,$env:TEMP\\b.txt", "a.txt")]
+    [InlineData("$cfg = Get-Date; Start-Transcript -Path \"$PSScriptRoot\\install.log\"", null)]
+    [InlineData("if ($true) { $cfg = 1; Set-Content -Path \"$PSScriptRoot\\state.txt\" -Value 'x' }", null)]
     public void AFileThatIsNotImportedIsPointedOut(string set, string? file)
     {
         var messages = Import(TestPaths.V4Template, "Start-ADTProcess -FilePath 'a.exe' -ArgumentList \"$cfg\"", set).Messages.Where(m => m.Message.Contains("the package's own folder")).ToList();
@@ -476,6 +502,10 @@ public class ImportFidelityTests
             Assert.Contains($"uses {file} from", Assert.Single(messages).Message);
         }
     }
+
+    [Fact]
+    public void AFileInAFieldIsNamedWhole() =>
+        Assert.Contains("uses Contoso Agent\\setup.exe from", Assert.Single(Import(TestPaths.V4Template, "Start-ADTProcess -FilePath \"$PSScriptRoot\\Contoso Agent\\setup.exe\"").Messages, m => m.Message.Contains("the package's own folder")).Message);
 
     [Fact]
     public void AnIniValueThatIsEmptyOrPaddedStaysAsItIs()

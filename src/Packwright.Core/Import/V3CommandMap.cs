@@ -117,8 +117,8 @@ public static partial class V3CommandMap
         Add("Register-DLL", "Register-ADTDll", null, true);
         Add("Unregister-DLL", "Unregister-ADTDll", null, true);
         Add("Set-IniValue", "Set-ADTIniValue", null, true);
-        Add("Update-Desktop", "Update-ADTDesktop");
-        Add("Update-GroupPolicy", "Update-ADTGroupPolicy");
+        Add("Update-Desktop", "Update-ADTDesktop", null, true);
+        Add("Update-GroupPolicy", "Update-ADTGroupPolicy", null, true);
         Add("Block-AppExecution", "Block-ADTAppExecution", null, false, ("ProcessName", "Processes"));
         Add("Unblock-AppExecution", "Unblock-ADTAppExecution");
         Add("Install-MSUpdates", "Install-ADTMSUpdates");
@@ -150,11 +150,18 @@ public static partial class V3CommandMap
             ("Invoke-ObjectMethod", "Invoke-ADTObjectMethod"), ("Get-PEFileArchitecture", "Get-ADTPEFileArchitecture"),
             ("Test-IsMutexAvailable", "Test-ADTMutexAvailability"), ("New-ZipFile", "New-ADTZipFile"),
         ];
+        // These carried on after an error unless they were told not to.
+        HashSet<string> carriedOn = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Disable-TerminalServerInstallMode", "Enable-TerminalServerInstallMode", "Get-FileVersion", "Get-FreeDiskSpace", "Get-IniValue", "Get-MsiTableProperty",
+            "Get-PEFileArchitecture", "Get-ServiceStartMode", "Get-Shortcut", "Install-SCCMSoftwareUpdates", "Invoke-RegisterOrUnregisterDLL", "Invoke-SCCMTask",
+            "New-MsiTransform", "New-ZipFile", "Set-MsiProperty", "Test-MSUpdates", "Test-ServiceExists", "Update-SessionEnvironmentVariables",
+        };
         foreach (var (v3, v4) in renamed)
         {
             if (!map.ContainsKey(v3))
             {
-                map[v3] = new Mapping(v4, new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase), false);
+                map[v3] = new Mapping(v4, new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["ContinueOnError"] = null }, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ContinueOnError" }, carriedOn.Contains(v3));
             }
         }
 

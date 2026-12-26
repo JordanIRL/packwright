@@ -267,6 +267,16 @@ public class InstallerIdentityTests
         Assert.Equal(app, KnownInstallers.Find(new InstallerAnalysis { ProductName = product, CompanyName = company, Manufacturer = company, FileName = file })?.App);
 
     [Fact]
+    public void AnyDeskIsRemovedWithoutAWindow()
+    {
+        // --remove alone uninstalls the app, then waits for someone to close its window, which nobody sees as System.
+        var analysis = new InstallerAnalysis { Kind = InstallerKind.Exe, FileName = "AnyDesk.exe", ProductName = "AnyDesk", Manufacturer = "AnyDesk Software GmbH" };
+        KnownInstallers.Apply(analysis);
+
+        Assert.Equal("--silent --remove", Assert.Single(Project(analysis).Uninstall.Main).Get("ArgumentList"));
+    }
+
+    [Fact]
     public void ASeparateAppFromAKnownVendorIsNotTakenForTheKnownOne()
     {
         Assert.Null(KnownInstallers.Find(new InstallerAnalysis { ProductName = "Zoom Rooms", CompanyName = "Zoom", FileName = "ZoomRooms.exe" }));

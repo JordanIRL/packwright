@@ -69,7 +69,7 @@
   { "app": "TeamViewer", "product": "^TeamViewer", "install": "/S", "uninstall": "/S",
     "processes": [ "TeamViewer" ],
     "notes": [ "To assign devices to your account, use TeamViewer's MSI with your configuration ID." ] },
-  { "app": "AnyDesk", "product": "^AnyDesk", "install": "--install \"C:\\Program Files (x86)\\AnyDesk\" --start-with-win --silent --create-shortcuts --create-desktop-icon", "uninstall": "--remove",
+  { "app": "AnyDesk", "product": "^AnyDesk", "install": "--install \"C:\\Program Files (x86)\\AnyDesk\" --start-with-win --silent --create-shortcuts --create-desktop-icon", "uninstall": "--silent --remove",
     "processes": [ "AnyDesk" ] },
   { "app": "Citrix Workspace", "product": "Citrix Workspace", "install": "/silent", "uninstall": "/silent /uninstall",
     "publishers": [ "Citrix Systems", "Cloud Software Group", "Citrix" ],

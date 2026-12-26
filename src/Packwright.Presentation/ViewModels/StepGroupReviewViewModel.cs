@@ -273,7 +273,7 @@ public sealed partial class StepGroupReviewViewModel : DialogViewModel
             return "Runs this package's own installer.";
         }
 
-        if (installers.Any(f => new[] { f.Analysis!.ProductCode, f.Analysis.PackageIdentityName }.Any(id => !string.IsNullOrWhiteSpace(id) && values.Contains(id, StringComparer.OrdinalIgnoreCase))))
+        if (installers.Any(f => new[] { f.Analysis!.ProductCode, f.Analysis.PackageIdentityName, f.Analysis.Entry is { WindowsInstaller: true } entry ? entry.Key : string.Empty }.Any(id => !string.IsNullOrWhiteSpace(id) && values.Contains(id, StringComparer.OrdinalIgnoreCase))))
         {
             return "Names this app's product code or package.";
         }

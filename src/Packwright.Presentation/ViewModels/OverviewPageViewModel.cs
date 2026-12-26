@@ -316,6 +316,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
             "msi" when step.Get("Action") == "Uninstall" && step.Has("ProductCode") => "MSI uninstall",
             "msi" when step.Get("Action") == "Install" && !step.Has("ArgumentList") => "Silent MSI install",
             "uninstall-app" when step.Has("Name") => $"Remove {step.Get("Name")}",
+            "uninstall-app" when step.Has("ProductCode") => "MSI uninstall",
             "exe" when step.Has("ArgumentList") && !step.GetBool("SecureArgumentList") => $"Run {step.Get("FilePath")} {step.Get("ArgumentList")}",
             _ => StepCatalog.Find(step.Type)?.Title ?? "1 step",
         };

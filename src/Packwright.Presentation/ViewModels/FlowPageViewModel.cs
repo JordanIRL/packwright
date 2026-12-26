@@ -172,6 +172,17 @@ public sealed partial class FlowPageViewModel : PageViewModel
         SelectedStep = Phases.SelectMany(p => p.Steps).FirstOrDefault(s => s.Step == step);
     }
 
+    internal void RefreshEditors(ScriptEditorViewModel? except = null)
+    {
+        foreach (var step in Phases.SelectMany(p => p.Steps))
+        {
+            if (step.Editor is { } editor && !ReferenceEquals(editor, except))
+            {
+                editor.Refresh();
+            }
+        }
+    }
+
     private void RefreshProblems()
     {
         foreach (var vm in Phases.SelectMany(p => p.Steps))
@@ -351,16 +362,30 @@ public sealed partial class FlowPageViewModel : PageViewModel
             return;
         var index = phase.InsertIndex;
         StepViewModel? first = null;
+        var addedCleanup = false;
         foreach (var entry in entries)
         {
             var row = phase.Insert(entry.ToStep(allUsers), index++);
             first ??= row;
             if (cleanup && Type == DeploymentType.Install)
+            {
                 Session.Project.Uninstall.Post.Add(entry.ToStep(allUsers, cleanup: true));
+                addedCleanup = true;
+            }
         }
         SelectedStep = first;
         Palette.IsOpen = false;
         OnPropertyChanged(nameof(StepCount));
+        RefreshEditors();
+        if (addedCleanup)
+        {
+            _main.ReloadFlowPage(DeploymentType.Uninstall);
+            RefreshProblems();
+        }
+        else
+        {
+            _main.RefreshSession(force: true);
+        }
     }
 
     /// <summary>
@@ -434,6 +459,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         SelectedStep = rows[^1];
         Palette.IsOpen = false;
         OnPropertyChanged(nameof(StepCount));
+        RefreshEditors();
         _main.RefreshSession(force: true);
         if (files.Count > 0)
         {
@@ -453,6 +479,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         SelectedStep = vm;
         Palette.IsOpen = false;
         OnPropertyChanged(nameof(StepCount));
+        RefreshEditors();
     }
 
     [RelayCommand]
@@ -491,6 +518,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         }
 
         SelectedStep = step;
+        RefreshEditors();
     }
 
     [RelayCommand]
@@ -505,6 +533,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         var copy = step.Step.Clone();
         SelectedStep = phase.Insert(copy, phase.Steps.IndexOf(step) + 1);
         OnPropertyChanged(nameof(StepCount));
+        RefreshEditors();
     }
 
     [RelayCommand]
@@ -527,6 +556,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         }
 
         OnPropertyChanged(nameof(StepCount));
+        RefreshEditors();
         _main.ShowToast($"Removed \"{step.Summary}\".");
     }
 
@@ -537,6 +567,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         if (step is not null)
         {
             step.Enabled = !step.Enabled;
+            RefreshEditors();
         }
     }
 
@@ -577,6 +608,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         step.Detach();
         _session.StepsToReview.Remove(step.Step.Id);
         SelectedStep = phase.Insert(custom, index);
+        RefreshEditors();
     }
 }
 

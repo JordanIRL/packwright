@@ -81,10 +81,10 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public ChoiceItem SelectedTheme
     {
-        get => Themes.FirstOrDefault(t => t.Value == _main.Settings.Theme) ?? Themes[0];
+        get => Themes.FirstOrDefault(t => string.Equals(t.Value, _main.Settings.Theme, StringComparison.OrdinalIgnoreCase)) ?? Themes[0];
         set
         {
-            if (value is null || _main.Settings.Theme == value.Value)
+            if (value is null || string.Equals(_main.Settings.Theme, value.Value, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }

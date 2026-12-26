@@ -7,6 +7,7 @@ using TextMateSharp.Grammars;
 using TextMateSharp.Registry;
 using TextMateSharp.Themes;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace Packwright.WinUI.Controls;
 
@@ -16,14 +17,22 @@ public sealed partial class CodeView : UserControl
     private const double LineHeight = 19;
 
     public static readonly DependencyProperty TextProperty =
-        DependencyProperty.Register(nameof(Text), typeof(string), typeof(CodeView), new PropertyMetadata(string.Empty, (d, _) => ((CodeView)d).RenderIfLoaded()));
+        DependencyProperty.Register(nameof(Text), typeof(string), typeof(CodeView), new PropertyMetadata(string.Empty, (d, _) =>
+        {
+            var view = (CodeView)d;
+            view._pendingLine = 0;
+            view.RenderIfLoaded();
+        }));
 
     private static readonly Highlighter Light = new(ThemeName.LightPlus);
     private static readonly Highlighter Dark = new(ThemeName.DarkPlus);
 
+    private readonly AccessibilitySettings _accessibility = new();
     private bool _isLoaded;
     private string? _renderedText;
     private ElementTheme _renderedTheme = ElementTheme.Default;
+    private bool _renderedHighContrast;
+    private int _pendingLine;
 
     public CodeView()
     {
@@ -31,11 +40,26 @@ public sealed partial class CodeView : UserControl
         Loaded += (_, _) =>
         {
             _isLoaded = true;
+            _accessibility.HighContrastChanged -= OnHighContrastChanged;
+            _accessibility.HighContrastChanged += OnHighContrastChanged;
             RenderIfLoaded();
+            if (_pendingLine > 0)
+            {
+                var line = _pendingLine;
+                _pendingLine = 0;
+                GoToLine(line);
+            }
         };
-        Unloaded += (_, _) => _isLoaded = false;
+        Unloaded += (_, _) =>
+        {
+            _isLoaded = false;
+            _accessibility.HighContrastChanged -= OnHighContrastChanged;
+        };
         ActualThemeChanged += (_, _) => RenderIfLoaded();
     }
+
+    private void OnHighContrastChanged(AccessibilitySettings sender, object args) =>
+        DispatcherQueue.TryEnqueue(RenderIfLoaded);
 
     public string Text
     {
@@ -46,8 +70,15 @@ public sealed partial class CodeView : UserControl
     /// <summary>Scrolls to a line, counted from 1, and highlights it.</summary>
     public void GoToLine(int line)
     {
+        if (!_isLoaded)
+        {
+            _pendingLine = line;
+            return;
+        }
+
+        _pendingLine = 0;
         RenderIfLoaded();
-        var count = LineNumbers.Text.Count(c => c == '\n') + 1;
+        var count = string.IsNullOrEmpty(LineNumbers.Text) ? 0 : LineNumbers.Text.Count(c => c == '\n') + 1;
         if (line < 1 || line > count)
         {
             return;
@@ -57,6 +88,7 @@ public sealed partial class CodeView : UserControl
         LineHighlight.Height = LineHeight;
         LineHighlight.Margin = new Thickness(0, top, -20, 0);
         LineHighlight.Visibility = Visibility.Visible;
+        Scroller.UpdateLayout();
         Scroller.ChangeView(0, Math.Max(0, top - (Scroller.ViewportHeight / 3)), null);
     }
 
@@ -69,33 +101,55 @@ public sealed partial class CodeView : UserControl
 
         var text = Text ?? string.Empty;
         var theme = ActualTheme;
-        if (string.Equals(text, _renderedText, StringComparison.Ordinal) && theme == _renderedTheme)
+        var highContrast = _accessibility.HighContrast;
+        if (string.Equals(text, _renderedText, StringComparison.Ordinal)
+            && theme == _renderedTheme
+            && highContrast == _renderedHighContrast)
         {
             return;
         }
 
         _renderedText = text;
         _renderedTheme = theme;
-        Render(text, theme);
+        _renderedHighContrast = highContrast;
+        Render(text, theme, highContrast);
     }
 
-    private void Render(string text, ElementTheme theme)
+    private void Render(string text, ElementTheme theme, bool highContrast)
     {
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         LineNumbers.Text = string.Join('\n', Enumerable.Range(1, lines.Length));
         LineHighlight.Visibility = Visibility.Collapsed;
 
-        var highlighter = theme == ElementTheme.Dark ? Dark : Light;
         var paragraph = new Paragraph();
-        IStateStack? state = null;
-        for (var i = 0; i < lines.Length; i++)
+        if (highContrast)
         {
-            if (i > 0)
+            for (var i = 0; i < lines.Length; i++)
             {
-                paragraph.Inlines.Add(new LineBreak());
-            }
+                if (i > 0)
+                {
+                    paragraph.Inlines.Add(new LineBreak());
+                }
 
-            state = highlighter.AddLine(paragraph, lines[i], state);
+                if (lines[i].Length > 0)
+                {
+                    paragraph.Inlines.Add(new Run { Text = lines[i] });
+                }
+            }
+        }
+        else
+        {
+            var highlighter = theme == ElementTheme.Dark ? Dark : Light;
+            IStateStack? state = null;
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (i > 0)
+                {
+                    paragraph.Inlines.Add(new LineBreak());
+                }
+
+                state = highlighter.AddLine(paragraph, lines[i], state);
+            }
         }
 
         Code.Blocks.Clear();

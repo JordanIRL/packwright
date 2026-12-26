@@ -179,7 +179,7 @@ public sealed partial class HomeViewModel : PageViewModel
     internal async Task RefreshRecentAsync()
     {
         var version = ++_recentVersion;
-        var candidates = _main.Settings.RecentProjects
+        var candidates = _main.Settings.SnapshotRecentProjects()
             .Where(p => !string.IsNullOrWhiteSpace(p))
             .Take(24)
             .ToList();
@@ -369,8 +369,7 @@ public sealed partial class HomeViewModel : PageViewModel
             return;
         }
 
-        _main.Settings.RecentProjects.RemoveAll(p => string.Equals(p, item.Path, StringComparison.OrdinalIgnoreCase));
-        _main.Settings.Save();
+        _main.Settings.RemoveRecentProject(item.Path);
         RefreshRecent();
     }
 }

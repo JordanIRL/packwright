@@ -1195,6 +1195,7 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(CanDefer));
             OnPropertyChanged(nameof(DeferralsEnabled));
+            OnPropertyChanged(nameof(OnlyWhenAppsOpen));
         }
         else if (e.PropertyName == nameof(WelcomeOptions.DeferDeadline))
         {
@@ -1263,6 +1264,25 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
         {
             Options.AllowDefer = value;
             Options.AllowDeferOnlyWhenAppsOpen = value && Options.Mode == WelcomeMode.WhenAppsToClose;
+        }
+    }
+
+    public bool OnlyWhenAppsOpen
+    {
+        get => Options.AllowDeferOnlyWhenAppsOpen;
+        set
+        {
+            if (Options.AllowDeferOnlyWhenAppsOpen == value)
+            {
+                return;
+            }
+
+            if (!value && DeferralsEnabled && !Options.AllowDefer)
+            {
+                Options.AllowDefer = true;
+            }
+
+            Options.AllowDeferOnlyWhenAppsOpen = value;
         }
     }
 

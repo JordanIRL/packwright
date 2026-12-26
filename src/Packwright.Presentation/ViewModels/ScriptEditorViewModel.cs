@@ -81,7 +81,7 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     {
         _isActive = true;
         _script = script;
-        StartCheck(TimeSpan.Zero, reload: true);
+        StartCheck(script, TimeSpan.Zero, reload: true);
     }
 
     /// <summary>The editor is gone.</summary>
@@ -198,7 +198,7 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     {
         if (_isActive && _field.Value != _checked)
         {
-            StartCheck(Pause, reload: false);
+            StartCheck(_field.Value, Pause, reload: false);
         }
     }
 
@@ -208,7 +208,7 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
         if (_isActive && _source is not null && _source != Source())
         {
             Close();
-            StartCheck(TimeSpan.Zero, reload: false);
+            StartCheck(_field.Value, TimeSpan.Zero, reload: false);
         }
     }
 
@@ -224,7 +224,7 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
         try
         {
             var list = await Task.Run(async () => ScriptSuggestions.At(script, start, length, await commands, snippets, whileTyping: !wasAsked, stop.Token), stop.Token);
-            if (stop.IsCancellationRequested)
+            if (stop.IsCancellationRequested || _suggesting != stop)
             {
                 return;
             }
@@ -242,6 +242,10 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             // Something else was typed or asked for in the meantime.
+        }
+        catch (Exception)
+        {
+            // Suggestion loading is best-effort and must not fault fire-and-forget callers.
         }
         finally
         {
@@ -263,11 +267,11 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
         IsOpen = true;
     }
 
-    private void StartCheck(TimeSpan pause, bool reload)
+    private void StartCheck(string script, TimeSpan pause, bool reload)
     {
         Cancel(ref _checking);
         var stop = _checking = new CancellationTokenSource();
-        Checking = CheckAsync(_field.Value, pause, LoadCommands(reload), stop);
+        Checking = CheckAsync(script, pause, LoadCommands(reload), stop);
     }
 
     private async Task CheckAsync(string script, TimeSpan pause, Task<ScriptCommands> loading, CancellationTokenSource stop)
@@ -280,7 +284,7 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
             await Task.Delay(pause, stop.Token);
             var commands = await loading;
             var found = await Task.Run(() => Check(commands, text, stop.Token), stop.Token);
-            if (stop.IsCancellationRequested)
+            if (!_isActive || stop.IsCancellationRequested || _checking != stop)
             {
                 return;
             }
@@ -296,6 +300,11 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            if (!_isActive || stop.IsCancellationRequested || _checking != stop)
+            {
+                return;
+            }
+
             // What was found in older text would be wrong now.
             ShowProblems([], null, text);
             Status = $"The script couldn't be checked: {ex.Message}";
@@ -415,8 +424,10 @@ public sealed partial class ScriptMistakeViewModel : ObservableObject
     {
         Text = $"Line {problem.Line}: {problem.Message}";
         IsWarning = isWarning;
-        Start = problem.Start;
-        Length = script.AsSpan(problem.Start, problem.Length).IndexOfAny('\r', '\n') < 0 ? problem.Length : 0;
+        var start = Math.Clamp(problem.Start, 0, script.Length);
+        var length = Math.Clamp(problem.Length, 0, script.Length - start);
+        Start = start;
+        Length = script.AsSpan(start, length).IndexOfAny('\r', '\n') < 0 ? length : 0;
     }
 }
 /// <summary>Where the commands come from that a step's PowerShell can use. Two that are equal have the same commands.</summary>
@@ -424,6 +435,9 @@ internal sealed record CommandSource(string? ToolkitPath, string Extensions, str
 {
     /// <summary>The functions that the steps before this one define.</summary>
     public string Functions { get; init; } = string.Empty;
+
+    /// <summary>Which extension folders currently resolve on disk, so adding or removing a shared extension refreshes cached commands.</summary>
+    public string ResolvedExtensions { get; init; } = string.Empty;
 
     public ScriptCommands Load() =>
         ScriptCommands.Load(ToolkitPath, Extensions.Split('\n'), ProjectDirectory, LibraryRoot, Functions.Split('\n', StringSplitOptions.RemoveEmptyEntries));

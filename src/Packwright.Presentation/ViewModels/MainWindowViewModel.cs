@@ -94,6 +94,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 RefreshSession(force: true);
                 _deploymentHub?.OnProjectChanged();
+                _remediationStepsPage?.OnProjectChanged();
+                _remediationPage?.OnProjectChanged();
                 _experiencePage?.OnProjectChanged();
                 _overviewPage?.Application.OnProjectChanged();
                 _overviewPage?.Refresh();
@@ -119,8 +121,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             if (Session is not null)
             {
-                _overviewPage?.Application.OnProjectChanged();
                 RefreshSession(force: true);
+                _overviewPage?.Application.OnProjectChanged();
+                _deploymentHub?.OnProjectChanged();
+                _buildPage?.Signing.Refresh();
                 CheckSourcesInBackground(Session, full: true);
             }
         }
@@ -1038,17 +1042,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 else if (_intuneHub is not null)
                 {
                     _intuneHub.SelectDetection(issue.Target as DetectionRule);
+                    if (issue.Target is null && issue.Message.Contains("cannot be negative", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _intuneHub.Detection.IsHardwareRequirementsExpanded = true;
+                    }
+
                     Navigate(_intuneHub);
                 }
                 return;
             case IssueArea.Intune:
                 if (_remediationPage is not null)
                 {
-                    Navigate(_remediationPage);
+                    if (issue.Step is { } step && _remediationStepsPage is not null
+                        && (step != _remediationPage.PrimaryInlineStep
+                            || issue.Message.Contains("FilterScript", StringComparison.OrdinalIgnoreCase)
+                            || issue.Message.Contains("isn't used by removal remediation", StringComparison.OrdinalIgnoreCase)
+                            || issue.Message.Contains("match mode", StringComparison.OrdinalIgnoreCase)
+                            || issue.Message.Contains("regular expression", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _remediationStepsPage.Select(step);
+                        Navigate(_remediationStepsPage);
+                    }
+                    else
+                    {
+                        Navigate(_remediationPage);
+                    }
                 }
                 else if (_intuneHub is not null)
                 {
-                    if (issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase))
+                    if (IntunePageViewModel.IsRemediationIssue(issue))
                     {
                         _intuneHub.SelectRemediation();
                     }
@@ -1059,6 +1081,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                             || issue.Message.Contains("Privacy URL", StringComparison.OrdinalIgnoreCase))
                         {
                             _intuneHub.Intune.IsCatalogueDetailsExpanded = true;
+                        }
+                        else if (issue.Message.Contains("Deploy mode", StringComparison.OrdinalIgnoreCase)
+                            || issue.Message.Contains("Restart behaviour", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _intuneHub.Intune.IsRuntimeOverridesExpanded = true;
                         }
                     }
 
@@ -1161,6 +1188,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void ShowToast(string message)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         Toast = message;
         _toastTimer.Stop();
         _toastTimer.Start();
@@ -1257,7 +1289,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void RefreshSession(bool force = false)
     {
-        if (Session is not { } s)
+        if (_disposed || Session is not { } s)
         {
             return;
         }
@@ -1877,17 +1909,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool CanConvertToPackage() => IsRemediationOnly && !IsBuilding;
+    private bool CanConvertToPackage() => IsRemediationOnly && !IsBuilding && !IsBusyWorking;
 
     [RelayCommand(CanExecute = nameof(CanConvertToPackage))]
     private void ConvertToPackage()
     {
-        if (Session is not { } s || !s.Project.RemediationOnly)
+        if (!CanConvertToPackage() || Session is not { } s || !s.Project.RemediationOnly)
         {
             return;
         }
 
+        _remediationInstaller?.StopChecks();
         s.Project.RemediationOnly = false;
+        var hasInstaller = Core.Analysis.InstallerSwitches.MainInstaller(s.Project) is { Analysis: not null };
         if (Core.Analysis.InstallerSwitches.MainInstaller(s.Project) is { Analysis: not null } installer)
         {
             if (string.IsNullOrWhiteSpace(s.Project.App.Version))
@@ -1901,6 +1935,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         RebuildNavigation();
         Navigate<OverviewPageViewModel>();
+        if (hasInstaller)
+        {
+            _installerHub?.Installer.StartChecks();
+        }
+
         s.Refresh(force: true);
         UpdateBadges();
         ShowToast("Switched to a full Intune package.");

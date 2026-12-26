@@ -114,6 +114,10 @@ public sealed partial class FieldViewModel : ObservableObject
             OnPropertyChanged();
             _owner.OnValuesChanged(this);
             Editor?.OnScriptChanged();
+            if (_owner.IsCustom)
+            {
+                _owner.Page?.RefreshEditors(except: Editor);
+            }
         }
     }
 
@@ -268,6 +272,7 @@ public sealed record ConditionOption(ConditionKind Kind, string Display, string 
 public sealed partial class StepViewModel : ObservableObject
 {
     private bool _refreshing;
+    private StepCondition _watchedCondition;
 
     public StepViewModel(ProjectSession session, Step step, Phase phase, FlowPageViewModel? page = null)
     {
@@ -282,13 +287,61 @@ public sealed partial class StepViewModel : ObservableObject
         RefreshFields();
         IsConditionExpanded = HasCondition;
         IsFailureExpanded = HasFailureCustomization;
-        step.Condition.PropertyChanged += OnConditionPropertyChanged;
+        _watchedCondition = step.Condition;
+        _watchedCondition.PropertyChanged += OnConditionPropertyChanged;
+        step.PropertyChanged += OnStepPropertyChanged;
     }
 
     internal void Detach()
     {
-        Step.Condition.PropertyChanged -= OnConditionPropertyChanged;
+        Step.PropertyChanged -= OnStepPropertyChanged;
+        _watchedCondition.PropertyChanged -= OnConditionPropertyChanged;
         Editor?.Stop();
+    }
+
+    private void OnStepPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(Step.Condition):
+                if (!ReferenceEquals(_watchedCondition, Step.Condition))
+                {
+                    _watchedCondition.PropertyChanged -= OnConditionPropertyChanged;
+                    _watchedCondition = Step.Condition;
+                    _watchedCondition.PropertyChanged += OnConditionPropertyChanged;
+                }
+
+                OnConditionChanged();
+                break;
+            case nameof(Step.Enabled):
+                OnPropertyChanged(nameof(Enabled));
+                OnPropertyChanged(nameof(IsDisabled));
+                RaisePreview();
+                Page?.RefreshEditors();
+                break;
+            case nameof(Step.Note):
+                OnPropertyChanged(nameof(Note));
+                RaisePreview();
+                break;
+            case nameof(Step.ContinueOnError):
+                OnPropertyChanged(nameof(ContinueOnError));
+                OnPropertyChanged(nameof(HasFailureCustomization));
+                OnPropertyChanged(nameof(FailureHeaderSummary));
+                RaisePreview();
+                break;
+            case nameof(Step.RetryCount):
+                OnPropertyChanged(nameof(RetryEnabled));
+                OnPropertyChanged(nameof(RetryCount));
+                OnPropertyChanged(nameof(HasFailureCustomization));
+                OnPropertyChanged(nameof(FailureHeaderSummary));
+                RaisePreview();
+                break;
+            case nameof(Step.RetryDelaySeconds):
+                OnPropertyChanged(nameof(RetryDelaySeconds));
+                OnPropertyChanged(nameof(FailureHeaderSummary));
+                RaisePreview();
+                break;
+        }
     }
 
     private void OnConditionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => OnConditionChanged();

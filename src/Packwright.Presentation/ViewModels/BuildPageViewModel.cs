@@ -198,6 +198,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     // ------------------------------------------------------------------ upgrade test
 
     private PreviousPackage? _previous;
+    private int _previousGeneration;
 
     public bool IsUpgradeScenario => SelectedScenario.Scenario == TestScenario.Upgrade;
 
@@ -227,13 +228,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private async Task ChoosePrevious()
     {
         var folder = await _main.Dialogs.PickFolderAsync("Choose the output folder of an earlier build");
-        if (folder is null || _main.Session != _session)
+        if (folder is null || _disposed || _main.Session != _session)
         {
             return;
         }
 
+        var generation = ++_previousGeneration;
         // Keep the package that works when the new choice doesn't.
-        if (await ReadPreviousAsync(folder) is { } previous)
+        if (await ReadPreviousAsync(folder, generation) is { } previous)
         {
             _previous = previous;
             _main.RecordStatus(_session, st => st.PreviousPackage = previous.Folder);
@@ -244,22 +246,51 @@ public sealed partial class BuildPageViewModel : PageViewModel
     /// <summary>Reads the chosen package again, as it may have been rebuilt or moved since.</summary>
     internal async Task RefreshPreviousAsync()
     {
+        if (_disposed || _main.Session != _session)
+        {
+            return;
+        }
+
+        var generation = ++_previousGeneration;
         var folder = Project.Status.PreviousPackage;
-        _previous = string.IsNullOrWhiteSpace(folder) ? null : await ReadPreviousAsync(folder);
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            _previous = null;
+            PreviousProblem = string.Empty;
+            RaisePrevious();
+            return;
+        }
+
+        var previous = await ReadPreviousAsync(folder, generation);
+        if (_disposed || _main.Session != _session || generation != _previousGeneration)
+        {
+            return;
+        }
+
+        _previous = previous;
         RaisePrevious();
     }
 
-    private async Task<PreviousPackage?> ReadPreviousAsync(string folder)
+    private async Task<PreviousPackage?> ReadPreviousAsync(string folder, int generation)
     {
         try
         {
             var previous = await Task.Run(() => PreviousPackage.Read(folder));
+            if (_disposed || _main.Session != _session || generation != _previousGeneration)
+            {
+                return null;
+            }
+
             PreviousProblem = UpgradeTest.Problem(Project, previous, Project.Status.LastBuildOutput) ?? string.Empty;
             return HasPreviousProblem ? null : previous;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            PreviousProblem = ex.Message;
+            if (!_disposed && _main.Session == _session && generation == _previousGeneration)
+            {
+                PreviousProblem = ex.Message;
+            }
+
             return null;
         }
     }
@@ -1587,6 +1618,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         BuildCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasToolkits));
         OnPropertyChanged(nameof(CheckHeadline));
+        Signing.Refresh();
     }
 
     private bool CanBuild() => !IsBuilding && !IsPublishing && !Intune.IsPublishingRemediation && !Installer.IsCheckingInstaller && DefaultToolkit is not null && !HasErrors;
@@ -1627,6 +1659,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 return;
             }
         }
+
+        if (DefaultToolkit is not { } activeToolkit)
+        {
+            return;
+        }
+
+        toolkit = activeToolkit;
 
         // The user can keep editing or save a copy while the build runs.
         Installer.StopChecks();
@@ -1727,7 +1766,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             IsBuilding = false;
         }
 
-        if (await _main.VerifySourcesAsync(_session) && IsBuiltForCurrentVersion)
+        if (!_disposed && _main.Session == _session && await _main.VerifySourcesAsync(_session) && !_disposed && _main.Session == _session && IsBuiltForCurrentVersion)
         {
             _main.ShowToast($"Built {IntuneWinName}.");
         }

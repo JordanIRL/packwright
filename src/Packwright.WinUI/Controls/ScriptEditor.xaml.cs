@@ -38,7 +38,7 @@ public sealed partial class ScriptEditor : UserControl
 
     private void OnFieldChanged(FieldViewModel? before)
     {
-        if (before is not null && IsLoaded)
+        if (IsLoaded)
         {
             Detach();
             Attach();
@@ -47,14 +47,14 @@ public sealed partial class ScriptEditor : UserControl
 
     private void Attach()
     {
-        if (_editor is not null || Field?.Editor is not { } editor)
+        if (_editor is not null || Field is not { Editor: { } editor } field)
         {
             return;
         }
 
         _editor = editor;
         editor.PropertyChanged += OnEditorChanged;
-        editor.Start(Box.Text);
+        editor.Start(field.Value);
 
         // The list belongs to the caret, so it moves along when the script scrolls.
         _scroller ??= FindScroller(Box);
@@ -134,12 +134,18 @@ public sealed partial class ScriptEditor : UserControl
     /// </summary>
     private void OnTextChanging(TextBox sender, TextBoxTextChangingEventArgs e)
     {
+        var editor = _editor;
+        if (editor is null)
+        {
+            return;
+        }
+
         var (text, caret) = (Box.Text, Box.SelectionStart);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (Box.FocusState != FocusState.Unfocused)
+            if (ReferenceEquals(_editor, editor) && Box.FocusState != FocusState.Unfocused)
             {
-                _ = _editor?.FollowAsync(text, caret);
+                _ = editor.FollowAsync(text, caret);
             }
         });
     }

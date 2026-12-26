@@ -208,7 +208,7 @@
                                                 </Grid>
 
                                                 <CheckBox Visibility="{x:Bind local:Bind.Visible(Vm.Welcome.CanDefer), Mode=OneWay}"
-                                                          IsChecked="{x:Bind Vm.Welcome.Options.AllowDeferOnlyWhenAppsOpen, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                          IsChecked="{x:Bind Vm.Welcome.OnlyWhenAppsOpen, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                                           Content="Only offer Defer when listed apps are open" />
 
                                                 <Border Style="{StaticResource SunkenCardStyle}" Padding="16,14"

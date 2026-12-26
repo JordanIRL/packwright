@@ -162,7 +162,7 @@ public sealed class AppSettings
             }
 
             var ext = raw.Trim();
-            if (!project.Toolkit.Extensions.Any(existing => string.Equals(existing.Trim(), ext, StringComparison.OrdinalIgnoreCase)))
+            if (!project.Toolkit.Extensions.Any(existing => string.Equals((existing ?? string.Empty).Trim(), ext, StringComparison.OrdinalIgnoreCase)))
             {
                 project.Toolkit.Extensions.Add(ext);
             }
@@ -230,7 +230,7 @@ public sealed class AppSettings
                 settings.DefaultLogStyle ??= string.Empty;
                 settings.DefaultFileCopyMode ??= string.Empty;
                 settings.DefaultTemplateId ??= string.Empty;
-                settings.Theme ??= "System";
+                settings.Theme = NormalizeTheme(settings.Theme);
                 settings.DefaultToolkitVersion ??= string.Empty;
                 settings.RecentProjects = CleanDistinctList(settings.RecentProjects, normalizePaths: true);
                 return settings;
@@ -325,6 +325,21 @@ public sealed class AppSettings
         }
     }
 
+    private static string NormalizeTheme(string? theme)
+    {
+        if (string.Equals(theme?.Trim(), "Light", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Light";
+        }
+
+        if (string.Equals(theme?.Trim(), "Dark", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Dark";
+        }
+
+        return "System";
+    }
+
     public void AddRecentProject(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -338,13 +353,41 @@ public sealed class AppSettings
             return;
         }
 
-        RecentProjects.RemoveAll(p => string.Equals(NormalizePath(p), normalized, StringComparison.OrdinalIgnoreCase));
-        RecentProjects.Insert(0, normalized);
-        if (RecentProjects.Count > 12)
+        lock (_saveLock)
         {
-            RecentProjects.RemoveRange(12, RecentProjects.Count - 12);
+            RecentProjects.RemoveAll(p => string.Equals(NormalizePath(p), normalized, StringComparison.OrdinalIgnoreCase));
+            RecentProjects.Insert(0, normalized);
+            if (RecentProjects.Count > 12)
+            {
+                RecentProjects.RemoveRange(12, RecentProjects.Count - 12);
+            }
         }
 
         Save();
+    }
+
+    public void RemoveRecentProject(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var normalized = NormalizePath(path);
+        lock (_saveLock)
+        {
+            RecentProjects.RemoveAll(p => string.Equals(NormalizePath(p), normalized, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        Save();
+    }
+
+    internal List<string> SnapshotRecentProjects()
+    {
+        lock (_saveLock)
+        {
+            return [.. RecentProjects];
+        }
     }
 }

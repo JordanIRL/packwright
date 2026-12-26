@@ -119,7 +119,7 @@ public sealed partial class FlowPage : UserControl, IStoppableView
             TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = 13,
         };
         panel.Children.Add(new ScrollViewer { Content = preview, MaxHeight = 225 });
-        bool system = Vm.Session.Project.Intune.InstallExperience != "user";
+        bool system = !string.Equals(Vm.Session.Project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase);
         var scope = new ComboBox { Header = "Apply HKEY_CURRENT_USER values to", HorizontalAlignment = HorizontalAlignment.Stretch };
         if (entries.Any(v => v.User))
         {

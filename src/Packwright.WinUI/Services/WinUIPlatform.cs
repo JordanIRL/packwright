@@ -38,12 +38,9 @@ public sealed class WinUIPlatform(DispatcherQueue queue) : UiPlatform
     {
         if (_root is not null)
         {
-            _root.RequestedTheme = _theme switch
-            {
-                "Light" => ElementTheme.Light,
-                "Dark" => ElementTheme.Dark,
-                _ => ElementTheme.Default,
-            };
+            _root.RequestedTheme = string.Equals(_theme, "Light", StringComparison.OrdinalIgnoreCase) ? ElementTheme.Light
+                : string.Equals(_theme, "Dark", StringComparison.OrdinalIgnoreCase) ? ElementTheme.Dark
+                : ElementTheme.Default;
         }
     }
 

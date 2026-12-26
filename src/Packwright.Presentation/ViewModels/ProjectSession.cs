@@ -209,24 +209,58 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         collection.CollectionChanged += OnModelCollectionChanged;
     }
 
+    private void ResyncTrackedGraph()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var obj in _trackedObjects)
+        {
+            obj.PropertyChanged -= OnModelPropertyChanged;
+        }
+
+        foreach (var col in _trackedCollections)
+        {
+            col.CollectionChanged -= OnModelCollectionChanged;
+        }
+
+        _trackedObjects.Clear();
+        _trackedCollections.Clear();
+        TrackProject(Project);
+    }
+
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _modelDirty = true;
         _changes++;
-        if (sender is Step step && e.PropertyName == nameof(Step.Condition))
+        if ((sender is Step && e.PropertyName == nameof(Step.Condition)) || sender is PackageProject)
         {
-            TrackObject(step.Condition);
-        }
-        else if (sender is PackageProject project)
-        {
-            TrackProject(project);
+            ResyncTrackedGraph();
         }
     }
 
     private void OnModelCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _modelDirty = true;
         _changes++;
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            ResyncTrackedGraph();
+            return;
+        }
+
         if (e.OldItems is not null)
         {
             foreach (var item in e.OldItems.OfType<INotifyPropertyChanged>())
@@ -267,7 +301,47 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     public ToolkitInfo? ActiveToolkit => _getToolkit?.Invoke();
 
     /// <summary>Where the commands come from that a step's PowerShell can use now.</summary>
-    internal CommandSource CommandSource => new(ActiveToolkit?.Path, string.Join('\n', Project.Toolkit.Extensions), Project.ProjectDirectory, _getExtensionLibraryRoot?.Invoke());
+    internal CommandSource CommandSource => new(ActiveToolkit?.Path, string.Join('\n', Project.Toolkit.Extensions), Project.ProjectDirectory, _getExtensionLibraryRoot?.Invoke())
+    {
+        ResolvedExtensions = ResolvedExtensionsSignature(_getExtensionLibraryRoot?.Invoke()),
+    };
+
+    private string ResolvedExtensionsSignature(string? libraryRoot)
+    {
+        if (Project.Toolkit.Extensions.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>(Project.Toolkit.Extensions.Count);
+        foreach (var entry in Project.Toolkit.Extensions)
+        {
+            if (string.IsNullOrWhiteSpace(entry))
+            {
+                continue;
+            }
+
+            var resolved = ExtensionLibrary.ResolvePath(entry, Project.ProjectDirectory, libraryRoot);
+            if (resolved is null)
+            {
+                parts.Add(entry.Trim() + "=<missing>");
+                continue;
+            }
+
+            long ticks = 0;
+            try
+            {
+                ticks = Directory.GetLastWriteTimeUtc(resolved).Ticks;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            parts.Add($"{resolved}|{ticks}");
+        }
+
+        return string.Join('\n', parts);
+    }
 
     public string ActiveToolkitVersion => ActiveToolkit?.Version ?? Core.Generation.ScriptGeneratorOptions.DefaultToolkitVersion;
 

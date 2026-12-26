@@ -250,13 +250,13 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public ChoiceItem SelectedInstallExperience
     {
-        get => InstallExperiences.FirstOrDefault(c => c.Value == Intune.InstallExperience) ?? InstallExperiences[0];
+        get => InstallExperiences.FirstOrDefault(c => string.Equals(c.Value, Intune.InstallExperience, StringComparison.OrdinalIgnoreCase)) ?? InstallExperiences[0];
         set
         {
-            if (value is not null && Intune.InstallExperience != value.Value)
+            if (value is not null && !string.Equals(Intune.InstallExperience, value.Value, StringComparison.OrdinalIgnoreCase))
             {
                 Intune.InstallExperience = value.Value;
-                Project.App.RequireAdmin = value.Value == "system";
+                Project.App.RequireAdmin = string.Equals(value.Value, "system", StringComparison.OrdinalIgnoreCase);
             }
         }
     }
@@ -271,10 +271,10 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public ChoiceItem SelectedRestartBehavior
     {
-        get => RestartBehaviors.FirstOrDefault(c => c.Value == Intune.RestartBehavior) ?? RestartBehaviors[0];
+        get => RestartBehaviors.FirstOrDefault(c => string.Equals(c.Value, Intune.RestartBehavior, StringComparison.OrdinalIgnoreCase)) ?? RestartBehaviors[0];
         set
         {
-            if (value is not null && Intune.RestartBehavior != value.Value)
+            if (value is not null && !string.Equals(Intune.RestartBehavior, value.Value, StringComparison.OrdinalIgnoreCase))
             {
                 Intune.RestartBehavior = value.Value;
             }
@@ -291,10 +291,14 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public ChoiceItem SelectedDeployMode
     {
-        get => DeployModes.FirstOrDefault(c => c.Value == (Intune.DeployMode == "Auto" ? string.Empty : Intune.DeployMode)) ?? DeployModes[0];
+        get
+        {
+            var mode = string.Equals(Intune.DeployMode, "Auto", StringComparison.OrdinalIgnoreCase) ? string.Empty : Intune.DeployMode;
+            return DeployModes.FirstOrDefault(c => string.Equals(c.Value, mode, StringComparison.OrdinalIgnoreCase)) ?? DeployModes[0];
+        }
         set
         {
-            if (value is not null && Intune.DeployMode != value.Value)
+            if (value is not null && !string.Equals(Intune.DeployMode, value.Value, StringComparison.OrdinalIgnoreCase))
             {
                 Intune.DeployMode = value.Value;
             }
@@ -433,6 +437,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     private Step? PrimaryMsiUninstallStep =>
         Project.Uninstall.Main.FirstOrDefault(s => s.Enabled && s.Type == "msi" && s.Get("Action") == "Uninstall");
+
+    internal Step? PrimaryInlineStep => PrimaryUninstallStep ?? PrimaryMsiUninstallStep;
 
     public string RemovalDisplayName
     {
@@ -685,6 +691,11 @@ public sealed partial class IntunePageViewModel : PageViewModel
             }
 
             _installer?.StopChecks();
+            if (IsRemediationOnly)
+            {
+                Project.Repair.Main.Clear();
+            }
+
             ProjectFactory.PopulateRemovalFromInstaller(Project, path, analysis);
             SyncInlineFieldsFromModel();
             _main.ReloadFlowPage(DeploymentType.Uninstall);
@@ -716,6 +727,8 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (IsRemediationOnly)
         {
             Project.Detection.Rules.Clear();
+            Project.Install.Main.Clear();
+            Project.Repair.Main.Clear();
             for (var i = Project.Uninstall.Main.Count - 1; i >= 0; i--)
             {
                 if (Project.Uninstall.Main[i].Type is "uninstall-app" or "msi" or "msix-remove")
@@ -1152,12 +1165,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
         {
             var all = _session.Issues.Where(i => i.Area == IssueArea.Intune).ToList();
             Issues = ValidationIssueView.From(all);
-            static bool IsRemediationIssue(ValidationIssue issue) =>
-                issue.Target is ProcessToClose
-                || issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase)
-                || issue.Message.Contains("Detect.ps1", StringComparison.OrdinalIgnoreCase)
-                || issue.Message.Contains("Remediate.ps1", StringComparison.OrdinalIgnoreCase);
-
             CompanyPortalIssues = ValidationIssueView.From(all.Where(i => !IsRemediationIssue(i)));
             RemediationIssues = ValidationIssueView.From(all.Where(IsRemediationIssue));
         }
@@ -1169,6 +1176,14 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(InstallCommand));
         OnPropertyChanged(nameof(UninstallCommand));
     }
+
+    internal static bool IsRemediationIssue(ValidationIssue issue) =>
+        issue.Target is ProcessToClose
+        || issue.Message.Contains("remediation", StringComparison.OrdinalIgnoreCase)
+        || issue.Message.Contains("removal exclusion", StringComparison.OrdinalIgnoreCase)
+        || issue.Message.Contains("Detect.ps1", StringComparison.OrdinalIgnoreCase)
+        || issue.Message.Contains("Remediate.ps1", StringComparison.OrdinalIgnoreCase)
+        || issue.Message.Contains("Publish-Remediation.ps1", StringComparison.OrdinalIgnoreCase);
 
     [RelayCommand]
     private void AddReturnCode()

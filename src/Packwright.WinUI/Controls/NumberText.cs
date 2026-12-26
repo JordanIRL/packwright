@@ -27,7 +27,7 @@ public static class NumberText
     private const string Unset = "unset";
 
     public static readonly DependencyProperty KindProperty =
-        DependencyProperty.RegisterAttached("Kind", typeof(NumberKind), typeof(NumberText), new PropertyMetadata(NumberKind.OptionalWhole));
+        DependencyProperty.RegisterAttached("Kind", typeof(NumberKind), typeof(NumberText), new PropertyMetadata(NumberKind.OptionalWhole, OnKindChanged));
 
     public static readonly DependencyProperty ValueProperty =
         DependencyProperty.RegisterAttached("Value", typeof(object), typeof(NumberText), new PropertyMetadata(Unset, OnValueChanged));
@@ -40,6 +40,20 @@ public static class NumberText
 
     public static void SetValue(DependencyObject box, object? value) => box.SetValue(ValueProperty, value);
 
+    private static void OnKindChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not TextBox box)
+        {
+            return;
+        }
+
+        var current = GetValue(box);
+        if (!Unset.Equals(current) && (!TryRead(box, out var shown) || !Equals(shown, current)))
+        {
+            box.Text = Format(current);
+        }
+    }
+
     private static void OnValueChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
         if (sender is not TextBox box)
@@ -47,8 +61,17 @@ public static class NumberText
             return;
         }
 
+        if (Unset.Equals(e.NewValue))
+        {
+            box.TextChanged -= OnTextChanged;
+            box.LostFocus -= OnLostFocus;
+            return;
+        }
+
         if (Unset.Equals(e.OldValue))
         {
+            box.TextChanged -= OnTextChanged;
+            box.LostFocus -= OnLostFocus;
             box.TextChanged += OnTextChanged;
             box.LostFocus += OnLostFocus;
         }
@@ -105,7 +128,7 @@ public static class NumberText
     private static string Format(object? value) => value switch
     {
         int whole => whole.ToString(CultureInfo.CurrentCulture),
-        double number => number.ToString("0.############", CultureInfo.CurrentCulture),
+        double number when double.IsFinite(number) => number.ToString("0.############", CultureInfo.CurrentCulture),
         _ => string.Empty,
     };
 }

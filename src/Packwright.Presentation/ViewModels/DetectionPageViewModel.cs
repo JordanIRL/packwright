@@ -43,6 +43,11 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     private void OnRequirementsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(RequirementSettings.Architecture))
+        {
+            OnPropertyChanged(nameof(SelectedArchitecture));
+        }
+
         OnPropertyChanged(nameof(HasHardwareRequirements));
         OnPropertyChanged(nameof(HardwareRequirementsSummary));
     }
@@ -164,10 +169,10 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public ChoiceItem? SelectedArchitecture
     {
-        get => Architectures.FirstOrDefault(a => a.Value == Requirements.Architecture) ?? Architectures[0];
+        get => Architectures.FirstOrDefault(a => string.Equals(a.Value, Requirements.Architecture, StringComparison.OrdinalIgnoreCase)) ?? Architectures[0];
         set
         {
-            if (value is not null && Requirements.Architecture != value.Value)
+            if (value is not null && !string.Equals(Requirements.Architecture, value.Value, StringComparison.OrdinalIgnoreCase))
             {
                 Requirements.Architecture = value.Value;
                 OnPropertyChanged();
@@ -360,6 +365,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasRules));
         OnPropertyChanged(nameof(HasSeveralRules));
         OnPropertyChanged(nameof(ShowsRuleList));
+        OnPropertyChanged(nameof(CanAddAnotherRule));
         OnPropertyChanged(nameof(RulesHelp));
         AddAnotherRuleCommand.NotifyCanExecuteChanged();
     }

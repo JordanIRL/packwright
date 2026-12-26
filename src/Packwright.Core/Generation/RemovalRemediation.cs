@@ -2567,8 +2567,8 @@ public static class RemovalRemediation
                 return $false
             }
 
-            # A bootstrapper may return before its child finishes. Never delete the registration to force success.
-            for ($waited = 0; $waited -lt 120 -and (Test-Path -LiteralPath $Copy.Key -ErrorAction Stop); $waited += 5) { Start-Sleep -Seconds 5 }
+            # A bootstrapper may return before its child finishes, which can take minutes for a big app. Never delete the registration to force success.
+            for ($waited = 0; $waited -lt 300 -and (Test-Path -LiteralPath $Copy.Key -ErrorAction Stop); $waited += 5) { Start-Sleep -Seconds 5 }
             if (Test-Path -LiteralPath $Copy.Key -ErrorAction Stop)
             {
                 Write-Log "Still in Installed apps: $(Get-CopyName $Copy)"

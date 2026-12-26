@@ -600,13 +600,14 @@ public class InstallerIdentityTests
     }
 
     [Theory]
-    [InlineData(InstallerFramework.Nsis, "/S", true)]
-    [InlineData(InstallerFramework.ElectronNsis, "/S", true)]
-    [InlineData(InstallerFramework.SevenZipSfx, "/S", true)]
-    [InlineData(InstallerFramework.InnoSetup, "/VERYSILENT", false)]
-    public void TheUninstallWaitsUntilTheAppIsGoneWhenItsUninstallerEndsEarly(InstallerFramework framework, string arguments, bool waits)
+    [InlineData(InstallerFramework.Nsis, "/S", "", true)]
+    [InlineData(InstallerFramework.SevenZipSfx, "/S", "", true)]
+    [InlineData(InstallerFramework.InstallBuilder, "--mode unattended", "", true)]
+    [InlineData(InstallerFramework.Generic, "", "", true)]
+    [InlineData(InstallerFramework.DellUpdatePackage, "", "MSI", false)]
+    public void TheUninstallWaitsUntilTheAppIsGoneBecauseItsUninstallerMayEndEarly(InstallerFramework framework, string arguments, string type, bool waits)
     {
-        var project = Project(new InstallerAnalysis { Kind = InstallerKind.Exe, Framework = framework, FileName = "notes.exe", ProductName = "Notes", SilentUninstallArgs = arguments });
+        var project = Project(new InstallerAnalysis { Kind = InstallerKind.Exe, Framework = framework, FileName = "notes.exe", ProductName = "Notes", SilentUninstallArgs = arguments, KnownUninstallType = type });
         var step = Assert.Single(project.Uninstall.Main);
 
         // Waiting for everything the uninstaller starts could last for ever, so it looks for the app for a limited time.

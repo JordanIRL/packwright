@@ -244,7 +244,7 @@ internal static class UpgradeScript
                 catch { $reason = " $($_.Exception.Message)" }
 
                 # Some uninstallers hand over to a copy of themselves and return early.
-                $waitUntil = [System.DateTime]::UtcNow.AddMinutes(2)
+                $waitUntil = [System.DateTime]::UtcNow.AddMinutes(5)
                 while (-not $reason -and (Test-Path -LiteralPath $item.Path) -and [System.DateTime]::UtcNow -lt $waitUntil) { Start-Sleep -Seconds 2 }
                 if (Test-Path -LiteralPath $item.Path)
                 {

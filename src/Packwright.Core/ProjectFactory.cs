@@ -315,16 +315,12 @@ public static partial class ProjectFactory
             ["ProductCode"] = code,
             ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
             ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
-            ["WaitUntilRemoved"] = !uninstallMsi && HandsOver(analysis) ? "true" : string.Empty,
+
+            // Many uninstallers start a copy of themselves in the temporary folder and end. Without the wait, the app is
+            // still there when Intune checks whether it's gone.
+            ["WaitUntilRemoved"] = uninstallMsi ? string.Empty : "true",
         });
     }
-
-    /// <summary>
-    /// NSIS uninstallers copy themselves to the temporary folder, start the copy and end. Unless the step waits for it, the
-    /// app is still there when Intune checks whether it's gone. Firefox's uninstaller is one of them.
-    /// </summary>
-    private static bool HandsOver(InstallerAnalysis analysis) => analysis.Framework is InstallerFramework.Nsis or InstallerFramework.ElectronNsis
-        || (analysis.Framework == InstallerFramework.SevenZipSfx && analysis.SilentUninstallArgs == "/S");
 
     public static void AddDefaultDetection(PackageProject project, InstallerAnalysis analysis)
     {

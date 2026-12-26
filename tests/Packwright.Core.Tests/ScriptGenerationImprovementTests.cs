@@ -630,13 +630,21 @@ public class ScriptGenerationImprovementTests
             $msixPackages = @('Contoso.*')
             $scope = 'User'
             function Get-AppxProvisionedPackage([switch]$Online, $ErrorAction) {
-                @([pscustomobject]@{ DisplayName = 'Contoso.Provisioned'; PackageName = 'Contoso.Provisioned_1.0.0.0_x64__abc'; Version = '1.0.0.0' })
+                @(
+                    [pscustomobject]@{ DisplayName = 'Contoso.Provisioned'; PackageName = 'Contoso.Provisioned_1.0.0.0_x64__abc'; Version = '1.0.0.0' },
+                    [pscustomobject]@{ DisplayName = 'Contoso.Bundle'; PackageName = 'Contoso.Bundle_3001.25.3551.0_neutral_~_abc'; Version = '3001.25.3551.0' }
+                )
             }
             function Get-AppxPackage([switch]$AllUsers, $ErrorAction) {
                 @(
                     [pscustomobject]@{
                         Name = 'Contoso.Provisioned'; PackageFamilyName = 'Contoso.Provisioned_abc'; Version = '1.0.0.0'
                         PackageFullName = 'Contoso.Provisioned_1.0.0.0_x64__abc'
+                        PackageUserInformation = @([pscustomobject]@{ InstallState = 'Installed'; UserSecurityId = [pscustomobject]@{ Sid = 'S-1-5-21-1-2-3-1001' } })
+                    },
+                    [pscustomobject]@{
+                        Name = 'Contoso.Bundle'; PackageFamilyName = 'Contoso.Bundle_abc'; Version = '1.25.3551.0'
+                        PackageFullName = 'Contoso.Bundle_1.25.3551.0_x64__abc'
                         PackageUserInformation = @([pscustomobject]@{ InstallState = 'Installed'; UserSecurityId = [pscustomobject]@{ Sid = 'S-1-5-21-1-2-3-1001' } })
                     },
                     [pscustomobject]@{

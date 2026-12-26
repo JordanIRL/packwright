@@ -22,6 +22,9 @@ public sealed class UpgradeRule
     /// <summary>A regular expression for the publisher. Empty when it isn't known.</summary>
     public string PublisherPattern { get; init; } = string.Empty;
 
+    /// <summary>The app's own key under Uninstall, when its installer writes no publisher there.</summary>
+    public string EntryKey { get; init; } = string.Empty;
+
     public IReadOnlyList<string> UpgradeCodes { get; init; } = [];
 
     public IReadOnlyList<string> ProductCodes { get; init; } = [];
@@ -163,6 +166,7 @@ public sealed class UpgradePlan
             NamePattern = patterns.Count > 1 ? $"(?:{string.Join("|", patterns)})" : patterns.FirstOrDefault() ?? string.Empty,
             Publisher = publishers.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p))?.Trim() ?? string.Empty,
             PublisherPattern = RemovalPlan.PublisherPattern(publishers),
+            EntryKey = RemovalPlan.KeyWithoutPublisher(analysis),
             UpgradeCodes = UpgradeCodesOf(project, analysis),
             Below = version,
             Arguments = uninstall?.Get("ArgumentList").Trim() ?? string.Empty,

@@ -42,6 +42,8 @@ public enum InstallerFramework
     ClickteamInstallCreator,
     CitrixSetup,
     IExpress,
+    AdobeSelfExtractor,
+    DellUpdatePackage,
     Generic,
 }
 
@@ -116,6 +118,10 @@ public sealed partial class InstallerAnalysis
     public string PackageCode { get; set; } = string.Empty;
     public string AllUsers { get; set; } = string.Empty;
 
+    /// <summary>MSP: the product codes the patch can update. <see cref="ProductVersion"/> is the version it brings them to.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? PatchTargets { get; set; }
+
     // EXE
     public string FileDescription { get; set; } = string.Empty;
     public string FileVersion { get; set; } = string.Empty;
@@ -124,6 +130,17 @@ public sealed partial class InstallerAnalysis
     // MSIX
     public string PackageIdentityName { get; set; } = string.Empty;
     public string PackagePublisher { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The version of a bundle, which can be a date such as 2026.1204.1957.0 when the app inside it is 7.7.1.0. Windows
+    /// reports this one for a provisioned bundle, so detection needs it. Empty when the file isn't a bundle.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BundleVersion { get; set; }
+
+    /// <summary>The version Windows reports once the package is provisioned.</summary>
+    [JsonIgnore]
+    public string ProvisionedVersion => string.IsNullOrWhiteSpace(BundleVersion) ? ProductVersion : BundleVersion;
 
     /// <summary>Suggested silent install arguments.</summary>
     public string SilentInstallArgs { get; set; } = string.Empty;
@@ -167,6 +184,10 @@ public sealed partial class InstallerAnalysis
     /// <summary>The app's entry in Installed apps, as a Windows Sandbox check saw it after installing.</summary>
     public InstalledAppRecord? InstalledApp { get; set; }
 
+    /// <summary>The entry in Installed apps the installer says it adds, read from the file without running it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DeclaredEntry? Entry { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? ShortcutPrograms { get; set; }
 
@@ -199,6 +220,8 @@ public sealed partial class InstallerAnalysis
         InstallerFramework.ClickteamInstallCreator => "Clickteam Install Creator",
         InstallerFramework.CitrixSetup => "Citrix setup engine (TrolleyExpress)",
         InstallerFramework.IExpress => "IExpress self-extracting package",
+        InstallerFramework.AdobeSelfExtractor => "Adobe self-extractor",
+        InstallerFramework.DellUpdatePackage => "Dell Update Package",
         InstallerFramework.Generic => "Executable (framework not recognised)",
         _ => "Not an installer",
     };
@@ -216,7 +239,32 @@ public sealed partial class InstallerAnalysis
 
     public string BestName => FirstNonEmpty(ProductName, FileDescription, KnownApp, DisplayNameFromFile(FileName));
 
-    public string BestVersion => FirstNonEmpty(ProductVersion, FileVersion);
+    public string BestVersion => FirstNonEmpty(ProductVersion, FileVersion, WingetDownload().Match(Path.GetFileNameWithoutExtension(FileName ?? string.Empty)).Groups["version"].Value);
+
+    /// <summary>The name the app should have in Installed apps, which can differ from the name the installer gives itself.</summary>
+    [JsonIgnore]
+    public string EntryName => FirstNonEmpty(Entry?.DisplayName ?? string.Empty, BestName);
+
+    /// <summary>
+    /// True when the installer can only install for the person who runs it. As System, which Intune uses for whole-device
+    /// installs, the app would end up in the System account's own profile.
+    /// </summary>
+    [JsonIgnore]
+    public bool InstallsForOneUser => Kind == InstallerKind.Exe && (Framework == InstallerFramework.Squirrel || Entry?.Scope == DeclaredEntry.User);
+
+    /// <summary>
+    /// True when both describe the same installer. Packwright gets better at reading names and versions, so what an older
+    /// release made of the file isn't compared with what this one does.
+    /// </summary>
+    public bool IsSameFileAs(InstallerAnalysis earlier)
+    {
+        static bool Same(string? a, string? b) => string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b) || string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        var readAlike = Entry is null == earlier.Entry is null && BundleVersion is null == earlier.BundleVersion is null;
+        return (FileSize == 0 || earlier.FileSize == 0 || FileSize == earlier.FileSize) && Kind == earlier.Kind
+            && Same(ProductCode, earlier.ProductCode) && Same(PackageCode, earlier.PackageCode) && Same(PackageIdentityName, earlier.PackageIdentityName)
+            && Same(FileDescription, earlier.FileDescription) && Same(CompanyName, earlier.CompanyName)
+            && (!readAlike || (Same(BestName, earlier.BestName) && Same(BestVersion, earlier.BestVersion)));
+    }
 
     public string BestPublisher => FirstNonEmpty(Manufacturer, CompanyName, PackagePublisher);
 
@@ -237,6 +285,10 @@ public sealed partial class InstallerAnalysis
     [GeneratedRegex(@"\s{2,}")]
     private static partial Regex MultiSpace();
 
+    /// <summary>The names winget download gives files: HandBrake_1.12.0_Machine_X64_nullsoft_en-US.</summary>
+    [GeneratedRegex(@"^(?<name>.+?)_(?<version>v?\d[^_]*)_(?:(?:Machine|User)_)?(?:X64|X86|Arm64|Arm|Neutral)_(?:exe|msi|wix|inno|nullsoft|burn|msix|appx|zip|portable|msstore)(?:_[a-z]{2,3}(?:-[A-Za-z0-9]+)*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WingetDownload();
+
     /// <summary>Turns a filename fallback like CitrixWorkspaceFullInstaller_x64.exe into a readable name.</summary>
     internal static string DisplayNameFromFile(string fileName)
     {
@@ -244,6 +296,11 @@ public sealed partial class InstallerAnalysis
         if (stem.Length == 0)
         {
             return string.Empty;
+        }
+
+        if (WingetDownload().Match(stem) is { Success: true } download)
+        {
+            return download.Groups["name"].Value.Replace(" _ ", " | ", StringComparison.Ordinal).Trim();
         }
 
         var n = stem.Replace('_', ' ');
@@ -322,6 +379,43 @@ public sealed class WingetFinding
 
     /// <summary>True when <see cref="ProductCode"/> is a Windows Installer product code that Intune's MSI rule can check.</summary>
     public bool HasMsiProductCode => Guid.TryParse(ProductCode, out _) && (InstallerType is "msi" or "wix" || EntryInstallerType is "msi" or "wix");
+}
+
+/// <summary>
+/// The entry in Installed apps an installer says it adds, read from its script or manifest. Texts the installer only knows
+/// when it runs are empty.
+/// </summary>
+public sealed class DeclaredEntry
+{
+    public const string Machine = "machine";
+
+    public const string User = "user";
+
+    /// <summary>The name of its key under the Uninstall registry key.</summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>True when Windows Installer adds the entry, so <see cref="Key"/> is the app's MSI product code.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WindowsInstaller { get; set; }
+
+    public string DisplayName { get; set; } = string.Empty;
+
+    public string DisplayVersion { get; set; } = string.Empty;
+
+    public string Publisher { get; set; } = string.Empty;
+
+    /// <summary>machine or user, or empty when the installer can do both or doesn't say.</summary>
+    public string Scope { get; set; } = string.Empty;
+
+    /// <summary>
+    /// True when the entry is always registered for the account that runs the installer, even when the app is installed for
+    /// the whole device. Python's bundle does that.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RegistersForAccount { get; set; }
+
+    /// <summary>What said so, to finish a sentence that ends in "according to".</summary>
+    public string Source { get; set; } = string.Empty;
 }
 
 /// <summary>An app's entry in Installed apps, as seen after it was installed.</summary>

@@ -437,7 +437,10 @@ public class DetectionTests
             $c = ConvertTo-DetectionVersion '2'
             $d = ConvertTo-DetectionVersion '2.0.0.0'
             $e = ConvertTo-DetectionVersion '2.4.0'
-            Write-Output ("{0}|{1}|{2}|{3}" -f ($a -ge $b), ($a -eq $b), ($c -eq $d), ($e -lt $b))
+            $f = ConvertTo-DetectionVersion 'ad 2.4.1'
+            $g = ConvertTo-DetectionVersion 'v2.4.1 (x64)'
+            $h = ConvertTo-DetectionVersion 'Contoso'
+            Write-Output ("{0}|{1}|{2}|{3}|{4}|{5}|{6}" -f ($a -ge $b), ($a -eq $b), ($c -eq $d), ($e -lt $b), ($f -eq $a), ($g -eq $a), ($null -eq $h))
             """;
         var file = Path.Combine(TestPaths.NewTempDirectory(), "check.ps1");
         File.WriteAllText(file, harness, new UTF8Encoding(true));
@@ -455,7 +458,7 @@ public class DetectionTests
         var stderr = process.StandardError.ReadToEnd();
         Assert.True(process.WaitForExit(15_000), "PowerShell check timed out.");
         Assert.True(process.ExitCode == 0, $"PowerShell exited with {process.ExitCode}: {stderr}");
-        Assert.Equal("True|True|True|True", stdout);
+        Assert.Equal("True|True|True|True|True|True|True", stdout);
     }
 
     [Fact]

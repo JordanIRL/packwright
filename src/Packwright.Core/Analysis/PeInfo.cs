@@ -129,6 +129,98 @@ public sealed class PeInfo
         }
     }
 
+    /// <summary>
+    /// Where the resource of a named type is in the file, such as DATA or ADOBE_SFX_INI, and its size. Null when there's none.
+    /// The biggest one counts when there are several.
+    /// </summary>
+    internal static (long Offset, long Size)? FindResource(Stream stream, string type, string? name = null)
+    {
+        try
+        {
+            // The reader takes the current position as the start of the file.
+            stream.Position = 0;
+            using var pe = new PEReader(stream, PEStreamOptions.LeaveOpen);
+            var headers = pe.PEHeaders;
+            var baseRva = (uint)(headers.PEHeader?.ResourceTableDirectory.RelativeVirtualAddress ?? 0);
+            if (baseRva == 0)
+            {
+                return null;
+            }
+
+            uint? Child(uint directory, string wanted)
+            {
+                if (!TryRvaToOffset(headers, stream.Length, (ulong)baseRva + directory, out var at, out var available) || ReadExact(stream, at, 16) is not { } header)
+                {
+                    return null;
+                }
+
+                var count = (int)Math.Min(BitConverter.ToUInt16(header, 12) + BitConverter.ToUInt16(header, 14), Math.Min(MaxDirectoryEntries, (available - 16) / 8));
+                if (ReadExact(stream, at + 16, count * 8) is not { } entries)
+                {
+                    return null;
+                }
+
+                for (var i = 0; i < count; i++)
+                {
+                    var id = BitConverter.ToUInt32(entries, i * 8);
+                    var label = (id & 0x80000000u) == 0 ? "#" + id.ToString(CultureInfo.InvariantCulture)
+                        : TryRvaToOffset(headers, stream.Length, (ulong)baseRva + (id & 0x7FFFFFFFu), out var nameAt, out _) && ReadExact(stream, nameAt, 2) is { } length
+                            && ReadExact(stream, nameAt + 2, BitConverter.ToUInt16(length) * 2) is { } text ? Encoding.Unicode.GetString(text) : string.Empty;
+                    if (string.Equals(label, wanted, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return BitConverter.ToUInt32(entries, (i * 8) + 4);
+                    }
+                }
+
+                return null;
+            }
+
+            if (Child(0, type) is not { } target || (target & 0x80000000u) == 0)
+            {
+                return null;
+            }
+
+            var depth = 1;
+            if (name is not null)
+            {
+                if (Child(target & 0x7FFFFFFFu, name) is not { } named)
+                {
+                    return null;
+                }
+
+                target = named;
+                depth = 2;
+            }
+
+            var leaves = new List<(uint LangId, uint DataEntryOffset)>();
+            if ((target & 0x80000000u) == 0)
+            {
+                leaves.Add((0, target));
+            }
+            else
+            {
+                CollectLeaves(stream, headers, baseRva, target & 0x7FFFFFFFu, depth, leaves, [0]);
+            }
+
+            (long Offset, long Size)? best = null;
+            foreach (var leaf in leaves)
+            {
+                if (TryRvaToOffset(headers, stream.Length, (ulong)baseRva + leaf.DataEntryOffset, out var entryAt, out _) && ReadExact(stream, entryAt, 8) is { } entry
+                    && TryRvaToOffset(headers, stream.Length, BitConverter.ToUInt32(entry), out var dataAt, out var dataAvailable)
+                    && BitConverter.ToUInt32(entry, 4) is > 0 and var size && size <= dataAvailable && size > (best?.Size ?? 0))
+                {
+                    best = (dataAt, size);
+                }
+            }
+
+            return best;
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or ArgumentException or OverflowException)
+        {
+            return null;
+        }
+    }
+
     private static bool TryRvaToOffset(PEHeaders headers, long streamLength, ulong rva, out long fileOffset, out long available)
     {
         foreach (var s in headers.SectionHeaders)

@@ -144,6 +144,9 @@ public sealed partial class RemovalPlan
 
     internal string BundleFile { get; private init; } = string.Empty;
 
+    /// <summary>The app's own key under Uninstall, when its installer writes no publisher there.</summary>
+    public string EntryKey { get; init; } = string.Empty;
+
     public string AppName { get; private init; } = string.Empty;
 
     public RemovalScope Scope { get; private init; }
@@ -188,6 +191,17 @@ public sealed partial class RemovalPlan
         ? $"Silently uninstalls all matching versions of {AppName} from user profiles and the whole PC, including copies installed by Intune."
         : $"Silently uninstalls all matching versions of {AppName} from user profiles. Copies installed for the whole PC stay.";
 
+    /// <summary>
+    /// The name of the app's key under Uninstall when its entry has no publisher, as HandBrake's. The key's name is then what
+    /// tells the app from another one with the same name.
+    /// </summary>
+    internal static string KeyWithoutPublisher(InstallerAnalysis? installer) => installer switch
+    {
+        { InstalledApp: { DisplayName.Length: > 0 } seen } => seen.Publisher.Trim().Length == 0 ? seen.Key[(seen.Key.LastIndexOf('\\') + 1)..].Trim() : string.Empty,
+        { Entry: { Key.Length: > 0, DisplayVersion.Length: > 0 } declared } => declared.Publisher.Trim().Length == 0 ? declared.Key.Trim() : string.Empty,
+        _ => string.Empty,
+    };
+
     /// <summary>The plan for <paramref name="project"/>, adding what <paramref name="test"/> found when there is one.</summary>
     public static RemovalPlan For(PackageProject project, TestReport? test = null)
     {
@@ -199,6 +213,7 @@ public sealed partial class RemovalPlan
             AppName = AppNameOf(project),
             Vendor = ProjectFactory.CleanVendor(vendorName),
             BundleFile = installer is { Framework: InstallerFramework.WixBurn } ? Path.GetFileName(installer.FileName) : "",
+            EntryKey = KeyWithoutPublisher(installer),
             Scope = project.Intune.RemovalScope,
             RestartIntuneAfterRemoval = project.Intune.RestartIntuneAfterRemoval,
             Test = test,
@@ -944,7 +959,8 @@ public sealed partial class RemovalPlan
 
     private const string Release = @"(?:[\s_-]+\(?|\()(?:v(?:ersion)?\.?\s*)?(?<number>\d+(?:\.\d+)*)\)?";
     private const string ReleaseChannel = @"(?:[\s_-]+\(?(?:LTSR|LTS|ESR|CR|CU\d+|SP\d+|Update\s+\d+|Hotfix\s+\d+|R\d+)\)?)+";
-    private const string Architecture = @"\s*\(?(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit)(?:\s+(?:edition|[A-Za-z]{2,3}-[A-Za-z]{2,4}))?\)?";
+    // Notepad++ writes it twice: (64-bit x64).
+    private const string Architecture = @"\s*\(?(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit)(?:[\s,]+(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit))?(?:\s+(?:edition|[A-Za-z]{2,3}-[A-Za-z]{2,4}))?\)?";
     private const string Trademark = @"(?:\s*(?:\u00AE|\u2122|\(R\)|\(TM\)))?";
 
     [GeneratedRegex(Release + @"(?=$|[\s_(*?-]|\.[*?])", RegexOptions.IgnoreCase)]

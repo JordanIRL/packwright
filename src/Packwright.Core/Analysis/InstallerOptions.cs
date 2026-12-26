@@ -55,7 +55,7 @@ public static partial class InstallerOptions
         "DEFAULTUIFONT", "ERRORDIALOG", "SHORTFILENAMES", "UPGRADINGPRODUCTCODE", "ACTION", "SOURCEDIR", "SETUPEXEDIR",
     };
 
-    private static readonly string[] StandardMsiPrefixes = ["ARP", "MSI", "WIX", "_"];
+    private static readonly string[] StandardMsiPrefixes = ["ARP", "MSI", "VSD", "WIX", "_"];
 
     private static readonly string[] StandardMsiSuffixes = ["FOUND", "DETECTED", "INSTALLED", "_PRESENT", "EXISTS", "_DIR_SEARCH"];
 

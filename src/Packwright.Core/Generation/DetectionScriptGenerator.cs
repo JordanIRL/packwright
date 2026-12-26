@@ -50,7 +50,7 @@ public static class DetectionScriptGenerator
         sb.AppendLine($"$requiredVersion = {Ps.SingleQuote(rule.MinimumVersion.Trim())}");
         sb.AppendLine($"$publisher = {Ps.SingleQuote(Ps.LikePattern(rule.PublisherFilter.Trim()))}");
         sb.AppendLine();
-        AppendConvertToDetectionVersion(sb);
+        AppendConvertToDetectionVersion(sb, textBefore: true);
         sb.AppendLine();
         sb.AppendLine("$uninstallKeys = @(");
         sb.AppendLine("    'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'");
@@ -128,18 +128,27 @@ public static class DetectionScriptGenerator
     /// <summary>The name an Installed apps script looks for, as the script writes it. Empty for any other script.</summary>
     internal static string NameIn(string script) => Regex.Match(script, @"^\$displayName = (.+?)\r?$", RegexOptions.Multiline).Groups[1].Value;
 
+    /// <summary>AnyDesk shows its version as "ad 9.8.6".</summary>
+    private static readonly Regex TextBeforeVersion = new(@"^[^0-9]+(?=[0-9]+\.[0-9])", RegexOptions.CultureInvariant);
+
     /// <summary>The version the scripts' ConvertTo-DetectionVersion finds in the text, such as 5.2 in "v5.2 (x64)". Empty when it finds none.</summary>
     public static string ReadVersion(string text)
     {
-        var clean = Regex.Match(text.Trim(), @"^(?:[vV](?=[0-9]))?([0-9.]*)").Groups[1].Value;
+        var clean = Regex.Match(TextBeforeVersion.Replace(text.Trim(), string.Empty), @"^(?:[vV](?=[0-9]))?([0-9.]*)").Groups[1].Value;
         var parts = clean.Split('.', StringSplitOptions.RemoveEmptyEntries).Take(4).ToList();
         return parts.All(p => int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out _)) ? string.Join('.', parts) : string.Empty;
     }
 
-    private static void AppendConvertToDetectionVersion(StringBuilder sb)
+    private static void AppendConvertToDetectionVersion(StringBuilder sb, bool textBefore = false)
     {
         sb.AppendLine("function ConvertTo-DetectionVersion([string]$Value)");
         sb.AppendLine("{");
+        if (textBefore)
+        {
+            sb.AppendLine("    # Some apps write text before their version, such as \"ad 9.8.6\".");
+            sb.AppendLine("    $Value = $Value.Trim() -replace '^[^0-9]+(?=[0-9]+\\.[0-9])', ''");
+        }
+
         sb.AppendLine("    $clean = (($Value.Trim() -replace '^[vV](?=\\d)', '') -replace '[^0-9\\.].*$', '').Trim('.')");
         sb.AppendLine("    $parts = @($clean -split '\\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)");
         sb.AppendLine("    if ($parts.Count -eq 0) { return $null }");

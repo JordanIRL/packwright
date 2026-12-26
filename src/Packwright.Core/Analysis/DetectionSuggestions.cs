@@ -129,7 +129,18 @@ public static partial class DetectionSuggestions
             return DetectionKind.Msi;
         }
 
+        // A patch for one product only installs where that product code is.
+        if (a is { Kind: InstallerKind.Msp, PatchTargets.Count: 1 } && DetectionRules.IsVersion(a.ProductVersion))
+        {
+            return DetectionKind.Msi;
+        }
+
         if (a.InstalledApp is { WindowsInstaller: true } seen && IsProductCode(seen.ProductCode))
+        {
+            return DetectionKind.Msi;
+        }
+
+        if (a.Entry is { WindowsInstaller: true } declared && IsProductCode(declared.Key) && DetectionRules.IsVersion(ShownVersion(a)))
         {
             return DetectionKind.Msi;
         }
@@ -188,6 +199,20 @@ public static partial class DetectionSuggestions
 
     public static DetectionFill Create(PackageProject project, DetectionKind kind, PackageFile? installer) => kind switch
     {
+        DetectionKind.UninstallEntry when installer?.Analysis is { Kind: InstallerKind.Msix } => new DetectionFill
+        {
+            Rule = new DetectionRule { Kind = kind, Operator = ComparisonOperator.GreaterThanOrEqual },
+            Problem = "Windows doesn't add MSIX apps to the registry's Installed apps entries, so this rule wouldn't find the app. Use a custom script, which Packwright fills in for MSIX.",
+        },
+        DetectionKind.File or DetectionKind.Registry when installer?.Analysis is { Kind: InstallerKind.Msix }
+            && (kind == DetectionKind.File ? FileRule(project, installer) : RegistryRule(project, installer)) is var guess => new DetectionFill
+        {
+            Rule = guess.Rule,
+            Source = guess.Source,
+            TargetCaution = "This is a guess, and MSIX apps don't install there. Use a custom script, which Packwright fills in for MSIX.",
+            VersionCaution = guess.VersionCaution,
+            IsGuess = true,
+        },
         DetectionKind.Msi => Msi(project, installer),
         DetectionKind.UninstallEntry => UninstallEntry(project, installer),
         DetectionKind.File => FileRule(project, installer),
@@ -198,7 +223,9 @@ public static partial class DetectionSuggestions
     /// <summary>The rule for the recommended method, or null when nothing is known that a rule could be built from.</summary>
     public static DetectionFill? Default(PackageProject project, PackageFile? installer)
     {
-        if (installer?.Analysis is not { } a || a.Kind is not (InstallerKind.Msi or InstallerKind.Msix or InstallerKind.Exe))
+        // A patch only shows in the version of the app it updates, so without one a rule would find the unpatched app.
+        if (installer?.Analysis is not { } a || a.Kind is not (InstallerKind.Msi or InstallerKind.Msix or InstallerKind.Exe or InstallerKind.Msp)
+            || (a.Kind == InstallerKind.Msp && (a.ProductName.Length == 0 || a.ProductVersion.Length == 0)))
         {
             return null;
         }
@@ -427,9 +454,26 @@ public static partial class DetectionSuggestions
             Add(new(main.ProductCode, main.ProductName, main.ProductVersion, $"Read from {FileName(installer!)}.", false));
         }
 
+        if (main is { Kind: InstallerKind.Msp, PatchTargets: { } targets })
+        {
+            foreach (var target in targets)
+            {
+                Add(new(target, main.ProductName, main.ProductVersion, $"The product {FileName(installer!)} updates, and the version it brings.", false)
+                {
+                    Caution = targets.Count > 1 ? $"The patch updates {targets.Count} products. Check which one your devices have." : string.Empty,
+                    VersionCaution = DetectionRules.IsVersion(main.ProductVersion) ? string.Empty : "Enter the version the patch brings. The product code alone also finds the app without the patch.",
+                });
+            }
+        }
+
         if (main?.InstalledApp is { WindowsInstaller: true } seen)
         {
             Add(new(seen.ProductCode, seen.DisplayName, seen.DisplayVersion, $"The Windows Sandbox check saw {installer!.FileName} install it as {seen.DisplayName}.", false));
+        }
+
+        if (main?.Entry is { WindowsInstaller: true } declared)
+        {
+            Add(new(declared.Key, declared.DisplayName, ShownVersion(main), $"The MSI {FileName(installer!)} installs, according to {declared.Source}.", false));
         }
 
         MsiProductCandidate? otherVersion = null;
@@ -524,7 +568,7 @@ public static partial class DetectionSuggestions
             Rule = rule,
             Source = candidate.Source,
             TargetCaution = candidate.Caution,
-            VersionCaution = rule.CheckProductVersion ? candidate.VersionCaution : AnyVersion,
+            VersionCaution = rule.CheckProductVersion || candidate.VersionCaution.Length > 0 ? candidate.VersionCaution : AnyVersion,
             IsGuess = candidate.Caution.Length > 0,
             FromCatalogue = candidate.FromCatalogue,
         };
@@ -544,6 +588,18 @@ public static partial class DetectionSuggestions
             return new DetectionFill { Rule = rule, Source = $"The name the Windows Sandbox check saw {installer!.FileName} add to Installed apps.", VersionCaution = version };
         }
 
+        if (a?.Entry is { DisplayName.Length: > 0 } declared)
+        {
+            rule.DisplayName = WildcardName(declared.DisplayName, FirstNonEmpty(declared.DisplayVersion, a.BestVersion));
+            return new DetectionFill
+            {
+                Rule = rule,
+                Source = $"The name {installer!.FileName} adds to Installed apps, according to {declared.Source}.",
+                VersionCaution = version,
+                FromCatalogue = ShowsCatalogueVersion(a),
+            };
+        }
+
         if (a?.Winget is { Found: true, DisplayName.Length: > 0 } w)
         {
             rule.DisplayName = WildcardName(w.DisplayName, w.Version);
@@ -553,6 +609,18 @@ public static partial class DetectionSuggestions
             }
 
             return new DetectionFill { Rule = rule, Source = $"The name the winget catalogue gives for {w.Id} in Installed apps.", VersionCaution = version, FromCatalogue = true };
+        }
+
+        if (a is { Kind: InstallerKind.Msp, ProductName.Length: > 0 })
+        {
+            rule.DisplayName = WildcardName(a.ProductName, a.ProductVersion);
+            return new DetectionFill
+            {
+                Rule = rule,
+                Source = $"The app {installer!.FileName} updates, and the version it brings.",
+                TargetCaution = "Check that Installed apps shows this version once the patch is installed.",
+                VersionCaution = version,
+            };
         }
 
         if (a is not null && a.Kind is InstallerKind.Msi or InstallerKind.Exe && !string.IsNullOrWhiteSpace(a.BestName))
@@ -713,6 +781,20 @@ public static partial class DetectionSuggestions
         }
 
         const string bothViews = @"A 32-bit app's entry is under SOFTWARE\WOW6432Node instead. Installed apps entry checks both places.";
+        if (a?.Entry is { Key.Length: > 0, RegistersForAccount: true } own && !perUser)
+        {
+            return Uninstall(own.Key, $"The Installed apps entry {installer!.FileName} adds, according to {own.Source}.", version, note,
+                "This installer registers the app for the account that runs it, which is System for this package, so the key isn't here. Installed apps entry is safer.", isGuess: true);
+        }
+
+        if (a?.Entry is { Key.Length: > 0 } declared)
+        {
+            return Uninstall(declared.Key, $"The Installed apps entry {installer!.FileName} adds, according to {declared.Source}.", version, note, Sentences(
+                IsCodeKey(declared.Key) ? "The key is named after a code, which usually changes with each version. A newer version then has another key, which this rule doesn't find. Installed apps entry finds both."
+                    : NamesVersion(declared.Key, a.BestVersion) ? "The key names the version. A newer version then has another key, which this rule doesn't find. Installed apps entry finds both." : string.Empty,
+                perUser ? string.Empty : bothViews));
+        }
+
         if (a?.Winget is { Found: true, ProductCode.Length: > 0 } w && (WingetCatalog.IsForInstaller(w, a) || !ChangesWithTheVersion(w)))
         {
             return Uninstall(w.ProductCode, $"The Installed apps entry the winget catalogue gives for {w.Id}.", version, note, perUser ? string.Empty : bothViews, fromCatalogue: true);
@@ -753,7 +835,7 @@ public static partial class DetectionSuggestions
         {
             return new DetectionFill
             {
-                Rule = new DetectionRule { Kind = DetectionKind.Script, Script = DetectionScriptGenerator.MsixScript(a.PackageIdentityName, a.ProductVersion) },
+                Rule = new DetectionRule { Kind = DetectionKind.Script, Script = DetectionScriptGenerator.MsixScript(a.PackageIdentityName, a.ProvisionedVersion) },
                 Source = $"Checks for the MSIX package in {installer.FileName}.",
             };
         }
@@ -793,6 +875,7 @@ public static partial class DetectionSuggestions
         null => string.Empty,
         { InstalledApp: { } seen } when !string.IsNullOrWhiteSpace(seen.DisplayVersion) => seen.DisplayVersion.Trim(),
         { Kind: InstallerKind.Msi } => a.ProductVersion.Trim(),
+        { Entry: { } declared } when !string.IsNullOrWhiteSpace(declared.DisplayVersion) => declared.DisplayVersion.Trim(),
         { Winget: { } w } when WingetCatalog.IsForInstaller(w, a) => FirstNonEmpty(w.DisplayVersion, w.ExactFile ? w.Version : string.Empty),
         _ => string.Empty,
     };
@@ -815,7 +898,7 @@ public static partial class DetectionSuggestions
 
     private static string NotCompared(string version) =>
         version.Length == 0 ? NoVersion : $"The app's version is {version}, which can't be compared, so the rule finds any version.";
-    private static bool ShowsCatalogueVersion(InstallerAnalysis? a) => a is { Kind: InstallerKind.Exe, InstalledApp: null } && ShownVersion(a).Length > 0;
+    private static bool ShowsCatalogueVersion(InstallerAnalysis? a) => a is { Kind: InstallerKind.Exe, InstalledApp: null, Entry: null or { DisplayVersion.Length: 0 } } && ShownVersion(a).Length > 0;
 
     /// <summary>
     /// The app's version as Installed apps should show it, and what to say when it can't be told. The catalogue may know

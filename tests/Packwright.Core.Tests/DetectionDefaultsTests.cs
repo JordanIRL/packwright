@@ -1042,6 +1042,7 @@ public class DetectionDefaultsTests
     [InlineData("v5.2 (x64)", "5.2")]
     [InlineData("5.13.5 (12053)", "5.13.5")]
     [InlineData("2026 R2", "2026")]
+    [InlineData("ad 9.8.6", "9.8.6")]
     [InlineData("R2", "")]
     [InlineData("...", "")]
     [InlineData("99999999999.1", "")]

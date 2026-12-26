@@ -797,6 +797,8 @@ public static class RemovalRemediation
         s.Line($"$upgradeCodes = {List(plan.UpgradeCodes)}");
         s.Line($"$msixPackages = {List(plan.MsixPackages)}");
         s.Line($"$bundleFile = {Lit(plan.BundleFile)}");
+        s.Line("# The app's own key under Uninstall, when its installer writes no publisher there. Empty otherwise.");
+        s.Line($"$entryKey = {Lit(plan.EntryKey)}");
         s.Line("$scanProblems = [System.Collections.Generic.List[string]]::new()");
         if (remediation)
         {
@@ -1521,6 +1523,10 @@ public static class RemovalRemediation
             if ($scope -eq 'All')
             {
                 $places.Add([pscustomobject]@{ Root = 'Registry::HKEY_LOCAL_MACHINE'; Hive = $null })
+
+                # Some installers, such as Python's, register an install for the whole PC under the account that ran them. For
+                # a package from Intune that's the System account.
+                $places.Add([pscustomobject]@{ Root = 'Registry::HKEY_USERS\S-1-5-18'; Hive = $null })
             }
             foreach ($hive in @($Hives))
             {
@@ -1571,7 +1577,7 @@ public static class RemovalRemediation
                                         if (!$matchedByCode -and $candidate.Publisher)
                                         {
                                             if ($publisher -and $publisher -notmatch $candidate.Publisher) { continue }
-                                            if (!$publisher -and !(Test-PublisherEvidence $key $candidate $hive)) { continue }
+                                            if (!$publisher -and !($entryKey -and $key.PSChildName -eq $entryKey) -and !(Test-PublisherEvidence $key $candidate $hive)) { continue }
                                         }
                                         $rule = $candidate
                                         break
@@ -1627,7 +1633,7 @@ public static class RemovalRemediation
 
             $isProfileTask = [bool](Get-Variable -Name ProfileOwner -ValueOnly -ErrorAction SilentlyContinue)
             $provisionedList = $null
-            $provisionedFullNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $provisionedFamilies = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             if (!$isProfileTask)
             {
                 try
@@ -1635,7 +1641,10 @@ public static class RemovalRemediation
                     $provisionedList = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
                     foreach ($provItem in $provisionedList)
                     {
-                        if ($provItem -and $provItem.PackageName) { $null = $provisionedFullNames.Add([string]$provItem.PackageName) }
+                        # A provisioned bundle has another version and architecture in its name than the copies people get, so
+                        # only the parts that make up the package family are compared: the name and the publisher's ID.
+                        $parts = ([string]$provItem.PackageName).Split('_')
+                        if ($parts.Count -ge 2) { $null = $provisionedFamilies.Add("$($parts[0])_$($parts[-1])") }
                     }
                 }
                 catch
@@ -1661,7 +1670,7 @@ public static class RemovalRemediation
 
                     if ($scope -eq 'User' -and !$isProfileTask)
                     {
-                        if ($pkg.PackageFullName -and $provisionedFullNames.Contains([string]$pkg.PackageFullName)) { continue }
+                        if ($pkg.PackageFamilyName -and $provisionedFamilies.Contains([string]$pkg.PackageFamilyName)) { continue }
                         foreach ($userInfo in @($pkg.PackageUserInformation))
                         {
                             if (!$userInfo) { continue }

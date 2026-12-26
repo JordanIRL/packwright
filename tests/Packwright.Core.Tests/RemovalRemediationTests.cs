@@ -266,6 +266,30 @@ public class RemovalRemediationTests
     }
 
     [Fact]
+    public void EveryCopyIncludesWhatWasRegisteredForTheSystemAccountAndAppsThatWriteNoPublisher()
+    {
+        const string systemUninstall = @"Registry::HKEY_USERS\S-1-5-18\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        var project = Exe();
+        project.Files[0].Analysis!.Entry = new DeclaredEntry { Key = "Fabrikam Notes", DisplayName = "Fabrikam Notes 5.2.0", DisplayVersion = "5.2.0" };
+        FakeKey[] installed =
+        [
+            Key(systemUninstall, "{9b3415f5-afcc-46ea-9954-a8000df10f86}", "Fabrikam Notes 5.2.0", "Fabrikam Inc."),
+            Key(MachineUninstall, "Fabrikam Notes", "Fabrikam Notes 5.2.0", string.Empty),
+            Key(MachineUninstall, "Other Notes", "Fabrikam Notes 5.2.0", string.Empty),
+        ];
+        string[] Found(RemovalScope scope)
+        {
+            project.Intune.RemovalScope = scope;
+            using var ps = Shell(RemovalRemediation.DetectionScript(project, RemovalPlan.For(project)));
+            Registry(ps, installed);
+            return Run(ps, "Get-InstalledCopy -Hives @($hive) | ForEach-Object { '{0} {1}' -f $_.Code, [bool]$_.Hive }").Select(o => o.ToString()!).ToArray();
+        }
+
+        Assert.Equal(["Fabrikam Notes False", "{9b3415f5-afcc-46ea-9954-a8000df10f86} False"], Found(RemovalScope.Everywhere));
+        Assert.Empty(Found(RemovalScope.InstalledByUsers));
+    }
+
+    [Fact]
     public void EveryCopyIncludesTheOnesInstalledForThePc()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);

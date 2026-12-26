@@ -17,7 +17,7 @@ public static partial class InstalledAppNames
     /// <summary>True for a shared runtime an installer adds, such as Visual C++ or .NET, rather than the app itself.</summary>
     public static bool IsPrerequisite(string displayName) => PrerequisiteRegex().IsMatch(displayName);
 
-    [GeneratedRegex(@"(?:[\s\-]+\(?\s*[vV]|[\s\-(]+)$")]
+    [GeneratedRegex(@"(?:[\s\-]+\(?\s*(?:[vV]|[vV]ersion\s+)|[\s\-(]+)$")]
     private static partial Regex TrailingVersionPrefix();
 
     /// <summary>Display name with the version replaced by a wildcard, so detection keeps working after updates.</summary>
@@ -39,6 +39,16 @@ public static partial class InstalledAppNames
 
             if (index > 0)
             {
+                // Python 3.13.17 has the version 3.13.17150.0. Without the series, the name would also find Python 3.14 and the
+                // Python Launcher.
+                var numeric = trimmedVersion.TrimStart('v', 'V').Split(['-', '+', ' '], 2)[0];
+                if (Regex.Match(name[index..], @"^(\d+\.\d+)((?:\.\d+)+)") is { Success: true } own
+                    && !(numeric + ".").StartsWith(own.Value + ".", StringComparison.Ordinal)
+                    && !(own.Value + ".").StartsWith(numeric + ".", StringComparison.Ordinal))
+                {
+                    return name[..index] + own.Groups[1].Value + "*";
+                }
+
                 var prefix = TrailingVersionPrefix().Replace(name[..index], string.Empty).TrimEnd();
                 if (prefix.Length > 0)
                 {

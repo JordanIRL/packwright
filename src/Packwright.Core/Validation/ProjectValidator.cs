@@ -453,12 +453,7 @@ public static class ProjectValidator
         if (file.Analysis is { } original && !file.IsDirectory)
         {
             var candidate = InstallerAnalyzer.Analyze(path);
-            static bool Changed(string expected, string actual) => !string.IsNullOrEmpty(expected)
-                && !string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
-            if ((original.FileSize > 0 && candidate.FileSize != original.FileSize)
-                || Changed(original.ProductCode, candidate.ProductCode)
-                || Changed(original.BestVersion, candidate.BestVersion)
-                || Changed(original.BestName, candidate.BestName))
+            if (!candidate.IsSameFileAs(original))
             {
                 return $"This copy of {name} has different installer details. Choose the original file. For a new release of the main installer, choose Update installer on the Installer page.";
             }
@@ -903,6 +898,20 @@ public static class ProjectValidator
                 issues.Add(new(IssueSeverity.Warning, area,
                     "This MSI step requests installation for all users (ALLUSERS=1). Choose System on Overview or review the MSI arguments.", step));
             }
+            else if (step.Type == "msi" && step.Get("Action") == "Install" && !step.Has("Transforms")
+                && string.Equals(project.Intune.InstallExperience.Trim(), "user", StringComparison.OrdinalIgnoreCase)
+                && !(step.Get("ArgumentList") + " " + step.Get("AdditionalArgumentList")).Contains("ALLUSERS", StringComparison.OrdinalIgnoreCase)
+                && project.Files.Any(f => f.Analysis is { Kind: InstallerKind.Msi, AllUsers: "1" } && InstallerSwitches.IsSameFile(step.Get("FilePath"), f)))
+            {
+                issues.Add(new(IssueSeverity.Warning, area,
+                    "This MSI installs for all users, which needs administrator rights. Choose System on Overview.", step));
+            }
+
+            if (step.Type == "msix-install" && string.Equals(project.Intune.InstallExperience.Trim(), "user", StringComparison.OrdinalIgnoreCase))
+            {
+                issues.Add(new(IssueSeverity.Warning, area,
+                    "This step installs the MSIX package for every user of the device, which needs administrator rights. Choose System on Overview.", step));
+            }
 
             if (step.Type == "uninstall-app" && !step.Has("Name") && !step.Has("ProductCode") && !step.Has("FilterScript"))
             {
@@ -1151,6 +1160,10 @@ public static class ProjectValidator
                     break;
                 case DetectionKind.UninstallEntry when string.IsNullOrWhiteSpace(r.DisplayName):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Enter the name the app shows in Installed apps.", Target: r));
+                    break;
+                case DetectionKind.UninstallEntry when InstallerSwitches.MainInstaller(project)?.Analysis is { Kind: InstallerKind.Msix }
+                    && !project.Install.Main.Any(s => s.Enabled && s.Type is "msi" or "msi-user" or "exe" or "exe-user" or "custom"):
+                    issues.Add(new(IssueSeverity.Error, IssueArea.Detection, "Windows doesn't add MSIX apps to the registry's Installed apps entries, so Intune would never find the app. Use a custom script, which Packwright fills in for MSIX.", Target: r));
                     break;
                 case DetectionKind.UninstallEntry when !string.IsNullOrWhiteSpace(r.MinimumVersion) && !DetectionRules.IsEntryVersion(r.MinimumVersion):
                     issues.Add(new(IssueSeverity.Error, IssueArea.Detection, $"Installed apps version '{r.MinimumVersion}' must look like 1.2.3.", Target: r));

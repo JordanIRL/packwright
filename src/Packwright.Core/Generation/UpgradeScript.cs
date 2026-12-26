@@ -54,6 +54,7 @@ internal static class UpgradeScript
         yield return ("Label", Ps.SingleQuote(rule.Label));
         yield return ("Name", Ps.SingleQuote(rule.NamePattern));
         yield return ("Publisher", Ps.SingleQuote(rule.PublisherPattern));
+        yield return ("Key", Ps.SingleQuote(rule.EntryKey));
         yield return ("UpgradeCodes", List(rule.UpgradeCodes));
         yield return ("ProductCodes", List(rule.ProductCodes));
         yield return ("From", Ps.SingleQuote(rule.From));
@@ -76,7 +77,8 @@ internal static class UpgradeScript
     public const string LookupFunctions = """
         function ConvertTo-PackwrightVersion([System.String]$Value)
         {
-            # Reads 5.2 from "v5.2 (x64)", as the detection script does. Returns nothing for text without a version.
+            # Reads 5.2 from "v5.2 (x64)" and "app 5.2", as the detection script does. Returns nothing for text without a version.
+            $Value = $Value.Trim() -replace '^[^0-9]+(?=[0-9]+\.[0-9])', ''
             $clean = (($Value.Trim() -replace '^[vV](?=\d)', '') -replace '[^0-9\.].*$', '').Trim('.')
             $parts = @($clean -split '\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)
             if ($parts.Count -eq 0) { return }
@@ -125,6 +127,7 @@ internal static class UpgradeScript
         function Get-PackwrightUpgradeApp([System.Collections.Hashtable[]]$Rule, [System.Management.Automation.SwitchParameter]$CurrentUser)
         {
             # Returns the apps to uninstall. Closes the session first when the package has to stop or has nothing to do.
+            $isSystem = [System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem
             $seen = [System.Collections.Generic.HashSet[System.String]]::new([System.StringComparer]::OrdinalIgnoreCase)
             $remove = [System.Collections.Generic.List[System.Object]]::new()
             foreach ($entry in $Rule)
@@ -142,7 +145,8 @@ internal static class UpgradeScript
                 {
                     # A System package can't uninstall a copy in someone's profile, and a user package can't remove a PC-wide one.
                     $path = [System.String]$app.PSPath
-                    $isUserPath = ($path -like '*HKEY_CURRENT_USER*') -or ($path -like '*HKEY_USERS\*')
+                    # What an installer registered for the System account, as Python's does, is a PC-wide copy.
+                    $isUserPath = (($path -like '*HKEY_CURRENT_USER*') -and !$isSystem) -or ($path -like '*HKEY_USERS\*')
                     if ($isUserPath -ne [System.Boolean]$CurrentUser -or $seen.Contains($path)) { continue }
                     $shownVersion = ([System.String]$app.DisplayVersion).Trim()
                     $text = if (!$shownVersion -or ([System.String]$app.DisplayName).IndexOf($shownVersion, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { [System.String]$app.DisplayName } else { "$($app.DisplayName) $($app.DisplayVersion)" }
@@ -150,10 +154,14 @@ internal static class UpgradeScript
                     {
                         if ([System.String]::IsNullOrWhiteSpace($app.Publisher))
                         {
-                            $problem = "[$text] has the same name but no publisher, so it can't be told apart from another app."
-                            break
+                            # An app that never writes a publisher is known by its own key.
+                            if (!$entry.Key -or ($path -split '\\')[-1] -ne $entry.Key)
+                            {
+                                $problem = "[$text] has the same name but no publisher, so it can't be told apart from another app."
+                                break
+                            }
                         }
-                        if ($app.Publisher -notmatch $entry.Publisher)
+                        elseif ($app.Publisher -notmatch $entry.Publisher)
                         {
                             Write-ADTLogEntry -Message "Leaving [$text] alone, as its publisher is [$($app.Publisher)]."
                             continue

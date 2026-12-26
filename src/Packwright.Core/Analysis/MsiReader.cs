@@ -22,6 +22,9 @@ public sealed class MsiReader
     /// <summary>Raw names of the tables found in the database.</summary>
     public List<string> Tables { get; } = [];
 
+    /// <summary>What a patch (.msp) says about itself, such as DisplayName, ManufacturerName and TargetProductName.</summary>
+    public Dictionary<string, string> PatchMetadata { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public string? Template => SummaryInformation.TryGetValue(7, out var v) ? v as string : null;
 
     public string? PackageCode => SummaryInformation.TryGetValue(9, out var v) ? v as string : null;
@@ -80,6 +83,22 @@ public sealed class MsiReader
                 catch (Exception)
                 {
                     // Optional shortcut metadata must never prevent reading the installer properties.
+                }
+            }
+
+            if (streams.TryGetValue("MsiPatchMetadata", out var metadataName))
+            {
+                // Three columns of text: the company that defined a property, its name and its value.
+                var table = ReadAll(root, metadataName);
+                var refSize = longRefs ? 3 : 2;
+                var rows = table.Length / (3 * refSize);
+                string At(int column, int row) => ReadRef(table, ((column * rows) + row) * refSize, refSize) is var id && id < strings.Count ? strings[id] ?? string.Empty : string.Empty;
+                for (var r = 0; r < rows; r++)
+                {
+                    if (At(0, r).Length == 0 && At(1, r) is { Length: > 0 } key)
+                    {
+                        reader.PatchMetadata[key] = At(2, r);
+                    }
                 }
             }
 

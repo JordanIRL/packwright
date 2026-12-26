@@ -280,10 +280,10 @@ public sealed partial class InstallerUpdate
             }
             else if (rule.Kind == DetectionKind.Script)
             {
-                if (old.Kind == InstallerKind.Msix && rule.Script == DetectionScriptGenerator.MsixScript(old.PackageIdentityName, old.ProductVersion))
+                if (old.Kind == InstallerKind.Msix && rule.Script == DetectionScriptGenerator.MsixScript(old.PackageIdentityName, old.ProvisionedVersion))
                 {
-                    rule.Script = DetectionScriptGenerator.MsixScript(fresh.PackageIdentityName, fresh.ProductVersion);
-                    changed = old.ProductVersion != fresh.ProductVersion;
+                    rule.Script = DetectionScriptGenerator.MsixScript(fresh.PackageIdentityName, fresh.ProvisionedVersion);
+                    changed = old.ProvisionedVersion != fresh.ProvisionedVersion;
                 }
                 else
                 {

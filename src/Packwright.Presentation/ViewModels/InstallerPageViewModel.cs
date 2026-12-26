@@ -381,7 +381,8 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             var path = Project.ResolvePath(f.SourcePath);
             var ids = await WingetCatalog.SearchWithWingetAsync(a, token);
             token.ThrowIfCancellationRequested();
-            return await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids, token);
+            return await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids, token,
+                string.Equals(Project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase));
         }
 
         void Apply(WingetFinding finding)
@@ -475,8 +476,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     private void ReplaceAnalysis(PackageFile f, InstallerAnalysis old, InstallerAnalysis fresh)
     {
-        if (old.FileSize != fresh.FileSize || old.BestName != fresh.BestName || old.BestVersion != fresh.BestVersion
-            || old.BestPublisher != fresh.BestPublisher || old.Framework != fresh.Framework || old.Architecture != fresh.Architecture)
+        if (!fresh.IsSameFileAs(old))
         {
             _main.ShowToast("The file has changed. Choose Update installer to review the new release.");
             return;
@@ -556,7 +556,9 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     public bool UninstallTakesSwitches => HasUninstallStep && !UninstallUsesMsi;
 
-    public string UninstallName => UninstallStep?.Get("Name") ?? string.Empty;
+    public string UninstallName => UninstallStep is not { } step ? string.Empty
+        : step.Get("Name") is { Length: > 0 } name ? name
+        : step.Get("ProductCode");
 
     public string UninstallArguments
     {

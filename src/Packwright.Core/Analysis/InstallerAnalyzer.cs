@@ -115,9 +115,16 @@ public static class InstallerAnalyzer
         try
         {
             var msp = MsiReader.Open(path);
-            result.ProductName = msp.Subject ?? string.Empty;
-            result.Manufacturer = msp.Author ?? string.Empty;
-            result.ProductCode = (msp.Template ?? string.Empty).Split(';').FirstOrDefault() ?? string.Empty;
+            var details = msp.PatchMetadata;
+            string Detail(string key) => details.GetValueOrDefault(key, string.Empty).Trim();
+            result.ProductName = FirstNonEmpty(Detail("TargetProductName"), msp.Subject ?? string.Empty, Detail("DisplayName"));
+            result.Manufacturer = FirstNonEmpty(Detail("ManufacturerName"), msp.Author ?? string.Empty);
+            result.ProductVersion = CleanVersion(Regex.Match($"{Detail("DisplayName")} {Detail("Description")}", @"(?<![\d.])\d+(?:\.\d+)+").Value);
+            var (targets, updated) = PatchDetails.Read(path);
+            result.PatchTargets = targets.Count > 0 ? targets
+                : (msp.Template ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(DetectionSuggestions.IsProductCode).ToList();
+            result.ProductVersion = FirstNonEmpty(updated, result.ProductVersion);
+            result.ProductCode = result.PatchTargets.FirstOrDefault() ?? string.Empty;
             if (!string.IsNullOrEmpty(msp.Comments))
             {
                 result.Notes.Add(msp.Comments!);
@@ -183,6 +190,7 @@ public static class InstallerAnalyzer
                 result.PackageIdentityName = (string?)bid?.Attribute("Name") ?? string.Empty;
                 result.PackagePublisher = (string?)bid?.Attribute("Publisher") ?? string.Empty;
                 result.ProductVersion = (string?)bid?.Attribute("Version") ?? string.Empty;
+                result.BundleVersion = result.ProductVersion;
                 var archs = bdoc.Descendants().Where(e => e.Name.LocalName == "Package")
                     .Select(e => ((string?)e.Attribute("Architecture") ?? string.Empty).ToLowerInvariant())
                     .Where(a => a.Length > 0)
@@ -193,10 +201,22 @@ public static class InstallerAnalyzer
                 result.ProductName = result.PackageIdentityName;
                 result.Manufacturer = PublisherDisplay(result.PackagePublisher);
 
-                // The display name lives in the inner package manifest.
-                var inner = bdoc.Descendants().Where(e => e.Name.LocalName == "Package" && string.Equals((string?)e.Attribute("Type"), "application", StringComparison.OrdinalIgnoreCase))
-                    .Select(e => (string?)e.Attribute("FileName")).FirstOrDefault(n => n is not null);
+                // The app's own version is the one of the package for this architecture, and its display name is in that package.
+                var apps = bdoc.Descendants().Where(e => e.Name.LocalName == "Package" && string.Equals((string?)e.Attribute("Type"), "application", StringComparison.OrdinalIgnoreCase)
+                    && e.Attribute("FileName") is not null).ToList();
+                var app = apps.FirstOrDefault(e => string.Equals((string?)e.Attribute("Architecture"), result.Architecture, StringComparison.OrdinalIgnoreCase)) ?? apps.FirstOrDefault();
+                if ((string?)app?.Attribute("Version") is { Length: > 0 } appVersion)
+                {
+                    result.ProductVersion = appVersion;
+                }
+
+                var inner = (string?)app?.Attribute("FileName");
                 var innerEntry = inner is null ? null : FindZipEntry(zip, inner);
+                if (app is not null && ReadPackageInPlace(path, app, result))
+                {
+                    return;
+                }
+
                 if (innerEntry is not null)
                 {
                     ReadInnerAppxManifest(innerEntry, result);
@@ -206,7 +226,7 @@ public static class InstallerAnalyzer
             return;
         }
 
-        ReadAppxManifest(manifest, result, keepIdentity: false);
+        ReadAppxManifest(zip, manifest, result, keepIdentity: false);
     }
 
     private static ZipArchiveEntry? FindZipEntry(ZipArchive zip, string path)
@@ -215,6 +235,41 @@ public static class InstallerAnalyzer
         return zip.GetEntry(normalized)
             ?? zip.GetEntry(path)
             ?? zip.Entries.FirstOrDefault(e => string.Equals(e.FullName.Replace('\\', '/'), normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Bundles store their packages uncompressed and say where each one starts, so a large package can be read without
+    /// copying it out first.
+    /// </summary>
+    private static bool ReadPackageInPlace(string path, XElement package, InstallerAnalysis result)
+    {
+        if (!long.TryParse((string?)package.Attribute("Offset"), NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
+            || !long.TryParse((string?)package.Attribute("Size"), NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(path);
+            if (size <= 0 || offset <= 0 || offset > stream.Length - size)
+            {
+                return false;
+            }
+
+            using var zip = new ZipArchive(new SubStream(stream, offset, size), ZipArchiveMode.Read);
+            if (FindZipEntry(zip, "AppxManifest.xml") is not { } manifest)
+            {
+                return false;
+            }
+
+            ReadAppxManifest(zip, manifest, result, keepIdentity: true);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
     }
 
     private const long MaxInMemoryInnerMsixBytes = 32L * 1024 * 1024;
@@ -230,7 +285,7 @@ public static class InstallerAnalyzer
             using var innerZip = new ZipArchive(ms);
             if (FindZipEntry(innerZip, "AppxManifest.xml") is { } innerManifest)
             {
-                ReadAppxManifest(innerManifest, result, keepIdentity: true);
+                ReadAppxManifest(innerZip, innerManifest, result, keepIdentity: true);
             }
 
             return;
@@ -248,7 +303,7 @@ public static class InstallerAnalyzer
             using var innerZip = ZipFile.OpenRead(temp);
             if (FindZipEntry(innerZip, "AppxManifest.xml") is { } innerManifest)
             {
-                ReadAppxManifest(innerManifest, result, keepIdentity: true);
+                ReadAppxManifest(innerZip, innerManifest, result, keepIdentity: true);
             }
         }
         finally
@@ -269,7 +324,7 @@ public static class InstallerAnalyzer
         }
     }
 
-    private static void ReadAppxManifest(ZipArchiveEntry entry, InstallerAnalysis result, bool keepIdentity)
+    private static void ReadAppxManifest(ZipArchive package, ZipArchiveEntry entry, InstallerAnalysis result, bool keepIdentity)
     {
         using var s = entry.Open();
         var doc = XDocument.Load(s);
@@ -292,8 +347,18 @@ public static class InstallerAnalyzer
 
         var displayName = props?.Elements().FirstOrDefault(e => e.Name.LocalName == "DisplayName")?.Value;
         var publisherName = props?.Elements().FirstOrDefault(e => e.Name.LocalName == "PublisherDisplayName")?.Value;
-        result.ProductName = !string.IsNullOrWhiteSpace(displayName) && !displayName.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase) ? displayName : result.PackageIdentityName;
-        result.Manufacturer = !string.IsNullOrWhiteSpace(publisherName) && !publisherName.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase) ? publisherName : PublisherDisplay(result.PackagePublisher);
+
+        // Store apps keep their names in the package's resources, once for each language.
+        string Text(string? value) => PackageResources.IsReference(value) ? PackageResources.Resolve(package, (string?)identity?.Attribute("Name") ?? string.Empty, value!) : value ?? string.Empty;
+        result.ProductName = Text(displayName) is { } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : NameFromIdentity(result.PackageIdentityName);
+        result.Manufacturer = Text(publisherName) is { } publisher && !string.IsNullOrWhiteSpace(publisher) ? publisher.Trim() : PublisherDisplay(result.PackagePublisher);
+    }
+
+    /// <summary>A name to start from when the package has none: Contoso.FieldNotes gives Field Notes.</summary>
+    private static string NameFromIdentity(string identity)
+    {
+        var name = identity[(identity.LastIndexOf('.') + 1)..];
+        return name.Any(char.IsLetter) ? Regex.Replace(name, "(?<=[a-z])(?=[A-Z])", " ") : identity;
     }
 
     private static string PublisherDisplay(string publisher)
@@ -319,14 +384,56 @@ public static class InstallerAnalyzer
             result.Architecture = pe.Architecture;
         }
 
+        var facts = pe is null ? null : InstallerFacts.Read(path, pe);
+        ApplyFacts(result, pe, facts);
         var scan = ScanText(path, pe?.OverlayOffset ?? 0);
-        Detect(result, pe, scan);
+        Detect(result, pe, scan, facts);
+        if (facts?.Entry is { } entry)
+        {
+            result.Evidence.Add($"It adds \"{entry.DisplayName}\" to Installed apps, according to {entry.Source}.");
+        }
 
         if (result.Architecture == "x86" && result.Framework is not InstallerFramework.Generic and not InstallerFramework.None)
         {
             result.Notes.Add("Installer bootstrappers are often 32-bit even when they install a 64-bit app. Check the app architecture.");
         }
     }
+
+    /// <summary>
+    /// The name, version and publisher the installer gives its app are what Installed apps shows. The version details of the
+    /// file itself can be the setup program's, such as 18.05 for the 7-Zip module that unpacks Firefox.
+    /// </summary>
+    private static void ApplyFacts(InstallerAnalysis result, PeInfo? pe, InstallerFacts? facts)
+    {
+        if (pe is not null && IsArchiverModule(pe))
+        {
+            result.ProductVersion = result.FileVersion = string.Empty;
+        }
+
+        result.Entry = facts?.Entry;
+        if (facts?.VendorPackage is { } package)
+        {
+            result.ProductName = package.Name;
+            result.ProductVersion = package.Version.Length > 0 ? package.Version : result.ProductVersion;
+            result.Manufacturer = package.Publisher;
+        }
+        else if (facts?.Entry is { } entry)
+        {
+            result.ProductName = entry.DisplayName;
+            result.ProductVersion = CleanVersion(entry.DisplayVersion) is { Length: > 0 } version ? version : result.ProductVersion;
+            result.Manufacturer = entry.Publisher.Length > 0 ? entry.Publisher : result.Manufacturer;
+        }
+        else if (facts?.Packed is { } packed)
+        {
+            result.ProductName = result.ProductName.Length > 0 ? result.ProductName : packed.Name;
+            result.ProductVersion = result.ProductVersion.Length > 0 ? result.ProductVersion : CleanVersion(packed.Version);
+            result.Manufacturer = result.Manufacturer.Length > 0 ? result.Manufacturer : packed.Publisher;
+        }
+    }
+
+    /// <summary>True when the file's version is the one of the 7-Zip module in front of the archive.</summary>
+    private static bool IsArchiverModule(PeInfo pe) =>
+        Regex.IsMatch($"{pe.Get("OriginalFilename")} {pe.Get("InternalName")}", @"(?:^|\s)7z[A-Za-z]*\.sfx", RegexOptions.IgnoreCase);
 
     private static string Clean(string value) => value.Replace("\0", string.Empty).Trim();
 
@@ -415,9 +522,9 @@ public static class InstallerAnalyzer
     private static bool Has(ScanResult s, string text) =>
         s.Ascii.Contains(text, StringComparison.OrdinalIgnoreCase) || s.Unicode.Contains(text, StringComparison.OrdinalIgnoreCase);
 
-    internal static void Detect(InstallerAnalysis r, PeInfo? pe, ScanResult s)
+    internal static void Detect(InstallerAnalysis r, PeInfo? pe, ScanResult s, InstallerFacts? facts = null)
     {
-        DetectFramework(r, pe, s);
+        DetectFramework(r, pe, s, facts);
         r.SwitchCandidates.Insert(0, new SwitchCandidate
         {
             Label = r.FrameworkDisplayName,
@@ -500,7 +607,7 @@ public static class InstallerAnalyzer
         ("/q", "/q"),
     ];
 
-    private static void DetectFramework(InstallerAnalysis r, PeInfo? pe, ScanResult s)
+    private static void DetectFramework(InstallerAnalysis r, PeInfo? pe, ScanResult s, InstallerFacts? facts)
     {
         var manifest = pe?.Manifest ?? string.Empty;
         var company = pe?.Get("CompanyName") ?? string.Empty;
@@ -559,10 +666,23 @@ public static class InstallerAnalyzer
             var evidence = s.HasNsisOverlay
                 ? "Its data starts with the NullsoftInst marker that NSIS writes."
                 : manifest.Contains("Nullsoft.NSIS", StringComparison.OrdinalIgnoreCase) ? "Its manifest names Nullsoft.NSIS." : FirstNonEmpty(Found("Nullsoft Install System"), Found("NullsoftInst"));
-            var electron = Has(s, "electron") && (Has(s, "app-64.7z") || Has(s, "app-32.7z") || Has(s, "electron-builder"));
-            if (electron)
+            // The install script is packed, so its text only shows once it's been read.
+            var electron = facts?.Nsis?.IsElectron == true
+                || (Has(s, "electron") && (Has(s, "app-64.7z") || Has(s, "app-32.7z") || Has(s, "electron-builder")));
+            if (electron && facts?.Nsis is { TakesAllUsers: false })
             {
-                Set(InstallerFramework.ElectronNsis, Confidence.Medium, "/S /allusers", "/S",
+                var elevates = manifest.Contains("requireAdministrator", StringComparison.OrdinalIgnoreCase);
+                Set(InstallerFramework.ElectronNsis, Confidence.High, "/S", "/S",
+                    evidence + " It also packs an Electron app archive.",
+                    elevates ? "This electron-builder installer always installs for the whole device." : "This electron-builder installer only installs for the signed-in user.");
+                if (!elevates && r.Entry is { } entry)
+                {
+                    entry.Scope = DeclaredEntry.User;
+                }
+            }
+            else if (electron)
+            {
+                Set(InstallerFramework.ElectronNsis, facts?.Nsis is null ? Confidence.Medium : Confidence.High, "/S /allusers", "/S",
                     evidence + " It also packs an Electron app archive.",
                     "electron-builder installers install per user unless /allusers is passed.");
                 Alternative("Per user", "/S", "/S", "Installs for the signed-in user only.");
@@ -571,8 +691,30 @@ public static class InstallerAnalyzer
             {
                 Set(InstallerFramework.Nsis, Confidence.High, "/S", "/S", evidence,
                     "NSIS switches are case-sensitive: use /S, not /s. /D=path must be the last argument and unquoted.");
+                if (facts?.Nsis?.TakesAllUsers == true)
+                {
+                    Alternative("NSIS for all users", "/S /AllUsers", "/S", "Its script reads /AllUsers, which installs for every user of the device.");
+                }
             }
 
+            return;
+        }
+
+        if (facts?.VendorFramework == InstallerFramework.AdobeSelfExtractor)
+        {
+            Set(InstallerFramework.AdobeSelfExtractor, Confidence.High, "-sfx_nu /sAll /rs /msi EULA_ACCEPT=YES", string.Empty,
+                "It carries the settings of Adobe's self-extractor.",
+                "It installs an MSI, so it's uninstalled with msiexec. MSI properties go after /msi.");
+            r.KnownUninstallType = "MSI";
+            return;
+        }
+
+        if (facts?.VendorFramework == InstallerFramework.DellUpdatePackage)
+        {
+            Set(InstallerFramework.DellUpdatePackage, Confidence.High, "/s", string.Empty,
+                "It carries the description of a Dell Update Package.",
+                "Dell Update Packages end with 2 when a restart is needed. /l=\"path\" writes a log.");
+            r.KnownUninstallType = "MSI";
             return;
         }
 

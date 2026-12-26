@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
@@ -96,7 +97,7 @@ public static partial class ProjectFactory
         // Only apply deployment preferences to a new package. Adding a file to an
         // existing or imported project must not change its prompts or run context.
         ApplyNewPackagePreferences(project);
-        if (analysis.Framework == InstallerFramework.Squirrel)
+        if (analysis.InstallsForOneUser)
         {
             project.Intune.InstallExperience = "user";
             project.App.RequireAdmin = false;
@@ -171,12 +172,34 @@ public static partial class ProjectFactory
             app.Language = analysis.Language;
         }
 
+        if (analysis.Framework == InstallerFramework.DellUpdatePackage)
+        {
+            AddDellExitCodes(project);
+        }
+
         AddDefaultSteps(project, file, analysis, onlyIntoEmpty: true);
         AddDefaultDetection(project, analysis);
 
         project.Detection.Requirements.Architecture = ProjectLinks.RequirementFor(app.Architecture);
 
         return file;
+    }
+
+    /// <summary>Dell Update Packages end with 2 when a restart is needed and 6 when they started one. Both are a success.</summary>
+    private static void AddDellExitCodes(PackageProject project)
+    {
+        foreach (var (code, type, note) in new[] { (2, "softReboot", "Restart required (Dell)"), (6, "hardReboot", "Restart initiated (Dell)") })
+        {
+            if (project.Intune.ReturnCodes.All(r => r.Code != code))
+            {
+                project.Intune.ReturnCodes.Add(new ReturnCodeEntry { Code = code, Type = type, Note = note });
+            }
+
+            if (!Ps.SplitCsv(project.App.RebootExitCodes).Contains(code.ToString(CultureInfo.InvariantCulture)))
+            {
+                project.App.RebootExitCodes = $"{project.App.RebootExitCodes}, {code}".TrimStart(',', ' ');
+            }
+        }
     }
 
     /// <summary>
@@ -202,7 +225,7 @@ public static partial class ProjectFactory
                 var already = target.Any(s => s.Type == step.Type && s.Get("Action") == step.Get("Action")
                     && (path.Length > 0
                         ? InstallerSwitches.IsSameFile(s.Get("FilePath") + s.Get("PackagePath"), file)
-                        : step.Values.All(v => string.Equals(s.Get(v.Key), v.Value, StringComparison.OrdinalIgnoreCase))));
+                        : step.Values.Where(v => v.Key != "WaitForChildProcesses").All(v => string.Equals(s.Get(v.Key), v.Value, StringComparison.OrdinalIgnoreCase))));
                 if (!already)
                 {
                     target.Add(step);
@@ -239,13 +262,18 @@ public static partial class ProjectFactory
                     ["FilePath"] = fileRef,
                     ["ArgumentList"] = analysis.SilentInstallArgs,
                 }));
-                var name = CleanProductName(analysis.BestName, string.Empty, analysis.BestVersion);
+                var name = CleanProductName(analysis.EntryName, string.Empty, analysis.BestVersion);
                 var uninstallMsi = string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase);
+
+                // The product code finds this app only. Adobe's Reader and Acrobat, for one, share a name.
+                var code = analysis.Entry is { WindowsInstaller: true } entry && DetectionSuggestions.IsProductCode(entry.Key) ? entry.Key : string.Empty;
                 project.Uninstall.Main.Add(StepCatalog.Create("uninstall-app", new Dictionary<string, string>
                 {
-                    ["Name"] = string.IsNullOrWhiteSpace(name) ? appName : name,
+                    ["Name"] = code.Length > 0 ? string.Empty : string.IsNullOrWhiteSpace(name) ? appName : name,
+                    ["ProductCode"] = code,
                     ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
                     ["ArgumentList"] = uninstallMsi ? string.Empty : analysis.SilentUninstallArgs,
+                    ["WaitForChildProcesses"] = !uninstallMsi && HandsOver(analysis) ? "true" : string.Empty,
                 }));
                 // EXEs have no standard repair command. Running setup again is already tested by Reinstall.
                 break;
@@ -267,6 +295,13 @@ public static partial class ProjectFactory
         }
     }
 
+    /// <summary>
+    /// NSIS uninstallers copy themselves to the temporary folder, start the copy and end. Unless the step waits for it, the
+    /// app is still there when Intune checks whether it's gone. Firefox's uninstaller is one of them.
+    /// </summary>
+    private static bool HandsOver(InstallerAnalysis analysis) => analysis.Framework is InstallerFramework.Nsis or InstallerFramework.ElectronNsis
+        || (analysis.Framework == InstallerFramework.SevenZipSfx && analysis.SilentUninstallArgs == "/S");
+
     public static void AddDefaultDetection(PackageProject project, InstallerAnalysis analysis)
     {
         if (project.Detection.Rules.Count > 0)
@@ -284,15 +319,31 @@ public static partial class ProjectFactory
     [GeneratedRegex(@"[\s,]+(?:Inc(?:orporated)?|Corp(?:oration)?|L(?:td|imited)|LLC|GmbH|AG|AB|Co|Company|S\.?A\.?|B\.?V\.?|N\.?V\.?|UAB|Pte\.?|Pty\.?|PLC|SE|Oy|S\.?r\.?l\.?|A/S)\.?$", RegexOptions.IgnoreCase)]
     private static partial Regex CompanySuffix();
 
-    [GeneratedRegex(@"[\s_\-]*\(?(?<![a-zA-Z0-9])(x64|x86|64-bit|32-bit|amd64|arm64)(?![a-zA-Z0-9])\)?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"[\s_\-]*\(?(?<![a-zA-Z0-9])(x64|x86|64-bit|32-bit|amd64|arm64)(?![a-zA-Z0-9])(?:\s+edition(?=\s*(?:\)|$)))?\)?", RegexOptions.IgnoreCase)]
     private static partial Regex ArchitectureSuffix();
 
     [GeneratedRegex(@"(?:[\s_\-]+(?:Full|Offline|Web|Online))?[\s_\-]+(Setup|Installer|Install)$", RegexOptions.IgnoreCase)]
     private static partial Regex InstallerSuffix();
 
+    /// <summary>An email or web address, or a note about the installer such as "(MSI installer)", isn't part of a name.</summary>
+    [GeneratedRegex(@"\s*[<(]?(?:\S+@\S+\.[a-z]+|https?://[^\s)>]+)[)>]?|\s*\([^()]*\b(?:installer|setup)\)$", RegexOptions.IgnoreCase)]
+    private static partial Regex ContactDetails();
+
+    /// <summary>
+    /// Words that say what kind of app it is, not which one. A name with only these left needs its vendor: Workplace is
+    /// Zoom Workplace, and Password Manager is Bitwarden Password Manager.
+    /// </summary>
+    private static readonly HashSet<string> GenericWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "app", "apps", "assistant", "backup", "browser", "client", "cloud", "command", "configure", "connect", "console", "control", "desktop", "drive",
+        "editor", "engine", "for", "games", "launcher", "mail", "manager", "meetings", "monitor", "password", "player", "reader", "remote", "rooms", "runtime",
+        "security", "server", "service", "studio", "suite", "support", "sync", "system", "tool", "toolkit", "tools", "update", "updater", "viewer", "vpn",
+        "windows", "workplace", "workspace",
+    };
+
     public static string CleanVendor(string vendor)
     {
-        var v = vendor.Trim().TrimEnd(',');
+        var v = ContactDetails().Replace(vendor, string.Empty).Trim().TrimEnd(',');
         for (var i = 0; i < 3; i++)
         {
             var next = CompanySuffix().Replace(v, string.Empty).Trim().TrimEnd(',', '.').Trim();
@@ -307,10 +358,13 @@ public static partial class ProjectFactory
         return v.Length == 0 ? vendor.Trim() : v;
     }
 
-    /// <summary>Removes the vendor prefix, version and architecture from a product name.</summary>
+    /// <summary>
+    /// Removes the vendor prefix, version and architecture from a product name. The vendor stays when what's left wouldn't
+    /// say which app it is.
+    /// </summary>
     public static string CleanProductName(string name, string vendor, string version)
     {
-        var n = name.Trim();
+        var n = WebAddress().Replace(name, string.Empty).Trim();
         if (!string.IsNullOrWhiteSpace(version))
         {
             var trimmedVersion = version.Trim();
@@ -323,15 +377,48 @@ public static partial class ProjectFactory
         }
 
         n = ArchitectureSuffix().Replace(n, " ");
-        n = Regex.Replace(n, @"\s{2,}", " ").Trim(' ', '-', '_', '(', ')');
+        n = TrimEdges(n);
         n = InstallerSuffix().Replace(n, string.Empty);
-        n = Regex.Replace(n, @"\s+v\.?$", string.Empty, RegexOptions.IgnoreCase);
-        n = Regex.Replace(n, @"\s{2,}", " ").Trim(' ', '-', '_', '(', ')');
-        if (!string.IsNullOrWhiteSpace(vendor) && n.StartsWith(vendor + " ", StringComparison.OrdinalIgnoreCase) && n.Length > vendor.Length + 1)
+        n = Regex.Replace(n, @"\s+(?:v\.?|version)$", string.Empty, RegexOptions.IgnoreCase);
+        n = TrimEdges(n);
+        n = SeriesOnly(n, version);
+        if (!string.IsNullOrWhiteSpace(vendor) && n.StartsWith(vendor + " ", StringComparison.OrdinalIgnoreCase) && n.Length > vendor.Length + 1
+            && !n[(vendor.Length + 1)..].Split([' ', '|', '-', '(', ')'], StringSplitOptions.RemoveEmptyEntries).All(GenericWords.Contains))
         {
             n = n[(vendor.Length + 1)..].Trim();
         }
 
         return n.Length == 0 ? name.Trim() : n;
+    }
+
+    [GeneratedRegex(@"\s*[-|(]?\s*https?://\S+", RegexOptions.IgnoreCase)]
+    private static partial Regex WebAddress();
+
+    /// <summary>Drops what removing the version leaves behind, but not the closing bracket of a name such as "PowerToys (Preview)".</summary>
+    private static string TrimEdges(string text)
+    {
+        var t = Regex.Replace(Regex.Replace(text, @"\(\s*\)", " "), @"\s{2,}", " ").Trim(' ', '-', '_');
+        while (t.Length > 0 && ((t[^1] == ')' && t.Count(c => c == ')') > t.Count(c => c == '(')) || t[^1] == '('))
+        {
+            t = t[..^1].TrimEnd(' ', '-', '_');
+        }
+
+        while (t.Length > 0 && ((t[0] == '(' && t.Count(c => c == '(') > t.Count(c => c == ')')) || t[0] == ')'))
+        {
+            t = t[1..].TrimStart(' ', '-', '_');
+        }
+
+        return t.Length > 1 && t[0] == '(' && t[^1] == ')' && t.IndexOf(')') == t.Length - 1 ? t[1..^1].Trim() : t;
+    }
+
+    /// <summary>
+    /// Python 3.13.17 calls its version 3.13.17150.0, so the version in its name never matches. The series stays in the name,
+    /// as 3.13 and 3.14 are installed side by side.
+    /// </summary>
+    private static string SeriesOnly(string name, string version)
+    {
+        var series = version.Trim().Split('.');
+        return series.Length < 3 ? name
+            : Regex.Replace(name, $@"(?<=\s)({Regex.Escape(string.Join('.', series.Take(2)))})(?:\.\d+)+$", "$1");
     }
 }

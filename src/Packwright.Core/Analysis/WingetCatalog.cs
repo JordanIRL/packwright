@@ -235,7 +235,11 @@ public static partial class WingetCatalog
     /// <summary>Finds the app in the catalogue and reads its switches.</summary>
     /// <param name="installerPath">The installer file, used to match its exact download by SHA-256 when it's on this computer.</param>
     /// <param name="knownIds">Package identifiers found by other means, such as the winget command, tried before Packwright's own search.</param>
-    public static async Task<WingetFinding> FindAsync(InstallerAnalysis analysis, string? installerPath, IWingetRepository repo, IReadOnlyList<string>? knownIds = null, CancellationToken ct = default)
+    /// <param name="forOneUser">
+    /// True when the package installs as the signed-in user. The catalogue often lists one file twice, with a switch that
+    /// installs it for one user and another for the whole device.
+    /// </param>
+    public static async Task<WingetFinding> FindAsync(InstallerAnalysis analysis, string? installerPath, IWingetRepository repo, IReadOnlyList<string>? knownIds = null, CancellationToken ct = default, bool forOneUser = false)
     {
         var finding = new WingetFinding { CheckedUtc = DateTime.UtcNow };
         try
@@ -255,6 +259,7 @@ public static partial class WingetCatalog
 
             async Task<bool> TryPackagesAsync(IEnumerable<string> candidates)
             {
+                WingetFinding? closest = null;
                 foreach (var start in candidates.Where(attempted.Add).Take(3))
                 {
                     if (await ResolveAsync(start, wantedWords, analysis, TrimVersion(analysis.BestVersion), repo, 0, ct) is not { } resolved)
@@ -286,12 +291,16 @@ public static partial class WingetCatalog
 
                     var manifest = WingetManifest.Parse(yaml);
                     hash ??= installerPath is not null && File.Exists(installerPath) ? await Sha256Async(installerPath, ct) : string.Empty;
-                    var installer = PickInstaller(manifest.Installers, analysis, hash, out var exact);
-                    finding.Found = true;
-                    finding.Id = string.IsNullOrWhiteSpace(manifest.Id) ? id : manifest.Id;
-                    finding.Version = string.IsNullOrWhiteSpace(manifest.Version) ? version : manifest.Version;
-                    finding.ManifestUrl = repo.UrlOf(file);
-                    finding.ExactFile = exact;
+                    var installer = PickInstaller(manifest.Installers, analysis, hash, forOneUser, out var exact);
+                    finding = new WingetFinding
+                    {
+                        CheckedUtc = finding.CheckedUtc,
+                        Found = true,
+                        Id = string.IsNullOrWhiteSpace(manifest.Id) ? id : manifest.Id,
+                        Version = string.IsNullOrWhiteSpace(manifest.Version) ? version : manifest.Version,
+                        ManifestUrl = repo.UrlOf(file),
+                        ExactFile = exact,
+                    };
                     finding.VersionMatched = exact || SameVersion(finding.Version, analysis.BestVersion);
                     if (installer is not null)
                     {
@@ -309,13 +318,20 @@ public static partial class WingetCatalog
                         finding.Publisher = installer.Entry?.Publisher ?? string.Empty;
                     }
 
-                    return true;
+                    if (finding.VersionMatched)
+                    {
+                        return true;
+                    }
+
+                    // Another package can have this version, such as Xampp.8.2 next to Xampp.8.1.
+                    closest ??= finding;
                 }
 
-                return false;
+                finding = closest ?? finding;
+                return closest is not null;
             }
 
-            if (knownPackages.Count > 0 && await TryPackagesAsync(knownPackages))
+            if (knownPackages.Count > 0 && await TryPackagesAsync(BestFirst(knownPackages, analysis)))
             {
                 return finding;
             }
@@ -358,6 +374,15 @@ public static partial class WingetCatalog
     {
         analysis.Winget = finding;
         analysis.SwitchCandidates.RemoveAll(c => c.Source == SwitchSource.Winget);
+        if (finding is { ExactFile: true, Scope: "user" } && analysis is { Kind: InstallerKind.Exe, InstallsForOneUser: false } && analysis.Entry?.Scope != DeclaredEntry.Machine)
+        {
+            var note = $"The winget catalogue only lists this file for one user. If it doesn't install for the whole device, set Install as to the signed-in user.";
+            if (!analysis.Notes.Contains(note))
+            {
+                analysis.Notes.Add(note);
+            }
+        }
+
         if (!AppliesTo(finding))
         {
             if (finding.Found && finding.InstallerType is "wix" or "msi" && analysis.Kind == InstallerKind.Exe)
@@ -381,18 +406,24 @@ public static partial class WingetCatalog
             "inno" => "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
             "nullsoft" => "/S",
             "burn" => "/uninstall /quiet /norestart",
+
+            // Windows Installer removes the app, so the setup program's switches have no part in it.
+            _ when string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase) => string.Empty,
             _ => string.IsNullOrWhiteSpace(analysis.SilentUninstallArgs) ? finding.Silent : analysis.SilentUninstallArgs,
         };
 
         var reason = finding.SwitchesListed
             ? $"The winget catalogue lists these for {which}."
-            : $"The winget catalogue lists {which} as {TypeName(finding.InstallerType)}, which installs silently with these.";
+            : $"The winget catalogue lists {which}{(finding.ExactFile ? "," : string.Empty)} as {TypeName(finding.InstallerType)}, which installs silently with these.";
         SwitchSuggestions.Add(analysis, new SwitchCandidate
         {
             Label = "winget catalogue",
             Install = finding.Silent,
             Uninstall = uninstall,
-            Confidence = finding.ExactFile || (finding.SwitchesListed && finding.VersionMatched) ? Confidence.High : Confidence.Medium,
+
+            // Switches for one user don't replace the installer's own ones for the whole device.
+            Confidence = (finding.ExactFile || (finding.SwitchesListed && finding.VersionMatched)) && (finding.Scope != "user" || analysis.InstallsForOneUser || analysis.Framework == InstallerFramework.Generic)
+                ? Confidence.High : Confidence.Medium,
             Source = SwitchSource.Winget,
             Reason = reason,
         }, "The winget catalogue lists the same switches.");
@@ -544,6 +575,31 @@ public static partial class WingetCatalog
     }
 
     /// <summary>
+    /// The packages the winget command found, the ones named like this app first. A search for Firefox also finds
+    /// CrashFirefoxIntentionally, and packages for one series of the app, such as Xampp.8.1 and Xampp.8.2.
+    /// </summary>
+    internal static List<string> BestFirst(IReadOnlyList<string> packages, InstallerAnalysis a)
+    {
+        var company = CompanyWords(a.BestPublisher);
+        var product = ProductTokens(a.BestName);
+        var version = TrimVersion(a.BestVersion);
+
+        double Score(string package)
+        {
+            var parts = package.Split('/')[2..];
+            var ignore = FolderWords(parts[0]).Concat(company).ToHashSet();
+            var wanted = product.Where(w => !ignore.Contains(w)).ToList();
+            var names = parts[1..].TakeWhile(p => !p.All(char.IsDigit)).ToList();
+            var series = string.Join('.', parts[1..].Skip(names.Count));
+            var score = Similarity(wanted.Count > 0 ? wanted : product, string.Concat(names), ignore);
+            return series.Length == 0 ? score : (version + ".").StartsWith(series + ".", StringComparison.Ordinal) ? score + 0.1 : score - 1;
+        }
+
+        return packages.Select((package, index) => (package, index, score: Score(package)))
+            .OrderByDescending(p => p.score).ThenBy(p => p.index).Select(p => p.package).ToList();
+    }
+
+    /// <summary>
     /// Follows a package folder down to the one that holds versions. Some identifiers have more parts than
     /// publisher and package, such as Adobe.Acrobat.Reader.64-bit or Citrix.Workspace.LTSR.
     /// </summary>
@@ -680,15 +736,17 @@ public static partial class WingetCatalog
             _ => 1,
         };
 
-    private static WingetInstaller? PickInstaller(IReadOnlyList<WingetInstaller> installers, InstallerAnalysis a, string hash, out bool exact)
+    private static WingetInstaller? PickInstaller(IReadOnlyList<WingetInstaller> installers, InstallerAnalysis a, string hash, bool forOneUser, out bool exact)
     {
+        var otherScope = forOneUser ? "machine" : "user";
         exact = false;
         if (installers.Count == 0)
         {
             return null;
         }
 
-        if (!string.IsNullOrEmpty(hash) && installers.FirstOrDefault(i => string.Equals(i.Sha256, hash, StringComparison.OrdinalIgnoreCase)) is { } same)
+        if (!string.IsNullOrEmpty(hash) && installers.Where(i => string.Equals(i.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(i => i.Scope == otherScope ? 1 : 0).ThenBy(i => ArchitectureRank(i.Architecture, a)).FirstOrDefault() is { } same)
         {
             exact = true;
             return same;
@@ -699,7 +757,7 @@ public static partial class WingetCatalog
         return installers
             .OrderBy(i => TypeRank(i.InstallerType, holdsMsi))
             .ThenBy(i => SameFileName(i.Url, a.FileName) ? 0 : 1)
-            .ThenBy(i => i.Scope == "user" ? 1 : 0)
+            .ThenBy(i => i.Scope == otherScope ? 1 : 0)
             .ThenBy(i => ArchitectureRank(i.Architecture, a))
             .First();
     }

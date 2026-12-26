@@ -29,11 +29,11 @@ public class UpgradeRulesTests
 
     /// <summary>An entry in Installed apps, as Get-ADTApplication returns it.</summary>
     public sealed record Installed(string DisplayName, string DisplayVersion, string? Publisher = "Contoso Ltd.", string? ProductCode = null, bool SameFamily = false,
-        bool PerUser = false, bool Stuck = false, bool Complains = false)
+        bool PerUser = false, bool Stuck = false, bool Complains = false, string? Key = null)
     {
         public bool WindowsInstaller => ProductCode is not null;
 
-        public string PSPath { get; } = $@"Microsoft.PowerShell.Core\Registry::{(PerUser ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE")}\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{Guid.NewGuid()}";
+        public string PSPath { get; } = $@"Microsoft.PowerShell.Core\Registry::{(PerUser ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE")}\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{Key ?? Guid.NewGuid().ToString()}";
     }
 
     /// <summary>
@@ -208,6 +208,20 @@ public class UpgradeRulesTests
         Assert.Equal(["exit 69002"], did);
         Assert.Contains("no publisher", log);
     }
+
+    [Fact]
+    public void AnAppThatNeverWritesAPublisherIsKnownByItsOwnKey()
+    {
+        var project = Agent(OlderVersionAction.Remove);
+        project.Files[0].Analysis!.Entry = new DeclaredEntry { Key = "Contoso Agent", DisplayName = "Contoso Agent 2.4.1", DisplayVersion = "2.4.1" };
+
+        Assert.Equal(["uninstall Contoso Agent 2.3.0 2.3.0", "install"], Run(project, new Installed("Contoso Agent 2.3.0", "2.3.0", Publisher: "", Key: "Contoso Agent")).Did);
+        Assert.Equal(["exit 69002"], Run(project, new Installed("Contoso Agent 2.3.0", "2.3.0", Publisher: "", Key: "Another Agent")).Did);
+    }
+
+    [Fact]
+    public void AVersionWithTextInFrontIsStillCompared() =>
+        Assert.Equal(["uninstall Contoso Agent ad 2.3.0", "install"], Run(Agent(OlderVersionAction.Remove), new Installed("Contoso Agent", "ad 2.3.0")).Did);
 
     [Fact]
     public void UnrelatedAppsStay()

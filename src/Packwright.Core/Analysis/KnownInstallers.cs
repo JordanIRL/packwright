@@ -32,6 +32,9 @@ public sealed class KnownInstaller
     /// <summary>Alternate display names the app may register in Windows Installed apps.</summary>
     [JsonPropertyName("names")] public string[] Names { get; init; } = [];
 
+    /// <summary>The start of the name the app has in Installed apps, when its installer doesn't say it.</summary>
+    [JsonPropertyName("displayName")] public string DisplayName { get; init; } = string.Empty;
+
     /// <summary>Default process names (without .exe) closed before removal.</summary>
     [JsonPropertyName("processes")] public string[] Processes { get; init; } = [];
 
@@ -129,6 +132,11 @@ public static class KnownInstallers
         analysis.SilentUninstallArgs = known.Uninstall;
         analysis.Confidence = Confidence.High;
         analysis.KnownUninstallType = known.UninstallType;
+        if (analysis.Entry is null && known.DisplayName.Length > 0)
+        {
+            analysis.Entry = new DeclaredEntry { DisplayName = known.DisplayName, Source = "Packwright's list of known apps" };
+        }
+
         analysis.Notes.AddRange(known.Notes);
     }
 

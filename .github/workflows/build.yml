@@ -78,13 +78,17 @@ jobs:
           cat > release-notes.md <<EOF
           Built from ${GITHUB_SHA::7} on \`main\`: ${subject}
 
-          Download **Packwright-win-x64.zip**. Extract it and run \`Packwright.exe\`. It runs without installing .NET.
+          Download **Packwright-win-x64.zip** for the latest portable build. Extract it and run \`Packwright.exe\`. The .NET runtime is included.
 
-          Verify the downloaded ZIP's build provenance with the GitHub CLI: \`gh attestation verify Packwright-win-x64.zip -R ${GITHUB_REPOSITORY}\`. This confirms it was built by this repository's GitHub Actions workflow; it does not provide Windows code signing.
+          The GitHub executable is unsigned, so Windows SmartScreen may show a warning. Verify the ZIP's build provenance with \`gh attestation verify Packwright-win-x64.zip -R ${GITHUB_REPOSITORY}\`.
 
-          Packwright isn't signed, so Windows SmartScreen may say it protected your PC. Select **More info**, then **Run anyway**.
+          Each successful build of \`main\` replaces this release.
 
-          This release is replaced each time \`main\` changes.
+          ### Microsoft Store
+
+          <a href="https://apps.microsoft.com/detail/9nw5hvz2jh7k"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get Packwright from the Microsoft Store"></a>
+
+          The Store offers a **stable release signed by Microsoft**. It may be older than the latest GitHub build.
           EOF
 
           title="Packwright $version (latest build)"

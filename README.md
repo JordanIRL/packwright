@@ -4,9 +4,19 @@ Turn an MSI, EXE, MSIX or MSP into a [PSAppDeployToolkit](https://psappdeploytoo
 
 ## Download
 
-[Download **Packwright-win-x64.zip**](https://github.com/JordanIRL/packwright/releases/latest/download/Packwright-win-x64.zip) for x64 Windows 10 or 11. Extract the ZIP and run `Packwright.exe`. The .NET runtime is included. Packages published to Intune target Windows 11 24H2 or later on x64 or ARM64 devices.
+Packwright runs on x64 Windows 10 or 11 and includes the .NET runtime. Packages published to Intune target Windows 11 24H2 or later on x64 or ARM64 devices.
 
-The [latest release](https://github.com/JordanIRL/packwright/releases/latest) tracks successful builds of `main`. The executable is unsigned. To check the ZIP’s build provenance with the GitHub CLI, run `gh attestation verify Packwright-win-x64.zip -R JordanIRL/packwright`.
+### Microsoft Store
+
+<a href="https://apps.microsoft.com/detail/9nw5hvz2jh7k"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get Packwright from the Microsoft Store"></a>
+
+The Store offers a **stable release signed by Microsoft**. It may be older than the latest GitHub build.
+
+### GitHub
+
+[Download **Packwright-win-x64.zip**](https://github.com/JordanIRL/packwright/releases/latest/download/Packwright-win-x64.zip) for the **latest portable build**. Extract the ZIP and run `Packwright.exe`. The GitHub executable is unsigned.
+
+The [latest release](https://github.com/JordanIRL/packwright/releases/latest) tracks successful builds of `main`. Verify the ZIP’s build provenance with `gh attestation verify Packwright-win-x64.zip -R JordanIRL/packwright`.
 
 ## Build your first package
 

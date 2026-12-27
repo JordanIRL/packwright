@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="250" viewBox="0 0 1200 250" role="img" aria-labelledby="name description">
+  <title id="name">Packwright</title>
+  <desc id="description">Windows app packaging for Intune. A parcel with golden tape sits at the centre of a network of connected paths.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2=".3">
+      <stop stop-color="#092e2c"/>
+      <stop offset="1" stop-color="#176356"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".77" cy=".45" r=".48">
+      <stop stop-color="#39b499" stop-opacity=".33"/>
+      <stop offset="1" stop-color="#39b499" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fade">
+      <stop offset=".35" stop-color="white" stop-opacity="0"/>
+      <stop offset=".8" stop-color="white"/>
+    </linearGradient>
+    <linearGradient id="front" x2=".2" y2="1">
+      <stop stop-color="#f0faf6"/>
+      <stop offset="1" stop-color="#c5e1d7"/>
+    </linearGradient>
+    <linearGradient id="side" x2="1" y2="1">
+      <stop stop-color="#b6d6c9"/>
+      <stop offset="1" stop-color="#93bcb1"/>
+    </linearGradient>
+    <pattern id="grid" width="88" height="50" patternUnits="userSpaceOnUse">
+      <path d="M0 0 88 50M0 50 88 0" stroke="#adf5dd" stroke-opacity=".14" fill="none"/>
+      <circle cx="44" cy="25" r="1.5" fill="#adf5dd" fill-opacity=".26"/>
+    </pattern>
+    <mask id="reveal"><rect width="1200" height="250" fill="url(#fade)"/></mask>
+    <clipPath id="frame"><rect width="1200" height="250" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="250" fill="url(#background)"/>
+    <rect width="1200" height="250" fill="url(#light)"/>
+    <g mask="url(#reveal)">
+      <rect width="1200" height="250" fill="url(#grid)"/>
+      <g fill="none" stroke="#7ee1c2" stroke-width="2.5" stroke-linejoin="round">
+        <path d="M440 100 528 150 704 50 880 150M924 175 1100 75 1232 150" opacity=".66"/>
+        <path d="M528 250 704 150 880 250M968 100 1188 -25M1012 175 1100 225 1232 150" opacity=".38"/>
+        <path d="M616 0 704 50M660 225 748 175 792 200 924 125M968 150 1144 50 1232 100" stroke="#ffbf3e"/>
+      </g>
+      <g fill="#163f39" stroke="#8ae3c6" stroke-width="3">
+        <circle cx="616" cy="100" r="6"/>
+        <circle cx="704" cy="150" r="6"/>
+        <circle cx="792" cy="100" r="6"/>
+        <circle cx="1100" cy="225" r="6"/>
+        <circle cx="1100" cy="75" r="6"/>
+        <circle cx="1144" cy="200" r="6"/>
+      </g>
+      <g fill="#ffbf3e">
+        <circle cx="704" cy="50" r="7"/>
+        <circle cx="792" cy="200" r="7"/>
+        <circle cx="1144" cy="50" r="7"/>
+      </g>
+    </g>
+    <g transform="translate(924 125)">
+      <path d="M-132 50 0 -25 132 50 0 125Z" fill="#073b35" fill-opacity=".52" stroke="#89e9c9" stroke-opacity=".5" stroke-width="2"/>
+      <path d="M-108 50 0 -12 108 50 0 112Z" fill="#072e2c" fill-opacity=".7"/>
+      <path d="M-88 -50 0 0 0 100 -88 50Z" fill="url(#front)"/>
+      <path d="M88 -50 0 0 0 100 88 50Z" fill="url(#side)"/>
+      <path d="M0 -100 88 -50 0 0 -88 -50Z" fill="#fffdf5"/>
+      <path d="M-52 -70.5 -36 -79.5 52 -29.5 36 -20.5Z" fill="#ffbd36"/>
+      <path d="M36 -20.5 52 -29.5V10.5L36 19.5Z" fill="#d88f15"/>
+      <g transform="translate(79 50)">
+        <circle r="35" fill="#0c463e"/>
+        <circle r="29" fill="#73e8b8"/>
+        <path d="M-12 0 -4 8 13 -9" fill="none" stroke="#0c463e" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </g>
+    <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+      <text x="58" y="130" fill="#ffffff" font-size="99" letter-spacing="-4" font-weight="700">Packwright</text>
+      <text x="64" y="186" fill="#c1ebdf" font-size="33" font-weight="500">Windows app packaging for Intune</text>
+    </g>
+  </g>
+</svg>

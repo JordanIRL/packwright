@@ -1,22 +1,59 @@
-# Packwright
+<h1 align="center">
+  <img src="docs/images/packwright.svg" alt="Packwright — Windows app packaging for Intune" width="100%">
+</h1>
 
-Turn an MSI, EXE, MSIX or MSP into a [PSAppDeployToolkit](https://psappdeploytoolkit.com/) package and a Microsoft Intune `.intunewin` file. You can also import a toolkit 3 or 4 deployment, update an existing package or [create removal scripts](docs/removal.md) on their own.
+<p align="center">
+  <a href="https://github.com/JordanIRL/packwright/actions/workflows/build.yml"><img src="https://github.com/JordanIRL/packwright/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status on main"></a>
+  <a href="https://github.com/JordanIRL/packwright/releases/latest"><img src="https://badgen.net/github/release/JordanIRL/packwright?label=&amp;icon=github&amp;color=187563&amp;labelColor=143D38" alt="Latest GitHub release"></a>
+  <a href="#download"><img src="https://badgen.net/badge/Windows/10%2F11%20x64/1467B8?labelColor=143D38" alt="Windows 10 and 11, x64"></a>
+  <a href="https://psappdeploytoolkit.com/"><img src="https://badgen.net/badge/PSADT/4/187563?labelColor=143D38" alt="PSAppDeployToolkit 4"></a>
+  <a href="LICENSE"><img src="https://badgen.net/badge/Licence/MIT%20%2B%20Commons%20Clause/946010?labelColor=143D38" alt="MIT with the Commons Clause"></a>
+</p>
+
+<p align="center">
+  Build <strong>PSAppDeployToolkit packages</strong> from MSI, EXE, MSIX or MSP installers.<br>
+  Test in Windows Sandbox, export an <code>.intunewin</code> file or publish to <strong>Microsoft Intune</strong>.
+</p>
+
+<p align="center">
+  <a href="#build-your-first-package">Quick start</a> ·
+  <a href="docs/packaging.md">Packaging</a> ·
+  <a href="docs/deployment.md">Testing &amp; publishing</a> ·
+  <a href="docs/removal.md">Remediations</a> ·
+  <a href="https://github.com/JordanIRL/packwright/issues">Issues</a>
+</p>
 
 ## Download
 
+<table>
+  <tr>
+    <td align="center" valign="top" width="500">
+      <a href="https://apps.microsoft.com/detail/9nw5hvz2jh7k"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get Packwright from the Microsoft Store"></a><br>
+      <strong>Stable · Signed by Microsoft</strong><br>
+      GitHub may have a newer version.
+    </td>
+    <td align="center" valign="top" width="500">
+      <a href="https://github.com/JordanIRL/packwright/releases/latest/download/Packwright-win-x64.zip"><img src="docs/images/portable-download.svg" width="200" alt="Download Packwright-win-x64.zip"></a><br>
+      <strong>Latest · Unsigned portable build</strong><br>
+      Extract the ZIP and run <code>Packwright.exe</code>.
+    </td>
+  </tr>
+</table>
+
 Packwright runs on x64 Windows 10 or 11 and includes the .NET runtime. Packages published to Intune target Windows 11 24H2 or later on x64 or ARM64 devices.
 
-### Microsoft Store
+<details>
+<summary>Verify the GitHub download</summary>
 
-<a href="https://apps.microsoft.com/detail/9nw5hvz2jh7k"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get Packwright from the Microsoft Store"></a>
+The [latest release](https://github.com/JordanIRL/packwright/releases/latest) tracks successful builds of `main`. To verify the ZIP’s build provenance, run this command with the GitHub CLI in the download folder.
 
-The Store offers a **stable release signed by Microsoft**. It may be older than the latest GitHub build.
+```powershell
+gh attestation verify Packwright-win-x64.zip -R JordanIRL/packwright
+```
 
-### GitHub
+</details>
 
-[Download **Packwright-win-x64.zip**](https://github.com/JordanIRL/packwright/releases/latest/download/Packwright-win-x64.zip) for the **latest portable build**. Extract the ZIP and run `Packwright.exe`. The GitHub executable is unsigned.
-
-The [latest release](https://github.com/JordanIRL/packwright/releases/latest) tracks successful builds of `main`. Verify the ZIP’s build provenance with `gh attestation verify Packwright-win-x64.zip -R JordanIRL/packwright`.
+![Contoso Agent ready to build on Overview, with editable app details and the Save and build button](docs/images/overview.png)
 
 ## Build your first package
 
@@ -26,15 +63,13 @@ The [latest release](https://github.com/JordanIRL/packwright/releases/latest) tr
 4. Resolve any errors, then select **Save and build**. Saving `Agent.pwproj` puts the archive in `Output\Agent\Intune\` beside the project by default.
 5. With Windows Sandbox enabled, open **Build & test → Sandbox test**, choose **Full lifecycle** and select **Run the test**. Review detection and uninstall results before [publishing to Intune](docs/deployment.md#publish-the-win32-app).
 
-![Contoso Agent ready to build on Overview, with editable app details and the Save and build button](docs/images/overview.png)
-
 ## Guides
 
 | Task | Where to start |
 | --- | --- |
-| [Configure a package](docs/packaging.md) | Import scripts, add files and steps, set prompts, choose detection and reuse templates. |
+| [Configure a package](docs/packaging.md) | Import toolkit 3 or 4 scripts, add files and steps, set prompts, choose detection and reuse templates. |
 | [Update, test and publish](docs/deployment.md) | Replace an installer, test upgrades, sign scripts and publish a Win32 app to Intune. |
-| [Remove an app](docs/removal.md) | Choose which copies to remove, export a remediation and interpret the results. |
+| [Remove an app](docs/removal.md) | Create standalone removal scripts, choose which copies to remove and interpret the results. |
 
 ## Build from source
 

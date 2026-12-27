@@ -117,16 +117,26 @@ public static partial class ProjectFactory
     }
 
     /// <summary>
-    /// The preferences every new package starts with, whichever installer it's for: the progress window sits in the
-    /// bottom-right corner, people can move it, and it shows live progress (Windows Installer percentage for MSIs,
-    /// elapsed time for EXEs).
+    /// The preferences every new package starts with, whichever installer it's for. The progress window is off. Once turned
+    /// on, it sits in the bottom-right corner, people can move it, and it shows live progress (Windows Installer percentage
+    /// for MSIs, elapsed time for EXEs).
     /// </summary>
     public static void ApplyNewPackagePreferences(PackageProject project)
     {
         project.Toolkit.BalloonNotifications = false;
+        ResetProgressWindow(project);
+    }
+
+    /// <summary>
+    /// Sets the progress window up as in a new package. A removal remediation has no page for it, so one that becomes a
+    /// package starts from here too, whatever an earlier version saved with it.
+    /// </summary>
+    public static void ResetProgressWindow(PackageProject project)
+    {
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             var progress = project.Experience.GetProgress(type);
+            progress.Enabled = false;
             progress.WindowLocation = "BottomRight";
             progress.AllowMove = true;
             progress.LiveProgress = true;

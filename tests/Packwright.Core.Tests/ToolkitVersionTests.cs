@@ -252,7 +252,7 @@ public sealed class ToolkitVersionTests
     [Fact]
     public void ScriptGeneratorUsesCoreModuleVersionAndNoProcessDetectionFor42AndLater()
     {
-        var defaultProject = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT");
+        var defaultProject = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT").WithProgressWindow();
 
         var v41 = ScriptGenerator.Generate(defaultProject, new ScriptGeneratorOptions { ToolkitVersion = "4.1.8" });
         Assert.Contains("DeployAppScriptVersion = '4.1.8'", v41);
@@ -278,10 +278,106 @@ public sealed class ToolkitVersionTests
         Assert.Contains("NoProcessDetection = $true", v42AlwaysAsk);
     }
 
+    private static bool StaysInteractiveOn42(PackageProject project) =>
+        ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = "4.2.0" }).Contains("NoProcessDetection = $true", StringComparison.Ordinal);
+
+    [Fact]
+    public void APackageThatShowsNothingRunsSilentlyOn42()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        Assert.False(StaysInteractiveOn42(project));
+
+        project.Install.Pre.Add(StepCatalog.Create("block-apps", new Dictionary<string, string> { ["Processes"] = "agent" }));
+        project.Install.Post.Add(StepCatalog.Create("close-progress"));
+        Assert.False(StaysInteractiveOn42(project));
+    }
+
+    [Theory]
+    [InlineData("prompt")]
+    [InlineData("prompt-input")]
+    [InlineData("prompt-list")]
+    [InlineData("progress")]
+    [InlineData("balloon")]
+    [InlineData("show-notify-icon")]
+    [InlineData("dialog-box")]
+    [InlineData("restart-prompt")]
+    public void AStepThatShowsSomethingStillAppearsOn42WithoutAppsToClose(string type)
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var step = StepCatalog.Create(type);
+        project.Uninstall.Post.Add(step);
+        Assert.True(StaysInteractiveOn42(project));
+
+        step.Enabled = false;
+        Assert.False(StaysInteractiveOn42(project));
+    }
+
+    [Theory]
+    [InlineData("if ($isPilot) { Show-ADTInstallationPrompt -Message 'Ready' -ButtonRightText 'OK' }", true)]
+    [InlineData("PSAppDeployToolkit\\show-adtballoontip -BalloonTipText 'Ready'", true)]
+    [InlineData("# Show-ADTInstallationPrompt -Message 'Ready'", false)]
+    [InlineData("Write-ADTLogEntry -Message 'Show-ADTInstallationPrompt is off'", false)]
+    [InlineData("Show-ADTHelpConsole", false)]
+    public void CustomPowerShellCountsOnlyWhenItCallsAToolkitDialog(string script, bool shows)
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Install.Post.Add(new Step("custom", new Dictionary<string, string> { ["Script"] = script }));
+        Assert.Equal(shows, StaysInteractiveOn42(project));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARestartPromptAsksWhoeverIsSignedInOn42EvenIfASilentDeploymentMayRestart(bool silentRestart)
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Experience.RestartPrompt.Enabled = true;
+        project.Experience.RestartPrompt.SilentRestart = silentRestart;
+        Assert.True(StaysInteractiveOn42(project));
+    }
+
+    [Fact]
+    public void ADeviceIsNeverRestartedWithoutAskingBecauseNoneOfTheAppsToCloseIsOpenOn42()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "winword" });
+        project.Experience.RestartPrompt.Enabled = true;
+        Assert.False(StaysInteractiveOn42(project));
+        project.Experience.RestartPrompt.SilentRestart = true;
+        Assert.True(StaysInteractiveOn42(project));
+
+        project.Experience.RestartPrompt.Enabled = false;
+        Assert.False(StaysInteractiveOn42(project));
+        project.Install.Post.Add(StepCatalog.Create("restart-prompt", new Dictionary<string, string> { ["SilentRestart"] = "true" }));
+        Assert.True(StaysInteractiveOn42(project));
+    }
+
+    [Theory]
+    [InlineData("$false", "@()", true)]
+    [InlineData("$false", "@('winword')", false)]
+    [InlineData("$true", "@()", false)]
+    public void ImportSaysWhenAScriptNeverShowsItsDialogs(string value, string appsToClose, bool warns)
+    {
+        var result = ScriptImporter.ImportText($$"""
+            $adtSession = @{
+                AppName = 'Agent'
+                NoProcessDetection = {{value}}
+                AppProcessesToClose = {{appsToClose}}
+                DeployAppScriptVersion = '4.2.0'
+            }
+
+            function Install-ADTDeployment
+            {
+                Show-ADTInstallationPrompt -Message 'Ready' -ButtonRightText 'OK'
+            }
+            """);
+        Assert.Equal(warns, result.Messages.Any(m => m.Message.Contains("NoProcessDetection", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task BuildWith42ToolkitPatchesDarkAccentWithoutWarningsOn41Or42()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT").WithProgressWindow();
         project.Toolkit.FluentAccentColor = "#0F6CBD";
 
         // 4.1.8 has no UI.FluentAccentColorDark and must not emit a warning.
@@ -416,7 +512,7 @@ public sealed class ToolkitVersionTests
             Assert.Equal("4.2.0-rc2", vm.SettingsPage.Releases[0].Tag);
             Assert.True(settings.IncludePrereleaseToolkits);
 
-            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT");
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT").WithProgressWindow();
             vm.OpenSession(project, null);
             vm.GoToSection("script");
             var hub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);

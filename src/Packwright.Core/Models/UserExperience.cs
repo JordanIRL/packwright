@@ -122,7 +122,8 @@ public partial class WelcomeOptions : ObservableObject
 
 public partial class ProgressOptions : ObservableObject
 {
-    [ObservableProperty] public partial bool Enabled { get; set; } = true;
+    /// <summary>Off until someone turns it on. A saved project or template keeps its own choice.</summary>
+    [ObservableProperty] public partial bool Enabled { get; set; }
     [ObservableProperty] public partial bool LiveProgress { get; set; }
     [ObservableProperty] public partial string StatusMessage { get; set; } = string.Empty;
     [ObservableProperty] public partial string StatusMessageDetail { get; set; } = string.Empty;

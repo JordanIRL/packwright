@@ -399,11 +399,30 @@ public sealed class ExperiencePresetTests
     }
 
     [Fact]
-    public void NewPackagesShowProgressForAllOperations()
+    public void NewPackagesKeepTheProgressWindowOffUntilItIsTurnedOn()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
-        Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.True(project.Experience.GetProgress(type).Enabled));
-        Assert.Contains("Show-ADTInstallationProgress", ScriptGenerator.Generate(project));
+        foreach (var project in new[] { ProjectFactory.CreateFromInstaller(TestPaths.Msi), ProjectFactory.CreateFromInstaller(TestPaths.NsisExe), ProjectFactory.CreateForRemoval() })
+        {
+            Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.False(project.Experience.GetProgress(type).Enabled));
+            Assert.DoesNotContain("Show-ADTInstallationProgress", ScriptGenerator.Generate(project));
+        }
+
+        // Turned on, it's ready to use: out of the way, movable and with live progress.
+        var shown = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
+        Assert.Contains("Show-ADTInstallationProgress -StatusBarPercentage 0 -WindowLocation 'BottomRight' -AllowMove", ScriptGenerator.Generate(shown));
+    }
+
+    [Fact]
+    public void ProjectsAndTemplatesSavedWithTheProgressWindowOnKeepIt()
+    {
+        var saved = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
+        var opened = Serialization.ProjectSerializer.Deserialize(Serialization.ProjectSerializer.Serialize(saved));
+        Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.True(opened.Experience.GetProgress(type).Enabled));
+        Assert.Equal(ScriptGenerator.Generate(saved), ScriptGenerator.Generate(opened));
+
+        var started = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        Library.PackageTemplate.Capture(saved).ApplyTo(started, "4.1.8");
+        Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.True(started.Experience.GetProgress(type).Enabled));
     }
 
     [Fact]
@@ -411,13 +430,14 @@ public sealed class ExperiencePresetTests
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
         project.Experience.InstallWelcome.Silent = false;
-        project.Experience.InstallProgress.Enabled = false;
+        project.Experience.InstallProgress.Enabled = true;
         project.Experience.UninstallWelcome.CloseProcessesCountdown = 60;
         project.Toolkit.BalloonNotifications = true;
         project.Detection.Rules[0].CheckProductVersion = false;
         var copy = Serialization.ProjectSerializer.Snapshot(project);
         Assert.False(copy.Experience.InstallWelcome.Silent);
-        Assert.False(copy.Experience.InstallProgress.Enabled);
+        Assert.True(copy.Experience.InstallProgress.Enabled);
+        Assert.False(copy.Experience.UninstallProgress.Enabled);
         Assert.Equal(60, copy.Experience.UninstallWelcome.CloseProcessesCountdown);
         Assert.True(copy.Toolkit.BalloonNotifications);
         Assert.False(copy.Detection.Rules[0].CheckProductVersion);
@@ -484,7 +504,7 @@ public sealed class ExperiencePresetTests
     [Fact]
     public void DialogTitleUsesTheCleanAppNameAndRoundTripsThroughImport()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe).WithProgressWindow();
         project.App.Vendor = "Citrix Systems";
         project.App.Name = "Citrix Workspace";
         project.App.Version = "26.10.0";

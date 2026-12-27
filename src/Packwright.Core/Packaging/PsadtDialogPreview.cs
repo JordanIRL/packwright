@@ -695,6 +695,35 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         }
     }
 
+    /// <summary>
+    /// How the worker starts. It compiles a helper, and the compiler looks for .NET Framework's assemblies in the working
+    /// folder first. Packwright's own folder has .NET's versions of some, so the worker never works there.
+    /// </summary>
+    internal static ProcessStartInfo WorkerStart(string scriptPath, string fullToolkit, ToolkitUiLayout layout)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = Validation.WindowsPowerShell.ExePath(),
+            WorkingDirectory = Environment.SystemDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-STA", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-ToolkitPath", fullToolkit, "-Layout", layout.ToString() })
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        // Started from PowerShell 7, Packwright has that version's module folders, and Windows PowerShell can't load those modules.
+        psi.Environment.Remove("PSModulePath");
+        return psi;
+    }
+
     private async Task EnsureWorkerAsync(string toolkitPath, ToolkitUiLayout layout, int? accentColor)
     {
         var fullToolkit = Path.TrimEndingDirectorySeparator(Path.GetFullPath(toolkitPath));
@@ -723,25 +752,7 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
             scriptPath = _scriptPath;
         }
 
-        var powershell = Validation.WindowsPowerShell.ExePath();
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = powershell,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-        };
-        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-STA", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-ToolkitPath", fullToolkit, "-Layout", layout.ToString() })
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
+        var psi = WorkerStart(scriptPath, fullToolkit, layout);
         lock (_stderrLock)
         {
             _stderrTail.Clear();

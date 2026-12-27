@@ -33,9 +33,9 @@ Open **Deployment** and select **Install**, **Uninstall** or **Repair**. Choose 
 
 Under **User experience → Welcome & apps**, select **Review suggestions** and add only the processes that must close. Check **Install**, **Uninstall** and **Repair** separately. The default **Close without asking** can discard unsaved work. Choose **Allow deferrals** to give users time to save.
 
-![Allow deferrals selected for Contoso Agent, with welcome and progress previews](images/user-experience.png)
+![Allow deferrals selected for Contoso Agent, with a preview of the welcome dialog](images/user-experience.png)
 
-Use **Progress & finish** for progress and restart prompts, **Branding** for icons, colours and language, and **Messages** for dialog text.
+The progress window is off in a new package. Turn it on under **Progress & finish**, separately for **Install**, **Uninstall** and **Repair**. To start new packages with it on, save a template from a package that has it and choose that template on **Start**. Restart prompts are on the same tab. Use **Branding** for icons, colours and language, and **Messages** for dialog text.
 
 ## Set detection and requirements
 

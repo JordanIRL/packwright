@@ -13,9 +13,9 @@ namespace Packwright.Core.Tests;
 public class LiveProgressTests
 {
     [Fact]
-    public void NewMsiPackagesUseLiveWindowsInstallerPercentageAndRoundTripCleanly()
+    public void MsiPackagesUseLiveWindowsInstallerPercentageAndRoundTripCleanly()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT").WithProgressWindow();
 
         Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.True(project.Experience.GetProgress(type).LiveProgress));
         var plan = LiveProgress.PlanFor(project, DeploymentType.Install);
@@ -42,9 +42,9 @@ public class LiveProgressTests
     }
 
     [Fact]
-    public void NewExePackagesUseLiveElapsedTimeWithoutFakePercentagesAndRoundTripCleanly()
+    public void ExePackagesUseLiveElapsedTimeWithoutFakePercentagesAndRoundTripCleanly()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe, "Jordan", "Contoso IT");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe, "Jordan", "Contoso IT").WithProgressWindow();
 
         var plan = LiveProgress.PlanFor(project, DeploymentType.Install);
         Assert.False(plan.UsesPercentage);
@@ -71,7 +71,7 @@ public class LiveProgressTests
     [Fact]
     public void MultiPhaseExePackagesEmitStageUpdatesAndRoundTripCleanly()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe).WithProgressWindow();
         project.Install.Pre.Add(StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = "Preparing" }));
         project.Install.Post.Add(StepCatalog.Create("set-reg", new Dictionary<string, string>
         {
@@ -103,7 +103,7 @@ public class LiveProgressTests
     [Fact]
     public void TurningLiveProgressOffEmitsPlainToolkitCallsWithNoProgressHelpers()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
             project.Experience.GetProgress(type).LiveProgress = false;
@@ -122,7 +122,7 @@ public class LiveProgressTests
     [Fact]
     public void ContinueOnErrorPassesThrowOnFailureAndRoundTrips()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe).WithProgressWindow();
         project.Install.Main[0].ContinueOnError = true;
 
         var script = ScriptGenerator.Generate(project);
@@ -137,7 +137,7 @@ public class LiveProgressTests
     [Fact]
     public void MultiStepMsiPackagesAllocateWeightedPercentagesAcrossPhasesAndRoundTrip()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
         project.Install.Pre.Add(StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = "Before MSI" }));
         project.Install.Post.Add(StepCatalog.Create("log", new Dictionary<string, string> { ["Message"] = "After MSI" }));
         project.Detection.Rules.Clear();
@@ -178,7 +178,7 @@ public class LiveProgressTests
     [Fact]
     public void PreviewShowsIndeterminateElapsedTimeForExePackages()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe).WithProgressWindow();
         var preview = new WelcomePreviewViewModel();
         preview.Update(project, DeploymentType.Install);
 
@@ -485,7 +485,7 @@ public class LiveProgressTests
     [Fact]
     public void MixedMsiAndExeAndMultiPhaseExePreservePercentagesAndStageMessages()
     {
-        var mixed = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var mixed = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
         var postExe = StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "post.exe", ["ArgumentList"] = "/S" });
         mixed.Install.Post.Add(postExe);
 
@@ -504,7 +504,7 @@ public class LiveProgressTests
         Assert.DoesNotContain(mixedImported.Messages, i => i.Severity == IssueSeverity.Warning);
         Assert.Equal(mixedScript, ScriptGenerator.Generate(mixedImported.Project));
 
-        var staged = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        var staged = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe).WithProgressWindow();
         staged.Install.Pre.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "prep.exe", ["ArgumentList"] = "/S" }));
         staged.Install.Post.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "finish.exe", ["ArgumentList"] = "/S" }));
 

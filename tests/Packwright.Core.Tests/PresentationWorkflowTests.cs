@@ -2003,7 +2003,7 @@ public sealed class PresentationWorkflowTests
         var (work, _, _, _, vm) = CreateHarness(withToolkit: true);
         try
         {
-            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
             project.App.Vendor = "Citrix Systems";
             project.App.Name = "Citrix Workspace";
             project.App.Version = "26.10.0";

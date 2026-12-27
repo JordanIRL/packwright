@@ -1825,6 +1825,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         _remediationInstaller?.StopChecks();
         s.Project.RemediationOnly = false;
+        ProjectFactory.ResetProgressWindow(s.Project);
         var hasInstaller = Core.Analysis.InstallerSwitches.MainInstaller(s.Project) is { Analysis: not null };
         if (Core.Analysis.InstallerSwitches.MainInstaller(s.Project) is { Analysis: not null } installer)
         {

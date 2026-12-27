@@ -1,7 +1,10 @@
 using System.Globalization;
+using System.Management.Automation.Language;
 using System.Text;
+using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
+using Packwright.Core.Validation;
 
 namespace Packwright.Core.Generation;
 
@@ -237,13 +240,21 @@ public static class ScriptGenerator
 
     /// <summary>
     /// From PSAppDeployToolkit 4.2, DeployMode = Auto switches to Silent when AppProcessesToClose is empty unless
-    /// NoProcessDetection is set. Enable it when the package configures interactive UI so progress and prompts still
-    /// show for logged-on users outside OOBE/Autopilot.
+    /// NoProcessDetection is set. Enable it when the package configures interactive UI, in its settings or its steps, so
+    /// progress and prompts still show for logged-on users outside OOBE/Autopilot.
+    /// A restart prompt that may also restart a silent deployment needs it even with apps to close: when none of them is open,
+    /// going silent would restart the device without asking the person using it.
     /// </summary>
     private static bool NeedsNoProcessDetection(PackageProject project)
     {
         var ux = project.Experience;
         if (Enum.GetValues<DeploymentType>().Select(ux.GetWelcome).Any(w => w.Mode == WelcomeMode.Always && !w.Silent))
+        {
+            return true;
+        }
+
+        if (ux.RestartPrompt is { Enabled: true, SilentRestart: true }
+            || project.AllSteps().Any(s => s.Step is { Enabled: true, Type: "restart-prompt" } && s.Step.GetBool("SilentRestart")))
         {
             return true;
         }
@@ -255,8 +266,29 @@ public static class ScriptGenerator
 
         return Enum.GetValues<DeploymentType>().Any(t => ux.GetProgress(t).Enabled)
             || (ux.CompletionPrompt.Enabled && !string.IsNullOrWhiteSpace(ux.CompletionPrompt.Message))
-            || (ux.RestartPrompt.Enabled && !ux.RestartPrompt.SilentRestart);
+            || ux.RestartPrompt.Enabled
+            || project.AllSteps().Any(s => s.Step.Enabled && ShowsSomething(s.Step));
     }
+
+    /// <summary>True for a step with a dialog or notification, which the toolkit leaves out of a silent deployment.</summary>
+    private static bool ShowsSomething(Step step)
+    {
+        if (step.Type != "custom")
+        {
+            return StepCatalog.Find(step.Type)?.Command is { } command && IsDialogCommand(command);
+        }
+
+        var script = step.Get("Script");
+        return script.Contains("Show-ADT", StringComparison.OrdinalIgnoreCase)
+            && ScriptSyntax.Parse(script).Tree.Find(
+                a => a is CommandAst call && call.GetCommandName() is { } name && IsDialogCommand(ScriptAnalyzer.NormalizeCommandName(name, out _)),
+                searchNestedScriptBlocks: true) is not null;
+    }
+
+    /// <summary>Every toolkit command that shows something starts with this. The help console isn't part of a deployment.</summary>
+    private static bool IsDialogCommand(string command) =>
+        command.StartsWith("Show-ADT", StringComparison.OrdinalIgnoreCase)
+        && !command.Equals("Show-ADTHelpConsole", StringComparison.OrdinalIgnoreCase);
 
     public static string ProcessesLiteral(IEnumerable<ProcessToClose> processes)
     {

@@ -47,7 +47,7 @@ public sealed class TemplateTests
             welcome.WindowLocation = "TopLeft";
             welcome.CheckDiskSpace = !welcome.CheckDiskSpace;
             var progress = project.Experience.GetProgress(type);
-            progress.Enabled = false;
+            progress.Enabled = true;
             progress.LiveProgress = false;
             progress.WindowLocation = "TopCenter";
             progress.AllowMove = false;

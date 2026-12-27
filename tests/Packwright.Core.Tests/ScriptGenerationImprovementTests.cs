@@ -3,6 +3,7 @@ using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using System.Text;
 using System.Text.Json;
+using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -19,7 +20,8 @@ public class ScriptGenerationImprovementTests
     public void NoGeneratedFunctionHasTheNameOfAnAliasInWindows()
     {
         using var folder = TestPaths.Temp();
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
+        project.Install.Post.Add(StepCatalog.Create("exe", new Dictionary<string, string> { ["FilePath"] = "helper.exe", ["ArgumentList"] = "/S" }));
         var plan = RemovalPlan.For(project);
         string[] scripts =
         [
@@ -28,7 +30,7 @@ public class ScriptGenerationImprovementTests
         ];
         var names = scripts.SelectMany(s => Parser.ParseInput(s, out _, out _).FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: true))
             .Select(f => ((FunctionDefinitionAst)f).Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        Assert.Contains("Remove-InstalledMsix", names);
+        Assert.Superset(new HashSet<string> { "Remove-InstalledMsix", "Invoke-PackwrightMsi", "Invoke-PackwrightProcess", "Update-PackwrightProgress" }, names.ToHashSet());
         File.WriteAllLines(Path.Combine(folder, "names.txt"), names);
         var check = Path.Combine(folder, "Check.ps1");
         File.WriteAllText(check, """

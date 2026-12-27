@@ -484,6 +484,7 @@ internal sealed partial class Importer
     private void ImportSessionTable(HashtableAst table)
     {
         var app = _project.App;
+        var staysSilent = false;
 
         foreach (var (keyAst, valueAst) in table.KeyValuePairs)
         {
@@ -506,7 +507,10 @@ internal sealed partial class Importer
                 case "requireadmin": app.RequireAdmin = value is null || (BoolValue(value) ?? true); break;
                 case "nosessiondetection": _project.Toolkit.NoSessionDetection = value is not null && BoolValue(value) == true; break;
                 case "nooobedetection": _project.Toolkit.NoOobeDetection = value is not null && BoolValue(value) == true; break;
-                case "noprocessdetection": _project.Toolkit.NoProcessDetection = value is not null && BoolValue(value) == true; break;
+                case "noprocessdetection":
+                    _project.Toolkit.NoProcessDetection = value is not null && BoolValue(value) == true;
+                    staysSilent = value is not null && BoolValue(value) == false;
+                    break;
                 case "terminalservermode":
                     if (value is not null && BoolValue(value) is { } tsBool)
                     {
@@ -527,6 +531,11 @@ internal sealed partial class Importer
                     _result.Add(IssueSeverity.Warning, $"The session setting '{key}' isn't available in Packwright and was not imported.");
                     break;
             }
+        }
+
+        if (staysSilent && _project.Experience.ProcessesToClose.Count == 0)
+        {
+            _result.Add(IssueSeverity.Warning, "The script never shows its dialogs, because it lists no apps to close and sets NoProcessDetection to $false. Packwright shows the dialogs a package has, so turn off any that people shouldn't see.");
         }
 
         if (string.Equals(app.InstallTitle.Trim(), app.DefaultInstallTitle, StringComparison.Ordinal))

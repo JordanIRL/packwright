@@ -286,7 +286,7 @@ public class UpgradeRulesTests
     [Fact]
     public void TheCheckRunsBeforeAnyDialogAndTheRemovalAfterAppsAreClosed()
     {
-        var project = Agent(OlderVersionAction.Remove, NewerVersionAction.Skip);
+        var project = Agent(OlderVersionAction.Remove, NewerVersionAction.Skip).WithProgressWindow();
         project.Experience.InstallWelcome.Mode = WelcomeMode.Always;
         project.Install.Pre.Add(StepCatalog.Create("custom", new Dictionary<string, string> { ["Script"] = "Write-ADTLogEntry 'own step'" }));
         var script = ScriptGenerator.Generate(project);

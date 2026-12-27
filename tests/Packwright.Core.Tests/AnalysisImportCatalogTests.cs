@@ -472,7 +472,7 @@ public class AnalysisImportCatalogTests
     [Fact]
     public void CuratedStepsAndRetryWrappersRoundTripThroughScriptImporter()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
         project.Install.Pre.Add(StepCatalog.Create("new-mst", new Dictionary<string, string>
         {
             ["MsiPath"] = "ContosoAgent-2.4.1-x64.msi",
@@ -524,6 +524,7 @@ public class AnalysisImportCatalogTests
 
         var script = ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = "4.2.0" });
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
+        Assert.Matches("Invoke-PackwrightProcess .*-ThrowOnFailure", script);
 
         var imported = ScriptImporter.ImportText(script);
         Assert.Equal(["new-mst"], imported.Project.Install.Pre.Select(s => s.Type));

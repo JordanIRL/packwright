@@ -165,7 +165,7 @@ public sealed class PsadtDialogPreviewTests
         File.WriteAllBytes(defaultLogo, PngSignature);
         File.WriteAllBytes(defaultDarkLogo, PngSignature);
 
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT");
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT").WithProgressWindow();
         project.Toolkit.LanguageOverride = "de";
         project.Toolkit.FluentAccentColor = "0xFF1E6B5A";
         project.Toolkit.FluentAccentColorDark = "0xFF46AE95";
@@ -237,7 +237,7 @@ public sealed class PsadtDialogPreviewTests
         var settings = AppSettings.Load(Path.Combine(temp, "settings"));
 
         using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, library);
-        main.OpenSession(ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT"), path: null);
+        main.OpenSession(ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT").WithProgressWindow(), path: null);
         main.GoToSection("experience");
 
         var exp = Assert.IsType<ExperiencePageViewModel>(main.CurrentPage);
@@ -246,6 +246,47 @@ public sealed class PsadtDialogPreviewTests
         Assert.False(exp.HasRealProgress);
         Assert.True(exp.ShowMockupProgress);
         Assert.Contains("Mockup preview", exp.PreviewStyleSubtitle, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ThePreviewWorkerStaysAwayFromPackwrightsFolderAndPowerShell7sModules()
+    {
+        var start = PsadtDialogPreviewRenderer.WorkerStart(@"C:\Temp\worker.ps1", @"C:\Toolkits\4.2.0", ToolkitUiLayout.V42);
+
+        // The compiler would take .NET's WindowsBase.dll from Packwright's folder instead of .NET Framework's.
+        Assert.Equal(Environment.SystemDirectory, start.WorkingDirectory);
+        Assert.False(File.Exists(Path.Combine(start.WorkingDirectory, "WindowsBase.dll")));
+        Assert.False(start.Environment.ContainsKey("PSModulePath"));
+    }
+
+    [Fact]
+    public void PreviewHeadingSaysSoWhenAPackageShowsNoDialogs()
+    {
+        UiPlatform.Current = new QuietPlatform();
+        using var temp = TestPaths.Temp();
+        var library = new ToolkitLibrary(Path.Combine(temp, "toolkits"));
+        library.Import(TestPaths.CreateToolkit());
+
+        using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, AppSettings.Load(Path.Combine(temp, "settings")), library);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT");
+        main.OpenSession(project, path: null);
+        main.GoToSection("experience");
+
+        var exp = Assert.IsType<ExperiencePageViewModel>(main.CurrentPage);
+        Assert.Equal("No dialogs to preview", exp.PreviewStyleSubtitle);
+
+        var headings = new List<string>();
+        exp.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(exp.PreviewStyleSubtitle))
+            {
+                headings.Add(exp.PreviewStyleSubtitle);
+            }
+        };
+        project.Experience.InstallProgress.Enabled = true;
+        Assert.StartsWith("Mockup preview", headings[^1]);
+        project.Experience.InstallProgress.Enabled = false;
+        Assert.Equal("No dialogs to preview", headings[^1]);
     }
 
     [Fact]
@@ -270,7 +311,7 @@ public sealed class PsadtDialogPreviewTests
         using var renderer = new PsadtDialogPreviewRenderer();
         foreach (var toolkitPath in installed)
         {
-            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT");
+            var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT").WithProgressWindow();
             project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "winword", Description = "Microsoft Word" });
             ExperiencePresets.Apply(project.Experience.InstallWelcome, ExperiencePreset.AlwaysAsk);
             project.Experience.WelcomeCustomMessage = "Need help? Contact IT.";
@@ -347,7 +388,7 @@ public sealed class PsadtDialogPreviewTests
         settings.DefaultToolkitVersion = toolkit.Version;
 
         using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, new ToolkitLibrary());
-        main.OpenSession(ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT"), path: null);
+        main.OpenSession(ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT").WithProgressWindow(), path: null);
         main.GoToSection("experience");
 
         var exp = Assert.IsType<ExperiencePageViewModel>(main.CurrentPage);

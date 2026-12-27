@@ -493,8 +493,7 @@ public class GenerationValidationAuditTests
     [Fact]
     public void UnsetVariablesAreStillFlaggedWhenLiveProgressIsActiveOrWhenSetOnlyInUninstall()
     {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
-        Assert.True(project.Experience.InstallProgress.Enabled);
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi).WithProgressWindow();
         Assert.True(project.Experience.InstallProgress.LiveProgress);
 
         // $target and $logFile exist inside Invoke-PackwrightMsi, and $uninstallOnly is set in Uninstall,

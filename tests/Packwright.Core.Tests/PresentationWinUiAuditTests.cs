@@ -266,10 +266,14 @@ public sealed class PresentationWinUiAuditTests
 
         project.App.Name = "Manual App";
         remPage.RemovalDisplayName = "Manual App";
+
+        // Earlier versions saved remediations with the progress window on, though no page showed it.
+        project.WithProgressWindow();
         Assert.True(app.Vm.ConvertToPackageCommand.CanExecute(null));
         app.Vm.ConvertToPackageCommand.Execute(null);
 
         Assert.False(project.RemediationOnly);
+        Assert.All(Enum.GetValues<DeploymentType>(), type => Assert.False(project.Experience.GetProgress(type).Enabled));
         Assert.Empty(project.Install.Main);
         Assert.Empty(project.Repair.Main);
         Assert.DoesNotContain(app.Vm.Session.Issues, i => i.Message.Contains("ContosoAgent", StringComparison.OrdinalIgnoreCase));

@@ -273,15 +273,17 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public string DefaultBlockExecutionPlaceholder => Psd1Patcher.DefaultBlockExecutionMessage(DeploymentType.Install);
 
-    public string PreviewStyleSubtitle => UsingRealPreview
-        ? (RealPreviewToolkitVersion.Length > 0
-            ? $"PSAppDeployToolkit {RealPreviewToolkitVersion} · Select a dialog to enlarge"
-            : "Real PSAppDeployToolkit preview · Select a dialog to enlarge")
-        : IsRenderingRealPreview
-            ? "Rendering real PSAppDeployToolkit preview…"
-            : !CanRenderRealPreview
-                ? "Mockup preview · Download a toolkit for real dialogs"
-                : "Mockup preview · Real preview unavailable";
+    public string PreviewStyleSubtitle => !Preview.ShowsAnything
+        ? "No dialogs to preview"
+        : UsingRealPreview
+            ? (RealPreviewToolkitVersion.Length > 0
+                ? $"PSAppDeployToolkit {RealPreviewToolkitVersion} · Select a dialog to enlarge"
+                : "Real PSAppDeployToolkit preview · Select a dialog to enlarge")
+            : IsRenderingRealPreview
+                ? "Rendering real PSAppDeployToolkit preview…"
+                : !CanRenderRealPreview
+                    ? "Mockup preview · Download a toolkit for real dialogs"
+                    : "Mockup preview · Real preview unavailable";
 
     public bool CanRenderRealPreview => PsadtDialogPreviewRenderer.CanRenderToolkit(_session.ActiveToolkit?.Path);
 
@@ -908,6 +910,7 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     private void NotifyRealPreviewVisibility()
     {
+        OnPropertyChanged(nameof(PreviewStyleSubtitle));
         OnPropertyChanged(nameof(HasRealWelcome));
         OnPropertyChanged(nameof(ShowMockupWelcome));
         OnPropertyChanged(nameof(HasRealProgress));
@@ -1381,6 +1384,9 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
     [ObservableProperty] public partial string RestartDetail { get; set; } = string.Empty;
 
     [ObservableProperty] public partial bool RestartAllowCancel { get; set; }
+
+    /// <summary>False when the package shows none of these dialogs, as a new package does.</summary>
+    public bool ShowsAnything => IsVisible || ShowProgress || ShowCompletion || ShowRestart;
 
     public bool HasApps => Apps.Count > 0;
 

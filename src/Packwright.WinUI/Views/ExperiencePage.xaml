@@ -904,7 +904,8 @@
                             </StackPanel>
                             <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.PreviewStyleSubtitle, Mode=OneWay}"
                                        TextWrapping="Wrap"
-                                       ToolTipService.ToolTip="{x:Bind Vm.RealPreviewError, Mode=OneWay}" />
+                                       ToolTipService.ToolTip="{x:Bind Vm.RealPreviewError, Mode=OneWay}"
+                                       AutomationProperties.HelpText="{x:Bind Vm.RealPreviewError, Mode=OneWay}" />
                         </StackPanel>
                         <SelectorBar x:Name="PreviewThemeBar" Grid.Column="1" SelectionChanged="OnPreviewThemeSelected" VerticalAlignment="Center">
                             <SelectorBarItem Text="Light" Tag="Light" />

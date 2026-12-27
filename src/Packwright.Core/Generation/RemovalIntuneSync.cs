@@ -712,7 +712,6 @@ internal static class RemovalIntuneSync
         {
             if ($ProfileOwner -or !$elevated) { return }
 
-            $stagePath = $null
             $taskId = $null
             $scheduler = $null
             $root = $null
@@ -805,10 +804,6 @@ internal static class RemovalIntuneSync
                 if ($taskId)
                 {
                     Remove-IntuneSyncArtifact -TaskName $taskId
-                }
-                elseif ($stagePath -and (Test-Path -LiteralPath $stagePath -ErrorAction SilentlyContinue))
-                {
-                    try { Remove-Item -LiteralPath $stagePath -Recurse -Force -ErrorAction SilentlyContinue } catch { }
                 }
             }
             finally

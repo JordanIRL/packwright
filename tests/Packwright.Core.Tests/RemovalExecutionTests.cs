@@ -566,7 +566,7 @@ public class RemovalExecutionTests
         var detect = RemovalRemediation.DetectionScript(project, plan);
         Assert.DoesNotContain("$ProfileOwner", detect);
         Assert.DoesNotContain("$CleanupOnly", detect);
-        Assert.Contains("-File $PSCommandPath @forwardArgs", detect);
+        Assert.Matches(@"-File \$PSCommandPath\r?\n", detect);
         Assert.Contains("function Get-InstalledMsix", detect);
 
         // Verify multiline literals never emit raw line breaks.

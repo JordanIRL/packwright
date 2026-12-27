@@ -263,8 +263,11 @@ public class GenerationReliabilityTests
             Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
             Assert.True(script.All(c => c < 128), "Remediation scripts must remain pure 7-bit ASCII.");
             Assert.DoesNotContain("-File $PSCommandPath @PSBoundParameters", script);
-            Assert.Contains("-File $PSCommandPath @forwardArgs", script);
         }
+
+        // Only Remediate.ps1 has parameters to pass on.
+        Assert.Contains("-File $PSCommandPath @forwardArgs", remediate);
+        Assert.DoesNotContain("forwardArgs", detect);
 
         // Verify the exact argument forwarding logic for switch and string parameters.
         const string forwardTest = """

@@ -1130,20 +1130,7 @@ public static class RemovalRemediation
         if ([System.Environment]::Is64BitOperatingSystem -and ![System.Environment]::Is64BitProcess)
         {
             $powerShell = Join-Path -Path $env:WINDIR -ChildPath 'SysNative\WindowsPowerShell\v1.0\powershell.exe'
-            $forwardArgs = [System.Collections.Generic.List[string]]::new()
-            foreach ($entry in $PSBoundParameters.GetEnumerator())
-            {
-                if ($entry.Value -is [System.Management.Automation.SwitchParameter])
-                {
-                    if ($entry.Value.IsPresent) { $forwardArgs.Add("-$($entry.Key)") }
-                }
-                else
-                {
-                    $forwardArgs.Add("-$($entry.Key)")
-                    $forwardArgs.Add([string]$entry.Value)
-                }
-            }
-            & $powerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath @forwardArgs
+            & $powerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath
             exit $LASTEXITCODE
         }
 
@@ -1632,34 +1619,30 @@ public static class RemovalRemediation
             $targets = Get-Variable -Name msixPackages -ValueOnly -ErrorAction SilentlyContinue
             if (!$targets -or @($targets).Count -eq 0) { return }
 
-            $isProfileTask = [bool](Get-Variable -Name ProfileOwner -ValueOnly -ErrorAction SilentlyContinue)
             $provisionedList = $null
             $provisionedFamilies = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-            if (!$isProfileTask)
+            try
             {
-                try
+                $provisionedList = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
+                foreach ($provItem in $provisionedList)
                 {
-                    $provisionedList = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
-                    foreach ($provItem in $provisionedList)
-                    {
-                        # A provisioned bundle has another version and architecture in its name than the copies people get, so
-                        # only the parts that make up the package family are compared: the name and the publisher's ID.
-                        $parts = ([string]$provItem.PackageName).Split('_')
-                        if ($parts.Count -ge 2) { $null = $provisionedFamilies.Add("$($parts[0])_$($parts[-1])") }
-                    }
+                    # A provisioned bundle has another version and architecture in its name than the copies people get, so
+                    # only the parts that make up the package family are compared: the name and the publisher's ID.
+                    $parts = ([string]$provItem.PackageName).Split('_')
+                    if ($parts.Count -ge 2) { $null = $provisionedFamilies.Add("$($parts[0])_$($parts[-1])") }
                 }
-                catch
+            }
+            catch
+            {
+                if ($scope -eq 'All')
                 {
-                    if ($scope -eq 'All')
-                    {
-                        $scanProblems.Add("Could not enumerate provisioned MSIX packages: $($_.Exception.Message)")
-                    }
+                    $scanProblems.Add("Could not enumerate provisioned MSIX packages: $($_.Exception.Message)")
                 }
             }
 
             try
             {
-                $installed = if ($isProfileTask) { @(Get-AppxPackage -ErrorAction Stop) } else { @(Get-AppxPackage -AllUsers -ErrorAction Stop) }
+                $installed = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
                 foreach ($pkg in $installed)
                 {
                     $matched = $false
@@ -1669,7 +1652,7 @@ public static class RemovalRemediation
                     }
                     if (!$matched) { continue }
 
-                    if ($scope -eq 'User' -and !$isProfileTask)
+                    if ($scope -eq 'User')
                     {
                         if ($pkg.PackageFamilyName -and $provisionedFamilies.Contains([string]$pkg.PackageFamilyName)) { continue }
                         foreach ($userInfo in @($pkg.PackageUserInformation))
@@ -1691,7 +1674,7 @@ public static class RemovalRemediation
                     else
                     {
                         $userSids = [System.Collections.Generic.List[string]]::new()
-                        if (!$isProfileTask -and $pkg.PSObject.Properties['PackageUserInformation'])
+                        if ($pkg.PSObject.Properties['PackageUserInformation'])
                         {
                             foreach ($userInfo in @($pkg.PackageUserInformation))
                             {
@@ -1706,7 +1689,7 @@ public static class RemovalRemediation
                             Version = [string]$pkg.Version
                             PackageFullName = [string]$pkg.PackageFullName
                             Kind = 'Appx'
-                            Scope = if ($isProfileTask) { 'User' } else { 'AllUsers' }
+                            Scope = 'AllUsers'
                             UserSid = $null
                             UserSids = $userSids.ToArray()
                         }
@@ -1715,7 +1698,7 @@ public static class RemovalRemediation
             }
             catch { $scanProblems.Add("Could not enumerate MSIX packages: $($_.Exception.Message)") }
 
-            if ($scope -eq 'All' -and !$isProfileTask -and $null -ne $provisionedList)
+            if ($scope -eq 'All' -and $null -ne $provisionedList)
             {
                 foreach ($prov in $provisionedList)
                 {
@@ -2251,15 +2234,10 @@ public static class RemovalRemediation
                         }
                     }
                 }
-                elseif ($Package.UserSid)
+                else
                 {
                     Write-Log "Removing MSIX package $($Package.PackageFullName) for user $($Package.UserSid)"
                     $null = Remove-AppxPackage -Package $Package.PackageFullName -User $Package.UserSid -ErrorAction Stop
-                }
-                else
-                {
-                    Write-Log "Removing MSIX package $($Package.PackageFullName)"
-                    $null = Remove-AppxPackage -Package $Package.PackageFullName -ErrorAction Stop
                 }
                 return $true
             }
@@ -2498,24 +2476,8 @@ public static class RemovalRemediation
 
         function Remove-StartupEntry($Hive, [System.String]$Folder)
         {
-            $run = "$($Hive.Root)\Software\Microsoft\Windows\CurrentVersion\Run"
-            if (!(Test-Path -LiteralPath $run -ErrorAction SilentlyContinue)) { return }
-            $runKey = $null
-            $writableKey = $false
-            if ($Hive.Root -eq 'Registry::HKEY_CURRENT_USER')
-            {
-                $runKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
-                $writableKey = $null -ne $runKey
-            }
-            elseif ($Hive.Root -match '^Registry::HKEY_USERS\\(.+)$')
-            {
-                $runKey = [Microsoft.Win32.Registry]::Users.OpenSubKey("$($Matches[1])\Software\Microsoft\Windows\CurrentVersion\Run", $true)
-                $writableKey = $null -ne $runKey
-            }
-            else
-            {
-                $runKey = Get-Item -LiteralPath $run -ErrorAction SilentlyContinue
-            }
+            # This runs as the profile's owner, so it's their own key.
+            $runKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
             if (!$runKey) { return }
             try
             {
@@ -2528,14 +2490,7 @@ public static class RemovalRemediation
                         $exePath = Expand-CopyPath -Path (Split-Command $data).FilePath -Hive $Hive
                         if ($exePath -and $exePath.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase))
                         {
-                            if ($writableKey -and $runKey -is [Microsoft.Win32.RegistryKey])
-                            {
-                                $runKey.DeleteValue($valueName, $false)
-                            }
-                            else
-                            {
-                                Remove-ItemProperty -LiteralPath $run -Name $valueName -ErrorAction Stop
-                            }
+                            $runKey.DeleteValue($valueName, $false)
                             Write-Log "Removed the startup entry $valueName"
                         }
                     }

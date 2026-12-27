@@ -380,7 +380,6 @@ public static class RemovalRemediation
                         Remove-EmptyLeftover
                     }
 
-                    $ranOfflineProfile = $false
                     foreach ($hive in $hives)
                     {
                         $inProfile = @($copies | Where-Object { $_.Hive -and $_.Hive.Sid -eq $hive.Sid })
@@ -399,7 +398,6 @@ public static class RemovalRemediation
                             Dismount-UserHive -Hives @($hive)
                             if ($hive.Loaded) { $failed += $inProfile.Count; continue }
                         }
-                        $wasOffline = !$hive.Root
                         $ok = if ($inProfile.Count -gt 1)
                         {
                             Invoke-ProfileRemoval -Hive $hive -CleanupOnly:$onlyCleanup -CopyCount $inProfile.Count
@@ -408,7 +406,6 @@ public static class RemovalRemediation
                         {
                             Invoke-ProfileRemoval -Hive $hive -CleanupOnly:$onlyCleanup
                         }
-                        if ($wasOffline) { $ranOfflineProfile = $true }
                         if ($ok)
                         {
                             $removed += $inProfile.Count
@@ -420,13 +417,7 @@ public static class RemovalRemediation
                         else
                         {
                             $failed += $inProfile.Count
-                            Write-Log "User removal could not be verified for $($hive.Sid). Retry on the next run."
                         }
-                    }
-                    if ($ranOfflineProfile)
-                    {
-                        # Allow the User Profile Service a brief pause to finish unloading an S4U hive before rescanning.
-                        Start-Sleep -Seconds 2
                     }
                     $remaining = @(Get-InstalledCopy -Hives $hives)
                     if ($msixPackages.Count -gt 0)
@@ -718,8 +709,9 @@ public static class RemovalRemediation
         {
             sb.AppendLine("  PC-wide uninstallers must be protected against replacement by ordinary users.");
         }
-        sb.AppendLine("  Each profile uses a temporary task with its owner's limited permissions. If Windows cannot start");
-        sb.AppendLine("  that session, the next scheduled check can retry while the app remains registered.");
+        sb.AppendLine("  Each profile uses a temporary task with its owner's limited permissions, which works only while they");
+        sb.AppendLine("  are signed in. Until then the script reports that it is waiting. The next run while they are signed");
+        sb.AppendLine("  in removes their copy. Leftovers of a PC-wide copy stay in the profile of someone who is signed out.");
         sb.AppendLine("  The script retries a busy Windows Installer twice. It checks for remaining registrations before");
         sb.AppendLine("  cleanup and reports incomplete removal if a copy remains or a check fails.");
         if (plan.RestartIntuneAfterRemoval)

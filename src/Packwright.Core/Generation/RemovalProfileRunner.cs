@@ -1,6 +1,6 @@
 namespace Packwright.Core.Generation;
 
-/// <summary>Runs the profile branch of Remediate.ps1 as its owner, never as the Intune service.</summary>
+/// <summary>Runs the profile branch of Remediate.ps1 as its owner, never as the Intune service. That takes them being signed in.</summary>
 internal static class RemovalProfileRunner
 {
     public const string Script = """
@@ -53,9 +53,9 @@ internal static class RemovalProfileRunner
                 {
                     try
                     {
-                        if ($task.Name -notmatch '\A(Packwright-Remove-[0-9a-f]{32})-[23]\z') { continue }
+                        if ($task.Name -notmatch '\APackwright-Remove-[0-9a-f]{32}\z') { continue }
                         if ($task.State -eq 4) { continue }
-                        $stageDir = Join-Path $programFiles $Matches[1]
+                        $stageDir = Join-Path $programFiles $task.Name
                         $stageItem = Get-Item -LiteralPath $stageDir -Force -ErrorAction SilentlyContinue
                         if (!$stageItem -or $stageItem.LastWriteTimeUtc -lt $cutoff)
                         {
@@ -100,6 +100,17 @@ internal static class RemovalProfileRunner
                 return $false
             }
 
+            # Windows runs something as someone else without their password only while they're signed in. Their part of the
+            # registry is loaded then, so without it there's nothing to try.
+            $waiting = if ($CleanupOnly) { "User $sid isn't signed in, so what the app left in their profile stays." }
+            else { "Waiting for user $sid to sign in. The next run while they're signed in removes their copy." }
+            if (!(Test-Path -LiteralPath "Registry::HKEY_USERS\$sid"))
+            {
+                Write-Log $waiting
+                Add-FailureReason $waiting
+                return $false
+            }
+
             Clear-StaleProfileRunnerStage
 
             $ErrorActionPreference = 'Stop'
@@ -138,112 +149,81 @@ internal static class RemovalProfileRunner
                 if ($CleanupOnly) { $arguments += ' -CleanupOnly' }
                 $action.Arguments = $arguments
 
-                # Demand-start only. Try the interactive session first, then a passwordless
-                # local S4U logon if no session was available. Never retry a failed uninstall here.
-                $sessionErrors = @(0x80041320L, 0x80070520L, 0x800704DDL, 0x80070569L, 0x80070533L, 0x80070534L, 0x80070775L)
-                $lastSessionError = $null
-                foreach ($mode in 3, 2)
+                # Demand-start only, in the person's own session. Never retry a failed uninstall here.
+                $notSignedIn = @(0x80041320L, 0x80070520L, 0x800704DDL)
+                $task = $null
+                try
                 {
-                    $task = $null
-                    $submitted = $false
-                    $name = "$id-$mode"
-                    try
+                    $definition.Principal.LogonType = 3  # TASK_LOGON_INTERACTIVE_TOKEN
+                    # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. Only System and admins can change the task.
+                    $task = $root.RegisterTaskDefinition($id, $definition, 18, $sid, $null, 3, 'D:P(A;;GA;;;SY)(A;;GA;;;BA)')
+                    $before = $task.LastRunTime
+                    $running = $task.Run($null)
+                    if ($running -and [System.Runtime.InteropServices.Marshal]::IsComObject($running))
                     {
-                        $definition.Principal.LogonType = $mode
-                        # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. Only System and admins can change the task.
-                        $task = $root.RegisterTaskDefinition($name, $definition, 18, $sid, $null, $mode, 'D:P(A;;GA;;;SY)(A;;GA;;;BA)')
-                        $before = $task.LastRunTime
-                        $running = $task.Run($null)
-                        if ($running -and [System.Runtime.InteropServices.Marshal]::IsComObject($running))
+                        try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($running) } catch { }
+                    }
+                    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                    do
+                    {
+                        Start-Sleep -Milliseconds 500
+                        $state = $task.State
+                        if ($state -in 0, 1) { throw "The profile task can't start (state $state)." }
+                        if ($state -eq 3)  # Ready again
                         {
-                            try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($running) } catch { }
-                        }
-                        $submitted = $true
-                        $timer = [System.Diagnostics.Stopwatch]::StartNew()
-                        do
-                        {
-                            Start-Sleep -Milliseconds 500
-                            $state = $task.State
-                            if ($state -in 0, 1) { break }  # Unknown or Disabled
-                            if ($state -eq 3)  # Ready again
+                            $started = $task.LastRunTime -gt $before
+                            $status = $task.LastTaskResult
+                            if ($null -eq $status) { throw 'No task result was available.' }
+                            $result = [long]$status -band 4294967295L
+                            if ($result -in $notSignedIn) { break }
+                            if ($started -and $result -notin 0x41301, 0x41303, 0x41325)
                             {
-                                $started = $task.LastRunTime -gt $before
-                                $status = $task.LastTaskResult
-                                if ($null -eq $status) { throw 'No task result was available.' }
-                                $result = [long]$status -band 4294967295L
-                                if ($result -in $sessionErrors)
+                                if ($result -eq 3)
                                 {
-                                    $lastSessionError = '0x{0:X8}' -f $result
-                                    Write-Log "Profile task for $sid (logon type $mode) could not start session ($lastSessionError)."
-                                    break
+                                    $msg = "Profile task for $sid did not run because the user's token is still elevated (for example UAC is disabled or this is the built-in Administrator account)."
+                                    Write-Log $msg
+                                    Add-FailureReason $msg
                                 }
-                                if ($started -and $result -notin 0x41301, 0x41303, 0x41325)
+                                else
                                 {
-                                    if ($result -eq 3)
-                                    {
-                                        $msg = "Profile task for $sid did not run because the user's token is still elevated (for example UAC is disabled or this is the built-in Administrator account)."
-                                        Write-Log $msg
-                                        Add-FailureReason $msg
-                                    }
-                                    else
-                                    {
-                                        Write-Log "Profile task for $sid finished with code $result."
-                                        if ($result -ne 0) { Add-FailureReason "Profile task for $sid exited with code $result." }
-                                    }
-                                    return ($result -eq 0)
+                                    Write-Log "Profile task for $sid finished with code $result."
+                                    if ($result -ne 0) { Add-FailureReason "Profile task for $sid exited with code $result." }
                                 }
-                                if (!$started -and $timer.Elapsed.TotalSeconds -ge 15) { break }
+                                return ($result -eq 0)
                             }
-                        } while ($timer.Elapsed.TotalMinutes -lt $limitMinutes)
+                            # The registry can be loaded without a session, for a service or a task of theirs.
+                            if (!$started -and $timer.Elapsed.TotalSeconds -ge 15) { break }
+                        }
+                    } while ($timer.Elapsed.TotalMinutes -lt $limitMinutes)
 
-                        if ($task.State -in 2, 4)
+                    $stillRunning = $task.State -in 2, 4
+                    if ($stillRunning -or $timer.Elapsed.TotalMinutes -ge $limitMinutes)
+                    {
+                        if ($stillRunning)
                         {
                             $null = $task.Stop(0)
                             Start-Sleep -Milliseconds 500
-                            Write-Log "Profile task for $sid timed out after $limitMinutes minutes."
-                            Add-FailureReason "Profile task for $sid timed out after $limitMinutes minutes."
-                            return $false
                         }
+                        Write-Log "Profile task for $sid timed out after $limitMinutes minutes."
+                        Add-FailureReason "Profile task for $sid timed out after $limitMinutes minutes."
+                        return $false
                     }
-                    catch
+                }
+                catch
+                {
+                    if (([long]$_.Exception.GetBaseException().HResult -band 4294967295L) -notin $notSignedIn) { throw }
+                }
+                finally
+                {
+                    if ($task)
                     {
-                        Write-Log "Profile task for $sid (logon type $mode) failed: $($_.Exception.Message)"
-                        if ($submitted)
-                        {
-                            Add-FailureReason "Profile task for $sid failed: $($_.Exception.Message)"
-                            return $false
-                        }
-                        $lastSessionError = if ($_.Exception -and $_.Exception.HResult)
-                        {
-                            '0x{0:X8}' -f ([long]$_.Exception.HResult -band 4294967295L)
-                        }
-                        else
-                        {
-                            $_.Exception.Message
-                        }
-                    }
-                    finally
-                    {
-                        if ($task)
-                        {
-                            try { $null = $root.DeleteTask($name, 0) } catch { }
-                            try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($task) } catch { }
-                        }
+                        try { $null = $root.DeleteTask($id, 0) } catch { }
+                        try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($task) } catch { }
                     }
                 }
 
-                if ($sid -like 'S-1-12-1-*')
-                {
-                    $msg = "Could not start a limited session for Entra ID user $sid while signed out (last error: $lastSessionError). Retry when the user is signed in."
-                    Write-Log $msg
-                    Add-FailureReason $msg
-                }
-                else
-                {
-                    $msg = "Could not start a limited session for $sid$(if ($lastSessionError) { " ($lastSessionError)" }). Retry at the next check."
-                    Write-Log $msg
-                    Add-FailureReason $msg
-                }
+                Write-Log $waiting
+                Add-FailureReason $waiting
                 return $false
             }
             catch

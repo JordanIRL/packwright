@@ -596,6 +596,68 @@ public class RemovalExecutionTests
             found);
     }
 
+    /// <summary>Only System may start the task, so the check for that, the task service and the folder for the script are played here.</summary>
+    [Fact]
+    public void ACopyInTheProfileOfSomeoneWhoIsSignedOutWaitsForThem()
+    {
+        var project = Project();
+        var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+        var run = Parser.ParseInput(script, out _, out _).FindAll(a => a is FunctionDefinitionAst { Name: "Invoke-ProfileRemoval" }, true).Single().Extent.Text;
+        using var folder = TestPaths.Temp();
+        File.WriteAllText(Path.Combine(folder, "self.ps1"), "# the script");
+        run = run.Replace("![System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem", "$false", StringComparison.Ordinal)
+            .Replace("([Environment]::GetFolderPath('ProgramFiles'))", $"'{folder}'", StringComparison.Ordinal)
+            .Replace("$PSCommandPath", $"'{Path.Combine(folder, "self.ps1")}'", StringComparison.Ordinal);
+        using var ps = Shell(script);
+
+        var output = Run(ps, run + "\n" + """
+            Microsoft.PowerShell.Management\Remove-Item Function:\Join-Path -ErrorAction SilentlyContinue
+            $sid = 'S-1-5-21-1-2-3-1001'; $staging = 'STAGING'
+            function Clear-StaleProfileRunnerStage { }
+            function Set-Acl { }
+            function Test-Path($LiteralPath) { $LiteralPath -eq "Registry::HKEY_USERS\$sid" -and $signedIn }
+            function New-Object([string]$ComObject) {
+                $definition = [pscustomobject]@{ Principal = [pscustomobject]@{ UserId = ''; RunLevel = 1; LogonType = 0 }; Settings = [pscustomobject]@{ DisallowStartIfOnBatteries = $true; StopIfGoingOnBatteries = $true; ExecutionTimeLimit = '' }; Actions = [pscustomobject]@{} }
+                $definition.Actions | Add-Member ScriptMethod Create { [pscustomobject]@{ Path = ''; Arguments = '' } }
+                $root = [pscustomobject]@{}
+                $root | Add-Member ScriptMethod RegisterTaskDefinition { param($name, $definition, $flags, $user, $password, $logon)
+                    $script:registered.Add("$user logon=$logon level=$($definition.Principal.RunLevel) folder=$([IO.Directory]::Exists("$staging\$name"))"); $script:name = $name
+                    if ($outcome -eq 'denied') { throw [System.UnauthorizedAccessException]::new('Access is denied.') }
+                    $task = [pscustomobject]@{ LastRunTime = [datetime]'2026-01-01'; LastTaskResult = 0; State = 3 }
+                    $task | Add-Member ScriptMethod Run { if ($outcome -eq 'no session') { throw [System.Runtime.InteropServices.COMException]::new('The user is not logged on.', [int]0x80041320) }; $this.LastRunTime = [datetime]'2026-01-02'; $this.LastTaskResult = $outcome } -PassThru }
+                $root | Add-Member ScriptMethod DeleteTask { param($name) if ($name -eq $script:name) { $script:deleted++ } }
+                $service = [pscustomobject]@{}
+                $service | Add-Member ScriptMethod Connect { }
+                $service | Add-Member ScriptMethod GetFolder { $root }.GetNewClosure()
+                $service | Add-Member ScriptMethod NewTask { $definition }.GetNewClosure()
+                $service
+            }
+            foreach ($case in @(($false, 0), ($true, 'no session'), ($true, -2147216608), ($true, 0), ($true, 5), ($true, 'denied'))) {
+                $signedIn, $outcome = $case
+                $script:registered = [System.Collections.Generic.List[string]]::new(); $script:deleted = 0; $failureReasons.Clear()
+                $ok = Invoke-ProfileRemoval -Hive ([pscustomobject]@{ Sid = $sid })
+                "signed in=$signedIn outcome=$outcome -> $ok; tasks: $($registered -join ','); deleted: $deleted; $($failureReasons -join ' | ')"
+            }
+            $signedIn = $false; $failureReasons.Clear()
+            "leftovers only -> $(Invoke-ProfileRemoval -Hive ([pscustomobject]@{ Sid = $sid }) -CleanupOnly); $($failureReasons -join ' | ')"
+            """.Replace("STAGING", folder, StringComparison.Ordinal));
+
+        const string waiting = "Waiting for user S-1-5-21-1-2-3-1001 to sign in. The next run while they're signed in removes their copy.";
+        const string task = "S-1-5-21-1-2-3-1001 logon=3 level=0 folder=True";
+        Assert.Equal(
+            [
+                $"signed in=False outcome=0 -> False; tasks: ; deleted: 0; {waiting}",
+                $"signed in=True outcome=no session -> False; tasks: {task}; deleted: 1; {waiting}",
+                $"signed in=True outcome=-2147216608 -> False; tasks: {task}; deleted: 1; {waiting}",
+                $"signed in=True outcome=0 -> True; tasks: {task}; deleted: 1; ",
+                $"signed in=True outcome=5 -> False; tasks: {task}; deleted: 1; Profile task for S-1-5-21-1-2-3-1001 exited with code 5.",
+                $"signed in=True outcome=denied -> False; tasks: {task}; deleted: 0; Could not run profile removal for S-1-5-21-1-2-3-1001: Exception calling \"RegisterTaskDefinition\" with \"7\" argument(s): \"Access is denied.\"",
+                "leftovers only -> False; User S-1-5-21-1-2-3-1001 isn't signed in, so what the app left in their profile stays.",
+            ],
+            output);
+        Assert.Equal(["self.ps1"], Directory.GetFileSystemEntries(folder).Select(Path.GetFileName));
+    }
+
     [Fact]
     public void ProfileRunnerIntuneSyncAndLogRotationUseHardenedBehaviour()
     {
@@ -607,8 +669,7 @@ public class RemovalExecutionTests
         // Profile runner hardening.
         Assert.DoesNotContain("-ExecutionPolicy RemoteSigned", script);
         Assert.Contains("-ExecutionPolicy Bypass -File", script);
-        Assert.Contains("0x80070569L", script);
-        Assert.Contains("0x80070533L", script);
+        Assert.Contains("0x80041320L", script);
         Assert.Contains("0x41325", script);
         Assert.Contains("function Clear-StaleProfileRunnerStage", script);
 

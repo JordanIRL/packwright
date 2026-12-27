@@ -245,17 +245,9 @@ public sealed class PackagingPublishImprovementTests
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(launch.Command));
 
         // Verify WrapperScript propagates child exit code 7 in real Windows PowerShell.
-        using (var proc = Process.Start(new ProcessStartInfo
-        {
-            FileName = launch.Start.FileName,
-            Arguments = string.Join(' ', launch.Start.ArgumentList.Select(a => $"\"{a}\"")),
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        })!)
-        {
-            await proc.WaitForExitAsync();
-            Assert.Equal(7, proc.ExitCode);
-        }
+        var modules = TestPaths.NewTempDirectory();
+        StandInGraphModule.AddTo(modules, GraphSignIn.ModuleVersion);
+        Assert.Equal(7, await StandInGraphModule.RunAsync(launch, modules));
 
         // Lock folder\Publish-Result.json so RunAsync uses a temp file, and verify the temp file is cleaned up.
         var lockedResultPath = Path.Combine(folder, IntunePublisher.ResultName);

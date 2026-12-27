@@ -194,8 +194,8 @@ public static class IntunePublisher
 
     /// <summary>
     /// Starts Windows PowerShell in a window of its own, so the administrator signs in and follows the upload there.
-    /// If the script can't start, for example without the Microsoft.Graph.Authentication module, the error still
-    /// reaches <paramref name="resultPath"/>.
+    /// The Microsoft.Graph.Authentication module is loaded first, and installed if this PC has no copy. If the script can't
+    /// start, the error still reaches <paramref name="resultPath"/>.
     /// </summary>
     public static PublishLaunch CreateLaunch(string intuneFolder, PackageProject project, string resultPath) =>
         CreateLaunch(intuneFolder, ScriptName, Parameters(project), AppTitle(project), resultPath);
@@ -227,6 +227,8 @@ public static class IntunePublisher
             start.ArgumentList.Add(argument);
         }
 
+        // Started from PowerShell 7, Packwright has that version's module folders, and Windows PowerShell can't load those modules.
+        start.Environment.Remove("PSModulePath");
         return new PublishLaunch(start, script, resultPath, command);
     }
 
@@ -235,8 +237,12 @@ public static class IntunePublisher
         $global:LASTEXITCODE = 0
         $resultPath = {{Ps.SingleQuote(resultPath)}}
         try { $Host.UI.RawUI.WindowTitle = {{Ps.SingleQuote(title)}} } catch { }
+
+        {{GraphSignIn.ImportModuleFunction}}
+
         try
         {
+            Import-PackwrightGraphModule
             & {{Ps.SingleQuote(scriptPath)}} -ResultPath $resultPath{{Arguments(parameters)}}
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
         }

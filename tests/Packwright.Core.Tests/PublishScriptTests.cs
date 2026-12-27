@@ -541,7 +541,7 @@ public class PublishScriptTests
         var folder = TestPaths.NewTempDirectory();
         File.WriteAllText(Path.Combine(folder, IntunePublisher.ScriptName), """
             param([string]$SupersedeAppId, [switch]$UninstallPreviousVersion, [switch]$CopyAssignments, [string]$ResultPath)
-            throw "The script needs the Microsoft.Graph.Authentication module. Packwright passed: $SupersedeAppId $CopyAssignments"
+            throw "The script stopped. Packwright passed: $SupersedeAppId $CopyAssignments"
             """);
         var project = GeneratorTests.RichProject();
         project.Publishing.History.Add(new PublishedApp { TenantId = "tenant-1", AppId = "5aebf22d-5389-427e-b2a2-a47f3947287a", BuildId = Guid.NewGuid(), PublishedAt = DateTimeOffset.Now });
@@ -555,13 +555,132 @@ public class PublishScriptTests
 
         using (var ps = PowerShell.Create(state))
         {
-            ps.AddScript(launch.Command);
+            ps.AddScript($"Import-Module -Name '{StandInGraphModule.AddTo(TestPaths.NewTempDirectory(), GraphSignIn.ModuleVersion)}'").AddStatement().AddScript(launch.Command);
             ps.Invoke();
         }
 
         var result = PublishResult.Read(resultPath)!;
         Assert.False(result.Succeeded);
-        Assert.Equal("The script needs the Microsoft.Graph.Authentication module. Packwright passed: 5aebf22d-5389-427e-b2a2-a47f3947287a True", result.Error);
+        Assert.Equal("The script stopped. Packwright passed: 5aebf22d-5389-427e-b2a2-a47f3947287a True", result.Error);
+    }
+
+    [Theory]
+    [InlineData("2.40.0", null, "2.40.0")]
+    [InlineData(null, "2.41.0", "2.41.0")]
+    [InlineData("2.25.0", null, "99.0.0")]
+    [InlineData(null, null, "99.0.0")]
+    public async Task PublishingFindsTheGraphModuleInWindowsPowerShellThenInPowerShell7(string? onModulePath, string? inDocuments, string used)
+    {
+        var modules = TestPaths.NewTempDirectory();
+        if (onModulePath is not null)
+        {
+            StandInGraphModule.AddTo(modules, onModulePath);
+        }
+
+        // Install-Module puts modules here even on a PC whose PSModulePath leaves the folder out.
+        var documents = TestPaths.NewTempDirectory();
+        if (inDocuments is not null)
+        {
+            StandInGraphModule.AddTo(Path.Combine(documents, "WindowsPowerShell", "Modules"), inDocuments);
+        }
+
+        var programFiles = TestPaths.NewTempDirectory();
+        StandInGraphModule.AddTo(Path.Combine(programFiles, "PowerShell", "Modules"), "99.0.0");
+        var folder = TestPaths.NewTempDirectory();
+        File.WriteAllText(Path.Combine(folder, RemovalRemediation.PublishFile), GraphSignIn.Requires + """
+
+            param([string]$ResultPath)
+            $version = [string](Get-Module -Name Microsoft.Graph.Authentication).Version
+            [System.IO.File]::WriteAllText($ResultPath, (ConvertTo-Json -InputObject @{ scriptId = $version }))
+            """);
+
+        var result = await IntunePublisher.RunRemediationAsync(folder, new PackageProject(), (launch, _) => StandInGraphModule.RunAsync(launch, modules, (documents, programFiles)));
+
+        Assert.Null(result.Error);
+        Assert.Equal(used, result.ScriptId);
+    }
+
+    /// <summary>Publishes on a PC without a working copy of the module, where installing and loading one do what the arguments say.</summary>
+    private static (PublishResult? Result, List<string> Calls, List<string> Searched) PublishWithoutTheGraphModule(string installModule = "", string importModule = "", bool hasCopy = false)
+    {
+        var folder = TestPaths.NewTempDirectory();
+        File.WriteAllText(Path.Combine(folder, RemovalRemediation.PublishFile), """
+            param([string]$ResultPath)
+            $global:calls.Add('publish')
+            [System.IO.File]::WriteAllText($ResultPath, '{"scriptId":"rem-1"}')
+            """);
+        var resultPath = Path.Combine(folder, "result.json");
+        var launch = IntunePublisher.CreateRemediationLaunch(folder, new PackageProject(), resultPath);
+        var state = InitialSessionState.CreateDefault2();
+        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        var calls = new List<string>();
+        var searched = new List<string>();
+
+        using var ps = PowerShell.Create(state);
+        ps.Runspace.SessionStateProxy.SetVariable("calls", calls);
+        ps.Runspace.SessionStateProxy.SetVariable("searched", searched);
+        ps.Runspace.SessionStateProxy.SetVariable("hasCopy", hasCopy);
+        ps.AddScript($$"""
+            function global:Get-Module
+            {
+                if ($args -notcontains '-ListAvailable') { return }
+                $global:searched.AddRange([string[]]$env:PSModulePath.Split(';'))
+                if ($global:hasCopy) { [pscustomobject]@{ Version = [version]'2.40.0'; Path = 'C:\Modules\Graph.psd1'; ModuleBase = 'C:\Modules' } }
+            }
+
+            function global:Get-PackageProvider { }
+            function global:Install-PackageProvider { $global:calls.Add("provider $args") }
+            function global:Install-Module { $global:calls.Add("module $args"); {{installModule}}; $global:hasCopy = $true }
+            function global:Import-Module { $global:calls.Add('import'); {{importModule}} }
+            """).AddStatement().AddScript(launch.Command);
+        ps.Invoke();
+        return (PublishResult.Read(resultPath), calls, searched);
+    }
+
+    [Fact]
+    public void PublishingInstallsTheGraphModuleForTheUserWhenThePcHasNoCopy()
+    {
+        var (result, calls, searched) = PublishWithoutTheGraphModule();
+
+        Assert.True(result!.Succeeded);
+        Assert.Equal(4, calls.Count);
+        Assert.StartsWith("provider -Name NuGet", calls[0]);
+        Assert.StartsWith("module -Name Microsoft.Graph.Authentication", calls[1]);
+        Assert.All(calls.Take(2), call => Assert.Contains("-Scope CurrentUser -Force", call));
+        Assert.Equal(["import", "publish"], calls.Skip(2));
+        Assert.All(searched.Where(folder => folder.Length > 0), folder => Assert.True(Path.IsPathFullyQualified(folder), folder));
+    }
+
+    [Fact]
+    public void PublishingSaysWhatToDoWhenTheGraphModuleCannotBeInstalled()
+    {
+        var (result, calls, _) = PublishWithoutTheGraphModule(installModule: "throw 'The PowerShell Gallery is not available.'");
+
+        Assert.DoesNotContain("publish", calls);
+        Assert.False(result!.Succeeded);
+        Assert.Contains("The PowerShell Gallery is not available.", result.Error);
+        Assert.Contains("Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser", result.Error);
+    }
+
+    [Theory]
+    [InlineData("throw 'The PowerShell Gallery is not available.'", "Couldn't install the Microsoft.Graph.Authentication module")]
+    [InlineData("", "is installed, but Windows PowerShell can't load it")]
+    public void PublishingSaysWhyACopyOfTheGraphModuleDoesNotLoad(string installModule, string problem)
+    {
+        var (result, calls, _) = PublishWithoutTheGraphModule(installModule, importModule: "throw 'Blocked by your organisation.'", hasCopy: true);
+
+        Assert.DoesNotContain("publish", calls);
+        Assert.Contains(problem, result!.Error);
+        Assert.Contains("Version 2.40.0 in C:\\Modules didn't load: Blocked by your organisation.", result.Error);
+    }
+
+    [Fact]
+    public void ThePublishWindowDoesNotUsePowerShell7sModuleFoldersAndItsCommandFitsOnACommandLine()
+    {
+        var launch = IntunePublisher.CreateLaunch(@"C:\Packages\Contoso Agent\Intune", GeneratorTests.RichProject(), @"C:\Packages\Contoso Agent\Intune\Publish-Result.json");
+
+        Assert.False(launch.Start.Environment.ContainsKey("PSModulePath"));
+        Assert.True(launch.Start.ArgumentList.Sum(a => a.Length + 3) < 20_000);
     }
 
     [Fact]

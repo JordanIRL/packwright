@@ -29,7 +29,7 @@ Leave **Trigger Intune check-in after verified removal** off unless a required a
 Check [Microsoft’s prerequisites and licensing](https://learn.microsoft.com/en-us/intune/device-management/tools/deploy-remediations#prerequisites). Test the matching rules on a pilot group before wider assignment.
 
 1. Select **Publish to Intune** beside the exported scripts or under **Build & test → Publish → Publish removal remediation**. For a previous publication, the button can say **Update in Intune**. To create a new remediation manually, run `.\Publish-Remediation.ps1` in the scripts folder.
-2. Sign in as an Intune administrator. The script requires `Microsoft.Graph.Authentication` 2.34.0 or later and requests `DeviceManagementScripts.ReadWrite.All`, plus `DeviceManagementRBAC.Read.All` for scope tags.
+2. Sign in as an Intune administrator. The script uses `Microsoft.Graph.Authentication` 2.34.0 or later, which [Packwright finds or installs](deployment.md#publish-the-win32-app) when you publish from the app. It requests `DeviceManagementScripts.ReadWrite.All`, plus `DeviceManagementRBAC.Read.All` for scope tags.
 3. Check the remediation ID and assignments. New remediations start unassigned. For manual upload, use `Detect.ps1` and `Remediate.ps1` as System in 64-bit PowerShell. The generated `README.txt` lists the settings and log paths.
 
 **Updates keep existing assignments.** Packwright tracks the two scopes separately. After publishing, the default settings can start an Intune update when a build or export changes the scripts for that scope. Clear **Update it in Intune after each build or export that changes its scripts** for manual control. Clear **Update the remediation published before** to publish a separate copy.

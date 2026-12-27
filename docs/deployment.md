@@ -46,7 +46,7 @@ Read the report and logs in `Sandbox\Results`. A full lifecycle test can add lef
 
 ## Publish the Win32 app
 
-Publishing requires **Microsoft.Graph.Authentication 2.34.0 or later** and an Intune administrator sign-in. The app script requests `DeviceManagementApps.ReadWrite.All`. With scope tags it also requests `DeviceManagementRBAC.Read.All`.
+Publishing requires an Intune administrator sign-in. Packwright signs in with the **Microsoft.Graph.Authentication** module, 2.34.0 or later. It uses the copy you have for Windows PowerShell or PowerShell 7. Without one, the first publish installs it for your account from the PowerShell Gallery, with no administrator rights. The app script requests `DeviceManagementApps.ReadWrite.All`. With scope tags it also requests `DeviceManagementRBAC.Read.All`.
 
 1. Open **Build & test → Publish**. Use **Publish Win32 app** on the left. The other panel publishes a removal remediation.
 2. If this project published an earlier build, **Supersede it** is on by default. Avoid **Uninstall it first** if the package already removes older versions. **Copy its assignments** can start deployment to the previous groups immediately.
@@ -54,4 +54,4 @@ Publishing requires **Microsoft.Graph.Authentication 2.34.0 or later** and an In
 
 ![Separate publishing controls for the Win32 app on the left and removal scripts on the right](images/publish.png)
 
-To publish manually, run `.\Publish-IntuneApp.ps1` in the `Intune` folder. For supersedence, copy the command from **Publish** to include the selected options. Reopen the tab before rebuilding so Packwright can record the result.
+To publish manually, run `Install-Module Microsoft.Graph.Authentication -Scope CurrentUser` once in the PowerShell you use, then `.\Publish-IntuneApp.ps1` in the `Intune` folder. For supersedence, copy the command from **Publish** to include the selected options. Reopen the tab before rebuilding so Packwright can record the result.

@@ -190,7 +190,7 @@
                                         </c:ToneBorder>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                             <TextBlock Text="Removal remediation" FontWeight="SemiBold" FontSize="13.5" />
-                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Choose or drop an installer to create Detect.ps1 and Remediate.ps1 only" TextWrapping="Wrap" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Choose or drop an installer to create removal scripts without building a package." TextWrapping="Wrap" />
                                         </StackPanel>
                                         <c:GlyphIcon Grid.Column="2" IconKey="chevron-right" GlyphSize="14" Tone="Muted" VerticalAlignment="Center" />
                                     </Grid>
@@ -305,7 +305,7 @@
                                     <StackPanel Grid.Column="1" Spacing="2">
                                         <TextBlock Text="Inspect the installer" FontWeight="SemiBold" />
                                         <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                   Text="Reads metadata, silent switches, installer options and detection rules without running setup." />
+                                                   Text="Check the app details, silent switches and detection rules Packwright suggests." />
                                     </StackPanel>
                                 </Grid>
                                 <Grid ColumnSpacing="12">
@@ -319,7 +319,7 @@
                                     <StackPanel Grid.Column="1" Spacing="2">
                                         <TextBlock Text="Tailor steps and prompts" FontWeight="SemiBold" />
                                         <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                   Text="Add files, pre/post steps, apps to close, deferrals, detection and removal remediation." />
+                                                   Text="Add files and deployment steps. Choose which apps to close and whether people can defer." />
                                     </StackPanel>
                                 </Grid>
                                 <Grid ColumnSpacing="12">
@@ -333,7 +333,7 @@
                                     <StackPanel Grid.Column="1" Spacing="2">
                                         <TextBlock Text="Build, test and publish" FontWeight="SemiBold" />
                                         <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                   Text="Creates the .intunewin file, runs a lifecycle check in Windows Sandbox and prepares the publish script." />
+                                                   Text="Select Save and build to create the .intunewin file. You can then test in Windows Sandbox and publish to Intune." />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>

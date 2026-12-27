@@ -542,7 +542,7 @@ public static partial class PackageBuilder
         }
 
         sb.AppendLine();
-        sb.AppendLine("Detection:");
+        sb.AppendLine(project.Detection.Rules.Count > 1 ? "Detection (all rules must match):" : "Detection:");
         foreach (var rule in project.Detection.Rules)
         {
             sb.AppendLine($"  {rule.Summary}");
@@ -554,10 +554,27 @@ public static partial class PackageBuilder
         }
 
         sb.AppendLine();
-        sb.AppendLine($"Requirements: {project.Detection.Requirements.Architecture}, {RequirementSettings.MinimumWindows} or later");
+        var requirements = project.Detection.Requirements;
+        sb.AppendLine($"Requirements: {requirements.Architecture}, {RequirementSettings.MinimumWindows} or later");
+        sb.AppendLine($"  {IntuneArtifacts.WindowsBuildScriptName} checks for build {RequirementSettings.MinimumWindowsBuild} or later during deployment.");
+        void Minimum(string label, int? value, string units = "")
+        {
+            if (value is > 0)
+            {
+                sb.AppendLine($"  {label}: {value}{units}");
+            }
+        }
+
+        Minimum("Free disk space", requirements.MinimumFreeDiskSpaceMB, " MB");
+        Minimum("Memory", requirements.MinimumMemoryMB, " MB");
+        Minimum("Processors", requirements.MinimumProcessors);
+        Minimum("CPU speed", requirements.MinimumCpuSpeedMHz, " MHz");
         sb.AppendLine();
-        sb.AppendLine("Publish with: .\\Publish-IntuneApp.ps1");
-        sb.AppendLine("Sign in as an Intune administrator in the Windows sign-in window. It needs no app registration or tenant ID.");
+        sb.AppendLine("Publish a new, unassigned Win32 app from this folder");
+        sb.AppendLine($@"  .\{IntunePublisher.ScriptName}");
+        sb.AppendLine(GraphSignIn.Readme(IntuneArtifacts.AppPermission, project.Intune.ScopeTags));
+        sb.AppendLine("To supersede a previous app, add -SupersedeAppId <app ID>. Add -CopyAssignments only to deploy to its groups.");
+        sb.AppendLine($"Check {IntunePublisher.ResultName} for the app ID and review assignments in Intune.");
         return sb.ToString();
     }
 

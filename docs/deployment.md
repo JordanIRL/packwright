@@ -1,0 +1,57 @@
+[Packwright](../README.md) / Update, test and publish
+
+# Update, test and publish
+
+For a new package, [check the build settings](#check-the-build-settings) first. For an update, keep the previous build so you can test the upgrade.
+
+## Replace an installer
+
+1. Open the saved `.pwproj`. Use **Save as…** to keep both versions. Check **Build & test → Build & outputs** if you use a custom destination. Rebuilding in the old folder replaces the previous package.
+2. On **Overview**, select **Update installer…** and choose the same installer type. The original file can be missing.
+3. Compare paths, versions and MSI product codes. **Apply update** changes the open project. Review any warnings about old references, especially in custom scripts. Existing switches and prompts carry over.
+4. Under **Deployment → Upgrade**, decide what happens on the device. By default the installer handles older and newer versions.
+
+Use **Uninstall older versions first** only when needed. A failed install can leave the device without the app. **Apps this one replaces** targets other products. If you choose **Leave it and finish** for newer versions, make sure detection accepts them. An MSI product code can change across releases.
+
+![Upgrade warns that keeping a newer version may conflict with MSI product code detection](images/upgrade.png)
+
+## Check the build settings
+
+- On **Intune & detection → [Company Portal & runtime](images/company-portal.png)**, review the listing, install account, time limit, restart behaviour, return codes and scope tags.
+- For optional signing, open **Build & test → Script signing**, enable **Sign the scripts** and select a code-signing certificate with its private key. Review the file list and timestamp service. The project saves the thumbprint. Sandbox does not verify publisher trust on your devices.
+- Select **Save and build**. For a saved project the button can say **Build package** or **Rebuild package**. Rebuild after changing source files or signing settings.
+
+| Output folder | What to use |
+| --- | --- |
+| `Package` | `Invoke-AppDeployToolkit.exe`, deployment script, toolkit and source files |
+| `Intune` | `.intunewin`, `IntuneApp.json`, publishing script, `README.txt` and any detection script or icon |
+| `Sandbox` | Test launchers, scripts, reports and logs |
+| `Remediation` | [Removal scripts](removal.md), separate publishing script and `README.txt` |
+
+## Test in Windows Sandbox
+
+[Enable Windows Sandbox](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-install). In **Build & test → Sandbox test**, choose a scenario and select **Run the test**.
+
+| Scenario | What it checks |
+| --- | --- |
+| **Full lifecycle** | Install, reinstall, repair if configured, uninstall, detection and leftovers |
+| **Install as people see it** | Welcome, progress and restart prompts during an interactive install |
+| **[Upgrade from a previous version](images/upgrade-test.png)** | Use **Choose previous package…** to select the earlier build’s output folder. The test installs both versions in sequence and reports the upgrade separately. |
+
+![A built package with Full lifecycle selected and Run the test available](images/sandbox-test.png)
+
+The test runs the installer with networking enabled. Inside Sandbox, preparation attempts to disable Smart App Control checks and Defender real-time monitoring, then installs and removes a small [check MSI](../tools/SandboxCheck/README.md). Use trusted installers.
+
+Read the report and logs in `Sandbox\Results`. A full lifecycle test can add leftovers to **Clean up leftovers** in the uninstall steps. Close Sandbox to release the package files. If Packwright rebuilds with new cleanup steps, test that build again. An upgrade test alone does not mark a build **Tested**.
+
+## Publish the Win32 app
+
+Publishing requires **Microsoft.Graph.Authentication 2.34.0 or later** and an Intune administrator sign-in. The app script requests `DeviceManagementApps.ReadWrite.All`. With scope tags it also requests `DeviceManagementRBAC.Read.All`.
+
+1. Open **Build & test → Publish**. Use **Publish Win32 app** on the left. The other panel publishes a removal remediation.
+2. If this project published an earlier build, **Supersede it** is on by default. Avoid **Uninstall it first** if the package already removes older versions. **Copy its assignments** can start deployment to the previous groups immediately.
+3. Select **Publish to Intune** and sign in through the PowerShell window. Each upload creates a **new app**, unassigned unless you copied assignments. Check the tenant, app ID, warnings, detection and assignments in Intune.
+
+![Separate publishing controls for the Win32 app on the left and removal scripts on the right](images/publish.png)
+
+To publish manually, run `.\Publish-IntuneApp.ps1` in the `Intune` folder. For supersedence, copy the command from **Publish** to include the selected options. Reopen the tab before rebuilding so Packwright can record the result.

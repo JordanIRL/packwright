@@ -562,7 +562,7 @@
                                 <CheckBox Content="Trigger Intune check-in after verified removal"
                                           IsChecked="{x:Bind Vm.Intune.RestartIntuneAfterRemoval, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="28,0,0,0"
-                                           Text="Optional (best for User profiles only): schedules a one-time delayed restart of the Intune Management Extension after the script reports success (waiting for any active Intune work to finish first) so a Required assignment reinstalls the app in minutes instead of waiting for the next polling cycle. Cleans up its temporary task automatically." />
+                                           Text="After removal, a one-time task restarts the Intune Management Extension so required apps can reinstall sooner. It skips the restart if Intune stays busy for 15 minutes." />
                             </StackPanel>
 
                             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
@@ -585,7 +585,7 @@
                                     </Grid.ColumnDefinitions>
                                     <c:GlyphIcon IconKey="info" GlyphSize="15" Tone="Muted" Margin="0,2,0,0" VerticalAlignment="Top" />
                                     <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                               Text="Publish-Remediation.ps1 adds the scripts to Intune without assigning them. Remediations need Windows Enterprise E3 or E5, or Education A3 or A5." />
+                                               Text="New remediations start unassigned. Updates keep existing assignments. Requires Windows Enterprise E3/E5, Education A3/A5 or Windows VDA per user." />
                                 </Grid>
                             </Border>
                         </StackPanel>

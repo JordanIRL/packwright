@@ -1,20 +1,18 @@
-# Privacy policy
+# Privacy
 
-Packwright doesn't collect, store or share personal data, telemetry or usage analytics.
+Packwright sends no telemetry or usage analytics to its developers.
 
-## Data stored on your PC
+## Files on your PC
 
-Packwright saves your preferences, recent project paths, downloaded PSAppDeployToolkit templates and crash logs locally on your computer. When installed as an MSIX package, these files are kept inside the app's local storage folder and removed if you uninstall the app.
+- The portable app stores settings, recent project paths, toolkits, saved templates, step groups, snippets, extensions and crash logs under `%LOCALAPPDATA%\Packwright`. The MSIX version uses the app’s local storage.
+- Projects and builds go where you save them. They can contain source paths, scripts, app details and publishing records, including tenant and Intune object IDs. Review these files before sharing them.
+- Packwright keeps the latest removal scripts and publication record for each app and scope under `Documents\Packwright\Remediations` by default. Change or clear this location in **Settings → Logging & defaults**.
 
-## Network requests
+## Network access
 
-Packwright makes outbound HTTPS requests only when you use features that read public repositories on GitHub:
+- **Toolkit downloads** use GitHub to list and fetch PSAppDeployToolkit releases. You can import a local copy instead.
+- **Installer checks** can use publisher and app names to query the winget community repository on GitHub and search through the local `winget` command. These checks can start automatically to find descriptions, links and silent switches. They do not upload the installer. **Skip checks** stops waiting for results.
+- **Script signing** can contact the timestamp service you specify. The project saves the certificate thumbprint. The private key stays in Windows.
+- **Publishing** runs `Publish-IntuneApp.ps1` or `Publish-Remediation.ps1` in PowerShell. These scripts use your Microsoft sign-in to upload the app or scripts to Intune through Microsoft Graph. Packwright does not receive your credentials. A previously published remediation can [update after a build or export](docs/removal.md#publish-or-upload-manually).
 
-- **PSAppDeployToolkit releases** (`api.github.com` and `github.com`), when you check for or download toolkit templates.
-- **The winget community repository** (`github.com` / `raw.githubusercontent.com` for `microsoft/winget-pkgs`), when you start or import a package with an EXE, MSI or MSIX installer, or ask for a look-up yourself. Packwright looks for the app there to fill in its description and links and, for an EXE, its silent switches. It asks GitHub for the lists of publishers and apps that match the installer's publisher and app name, and searches with the `winget` command if it's on your PC. The installer itself is never sent. You can skip these checks and build offline.
-
-The generated `Publish-IntuneApp.ps1` and `Publish-Remediation.ps1` scripts connect directly to Microsoft Graph using your own Microsoft Intune administrator sign-in. They run in a PowerShell window, either when you start them or when you select **Publish to Intune** in Packwright. Packwright itself doesn't sign in to Microsoft Graph or receive your credentials. It saves the tenant ID and the IDs of the apps and remediations it published in your project file, so the next build can supersede or update them.
-
-## Contact
-
-Questions or issues can be reported at https://github.com/JordanIRL/packwright/issues.
+[Report a privacy issue](https://github.com/JordanIRL/packwright/issues) without including credentials, tenant IDs or private logs.

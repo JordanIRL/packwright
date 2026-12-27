@@ -677,10 +677,17 @@ public static class RemovalRemediation
         }
 
         sb.AppendLine(plan.Description);
-        sb.AppendLine("The package version and the version tested in Windows Sandbox do not limit removal.");
-        sb.AppendLine("Review the matching rules below before assigning the remediation.");
+        if (plan.Scope == RemovalScope.Everywhere)
+        {
+            sb.AppendLine("Don't assign the remediation to devices that still need the app.");
+        }
+        else if (!project.RemediationOnly && string.Equals(project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase))
+        {
+            sb.AppendLine("The package installs for the signed-in user. Don't assign the remediation to devices that need this package.");
+        }
+
         sb.AppendLine();
-        sb.AppendLine("Matching rules and cleanup");
+        sb.AppendLine("Review before assignment");
         foreach (var line in plan.Summary())
         {
             sb.AppendLine("  " + line + ".");
@@ -697,59 +704,43 @@ public static class RemovalRemediation
             sb.AppendLine("No full lifecycle test has run yet. Run one in Windows Sandbox and build again to add what the uninstall leaves behind.");
             sb.AppendLine();
         }
-        sb.AppendLine("Files");
-        sb.AppendLine($"  {DetectionFile,-26}Detection script. Exits with 1 when it finds a copy.");
-        sb.AppendLine($"  {RemediationFile,-26}Remediation script. Removes the copies it finds.");
-        sb.AppendLine($"  {PublishFile,-26}Adds both to Intune as a script package, unassigned.");
+        sb.AppendLine($"{DetectionFile} exit codes");
+        sb.AppendLine($"  1  Found a matching copy. Intune runs {RemediationFile}.");
+        sb.AppendLine("  0  Complete scan. No matching copies.");
+        sb.AppendLine("  2  Incomplete scan with no confirmed match. Investigate before assuming the app is gone.");
         sb.AppendLine();
-        sb.AppendLine("How to interpret the results");
-        sb.AppendLine("  If no copies are found, detection returns 0 for a complete scan or 2 for an incomplete scan.");
-        sb.AppendLine("  An entry missing an expected publisher needs a matching signed installer or a known MSI code.");
+        sb.AppendLine($"{RemediationFile} checks for remaining copies and reports failed or pending removals.");
+        sb.AppendLine("  A missing publisher requires a matching signed installer or a known MSI code.");
         if (plan.Scope == RemovalScope.Everywhere)
         {
             sb.AppendLine("  PC-wide uninstallers must be protected against replacement by ordinary users.");
         }
-        sb.AppendLine("  Each profile uses a temporary task with its owner's limited permissions, which works only while they");
-        sb.AppendLine("  are signed in. Until then the script reports that it is waiting. The next run while they are signed");
-        sb.AppendLine("  in removes their copy. Leftovers of a PC-wide copy stay in the profile of someone who is signed out.");
-        sb.AppendLine("  The script retries a busy Windows Installer twice. It checks for remaining registrations before");
-        sb.AppendLine("  cleanup and reports incomplete removal if a copy remains or a check fails.");
+        sb.AppendLine("  Profile tasks need the user to be signed in. If the script reports it is waiting, run it again while they are signed in.");
+        if (plan.MsixPackages.Count > 0)
+        {
+            sb.AppendLine("  MSIX packages pending removal count as removed. Windows finishes removal at the next sign-in.");
+        }
+
         if (plan.RestartIntuneAfterRemoval)
         {
-            sb.AppendLine("  After verified removal, it registers a one-time SYSTEM task that waits up to 15 minutes for Intune to");
-            sb.AppendLine("  finish post-remediation detection, IME's delayed HealthScripts report upload (up to two minutes) and");
-            sb.AppendLine("  any active AgentExecutor, Windows Installer, app deployment or IME content staging work. If Intune is");
-            sb.AppendLine("  still busy, it leaves the service running. Otherwise it stops IntuneManagementExtension, clears stale");
-            sb.AppendLine("  Win32 app re-evaluation/GRS timers for the removed app only (leaving unrelated apps untouched), starts");
-            sb.AppendLine("  the service again so Required assignments reinstall promptly, and deletes its temporary task and file.");
+            sb.AppendLine("  After verified removal, a one-time task waits up to 15 minutes for Intune to finish its work.");
+            sb.AppendLine("  If idle, it resets this app's re-evaluation timers and restarts IntuneManagementExtension.");
         }
         sb.AppendLine();
-        sb.AppendLine("Settings for manual upload in the Intune admin center");
+        sb.AppendLine("Publish from this folder");
+        sb.AppendLine($@"  .\{PublishFile}");
+        sb.AppendLine(GraphSignIn.Readme(Permission, project.Intune.ScopeTags));
+        sb.AppendLine("New remediations start unassigned. To replace scripts and keep assignments, add -UpdateScriptId <remediation ID>.");
+        sb.AppendLine("If the ID cannot be found in this tenant, the script creates a new, unassigned remediation.");
+        sb.AppendLine("Remediations require Windows Enterprise E3/E5, Education A3/A5 or Windows VDA per user.");
+        sb.AppendLine();
+        sb.AppendLine("Manual upload settings in Intune (System, 64-bit PowerShell)");
         sb.AppendLine("  Run this script using the logged-on credentials:  No");
         sb.AppendLine("  Enforce script signature check:                   No");
         sb.AppendLine("  Run script in 64-bit PowerShell:                  Yes");
         sb.AppendLine();
-        sb.AppendLine("Assign it to device groups under Devices > Scripts and remediations, with a daily schedule.");
-        if (plan.Scope == RemovalScope.Everywhere)
-        {
-            sb.AppendLine("It removes copies Intune installed too, so don't assign it to devices that get the app from Intune.");
-        }
-        else if (!project.RemediationOnly && string.Equals(project.Intune.InstallExperience, "user", StringComparison.OrdinalIgnoreCase))
-        {
-            sb.AppendLine("The package installs for the signed-in user, so it counts as installed by the user too. Don't assign the");
-            sb.AppendLine("remediation to devices that get the package from Intune.");
-        }
-
-        sb.AppendLine("Remediations need Windows Enterprise E3 or E5, Windows Education A3 or A5, or Windows VDA per user.");
-        sb.AppendLine();
-        sb.AppendLine("Optional upload command");
-        sb.AppendLine($".\\{PublishFile}");
-        sb.AppendLine("Sign in as an Intune administrator in the Windows sign-in window. It needs no app registration or tenant ID.");
-        sb.AppendLine($"It needs the Microsoft.Graph.Authentication module {GraphSignIn.ModuleVersion} or later and asks for the {Permission} permission.");
-        sb.AppendLine();
-        sb.AppendLine($"On each PC, the remediation writes what it did to {LogName(plan)} in");
-        sb.AppendLine(@"C:\ProgramData\Microsoft\IntuneManagementExtension\Logs.");
-        sb.AppendLine(@"Each profile task writes its own log under %LOCALAPPDATA%\Packwright\Logs.");
+        sb.AppendLine($@"Device log:  %ProgramData%\Microsoft\IntuneManagementExtension\Logs\{LogName(plan)}");
+        sb.AppendLine($@"Profile log: %LOCALAPPDATA%\Packwright\Logs\{LogName(plan)}");
         return sb.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n");
     }
 

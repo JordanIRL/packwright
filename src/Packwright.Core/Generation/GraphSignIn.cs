@@ -11,6 +11,13 @@ public static class GraphSignIn
 
     public const string Requires = $"#Requires -Modules @{{ ModuleName = 'Microsoft.Graph.Authentication'; ModuleVersion = '{ModuleVersion}' }}";
 
+    /// <summary>Sign-in and consent details for the two generated README files.</summary>
+    internal static string Readme(string permission, string scopeTags)
+    {
+        var scopes = Ps.SplitCsvKeepSpaces(scopeTags).Any() ? $"{permission}, {IntuneArtifacts.ScopeTagPermission}" : permission;
+        return $"Use Microsoft.Graph.Authentication {ModuleVersion} or later and sign in as an Intune administrator.\r\nDelegated permissions: {scopes}";
+    }
+
     /// <summary>Lines for the .DESCRIPTION of a script that asks for <paramref name="permissions"/>, in ASCII.</summary>
     public static IEnumerable<string> Help(params string[] permissions) =>
     [

@@ -1448,6 +1448,9 @@ public class RemovalRemediationTests
         var plan = RemovalPlan.For(project);
         Assert.True(plan.CanFind);
         Assert.Equal(["Contoso.StoreApp"], plan.MsixPackages);
+        var readme = RemovalRemediation.Readme(project, plan);
+        Assert.Contains("MSIX packages pending removal", readme);
+        Assert.DoesNotContain(IntuneArtifacts.ScopeTagPermission, readme);
         Assert.Equal(["5aebf22d-5389-427e-b2a2-a47f3947287a"], plan.IntuneAppIds);
         Assert.Contains(plan.Summary(), line => line.Contains("Contoso.StoreApp", StringComparison.Ordinal));
     }

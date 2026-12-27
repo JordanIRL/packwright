@@ -291,7 +291,7 @@
                                                     <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.IntuneWinName, Mode=OneWay}"
                                                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                               Text="Detection script, app definition and Publish-IntuneApp.ps1." />
+                                                               Text="App definition, Publish-IntuneApp.ps1 and any detection script." />
                                                 </StackPanel>
                                             </Grid>
                                         </Button>
@@ -898,7 +898,7 @@
                                      Message="{x:Bind Vm.PublishError, Mode=OneWay}" />
 
                             <TextBlock FontSize="13.5" TextWrapping="Wrap"
-                                       Text="Packwright runs Publish-IntuneApp.ps1 from the Intune folder. It uploads the .intunewin file with its name, commands, return codes and detection rule. To run it yourself, open PowerShell in the Intune folder and run this command. Packwright records what it published when you next open this page." />
+                                       Text="Each upload creates a new Win32 app. To publish manually, run this command in the Intune folder, then reopen this tab to record the app ID." />
 
                             <Border Style="{StaticResource CodeBlockStyle}">
                                 <Grid ColumnSpacing="10">
@@ -989,7 +989,7 @@
                                      Message="{x:Bind Vm.Intune.RemediationPublishError, Mode=OneWay}" />
 
                             <TextBlock FontSize="13.5" TextWrapping="Wrap"
-                                       Text="Packwright runs Publish-Remediation.ps1 from the Remediation folder, or from the folder you exported the scripts to. To run it yourself, open PowerShell there and run this command." />
+                                       Text="New remediations start unassigned. Updates keep existing assignments. To publish manually, run this command in the Remediation or export folder." />
 
                             <Border Style="{StaticResource CodeBlockStyle}">
                                 <Grid ColumnSpacing="10">
@@ -1028,7 +1028,7 @@
                             </c:WrapPanel>
 
                             <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Remediations need Windows Enterprise E3 or E5, or Education A3 or A5." />
+                                       Text="Requires Windows Enterprise E3/E5, Education A3/A5 or Windows VDA per user." />
                         </StackPanel>
                     </Border>
                 </Grid>

@@ -1,12 +1,14 @@
-# Sandbox check package
+# Windows Sandbox check
 
-`sandbox-check.wxs` is the source of the small Windows Installer package that every Windows Sandbox run installs and removes first, to show that the sandbox can install apps. It installs `check.txt` into `Program Files\Packwright Sandbox Check`.
+Before testing a deployment, Packwright installs and removes `Packwright-Sandbox-Check.msi` with Windows Installer. It installs [check.txt](check.txt) under `Program Files\Packwright Sandbox Check` using `ALLUSERS=1`. If this check fails, troubleshoot Sandbox first.
 
-The built package is embedded in Packwright.Core as `Resources/sandbox-check.msi`. To rebuild it:
+## Rebuild the embedded MSI
 
-```shell
+From the repository root with `wixl` on your path, run the following commands.
+
+```sh
 cd tools/SandboxCheck
 wixl -a x64 -o ../../src/Packwright.Core/Resources/sandbox-check.msi sandbox-check.wxs
 ```
 
-Keep the product code in `sandbox-check.wxs` the same as `SandboxPrep.CheckProductCode`. The runs install it with `ALLUSERS=1`.
+Keep the product ID in [sandbox-check.wxs](sandbox-check.wxs) in sync with `SandboxPrep.CheckProductCode` in [SandboxPrep.cs](../../src/Packwright.Core/Packaging/SandboxPrep.cs). Rebuild Packwright to embed the new MSI.

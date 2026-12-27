@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Xml.Linq;
 using Microsoft.Win32.SafeHandles;
+using Packwright.Core.Generation;
 using Packwright.Core.Import;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -53,6 +54,26 @@ public class PackagingTests
 
         Assert.True(File.Exists(result.IntuneWinFile));
         Assert.True(File.Exists(Path.Combine(result.IntunePath, "IntuneApp.json")));
+    }
+
+    [Fact]
+    public async Task BuildGuidesReflectTheSelectedRequirementsAndPublishingPermissions()
+    {
+        using var output = TestPaths.Temp();
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        project.Intune.ScopeTags = "Sales";
+        project.Detection.Requirements.MinimumMemoryMB = 4096;
+        var build = await PackageBuilder.BuildAsync(project, new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = output });
+
+        var app = File.ReadAllText(Path.Combine(build.IntunePath, "README.txt"));
+        Assert.Contains("Memory: 4096 MB", app);
+        Assert.DoesNotContain("Free disk space:", app);
+        Assert.Contains(IntuneArtifacts.WindowsBuildScriptName, app);
+        Assert.Contains($"{IntuneArtifacts.AppPermission}, {IntuneArtifacts.ScopeTagPermission}", app);
+
+        var removal = File.ReadAllText(Path.Combine(build.RemediationPath, RemovalRemediation.ReadmeFile));
+        Assert.Contains($"{RemovalRemediation.Permission}, {IntuneArtifacts.ScopeTagPermission}", removal);
+        Assert.DoesNotContain("MSIX packages pending removal", removal);
     }
 
     [Fact]

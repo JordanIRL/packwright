@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.UI.System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
@@ -7,7 +8,6 @@ using TextMateSharp.Grammars;
 using TextMateSharp.Registry;
 using TextMateSharp.Themes;
 using Windows.UI;
-using Windows.UI.ViewManagement;
 
 namespace Packwright.WinUI.Controls;
 
@@ -27,7 +27,7 @@ public sealed partial class CodeView : UserControl
     private static readonly Highlighter Light = new(ThemeName.LightPlus);
     private static readonly Highlighter Dark = new(ThemeName.DarkPlus);
 
-    private readonly AccessibilitySettings _accessibility = new();
+    private ThemeSettings? _themeSettings;
     private bool _isLoaded;
     private string? _renderedText;
     private ElementTheme _renderedTheme = ElementTheme.Default;
@@ -40,8 +40,7 @@ public sealed partial class CodeView : UserControl
         Loaded += (_, _) =>
         {
             _isLoaded = true;
-            _accessibility.HighContrastChanged -= OnHighContrastChanged;
-            _accessibility.HighContrastChanged += OnHighContrastChanged;
+            ListenForHighContrast();
             RenderIfLoaded();
             if (_pendingLine > 0)
             {
@@ -53,12 +52,33 @@ public sealed partial class CodeView : UserControl
         Unloaded += (_, _) =>
         {
             _isLoaded = false;
-            _accessibility.HighContrastChanged -= OnHighContrastChanged;
+            StopListeningForHighContrast();
         };
         ActualThemeChanged += (_, _) => RenderIfLoaded();
     }
 
-    private void OnHighContrastChanged(AccessibilitySettings sender, object args) =>
+    // The settings object has to be kept for as long as its event is wanted. Windows' own AccessibilitySettings event
+    // needs a CoreWindow, which this app's window doesn't have.
+    private void ListenForHighContrast()
+    {
+        StopListeningForHighContrast();
+        if (XamlRoot?.ContentIslandEnvironment is { } island)
+        {
+            _themeSettings = ThemeSettings.CreateForWindowId(island.AppWindowId);
+            _themeSettings.Changed += OnThemeSettingsChanged;
+        }
+    }
+
+    private void StopListeningForHighContrast()
+    {
+        if (_themeSettings is not null)
+        {
+            _themeSettings.Changed -= OnThemeSettingsChanged;
+            _themeSettings = null;
+        }
+    }
+
+    private void OnThemeSettingsChanged(ThemeSettings sender, object args) =>
         DispatcherQueue.TryEnqueue(RenderIfLoaded);
 
     public string Text
@@ -101,7 +121,7 @@ public sealed partial class CodeView : UserControl
 
         var text = Text ?? string.Empty;
         var theme = ActualTheme;
-        var highContrast = _accessibility.HighContrast;
+        var highContrast = _themeSettings?.HighContrast == true;
         if (string.Equals(text, _renderedText, StringComparison.Ordinal)
             && theme == _renderedTheme
             && highContrast == _renderedHighContrast)

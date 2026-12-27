@@ -3,6 +3,8 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Packwright.Core;
+using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 
@@ -18,6 +20,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         Session = session;
         AppIcon = appIcon;
         App.PropertyChanged += OnAppPropertyChanged;
+        Project.Intune.PropertyChanged += OnIntunePropertyChanged;
         Toolkit.PropertyChanged += OnToolkitPropertyChanged;
         Toolkit.Extensions.CollectionChanged += OnExtensionsCollectionChanged;
         RefreshExtensions();
@@ -26,6 +29,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     public override void Dispose()
     {
         App.PropertyChanged -= OnAppPropertyChanged;
+        Project.Intune.PropertyChanged -= OnIntunePropertyChanged;
         Toolkit.PropertyChanged -= OnToolkitPropertyChanged;
         Toolkit.Extensions.CollectionChanged -= OnExtensionsCollectionChanged;
     }
@@ -44,6 +48,27 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         {
             OnPropertyChanged(nameof(NamingMetadataSummary));
         }
+        else if (e.PropertyName == nameof(AppInfo.Description))
+        {
+            RefreshDetails();
+        }
+    }
+
+    private void OnIntunePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IntuneSettings.InformationUrl))
+        {
+            RefreshDetails();
+        }
+    }
+
+    /// <summary>Shows whether there's something to look up, and whether that's going on already.</summary>
+    internal void RefreshDetails()
+    {
+        OnPropertyChanged(nameof(LacksDetails));
+        OnPropertyChanged(nameof(IsFindingDetails));
+        OnPropertyChanged(nameof(FindDetailsLabel));
+        FindDetailsCommand.NotifyCanExecuteChanged();
     }
 
     private void OnToolkitPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -552,6 +577,28 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         }
     }
 
+    /// <summary>True when the description or information link is empty and there's an installer to look them up for.</summary>
+    public bool LacksDetails => ProjectFactory.LacksDetails(Project) && InstallerSwitches.AppInstaller(Project) is not null;
+
+    /// <summary>True while the catalogue is asked, also when a new package or the check of an EXE's switches does that by itself.</summary>
+    public bool IsFindingDetails => _main?.InstallerPage is { IsFindingDetails: true } or { IsCheckingWinget: true };
+
+    public string FindDetailsLabel => IsFindingDetails ? "Looking in the winget catalogue…" : "Find description and links";
+
+    private bool CanFindDetails() => LacksDetails && !IsFindingDetails;
+
+    /// <summary>Fills in the description and links that are still empty from the winget catalogue.</summary>
+    [RelayCommand(CanExecute = nameof(CanFindDetails))]
+    private async Task FindDetailsAsync()
+    {
+        if (_main?.InstallerPage is not { } page || _main.Session != Session)
+        {
+            return;
+        }
+
+        await page.FindDetailsAsync();
+    }
+
     [RelayCommand]
     private void ApplySettingsDefaults() => _main?.ApplySettingsDefaults();
 
@@ -569,6 +616,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     {
         AppIcon.Refresh();
         RefreshExtensions();
+        RefreshDetails();
         OnPropertyChanged(nameof(DefaultTitle));
         OnPropertyChanged(nameof(ArchitectureDisplay));
         OnPropertyChanged(nameof(NamingMetadataSummary));

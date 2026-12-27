@@ -64,6 +64,11 @@
                                          Text="{x:Bind Vm.App.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          PlaceholderText="Short summary of what this app does. Also shown to users in the Company Portal."
                                          AutomationProperties.Name="Description" />
+                                <Button Margin="0,8,0,0" Command="{x:Bind Vm.FindDetailsCommand}"
+                                        Content="{x:Bind Vm.FindDetailsLabel, Mode=OneWay}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.LacksDetails), Mode=OneWay}"
+                                        ToolTipService.ToolTip="Fills in the description, information link and privacy link that are still empty, from the winget catalogue."
+                                        AutomationProperties.Name="Find description and links" />
                             </StackPanel>
 
                             <StackPanel Spacing="6">

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 
@@ -9,6 +10,25 @@ public static class InstallerSwitches
     /// <summary>The installer the project was built around, when it has one.</summary>
     public static PackageFile? MainInstaller(PackageProject project) =>
         project.Files.FirstOrDefault(f => f.Analysis is { Kind: not InstallerKind.Unknown and not InstallerKind.Archive });
+
+    /// <summary>
+    /// The installer of the app itself. In an imported package, the first one can be for a runtime or another app this one
+    /// needs. Null when nothing tells which it is, and when the package has none.
+    /// </summary>
+    public static PackageFile? AppInstaller(PackageProject project) =>
+        ChooseApp(project.Files.Where(f => ProjectFactory.HasDetails(f.Analysis)).ToList(), f => f.Analysis!, project.App.Name);
+
+    /// <summary>The one that's named like the app, or else the only one that isn't for a shared runtime.</summary>
+    internal static T? ChooseApp<T>(IReadOnlyList<T> installers, Func<T, InstallerAnalysis> read, string app)
+        where T : class
+    {
+        static bool Holds(string text, string part) => part.Length > 0
+            && Regex.IsMatch(text, $@"(?<![\p{{L}}\d]){Regex.Escape(part)}(?![\p{{L}}\d])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var name = app.Trim();
+        return installers.Count == 1 ? installers[0]
+            : installers.FirstOrDefault(i => read(i).BestName.Trim() is var own && (Holds(own, name) || Holds(name, own)))
+                ?? (installers.Where(i => !InstalledAppNames.IsPrerequisite(read(i).BestName)).DistinctBy(i => read(i).FileName, StringComparer.OrdinalIgnoreCase).ToList() is [var only] ? only : null);
+    }
 
     /// <summary>The install step that runs <paramref name="installer"/>.</summary>
     public static Step? InstallStep(PackageProject project, PackageFile installer) =>

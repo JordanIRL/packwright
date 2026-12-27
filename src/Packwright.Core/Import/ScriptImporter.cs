@@ -632,14 +632,11 @@ public static partial class ScriptImporter
             }
         }
 
-        // The first installer can be for a runtime or another app this one needs, whose icon would be wrong.
-        var name = project.App.Name.Trim();
-        bool IsApp(InstallerAnalysis a) => name.Length > 0 && a.BestName.Length > 0 && (a.BestName.Contains(name, StringComparison.OrdinalIgnoreCase) || name.Contains(a.BestName, StringComparison.OrdinalIgnoreCase));
-        var own = installers.FirstOrDefault(IsApp)
-            ?? (installers.Where(a => !InstalledAppNames.IsPrerequisite(a.BestName)).DistinctBy(a => a.FileName, StringComparer.OrdinalIgnoreCase).ToList() is [var only] ? only : null);
-        if (own is not null)
+        // The first installer can be for a runtime or another app this one needs, whose icon and description would be wrong.
+        if (InstallerSwitches.ChooseApp(installers, a => a, project.App.Name) is { } own)
         {
             ProjectFactory.TakeIcon(project, own);
+            ProjectFactory.TakeDetails(project, own);
         }
     }
 

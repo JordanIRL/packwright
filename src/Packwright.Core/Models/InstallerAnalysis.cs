@@ -206,6 +206,17 @@ public sealed partial class InstallerAnalysis
     [JsonIgnore]
     public byte[]? Icon { get; set; }
 
+    /// <summary>What the file says about the app itself. A project keeps the texts it uses.</summary>
+    [JsonIgnore]
+    public AppDetails Details { get; set; } = new();
+
+    /// <summary>
+    /// True until Packwright has looked up the description and links of an app that was just added. It isn't saved, so opening
+    /// a project never changes them.
+    /// </summary>
+    [JsonIgnore]
+    public bool WantsDetails { get; set; }
+
     /// <summary>
     /// True until Packwright has looked inside an EXE without an icon that was just added or updated, as an MSI in it can have
     /// one. It isn't saved, so opening a project never changes its icon.

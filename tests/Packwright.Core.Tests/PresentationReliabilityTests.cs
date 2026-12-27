@@ -250,6 +250,9 @@ public sealed class PresentationReliabilityTests
         try
         {
             var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+
+            // The installer gives a link, and the section with it starts open to show it.
+            project.Intune.InformationUrl = string.Empty;
             vm.OpenSession(project, null);
 
             // 1. ExperiencePage: Uninstall/Repair auto-expands welcome details and stays expanded during edits.

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
 using Packwright.Core;
+using Packwright.Core.Analysis;
 using Packwright.Core.Import;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -153,6 +154,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (sender == _installerHub?.Installer && e.PropertyName is nameof(InstallerPageViewModel.IsCheckingInstaller) or nameof(InstallerPageViewModel.SupportsUpdate))
         {
+            _overviewPage?.Application.RefreshDetails();
             RefreshWorkspaceHeader();
         }
     }
@@ -265,6 +267,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public RemediationsPageViewModel RemediationsPage { get; }
 
     public AppIconViewModel? AppIcon => _appIcon;
+
+    /// <summary>Where the details of an app are looked up.</summary>
+    internal WingetLookup Winget { get; set; } = WingetLookup.Default;
 
     /// <summary>The page that reads the open package's installer. A removal project has none of its own.</summary>
     internal InstallerPageViewModel? InstallerPage => _installerHub?.Installer;
@@ -1963,6 +1968,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ProjectFactory.AddDefaultSteps(s.Project, installer, installer.Analysis, onlyIntoEmpty: true);
             ProjectFactory.AddRepairs(s.Project, installer);
             ProjectFactory.AddDefaultDetection(s.Project, installer.Analysis);
+            ProjectFactory.TakeDetails(s.Project, installer.Analysis);
         }
 
         RebuildNavigation();
@@ -2205,6 +2211,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     Navigate(_deploymentHub);
                 }
 
+                // Now, as filling them in when a page is opened later could change a package that's built by then.
+                _installerHub?.Installer.FindDetailsNow();
                 ShowToast($"Imported {result.StepCount} steps from a PSAppDeployToolkit {(result.Format == ScriptFormat.V3 ? "3" : "4")} package.");
             }
         }

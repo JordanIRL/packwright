@@ -31,6 +31,9 @@ public static partial class ProjectFactory
     {
         var project = CreateFromInstaller(installerPath, author, company);
         project.RemediationOnly = true;
+
+        // Only a package shows these. It gets them when the project becomes one.
+        project.App.Description = project.Intune.InformationUrl = project.Intune.PrivacyUrl = string.Empty;
         project.Detection.Rules.Clear();
         RemoveRepairs(project);
         if (project.Files[0].Analysis is { } analysis && project.Uninstall.Main is [{ Type: "exe" }])
@@ -183,6 +186,7 @@ public static partial class ProjectFactory
         if (InstallerSwitches.MainInstaller(project) == file)
         {
             TakeIcon(project, analysis);
+            TakeDetails(project, analysis);
         }
 
         AddExitCodes(project, analysis);
@@ -214,11 +218,61 @@ public static partial class ProjectFactory
         }
     }
 
+    /// <summary>Fills in what the installer says about its app, and asks for a look in the winget catalogue, which usually says it better.</summary>
+    public static void TakeDetails(PackageProject project, InstallerAnalysis analysis)
+    {
+        FillDetails(project, analysis.Details);
+        analysis.WantsDetails = HasDetails(analysis);
+    }
+
+    /// <summary>True for an installer of an app, which the winget catalogue can have. A patch or script isn't in it.</summary>
+    public static bool HasDetails(InstallerAnalysis? analysis) => analysis?.Kind is InstallerKind.Msi or InstallerKind.Exe or InstallerKind.Msix;
+
+    /// <summary>True without a description or information link. Many apps have no privacy link, so a gap there is normal.</summary>
+    public static bool LacksDetails(PackageProject project) =>
+        string.IsNullOrWhiteSpace(project.App.Description) || string.IsNullOrWhiteSpace(project.Intune.InformationUrl);
+
+    /// <summary>Fills in the description and links that are still empty. What someone typed stays.</summary>
+    /// <param name="replaces">Details filled in earlier that these may replace, such as the installer's own.</param>
+    /// <returns>What was filled in, in words.</returns>
+    public static IReadOnlyList<string> FillDetails(PackageProject project, AppDetails details, AppDetails? replaces = null)
+    {
+        var filled = new List<string>();
+        bool Fills(string current, string found, string name, string? earlier)
+        {
+            if (found.Length == 0 || found == current || !(string.IsNullOrWhiteSpace(current) || current == earlier))
+            {
+                return false;
+            }
+
+            filled.Add(name);
+            return true;
+        }
+
+        if (Fills(project.App.Description, details.Description, "description", replaces?.Description))
+        {
+            project.App.Description = details.Description;
+        }
+
+        if (Fills(project.Intune.InformationUrl, details.InformationUrl, "information link", replaces?.InformationUrl))
+        {
+            project.Intune.InformationUrl = details.InformationUrl;
+        }
+
+        if (Fills(project.Intune.PrivacyUrl, details.PrivacyUrl, "privacy link", replaces?.PrivacyUrl))
+        {
+            project.Intune.PrivacyUrl = details.PrivacyUrl;
+        }
+
+        return filled;
+    }
+
     /// <summary>Lets an icon that came from the installer follow a new reading. One the reading doesn't have stays.</summary>
     /// <returns>True when the icon changed.</returns>
-    public static bool FollowIcon(PackageProject project, InstallerAnalysis fresh)
+    public static bool FollowIcon(PackageProject project, PackageFile file, InstallerAnalysis fresh)
     {
-        if (!project.App.UsesInstallerIcon)
+        // In a package with a runtime as well, the icon is from the app's own installer.
+        if (!project.App.UsesInstallerIcon || InstallerSwitches.AppInstaller(project) is { } own && own != file)
         {
             return false;
         }

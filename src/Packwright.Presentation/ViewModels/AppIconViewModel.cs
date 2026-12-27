@@ -198,8 +198,7 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
     private const string InstallerIconText = "Icon from the installer";
 
     /// <summary>The installer the icon can come from. A patch, script or archive has none.</summary>
-    private PackageFile? InstallerFile =>
-        InstallerSwitches.MainInstaller(_session.Project) is { Analysis.Kind: InstallerKind.Msi or InstallerKind.Exe or InstallerKind.Msix } file ? file : null;
+    private PackageFile? InstallerFile => InstallerSwitches.AppInstaller(_session.Project);
 
     public bool TrySetPath(string? path)
     {

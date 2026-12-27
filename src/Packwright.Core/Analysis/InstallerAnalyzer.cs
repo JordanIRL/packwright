@@ -89,6 +89,7 @@ public static class InstallerAnalyzer
         using var file = File.OpenRead(path);
         var msi = MsiReader.Open(file);
         result.Icon = InstallerIcon.FromMsi(file, msi);
+        result.Details = new AppDetails(null, msi.Get("ARPURLINFOABOUT")).Or(new AppDetails(null, msi.Get("ARPHELPLINK")));
         if (msi.ShortcutPrograms.Count > 0)
             result.ShortcutPrograms = msi.ShortcutPrograms.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         result.ProductName = msi.Get("ProductName");
@@ -366,6 +367,9 @@ public static class InstallerAnalyzer
         // Store apps keep their names in the package's resources, once for each language.
         string Text(string? value) => PackageResources.IsReference(value) ? PackageResources.Resolve(package, (string?)identity?.Attribute("Name") ?? string.Empty, value!) : value ?? string.Empty;
         result.ProductName = Text(displayName) is { } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : NameFromIdentity(result.PackageIdentityName);
+        var description = Text(props?.Elements().FirstOrDefault(e => e.Name.LocalName == "Description")?.Value) is { Length: > 0 } about ? about
+            : Text((string?)doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "VisualElements")?.Attribute("Description"));
+        result.Details = new AppDetails(string.Equals(description.Trim(), result.ProductName, StringComparison.OrdinalIgnoreCase) ? null : description);
         result.Manufacturer = Text(publisherName) is { } publisher && !string.IsNullOrWhiteSpace(publisher) ? publisher.Trim() : PublisherDisplay(result.PackagePublisher);
     }
 

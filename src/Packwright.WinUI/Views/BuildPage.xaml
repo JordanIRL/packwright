@@ -72,7 +72,7 @@
                         </Grid.ColumnDefinitions>
                         <ProgressBar Width="80" IsIndeterminate="True" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
-                                   Text="Checking the installer for silent switches and detection details…" />
+                                   Text="{x:Bind Vm.Installer.CheckingText, Mode=OneWay}" />
                         <Button Grid.Column="2" Command="{x:Bind Vm.SkipChecksCommand}" Content="Skip checks" />
                     </Grid>
                 </c:ToneBorder>

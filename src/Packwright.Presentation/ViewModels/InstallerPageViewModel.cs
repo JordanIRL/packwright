@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -129,7 +130,6 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     // ------------------------------------------------------------------ where the switches come from
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly HashSet<string> _autoChecked = new(StringComparer.OrdinalIgnoreCase);
     private CheckScope? _checkScope;
 
@@ -168,7 +168,10 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
     }
 
-    public bool IsCheckingInstaller => IsCheckingWinget || IsScanningOptions || IsReadingHelp || IsReadingInstaller || IsReadingIcon;
+    public bool IsCheckingInstaller => IsCheckingWinget || IsScanningOptions || IsReadingHelp || IsReadingInstaller || IsReadingIcon || IsFindingDetails;
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
+    public partial bool IsFindingDetails { get; private set; }
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCheckingInstaller))]
     public partial bool IsReadingIcon { get; private set; }
@@ -310,7 +313,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         _checkScope = null;
         _optionScan = null;
         scope?.Retire();
-        IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = IsReadingIcon = false;
+        IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = IsReadingIcon = IsFindingDetails = false;
     }
 
     public override void Dispose() => StopChecks();
@@ -326,7 +329,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         var path = Project.ResolvePath(file.SourcePath);
         var analysis = file.Analysis;
         bool IsCurrent() => !token.IsCancellationRequested && _main.Session == _session
-            && Installer == file && file.Analysis == analysis && Project.ResolvePath(file.SourcePath) == path;
+            && (Installer == file || AppInstaller == file) && file.Analysis == analysis && Project.ResolvePath(file.SourcePath) == path;
 
         setBusy(true);
         try
@@ -381,16 +384,21 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             return;
         }
 
-        async Task<WingetFinding> Lookup(CancellationToken token)
+        async Task<(WingetFinding, AppDetails)> Lookup(CancellationToken token)
         {
-            var path = Project.ResolvePath(f.SourcePath);
-            var ids = await WingetCatalog.SearchWithWingetAsync(a, token);
-            token.ThrowIfCancellationRequested();
-            return await WingetCatalog.FindAsync(a, File.Exists(path) ? path : null, new GitHubWingetRepository(Http), ids, token, InstallsAsUser);
+            var found = await LookUp(f, a, token);
+            return (found, FillsIn(a) ? await DetailsOf(a, found, token) : new AppDetails());
         }
 
-        void Apply(WingetFinding finding)
+        void Apply((WingetFinding Finding, AppDetails Details) found)
         {
+            var finding = found.Finding;
+            if (FillsIn(a))
+            {
+                a.WantsDetails = false;
+                ProjectFactory.FillDetails(Project, found.Details, replaces: a.Details);
+            }
+
             var before = a.SwitchCandidates.FirstOrDefault();
             var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
             var filledIn = DetectionSuggestions.FilledIn(Project);
@@ -413,6 +421,112 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         await RunCheckAsync(f, busy => IsCheckingWinget = busy, Lookup, Apply,
             error => a.Winget = new WingetFinding { CheckedUtc = DateTime.UtcNow, Problem = $"The lookup failed: {error}" });
     }
+
+    private Task<WingetFinding> LookUp(PackageFile file, InstallerAnalysis analysis, CancellationToken token)
+    {
+        var path = Project.ResolvePath(file.SourcePath);
+        return _main.Winget.FindAsync(analysis, File.Exists(path) ? path : null, InstallsAsUser, token);
+    }
+
+    /// <summary>The description and links of a catalogue entry. They're a bonus, so not reaching them doesn't lose the entry.</summary>
+    private async Task<AppDetails> DetailsOf(InstallerAnalysis analysis, WingetFinding finding, CancellationToken token)
+    {
+        try
+        {
+            return await _main.Winget.FindDetailsAsync(analysis, finding, token);
+        }
+        catch (WingetUnavailableException)
+        {
+            return new AppDetails();
+        }
+    }
+
+    /// <summary>True for a package that was just made. A removal remediation has no use for a description.</summary>
+    private bool FillsIn(InstallerAnalysis analysis) => analysis.WantsDetails && !Project.RemediationOnly;
+
+    /// <summary>
+    /// Fills in the description and links of a package that was just made. For an EXE, the look-up of its switches does that.
+    /// An MSI or MSIX has no other reason for one.
+    /// </summary>
+    private void FindDetailsOnce()
+    {
+        if (AppInstaller?.Analysis is { } a && (a != Analysis || IsAlwaysSilent || a.Winget is not null))
+        {
+            FindDetailsNow();
+        }
+    }
+
+    /// <summary>Fills in the description and links of a package that was just made, without waiting for another look-up.</summary>
+    internal void FindDetailsNow()
+    {
+        if (AppInstaller?.Analysis is { } a && FillsIn(a))
+        {
+            a.WantsDetails = false;
+            _ = FindDetailsAsync(a.Details, says: false);
+        }
+    }
+
+    /// <summary>Looks for the description and links that are still empty in the winget catalogue.</summary>
+    internal Task FindDetailsAsync() => _main.IsHeldUpByBuild() ? Task.CompletedTask : FindDetailsAsync(replaces: null, says: true);
+
+    /// <summary>The app's own installer, which isn't the first one in a package that brings a runtime along.</summary>
+    private PackageFile? AppInstaller => InstallerSwitches.AppInstaller(Project);
+
+    /// <summary>How long a look-up may take that nobody asked for. A build waits for it.</summary>
+    private static readonly TimeSpan DetailsLimit = TimeSpan.FromSeconds(20);
+
+    /// <param name="replaces">What the installer said itself, which the catalogue usually says better.</param>
+    /// <param name="says">True to say what came of it, as someone asked.</param>
+    private async Task FindDetailsAsync(AppDetails? replaces, bool says)
+    {
+        if (AppInstaller is not { } f || f.Analysis is not { } a || IsFindingDetails)
+        {
+            return;
+        }
+
+        async Task<(WingetFinding, AppDetails)> Lookup(CancellationToken token)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            if (!says)
+            {
+                limit.CancelAfter(DetailsLimit);
+            }
+
+            // An entry found earlier saves a search, but the catalogue drops old versions.
+            if (a.Winget is { Found: true } known && await _main.Winget.FindDetailsAsync(a, known, limit.Token) is { IsEmpty: false } details)
+            {
+                return (known, details);
+            }
+
+            var found = await LookUp(f, a, limit.Token);
+            return (found, await _main.Winget.FindDetailsAsync(a, found, limit.Token));
+        }
+
+        void Apply((WingetFinding Finding, AppDetails Details) found)
+        {
+            // What someone empties from here on stays empty.
+            a.WantsDetails = false;
+            var filled = ProjectFactory.FillDetails(Project, found.Details, replaces);
+            if (says)
+            {
+                _main.ShowToast(filled.Count > 0 ? $"Filled in the {JoinWords(filled)} from the winget catalogue. Check them before you publish."
+                    : !found.Finding.Found && found.Finding.Problem.Length > 0 ? found.Finding.Problem
+                    : found.Details.IsEmpty ? $"The winget catalogue has no details that are surely for {a.BestName}."
+                    : "The winget catalogue has nothing for the fields that are still empty.");
+            }
+        }
+
+        await RunCheckAsync(f, busy => IsFindingDetails = busy, Lookup, Apply, error =>
+        {
+            if (says)
+            {
+                _main.ShowToast($"The lookup failed: {error}");
+            }
+        });
+    }
+
+    private static string JoinWords(IReadOnlyList<string> words) =>
+        words.Count == 1 ? words[0] : string.Join(", ", words.SkipLast(1)) + " and " + words[^1];
 
     [RelayCommand]
     private void OpenWingetManifest()
@@ -484,7 +598,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     /// </summary>
     internal async Task ReadIconAsync()
     {
-        if (Installer is not { } f || IsReadingIcon || _main.IsHeldUpByBuild())
+        if (AppInstaller is not { } f || IsReadingIcon || _main.IsHeldUpByBuild())
         {
             return;
         }
@@ -517,6 +631,21 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
         await RunCheckAsync(f, busy => IsReadingIcon = busy, token => Task.Run(() => InstallerAnalyzer.FindIcon(path, token), token), Apply,
             error => _main.ShowToast($"Couldn't read {f.FileName}: {error}"));
+    }
+
+    /// <summary>What the checks that hold up a build are for, and what skipping them does.</summary>
+    public string CheckingText => IsCheckingWinget || IsScanningOptions || IsReadingHelp || IsReadingInstaller
+            ? "Looking for silent switches and detection details. Skip to keep the current settings."
+        : IsReadingIcon ? "Reading the app's icon from the installer. Skip to keep the current one."
+        : "Looking for the app's description and links in the winget catalogue. Skip to leave them as they are.";
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(IsCheckingInstaller))
+        {
+            OnPropertyChanged(nameof(CheckingText));
+        }
     }
 
     private void ReplaceAnalysis(PackageFile f, InstallerAnalysis old, InstallerAnalysis fresh)
@@ -572,7 +701,8 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
 
         fresh.WantsIcon = old.WantsIcon;
-        ProjectFactory.FollowIcon(Project, fresh);
+        fresh.WantsDetails = old.WantsDetails;
+        ProjectFactory.FollowIcon(Project, f, fresh);
         ProjectFactory.AddExitCodes(Project, fresh, old);
         _main.ShowToast(changed.Length > 0 ? $"Read {f.FileName} again and updated {changed}. Build and test the package again." : $"Read {f.FileName} again.");
     }
@@ -822,6 +952,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         Refresh();
         CheckWingetOnce();
         ScanOptionsOnce();
+        FindDetailsOnce();
     }
 
     /// <summary>Starts the look-ups the page makes on its own, without showing it, so they're done by the time anyone looks.</summary>
@@ -829,6 +960,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     {
         CheckWingetOnce();
         ScanOptionsOnce();
+        FindDetailsOnce();
     }
 
     public override void OnProjectChanged() => Refresh();

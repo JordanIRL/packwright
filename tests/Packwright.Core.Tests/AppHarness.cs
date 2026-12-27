@@ -35,8 +35,9 @@ internal sealed class AppHarness : IDisposable
 
     public void UseToolkit(string version) => Vm.SettingsPage.Toolkits.Single(t => t.Version == version).MakeDefaultCommand.Execute(null);
 
-    /// <summary>Creates a package the way Start does, without looking its installer up online.</summary>
-    public async Task<PackageProject> CreateAsync(string installer)
+    /// <summary>Creates a package the way Start does.</summary>
+    /// <param name="finishChecks">True to let the checks that start with it finish. Otherwise they're stopped.</param>
+    public async Task<PackageProject> CreateAsync(string installer, bool finishChecks = false)
     {
         // The checks that start with the installer change it when they finish. The app does that on the window's thread, so
         // here they have to wait for their turn too, until they're stopped.
@@ -44,7 +45,14 @@ internal sealed class AppHarness : IDisposable
         await Task.Yield();
         await Vm.Home.OpenDroppedAsync(installer);
         Vm.GoToSection("installer");
-        Assert.IsType<InstallerHubViewModel>(Vm.CurrentPage).Installer.StopChecks();
+        var page = Assert.IsType<InstallerHubViewModel>(Vm.CurrentPage).Installer;
+        for (var i = 0; finishChecks && page.IsCheckingInstaller; i++)
+        {
+            Assert.True(i < 3000, "The checks didn't finish.");
+            await Task.Delay(10);
+        }
+
+        page.StopChecks();
         return Vm.Session!.Project;
     }
 

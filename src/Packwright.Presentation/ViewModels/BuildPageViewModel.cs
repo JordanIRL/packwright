@@ -1669,6 +1669,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
         // The user can keep editing or save a copy while the build runs.
         Installer.StopChecks();
+
+        // Checks that were skipped don't fill anything in later either, or the package would need another build.
+        foreach (var analysis in Project.Files.Select(f => f.Analysis).OfType<InstallerAnalysis>())
+        {
+            analysis.WantsDetails = analysis.WantsIcon = false;
+        }
+
         var snapshot = ProjectSerializer.Snapshot(Project);
         snapshot.Toolkit.Version = toolkit.Version;
         IsBuilding = true;

@@ -388,13 +388,15 @@ internal static class IconWriter
     }
 
     /// <summary>An MSIX package whose manifest names Assets\Tile.png and Assets\Small.png.</summary>
-    public static byte[] Msix(string background, params (string Name, byte[] Data)[] files) => InstallerWriter.Zip(
+    public static byte[] Msix(string background, params (string Name, byte[] Data)[] files) => Msix(background, string.Empty, files);
+
+    public static byte[] Msix(string background, string description, params (string Name, byte[] Data)[] files) => InstallerWriter.Zip(
     [
         ("AppxManifest.xml", Encoding.UTF8.GetBytes($"""
             <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
               <Identity Name="Contoso.Notes" Publisher="CN=Contoso" Version="2.4.1.0" ProcessorArchitecture="x64" />
               <Properties><DisplayName>Contoso Notes</DisplayName><PublisherDisplayName>Contoso</PublisherDisplayName><Logo>Assets\Logo.png</Logo></Properties>
-              <Applications><Application Id="App"><uap:VisualElements DisplayName="Contoso Notes" BackgroundColor="{background}" Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\Small.png" /></Application></Applications>
+              <Applications><Application Id="App"><uap:VisualElements DisplayName="Contoso Notes" Description="{description}" BackgroundColor="{background}" Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\Small.png" /></Application></Applications>
             </Package>
             """)),
         .. files,

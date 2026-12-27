@@ -343,8 +343,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
         if (Build.Installer.IsCheckingInstaller && Build.HasToolkits)
         {
-            return new("checking", "Checking the installer…", "Looking for silent switches and detection details. Skip to keep the current settings.",
-                "Skip checks", "scan-search");
+            return new("checking", "Checking the installer…", Build.Installer.CheckingText, "Skip checks", "scan-search");
         }
 
         var built = state.Stage is WorkflowStage.Built or WorkflowStage.Tested;

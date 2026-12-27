@@ -143,13 +143,7 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
     /// <summary>Reads an installer manifest, or a single-file manifest from older entries.</summary>
     public static WingetManifest Parse(string yaml)
     {
-        var stream = new YamlStream();
-        using (var reader = new StringReader(yaml))
-        {
-            stream.Load(reader);
-        }
-
-        if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode root)
+        if (Root(yaml) is not { } root)
         {
             return new WingetManifest(string.Empty, string.Empty, []);
         }
@@ -167,6 +161,14 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
         }
 
         return new WingetManifest(Scalar(root, "PackageIdentifier"), Scalar(root, "PackageVersion"), installers);
+    }
+
+    internal static YamlMappingNode? Root(string yaml)
+    {
+        var stream = new YamlStream();
+        using var reader = new StringReader(yaml);
+        stream.Load(reader);
+        return stream.Documents.Count == 0 ? null : stream.Documents[0].RootNode as YamlMappingNode;
     }
 
     private static WingetInstaller Read(YamlMappingNode node, WingetInstaller? shared)
@@ -204,7 +206,24 @@ public sealed record WingetManifest(string Id, string Version, IReadOnlyList<Win
     private static YamlNode? Child(YamlMappingNode node, string key) =>
         node.Children.FirstOrDefault(p => p.Key is YamlScalarNode k && k.Value == key).Value;
 
-    private static string Scalar(YamlMappingNode node, string key) => Child(node, key) is YamlScalarNode s ? s.Value ?? string.Empty : string.Empty;
+    internal static string Scalar(YamlMappingNode node, string key) => Child(node, key) is YamlScalarNode s ? s.Value ?? string.Empty : string.Empty;
+}
+
+/// <summary>The parts of a winget locale manifest Packwright uses: who makes the app, its name and what it says about itself.</summary>
+/// <param name="Locale">The language it's written in, such as en-US.</param>
+/// <param name="DefaultLocale">In the manifest that lists the others, the language that has every detail.</param>
+/// <param name="IsPartial">True for a translation, which can leave out what it doesn't change.</param>
+public sealed record WingetLocale(string Publisher, string PackageName, string Locale, string DefaultLocale, bool IsPartial, AppDetails Details)
+{
+    public static WingetLocale Parse(string yaml)
+    {
+        var root = WingetManifest.Root(yaml);
+        string Value(string key) => root is null ? string.Empty : WingetManifest.Scalar(root, key).Trim();
+        string First(params string[] keys) => keys.Select(Value).FirstOrDefault(v => v.Length > 0) ?? string.Empty;
+        return new WingetLocale(Value("Publisher"), Value("PackageName"), Value("PackageLocale"), Value("DefaultLocale"),
+            string.Equals(Value("ManifestType"), "locale", StringComparison.OrdinalIgnoreCase),
+            new AppDetails(First("ShortDescription", "Description"), First("PackageUrl", "PublisherUrl"), Value("PrivacyUrl")));
+    }
 }
 
 /// <summary>Looks an installer up in the winget community catalogue and reads the switches it lists.</summary>
@@ -367,6 +386,113 @@ public static partial class WingetCatalog
 
         return finding;
     }
+
+    /// <summary>
+    /// The description and links of the catalogue entry a lookup found. Empty when the entry isn't surely for this app, as a
+    /// wrong description is worse than none.
+    /// </summary>
+    public static async Task<AppDetails> FindDetailsAsync(InstallerAnalysis analysis, WingetFinding finding, IWingetRepository repo, CancellationToken ct = default)
+    {
+        if (!finding.Found || PathOf(finding.Id) is not { } package)
+        {
+            return new AppDetails();
+        }
+
+        var file = $"{package}/{finding.Version}/{finding.Id}";
+        async Task<WingetLocale?> Read(string name) => await repo.ReadAsync(name, ct) is { } yaml ? WingetLocale.Parse(yaml) : null;
+        try
+        {
+            var english = await Read($"{file}.locale.en-US.yaml");
+            var main = english is { IsPartial: false } ? null : await Read($"{file}.yaml");
+            if (main is { DefaultLocale.Length: > 0, Details.IsEmpty: true })
+            {
+                main = await Read($"{file}.locale.{main.DefaultLocale}.yaml");
+            }
+
+            if ((main ?? english) is not { } named || !IsSameApp(named, analysis, finding))
+            {
+                return new AppDetails();
+            }
+
+            // A description in a language the app isn't in helps nobody. Links work in any.
+            var details = named.Details;
+            if (!named.Locale.StartsWith("en", StringComparison.OrdinalIgnoreCase)
+                && !(analysis.Language.Length > 0 && named.Locale.StartsWith(analysis.Language, StringComparison.OrdinalIgnoreCase)))
+            {
+                details = new AppDetails(null, details.InformationUrl, details.PrivacyUrl);
+            }
+
+            return english is null ? details : english.Details.Or(details);
+        }
+        catch (YamlDotNet.Core.YamlException)
+        {
+            return new AppDetails();
+        }
+    }
+
+    /// <summary>True for the exact file, or when both the publisher and the name of the app agree.</summary>
+    private static bool IsSameApp(WingetLocale entry, InstallerAnalysis analysis, WingetFinding finding)
+    {
+        if (finding.ExactFile)
+        {
+            return true;
+        }
+
+        if (!IsSamePublisher(entry.Publisher, analysis.BestPublisher))
+        {
+            return false;
+        }
+
+        // A publisher can have many apps with names alike, such as SQL Server Management Studio and Management Objects, so every
+        // word counts. The publisher's own don't, as one of the two often leaves them out.
+        var publisher = PublisherWords(entry.Publisher).Concat(PublisherWords(analysis.BestPublisher)).ToHashSet();
+        HashSet<string> Words(string name)
+        {
+            var all = ProductTokens(NameNote().Replace(name, " ")).Where(w => !NameExtras.Contains(w) && !VersionWithProcessor().IsMatch(w)).ToList();
+            return all.Where(w => !publisher.Contains(w)).ToHashSet() is { Count: > 0 } rest ? rest : [.. all];
+        }
+
+        return Words(entry.PackageName) is { Count: > 0 } theirs && theirs.SetEquals(Words(analysis.BestName));
+    }
+
+    /// <summary>Words that many companies have in their names, and legal forms the search doesn't need to know.</summary>
+    private static readonly HashSet<string> CommonCompanyWords = new(StringComparer.Ordinal)
+    {
+        "software", "systems", "system", "solutions", "technologies", "technology", "tech", "group", "holding", "holdings", "services", "service", "team", "it", "digital", "labs", "lab",
+        "international", "global", "foundation", "development", "developer", "developers", "project", "authors", "contributors", "community", "studio", "studios", "network", "networks",
+        "computing", "computer", "computers", "data", "online", "web", "open", "source", "media", "apps", "app", "enterprises", "industries", "consulting",
+        "sro", "aps", "oo", "oy", "oyj", "sp", "zoo", "spzoo", "se", "sas", "kk", "ltda", "lp", "llp", "mbh", "ug", "gbr", "pte", "pvt", "pt", "sl", "eood", "doo", "kft", "zrt", "asa", "and", "of",
+    };
+
+    /// <summary>The words that tell a company from others: "Bicom Systems" gives bicom.</summary>
+    private static List<string> PublisherWords(string company) => CompanyWords(company).Where(w => w.Length > 1 && !CommonCompanyWords.Contains(w)).ToList();
+
+    /// <summary>
+    /// True when one name starts with the other, as Zoom and Zoom Communications do. Names with only common words, such as
+    /// The Software Group, have to be the same.
+    /// </summary>
+    private static bool IsSamePublisher(string one, string other)
+    {
+        var (a, b) = (PublisherWords(one), PublisherWords(other));
+        if (a.Count == 0 || b.Count == 0)
+        {
+            return Norm(one).Length > 0 && Norm(one) == Norm(other);
+        }
+
+        var (shorter, longer) = a.Count <= b.Count ? (a, b) : (b, a);
+        return longer.Take(shorter.Count).SequenceEqual(shorter) || string.Concat(a) == string.Concat(b);
+    }
+
+    /// <summary>Words in an app's name that say which kind of file or release it is, not which app.</summary>
+    private static readonly HashSet<string> NameExtras = new(StringComparer.Ordinal) { "exe", "msi", "msix", "appx", "user", "machine", "wide", "release", "stable", "preview", "versions", "processors", "language", "english" };
+
+    /// <summary>A language, such as (en-US) or (de), or a kind of file or processor in brackets.</summary>
+    [GeneratedRegex(@"\(\s*(?:[a-z]{2}|[a-z]{2,3}-[A-Za-z]{2,4}|exe|msi|msix)\s*\)|(?<![\p{L}\d-])[a-z]{2}-[A-Z]{2}(?![\p{L}\d-])", RegexOptions.CultureInvariant)]
+    private static partial Regex NameNote();
+
+    /// <summary>A version run together with the kind of processor, as in PowerShell 7-x64.</summary>
+    [GeneratedRegex(@"^\d+(?:x64|x86|arm64|64bit|32bit)$")]
+    private static partial Regex VersionWithProcessor();
 
     private static string FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
 
@@ -609,8 +735,25 @@ public static partial class WingetCatalog
         }
 
         return packages.Select((package, index) => (package, index, score: Score(package)))
-            .OrderByDescending(p => p.score).ThenBy(p => p.index).Select(p => p.package).ToList();
+            .OrderByDescending(p => p.score).ThenByDescending(p => ProcessorFit(p.package, a)).ThenBy(p => p.index).Select(p => p.package).ToList();
     }
+
+    /// <summary>
+    /// Some apps have a package for each kind of processor, such as Contoso.Notes.x64 and Contoso.Notes.x86. 1 for the one that
+    /// fits the installer, -1 for another, and 0 when nothing tells.
+    /// </summary>
+    private static int ProcessorFit(string package, InstallerAnalysis a)
+    {
+        static string Of(string text) => ExplicitArm64Name().IsMatch(text) ? "arm64" : ExplicitX86FileName().IsMatch(text) ? "x86" : X64FileName().IsMatch(text) ? "x64" : string.Empty;
+        var theirs = Of(package[(package.LastIndexOf('/') + 1)..]);
+
+        // Many 64-bit apps have a 32-bit setup program, so what the names say goes first, and x86 alone says nothing.
+        var ours = new[] { Of(a.BestName), Of(a.FileName ?? string.Empty), a.Architecture is "x86" && a.Kind == InstallerKind.Exe ? string.Empty : a.Architecture }.FirstOrDefault(p => p.Length > 0) ?? string.Empty;
+        return theirs.Length == 0 || ours.Length == 0 ? 0 : theirs == ours ? 1 : -1;
+    }
+
+    [GeneratedRegex(@"(?<![a-zA-Z0-9])(?:arm64|aarch64)(?![a-zA-Z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExplicitArm64Name();
 
     /// <summary>
     /// Follows a package folder down to the one that holds versions. Some identifiers have more parts than
@@ -932,6 +1075,16 @@ public static partial class WingetCatalog
         return ids;
     }
 
+    [GeneratedRegex(@"\([^()]*(?<![a-z0-9])(?:x64|x86|64-?bit|32-?bit|amd64|arm64)(?![a-z0-9])[^()]*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ProcessorNote();
+
+    /// <summary>
+    /// The first words of an app's name, without versions. Kinds of processor go too, as the catalogue lists Zoom Workplace
+    /// and not Zoom Workplace (64-bit).
+    /// </summary>
+    internal static string SearchWords(string? name) => string.Join(' ', ProcessorNote().Replace(name ?? string.Empty, " ").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Where(w => (!w.Any(char.IsDigit) || w.Any(char.IsLetter)) && Norm(w) is not ("x64" or "x86" or "64bit" or "32bit" or "amd64" or "arm64")).Take(4));
+
     /// <summary>Asks the winget command on this computer which packages match the app. Empty when winget isn't there.</summary>
     public static async Task<List<string>> SearchWithWingetAsync(InstallerAnalysis a, CancellationToken ct)
     {
@@ -946,7 +1099,7 @@ public static partial class WingetCatalog
             return [];
         }
 
-        var query = string.Join(' ', (a.BestName ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !w.Any(char.IsDigit) || w.Any(char.IsLetter)).Take(4));
+        var query = SearchWords(a.BestName);
         if (string.IsNullOrWhiteSpace(query))
         {
             return [];

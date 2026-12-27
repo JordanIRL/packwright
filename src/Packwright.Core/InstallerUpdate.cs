@@ -65,7 +65,7 @@ public sealed partial class InstallerUpdate
         }
 
         update.UpdateDetails(old, fresh);
-        if (ProjectFactory.FollowIcon(project, fresh))
+        if (ProjectFactory.FollowIcon(project, file, fresh))
         {
             update.Changes.Add(new("App icon", "Icon in use", "New icon"));
         }

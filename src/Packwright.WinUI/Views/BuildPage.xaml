@@ -582,6 +582,7 @@
                                 <c:GlyphIcon IconKey="list-tree" Tone="Accent" Margin="0,2,0,0" VerticalAlignment="Top" />
                                 <StackPanel Grid.Column="1" Spacing="4">
                                     <TextBlock Text="The test found the app's registry entry" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+                                    <TextBlock Text="{x:Bind Vm.SeenEntryName, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                     <TextBlock Style="{StaticResource CodeTextBlockStyle}" FontSize="12.5"
                                                Text="{x:Bind Vm.SeenEntryKey, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                     <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Vm.SeenEntryText, Mode=OneWay}" TextWrapping="Wrap" />

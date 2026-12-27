@@ -42,7 +42,7 @@ Use **Uninstall older versions first** only when needed. A failed install can le
 
 The test runs the installer with networking enabled. Inside Sandbox, preparation attempts to disable Smart App Control checks and Defender real-time monitoring, then installs and removes a small [check MSI](../tools/SandboxCheck/README.md). Use trusted installers.
 
-Read the report and logs in `Sandbox\Results`. A full lifecycle test can add leftovers to **Clean up leftovers** in the uninstall steps. Close Sandbox to release the package files. If Packwright rebuilds with new cleanup steps, test that build again. An upgrade test alone does not mark a build **Tested**.
+Read the report and logs in `Sandbox\Results`. A full lifecycle test can add leftovers to **Clean up leftovers** in the uninstall steps. Sandbox closes by itself once the results are saved. After **Install as people see it**, answer the restart prompt first if there is one. If Packwright rebuilds with new cleanup steps, test that build again. An upgrade test alone does not mark a build **Tested**.
 
 ## Publish the Win32 app
 

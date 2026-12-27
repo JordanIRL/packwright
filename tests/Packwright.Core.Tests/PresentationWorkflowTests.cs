@@ -1096,9 +1096,9 @@ public sealed class PresentationWorkflowTests
                 Assert.Null(build.BuildError);
                 Assert.Equal(tested, build.Project.Status.LastBuildId);
                 Assert.Contains(ProjectSerializer.Load(dialogs.SavePath!).Uninstall.Post, st => st.Type == "remove-leftovers");
-                Assert.EndsWith("Close Windows Sandbox to build again.", vm.Toast, StringComparison.Ordinal);
+                Assert.EndsWith("Building again once Windows Sandbox has closed.", vm.Toast, StringComparison.Ordinal);
                 Assert.True(build.IsCleanupAdded);
-                Assert.EndsWith("cleanup. Close Windows Sandbox and anything else using the Package folder, and Packwright will build the package again.", build.CleanupText, StringComparison.Ordinal);
+                Assert.EndsWith("cleanup. Packwright will build the package again once Windows Sandbox has closed and nothing else uses the Package folder.", build.CleanupText, StringComparison.Ordinal);
                 Assert.False(build.NeedsBuildBeforeTest);
                 Assert.True(build.NeedsBuildBeforeTestOrPublish);
 
@@ -1269,7 +1269,11 @@ public sealed class PresentationWorkflowTests
                     new { id = "Install-detect", title = "Detection finds the app", status = "passed" },
                     new { id = "uninstall-apps", title = "Removed from Installed apps", status = "passed" },
                 },
-                apps = new[] { new { key = "FabNotes", path = key, name = "Fabrikam Notes", version = "5.2.0", publisher = "Fabrikam, Inc.", msi = false, hidden = false, removed = true } },
+                apps = new[]
+                {
+                    new { key = "FabNotes", path = key, name = "Fabrikam Notes", version = "5.2.0", publisher = "Fabrikam, Inc.", msi = false, hidden = false, removed = true },
+                    new { key = "FabSync", path = key.Replace("FabNotes", "FabSync"), name = "Fabrikam Sync", version = "1.4.0", publisher = "Fabrikam, Inc.", msi = false, hidden = false, removed = true },
+                },
             }));
 
             var build = overview.Build;
@@ -1283,6 +1287,9 @@ public sealed class PresentationWorkflowTests
 
             Assert.True(build.HasSeenEntry);
             Assert.Equal(key, build.SeenEntryKey);
+            Assert.Equal("Fabrikam Notes, version 5.2.0", build.SeenEntryName);
+            Assert.Contains("the app's own entry", build.SeenEntryText);
+            Assert.Contains("an entry for another component", build.SeenEntryText);
             Assert.Contains("without a script", build.SeenEntryText);
             build.UseSeenEntryCommand.Execute(null);
             var rule = Assert.Single(project.Detection.Rules);

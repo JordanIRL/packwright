@@ -5,7 +5,7 @@ namespace Packwright.Core.Packaging;
 
 /// <summary>
 /// The build can't replace the Package folder because a program has it open. Windows Sandbox locks the folders it
-/// shares until it closes, and a finished test leaves it open.
+/// shares until it closes, which takes a moment after a test finishes.
 /// </summary>
 public sealed class PackageInUseException(Exception? inner = null)
     : IOException("Windows Sandbox or another program is using the Package folder. Close it and build again.", inner)

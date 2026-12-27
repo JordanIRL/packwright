@@ -222,6 +222,7 @@ public static class SandboxConfig
         Gets Windows Sandbox ready to install apps and checks that it can, with a small test package. Then copies the
         package into the sandbox, as Intune copies it to a device, runs it, checks the result after each step and
         writes Results\<time>-<scenario>\results.json, with the toolkit logs and the logs installers wrote in Logs.
+        Then it closes Windows Sandbox.
         Checks: exit code against the Intune return codes, run time against the Intune limit, detection, the
         Installed apps entry, the toolkit log, a second install, repair, uninstall and leftovers. After a failed
         install it skips the second install and the repair.
@@ -287,6 +288,47 @@ public static class SandboxConfig
         function Update-Heartbeat
         {
             if (((Get-Date) - $script:lastSave).TotalSeconds -ge 30) { Save-Report }
+        }
+
+        # Packwright may be reading the report just as it's saved, so a last save that didn't work is tried again.
+        function Save-FinishedReport
+        {
+            for ($try = 1; $try -le 10; $try++)
+            {
+                Save-Report
+                try
+                {
+                    $saved = Get-Content -LiteralPath (Join-Path -Path $resultsDir -ChildPath 'results.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+                    if ($saved.finished) { return $true }
+                }
+                catch { }
+                Start-Sleep -Seconds 1
+            }
+            return $false
+        }
+
+        # Shutting down Windows inside the sandbox closes its window too. Everything in it is lost, so the results have
+        # to be saved first. It never shuts down a PC that runs this script outside Windows Sandbox.
+        function Test-InSandbox { $env:USERNAME -eq 'WDAGUtilityAccount' }
+
+        function Close-Sandbox([System.Boolean]$Saved)
+        {
+            if (-not (Test-InSandbox)) { return }
+            if (-not $Saved)
+            {
+                Write-Host 'The results couldn''t be saved, so Windows Sandbox stays open. The checks above show what the test found.' -ForegroundColor Yellow
+                return
+            }
+
+            # The toolkit's restart prompt stays open after the package ends, and this test is there to show it.
+            if ($report.scenario -eq 'Interactive' -and (Get-Process -Name 'PSADT.ClientServer.Client*' -ErrorAction SilentlyContinue))
+            {
+                Write-Host 'Windows Sandbox closes after you answer the restart prompt.'
+                while (Get-Process -Name 'PSADT.ClientServer.Client*' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }
+            }
+            Write-Host 'Windows Sandbox closes in 10 seconds.'
+            Start-Sleep -Seconds 10
+            & shutdown.exe /s /f /t 0
         }
 
         function Add-Check([System.String]$Id, [System.String]$Title, [System.String]$Status, [System.String]$Detail, [System.String]$Run)
@@ -843,7 +885,7 @@ public static class SandboxConfig
                 }
         """;
 
-    /// <summary>Closes the last block, collects the logs and finishes the report.</summary>
+    /// <summary>Closes the last block, collects the logs, finishes the report and closes Windows Sandbox.</summary>
     internal const string RunnerEnd =
         """
             }
@@ -870,11 +912,12 @@ public static class SandboxConfig
         Get-ChildItem -LiteralPath $logTarget -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $report.logs.Add($_.FullName.Substring($resultsDir.Length + 1)) }
 
         $report.finished = (Get-Date).ToString('o')
-        Save-Report
+        $saved = Save-FinishedReport
         try { Stop-Transcript | Out-Null } catch { }
         $failed = @($report.checks | Where-Object { $_.status -eq 'failed' }).Count
         $warned = @($report.checks | Where-Object { $_.status -eq 'warning' }).Count
         Write-Host ''
-        Write-Host "Finished: $failed failed, $warned warnings. Packwright shows the full results. You can close Windows Sandbox." -ForegroundColor $(if ($failed) { 'Red' } elseif ($warned) { 'Yellow' } else { 'Green' })
+        Write-Host "Finished: $failed failed, $warned warnings. Packwright shows the full results." -ForegroundColor $(if ($failed) { 'Red' } elseif ($warned) { 'Yellow' } else { 'Green' })
+        Close-Sandbox -Saved $saved
         """;
 }

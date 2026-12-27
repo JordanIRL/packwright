@@ -20,7 +20,8 @@ internal static class UpgradeRunner
         Installs the previous package from C:\PreviousPackage, which is shared read-only, and checks that it's installed.
         Then installs the new package over it as Intune does, and checks detection, the version in Installed apps, what
         became of the previous version, the uninstall and leftovers. When the previous package can't be installed, the
-        new one isn't tried. Writes Results\<time>-Upgrade\results.json, with the logs of both packages in Logs.
+        new one isn't tried. Writes Results\<time>-Upgrade\results.json, with the logs of both packages in Logs, and
+        closes Windows Sandbox.
 
         Start the test from Packwright, which prepares upgrade-config.json and the Previous folder for the two packages.
         #>

@@ -373,23 +373,42 @@ public sealed partial class BuildPageViewModel : PageViewModel
     /// <summary>The registry rule for the entry the selected test saw the app add, when detection doesn't use it yet.</summary>
     private DetectionFill? _seenEntry;
 
+    private InstalledAppRecord? _seenApp;
+
+    /// <summary>The entry's name in Installed apps, which its key may not resemble.</summary>
+    public string SeenEntryName => _seenApp switch
+    {
+        null => string.Empty,
+        { DisplayVersion: var version, DisplayName: var name } when name.Contains(version, StringComparison.OrdinalIgnoreCase) => name,
+        { DisplayVersion: var version, DisplayName: var name } => $"{name}, version {version}",
+    };
+
     public bool HasSeenEntry => _seenEntry is not null;
 
     public string SeenEntryKey => _seenEntry?.Rule.Path ?? string.Empty;
 
     public string SeenEntryText => _seenEntry is { Rule: var rule }
-        ? $"The test saw the app add this key with version {rule.Value}. Intune can look for that version or later with a built-in registry rule{(Project.Detection.Rules.Any(r => r.IsScriptBased) ? ", without a script" : string.Empty)}. Build and test again after you switch."
+        ? $"This is the app's own entry in Installed apps.{OtherEntriesText} Intune can look for version {rule.Value} or later with a built-in registry rule{(Project.Detection.Rules.Any(r => r.IsScriptBased) ? ", without a script" : string.Empty)}. Build and test again after you switch."
         : string.Empty;
+
+    private string OtherEntriesText => (SelectedReport?.Apps.Count ?? 0) switch
+    {
+        <= 1 => string.Empty,
+        2 => " The install also added an entry for another component, which the rule doesn't use.",
+        var all => $" The install also added {all - 1} entries for other components, which the rule doesn't use.",
+    };
 
     private void RefreshSeenEntry()
     {
         DetectionFill? offer = null;
+        InstalledAppRecord? app = null;
         try
         {
             if (SelectedReport is { } report && DetectionSuggestions.BetterThanCurrent(Project) is { } fill
-                && TestedApp.Find(report, Project)?.Key == InstallerSwitches.MainInstaller(Project)?.Analysis?.InstalledApp?.Key)
+                && TestedApp.Find(report, Project) is { } seen && seen.Key == InstallerSwitches.MainInstaller(Project)?.Analysis?.InstalledApp?.Key)
             {
                 offer = fill;
+                app = seen;
             }
         }
         catch (Exception)
@@ -398,7 +417,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         _seenEntry = offer;
+        _seenApp = app;
         OnPropertyChanged(nameof(HasSeenEntry));
+        OnPropertyChanged(nameof(SeenEntryName));
         OnPropertyChanged(nameof(SeenEntryKey));
         OnPropertyChanged(nameof(SeenEntryText));
     }
@@ -475,7 +496,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     public string CleanupText => "Packwright added what this test found to the uninstall's cleanup" + (
         IsBuilding ? " and is building the package again."
         : IsBuiltForCurrentVersion ? " and built the package again. Test the new build to check it."
-        : IsWaitingForSandbox ? ". Close Windows Sandbox and anything else using the Package folder, and Packwright will build the package again."
+        : IsWaitingForSandbox ? ". Packwright will build the package again once Windows Sandbox has closed and nothing else uses the Package folder."
         : ". Build the package again, then test it.");
 
     public bool ShowsEarlierBuildWarning => IsHistoricalReport && !IsCleanupAdded;
@@ -900,7 +921,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         var next = OutputPath is { } output && PackageInUseException.IsInUse(output)
-            ? ". Close Windows Sandbox to build again." : " and building again.";
+            ? ". Building again once Windows Sandbox has closed." : " and building again.";
         _main.ShowToast((added == 1
             ? "The test found 1 leftover. Added it to the uninstall's cleanup"
             : $"The test found {added} leftovers. Added them to the uninstall's cleanup") + next);
@@ -1003,7 +1024,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     internal void NoteTestStarted()
     {
         _reportsBeforeTest = Reports.Select(r => r.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        TestResult = "Windows Sandbox is starting. Results appear here as each check finishes.";
+        TestResult = "Windows Sandbox is starting. Results appear here as each check finishes, and it closes by itself at the end.";
     }
 
     /// <summary>Writes the test for the chosen package. It isn't part of the build, so choosing another package needs no rebuild.</summary>

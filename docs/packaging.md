@@ -50,6 +50,8 @@ Open **Intune & detection → Detection & requirements**. Choose the target arch
 
 ![Detection requires the MSI product code and version 2.4.1 or later on x64 Windows 11 24H2 or later](images/detection.png)
 
+After a full lifecycle test of an EXE installer, the results can offer the app's own registry entry for detection. They show its name in Installed apps, because the key can look like a component's. Citrix Workspace uses `CitrixOnlinePluginPackWeb`, for example. Entries of other components aren't offered.
+
 Use **+** to combine MSI, file and registry rules. Every rule must match. Installed apps and custom script detection each work alone.
 
 For a package-owned registry marker, choose **Registry**, enter a dedicated key such as `HKLM\Software\Contoso\Agent` and a value such as `InstalledVersion`, then select **Create this entry after installation**. Use HKCU for a per-user package. Keep the same rule across updates so uninstall can recognise and remove its own unchanged entry.

@@ -1098,8 +1098,30 @@ public static partial class DetectionSuggestions
         ? $"A full lifecycle test in Windows Sandbox can find {(what == "it" ? "the real one" : "the real ones")}, or check {what} on a PC where the app is installed."
         : $"Check {what} on a PC where the app is installed.";
 
-    /// <summary>How well an app's name fits <paramref name="names"/>. Higher is better.</summary>
-    internal static int NameScore(string name, string names) => Score(name, Words(names));
+    /// <summary>A number or a kind of processor in an app's name, which says nothing about which app it is.</summary>
+    [GeneratedRegex(@"^(v?[0-9]+|x64|x86|amd64|arm64|win64|win32|bit)$")]
+    private static partial Regex VersionWord();
+
+    private static readonly HashSet<string> GeneralWords = ["app", "application", "for", "windows", "setup", "installer", "the", "and"];
+
+    /// <summary>
+    /// How well the name of an entry in Installed apps fits the app's. Higher is better. Zero when it only has the vendor's
+    /// name in common, as the app's components and the vendor's other apps do too.
+    /// </summary>
+    internal static int NameScore(string name, string appName, string installerName, string vendor)
+    {
+        var words = Words(name);
+        var company = Words(vendor);
+        var own = Words(appName).Except(company).Except(GeneralWords).ToHashSet();
+        if (own.Count > 0 && !words.Overlaps(own.Union(Words(installerName).Except(company).Except(GeneralWords))))
+        {
+            return 0;
+        }
+
+        // "Contoso Notes 2610 (x64)" is the app rather than "Contoso Notes Helper", so its version counts for less than a word.
+        var known = Words($"{vendor} {appName} {installerName}");
+        return words.Sum(w => known.Contains(w) ? 100 : VersionWord().IsMatch(w) ? -1 : -10);
+    }
 
     private static int Score(string name, HashSet<string> words) => Words(name).Count(words.Contains) * 10 - Words(name).Count(w => !words.Contains(w));
 

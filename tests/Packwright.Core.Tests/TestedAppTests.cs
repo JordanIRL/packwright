@@ -122,6 +122,74 @@ public class TestedAppTests
         Assert.Null(TestedApp.Find(Report(own, App(Uninstall + "FabNotes2")), project));
     }
 
+    /// <summary>What Citrix Workspace 26.10.0 adds to Installed apps. The key of the app itself is named after a plug-in.</summary>
+    private static TestApp[] CitrixApps() =>
+    [
+        Citrix("{BE9F3BF9-B69F-43D7-8582-84B9D0E5C851}", "Online Plug-in", "26.10.0.12", hidden: true),
+        Citrix("{E1E4318D-2599-4711-B87E-3D5835121964}", "Self-service Plug-in", "26.10.0.19", hidden: true),
+        Citrix("{CD0289BD-FE79-4CF1-B7FD-B7B179196F14}", "Citrix Workspace(USB)", "26.10.0.12", hidden: true),
+        Citrix("{0989A13B-DE57-4DC9-A0DC-14F4E56F90BE}", "Citrix Workspace Inside", "26.10.0.25", hidden: true),
+        Citrix("{2E4AC7B0-3568-40BA-9E8C-463F78808819}", "Citrix Secure Access Endpoint Analysis", "26.7.1.15"),
+        Citrix("{9AD8689A-F150-46CC-9B7F-181E35A570C7}", "Citrix Browser Content Redirection Plug-in", "26.10.0.12"),
+        Citrix("CitrixOnlinePluginPackWeb", "Citrix Workspace 2610 (x64)", "26.10.0.31"),
+    ];
+
+    private static TestApp Citrix(string key, string name, string version, bool hidden = false) => new()
+    {
+        Key = key, Path = Uninstall + key, Name = name, Version = version, Publisher = "Citrix Systems, Inc.", Msi = key.StartsWith('{'), Hidden = hidden, Removed = true,
+    };
+
+    private static PackageProject CitrixWorkspace()
+    {
+        var project = ProjectFactory.CreateEmpty();
+        ProjectFactory.AddInstaller(project, "CitrixWorkspaceApp.exe", new InstallerAnalysis
+        {
+            Kind = InstallerKind.Exe, Framework = InstallerFramework.CitrixSetup, ProductName = "Citrix Workspace", CompanyName = "Citrix Systems, Inc.",
+            ProductVersion = "26.10.0.31", SilentInstallArgs = "/silent",
+        }, populateMetadata: true);
+        return project;
+    }
+
+    [Fact]
+    public void CitrixWorkspaceIsFoundAmongItsPlugIns()
+    {
+        var project = CitrixWorkspace();
+        var app = TestedApp.Find(Report(CitrixApps()), project)!;
+        Assert.Equal((Uninstall + "CitrixOnlinePluginPackWeb", "Citrix Workspace 2610 (x64)", "26.10.0.31"), (app.Key, app.DisplayName, app.DisplayVersion));
+
+        // Without the app's own entry, no plug-in stands in for it.
+        Assert.Null(TestedApp.Find(Report([.. CitrixApps().Where(a => a.Key.StartsWith('{'))]), project));
+    }
+
+    [Fact]
+    public void AVersionInTheNameDoesNotMakeAComponentFitBetter()
+    {
+        var project = CitrixWorkspace();
+        var helper = Citrix("CitrixHelper", "Citrix Workspace Helper", "26.10.0.31");
+        Assert.Equal(Uninstall + "CitrixOnlinePluginPackWeb", TestedApp.Find(Report([helper, .. CitrixApps()]), project)!.Key);
+    }
+
+    [Fact]
+    public void AKeyTheCatalogueGivesIsTheAppsOwnWhateverItsNameIs()
+    {
+        var project = Notes();
+        var named = App(Uninstall + "NotesHelper");
+        var own = App(Uninstall + "FabNotes", "FN Desktop");
+        Assert.Equal(named.Path, TestedApp.Find(Report(named, own), project)!.Key);
+
+        project.Files[0].Analysis!.Winget = new WingetFinding { Found = true, Id = "Fabrikam.Notes", ProductCode = "FabNotes" };
+        Assert.Equal(own.Path, TestedApp.Find(Report(named, own), project)!.Key);
+    }
+
+    [Fact]
+    public void TheInstallersVersionDecidesBetweenEntriesWithTheSameName()
+    {
+        var project = Notes();
+        var part = App(Uninstall + "FabNotesCore", version: "1.8.0");
+        var own = App(Uninstall + "FabNotes", version: "5.2.0.0");
+        Assert.Equal(own.Path, TestedApp.Find(Report(part, own), project)!.Key);
+    }
+
     [Fact]
     public void TheKeyIsKeptWhenOnlyTheUninstallFails()
     {

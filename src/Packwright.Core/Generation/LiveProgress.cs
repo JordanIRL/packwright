@@ -5,8 +5,6 @@ namespace Packwright.Core.Generation;
 /// <summary>Describes how live progress is wired into a single deployment type.</summary>
 public sealed class LiveProgressPlan
 {
-    public bool Enabled { get; init; }
-
     /// <summary>At least one eligible MSI step reports real 0-100% progress from Windows Installer.</summary>
     public bool UsesPercentage { get; init; }
 
@@ -18,9 +16,6 @@ public sealed class LiveProgressPlan
 
     /// <summary>True when a percentage deployment has multiple steps to advance the bar across.</summary>
     public bool UsesStepPercentages { get; init; }
-
-    /// <summary>True when the script actually emits any live progress call for this deployment type.</summary>
-    public bool HasLiveCalls => UsesPercentage || UsesProcessTimer || UsesStages;
 
     public IReadOnlyDictionary<Step, (int Start, int End)> StepRanges { get; init; } = new Dictionary<Step, (int, int)>();
 
@@ -193,7 +188,6 @@ public static class LiveProgress
         var totalWorkUnits = workSteps.Count + (hasPostMarkers ? 1 : 0);
         return new LiveProgressPlan
         {
-            Enabled = true,
             UsesPercentage = hasMsi,
             UsesProcessTimer = hasExe,
             UsesStages = !hasMsi && !hasManualProgress && string.IsNullOrWhiteSpace(progress.StatusMessage) && phasesWithWork >= 2,
@@ -681,11 +675,6 @@ public static class LiveProgress
             public bool IsCompleted { get { return _completed; } }
             public int ExitCode { get { lock (_sync) { return _exitCode; } } }
             public string Error { get { lock (_sync) { return _error; } } }
-
-            public void Start(string target, bool useProductCode, int installState, string properties, string logPath)
-            {
-                Start(target, useProductCode, installState, properties, logPath, LOG_VERBOSE, 0);
-            }
 
             public void Start(string target, bool useProductCode, int installState, string properties, string logPath, uint logMode, uint logAttributes)
             {

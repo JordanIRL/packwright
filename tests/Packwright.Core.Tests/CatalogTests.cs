@@ -35,7 +35,7 @@ public class CatalogTests
     {
         var catalog = PsadtCommandCatalog.Default;
         Assert.Equal("4.1.8", catalog.ToolkitVersion);
-        Assert.True(catalog.CommandNames.Count() >= 130);
+        Assert.True(catalog.Commands.Count() >= 130);
         Assert.True(catalog.Contains("Start-ADTMsiProcess"));
         Assert.True(catalog.Contains("Show-ADTInstallationWelcome"));
     }
@@ -129,7 +129,7 @@ public class CatalogTests
     internal static string SampleValue(FieldDefinition field) => field.Kind switch
     {
         FieldKind.Switch => "true",
-        FieldKind.Integer or FieldKind.Seconds or FieldKind.Minutes => "5",
+        FieldKind.Integer or FieldKind.Seconds => "5",
         FieldKind.Number => "2.5",
         FieldKind.Choice => field.Choices.First(c => c.Length > 0),
         FieldKind.List => "first\nsecond",

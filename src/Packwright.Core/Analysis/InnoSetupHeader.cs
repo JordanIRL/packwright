@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Packwright.Core.Models;
-using SharpCompress.Compressors.LZMA;
 
 namespace Packwright.Core.Analysis;
 
@@ -34,7 +33,7 @@ internal static partial class InnoSetupHeader
         {
             foreach (var at in FindMarkers(stream))
             {
-                var id = Read(stream, at, MarkerBytes);
+                var id = UntrustedData.ReadAt(stream, at, MarkerBytes);
                 if (Version().Match(Encoding.ASCII.GetString(id)) is not { Success: true } match
                     || !System.Version.TryParse(match.Groups["version"].Value, out var version) || version < new Version(5, 5))
                 {
@@ -60,7 +59,7 @@ internal static partial class InnoSetupHeader
     private static IEnumerable<long> FindMarkers(Stream stream)
     {
         var start = Math.Max(0, stream.Length - TailBytes);
-        var tail = Read(stream, start, (int)(stream.Length - start));
+        var tail = UntrustedData.ReadAt(stream, start, (int)(stream.Length - start));
         var marker = Encoding.ASCII.GetBytes(Marker);
         for (var end = tail.Length; end > 0;)
         {
@@ -90,7 +89,7 @@ internal static partial class InnoSetupHeader
                     continue;
                 }
 
-                var head = Read(stream, at + skip, 4 + sizeBytes + 1);
+                var head = UntrustedData.ReadAt(stream, at + skip, 4 + sizeBytes + 1);
                 if (Crc32(head.AsSpan(4)) != BitConverter.ToUInt32(head))
                 {
                     continue;
@@ -107,7 +106,7 @@ internal static partial class InnoSetupHeader
                 using var packed = new MemoryStream();
                 while (left > 4)
                 {
-                    var chunk = Read(stream, position, (int)Math.Min(ChunkBytes + 4, left));
+                    var chunk = UntrustedData.ReadAt(stream, position, (int)Math.Min(ChunkBytes + 4, left));
                     packed.Write(chunk, 4, chunk.Length - 4);
                     position += chunk.Length;
                     left -= chunk.Length;
@@ -216,14 +215,6 @@ internal static partial class InnoSetupHeader
         : string.Empty;
 
     private static string FirstNonEmpty(params string[] values) => values.FirstOrDefault(v => v.Length > 0) ?? string.Empty;
-
-    private static byte[] Read(Stream stream, long at, int count)
-    {
-        var data = new byte[count];
-        stream.Position = at;
-        stream.ReadExactly(data);
-        return data;
-    }
 
     internal static uint Crc32(ReadOnlySpan<byte> data)
     {

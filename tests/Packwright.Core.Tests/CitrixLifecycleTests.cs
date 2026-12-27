@@ -47,12 +47,6 @@ public class CitrixLifecycleTests
             ProjectFactory.CreateFromInstaller(TestPaths.Msi))).GetProperty("hasRepair").GetBoolean());
     }
 
-    public sealed class FakeProcess(int code)
-    {
-        public int ExitCode => code;
-        public bool WaitForExit(int milliseconds) => true;
-    }
-
     [Theory]
     [InlineData("Reinstall", 40032, true, true, true)]
     [InlineData("Reinstall", 40032, true, false, false)]
@@ -82,7 +76,7 @@ public class CitrixLifecycleTests
         var ast = Parser.ParseInput(SandboxConfig.RunnerScript, out _, out var errors);
         Assert.Empty(errors);
         var functions = ast.EndBlock.Statements.OfType<FunctionDefinitionAst>().Select(f => f.Extent.Text);
-        ps.Runspace.SessionStateProxy.SetVariable("fakeProcess", new FakeProcess(code));
+        ps.Runspace.SessionStateProxy.SetVariable("fakeProcess", new UpgradeTestTests.FakeProcess(code));
         ps.Runspace.SessionStateProxy.SetVariable("detected", detected);
         ps.Runspace.SessionStateProxy.SetVariable("codes", project.Intune.ReturnCodes);
         ps.AddScript(string.Join("\n", functions) + "\n" + $$"""

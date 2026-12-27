@@ -39,7 +39,7 @@ internal static class ScriptVariables
         """).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The first variable in the step that neither the toolkit nor the package's own scripts set, or null.</summary>
-    /// <param name="set">What the whole deployment script sets, from <see cref="SetBy"/>.</param>
+    /// <param name="set">What the whole deployment script sets, from <see cref="SetByDeployment"/>.</param>
     public static string? FirstUnset(Step step, IReadOnlySet<string> set)
     {
         // Someone who writes PowerShell can test for a variable, so only values that end up in a command count.

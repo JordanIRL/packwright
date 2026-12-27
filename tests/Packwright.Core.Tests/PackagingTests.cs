@@ -33,8 +33,7 @@ public class PackagingTests
         var imported = library.Import(zip);
 
         Assert.Equal("4.1.8", imported.Version);
-        Assert.Single(library.List());
-        Assert.Equal(imported.Path, library.Latest()!.Path);
+        Assert.Equal(imported.Path, Assert.Single(library.List()).Path);
     }
 
     [Fact]
@@ -87,7 +86,7 @@ public class PackagingTests
         using (TestPaths.HoldOpen(package))
         {
             Assert.True(PackageInUseException.IsInUse(output));
-            var error = await Assert.ThrowsAsync<PackageInUseException>(() => PackageBuilder.BuildAsync(project, options, new Lines(log.Add)));
+            var error = await Assert.ThrowsAsync<PackageInUseException>(() => PackageBuilder.BuildAsync(project, options, new SyncProgress<string>(log.Add)));
             Assert.Equal("Windows Sandbox or another program is using the Package folder. Close it and build again.", error.Message);
         }
 
@@ -107,7 +106,7 @@ public class PackagingTests
         var package = Directory.CreateDirectory(Path.Combine(output, "Package")).FullName;
         File.WriteAllText(Path.Combine(package, "previous.txt"), "original");
         SafeFileHandle? open = null;
-        var progress = new Lines(line => open ??= line.StartsWith("Wrote Windows Sandbox", StringComparison.Ordinal) ? TestPaths.HoldOpen(package) : null);
+        var progress = new SyncProgress<string>(line => open ??= line.StartsWith("Wrote Windows Sandbox", StringComparison.Ordinal) ? TestPaths.HoldOpen(package) : null);
 
         try
         {
@@ -131,11 +130,6 @@ public class PackagingTests
 
         Assert.False(PackageInUseException.IsInUse(output));
         Assert.False(PackageInUseException.IsInUse(Path.Combine(output, "Missing")));
-    }
-
-    private sealed class Lines(Action<string> add) : IProgress<string>
-    {
-        public void Report(string value) => add(value);
     }
 
     [Fact]

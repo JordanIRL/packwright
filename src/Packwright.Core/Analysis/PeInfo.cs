@@ -5,7 +5,7 @@ using System.Text;
 
 namespace Packwright.Core.Analysis;
 
-/// <summary>Version resource and header information read from a Windows executable on any OS.</summary>
+/// <summary>Version resource and header information read from a Windows executable.</summary>
 public sealed class PeInfo
 {
     private const uint VersionResourceType = 16;
@@ -30,8 +30,6 @@ public sealed class PeInfo
 
     /// <summary>Offset of data appended after the last section (installer payloads usually live here).</summary>
     public long OverlayOffset { get; private set; }
-
-    public bool IsDotNet { get; private set; }
 
     public string Get(string key) => VersionStrings.TryGetValue(key, out var v) ? v.Trim() : string.Empty;
 
@@ -82,7 +80,6 @@ public sealed class PeInfo
             {
                 Machine = headers.CoffHeader.Machine.ToString(),
                 SectionNames = headers.SectionHeaders.Select(s => s.Name).ToList(),
-                IsDotNet = headers.CorHeader is not null,
                 OverlayOffset = headers.SectionHeaders.Length == 0
                     ? 0
                     : headers.SectionHeaders.Max(s => (long)(uint)s.PointerToRawData + (uint)s.SizeOfRawData),
@@ -638,7 +635,7 @@ public sealed class PeInfo
             ? LanguagePriority(langId)
             : 3;
 
-    private static bool IsZeroVersion(Version version) =>
+    internal static bool IsZeroVersion(Version version) =>
         version.Major == 0 && version.Minor == 0 && version.Build <= 0 && version.Revision <= 0;
 
     private static string DecodeManifest(byte[] manifest)

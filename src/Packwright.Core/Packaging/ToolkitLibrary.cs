@@ -13,20 +13,13 @@ public sealed record ToolkitInfo(string Version, string Path, bool IsPrerelease)
 {
     public string Display => IsPrerelease ? $"{Version} (pre-release)" : Version;
 
-    /// <summary>The numeric module version without any pre-release suffix, for example 4.2.0.</summary>
-    public string CoreVersionText => ToolkitLibrary.CoreVersionText(Version);
-
     public Version CoreVersion => ToolkitLibrary.ParseCoreVersion(Version);
 
     public bool IsAtLeast(int major, int minor = 0, int build = 0) =>
         CoreVersion >= new Version(major, minor, build, 0);
 }
 
-public sealed record ToolkitRelease(string Tag, string Name, bool IsPrerelease, DateTimeOffset Published, string AssetName, string DownloadUrl, long Size)
-{
-    /// <summary>The release version tag without any leading 'v', for example 4.2.0-rc2.</summary>
-    public string Version => Tag.Trim().TrimStart('v', 'V');
-}
+public sealed record ToolkitRelease(string Tag, string Name, bool IsPrerelease, string AssetName, string DownloadUrl, long Size);
 
 /// <summary>
 /// Keeps downloaded or imported toolkit templates under the user's local app data folder so that every
@@ -78,12 +71,6 @@ public sealed partial class ToolkitLibrary
         result.Sort((a, b) => CompareVersions(b.Version, a.Version));
         return result;
     }
-
-    public ToolkitInfo? Find(string version) =>
-        List().FirstOrDefault(t => string.Equals(t.Version, version, StringComparison.OrdinalIgnoreCase));
-
-    public ToolkitInfo? Latest(bool includePrerelease = false) =>
-        List().FirstOrDefault(t => includePrerelease || !t.IsPrerelease);
 
     /// <summary>Checks that a folder is a v4 template and reads its module version.</summary>
     public static ToolkitInfo? Inspect(string dir)
@@ -289,7 +276,7 @@ public sealed partial class ToolkitLibrary
             }
 
             var target = System.IO.Path.Combine(Root, info.Version);
-            if (!IsChildOfRoot(target))
+            if (!FileTree.IsInside(target, Root))
             {
                 throw new InvalidDataException("The toolkit version in PSAppDeployToolkit.psd1 isn't a valid folder name.");
             }
@@ -316,7 +303,7 @@ public sealed partial class ToolkitLibrary
                 Directory.Move(staged, target);
                 if (backup is not null)
                 {
-                    TryDeleteDirectory(backup);
+                    FileTree.TryDelete(backup);
                 }
 
                 return Inspect(target)!;
@@ -334,13 +321,13 @@ public sealed partial class ToolkitLibrary
                     }
                 }
 
-                TryDeleteDirectory(staged);
+                FileTree.TryDelete(staged);
                 throw;
             }
         }
         finally
         {
-            TryDeleteDirectory(temp);
+            FileTree.TryDelete(temp);
         }
     }
 
@@ -472,36 +459,12 @@ public sealed partial class ToolkitLibrary
         throw new InvalidDataException("Unsupported toolkit archive format. Choose a .zip or .7z file.");
     }
 
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                FileTree.Delete(path);
-            }
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
-
     public void Remove(ToolkitInfo toolkit)
     {
-        if (IsChildOfRoot(toolkit.Path) && Directory.Exists(toolkit.Path))
+        if (FileTree.IsInside(toolkit.Path, Root) && Directory.Exists(toolkit.Path))
         {
             FileTree.Delete(toolkit.Path);
         }
-    }
-
-    private bool IsChildOfRoot(string path)
-    {
-        var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Root)) + System.IO.Path.DirectorySeparatorChar;
-        var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
-        return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && full.Length > root.Length;
     }
 
     public static string? FindTemplateRoot(string dir)
@@ -555,7 +518,6 @@ public sealed partial class ToolkitLibrary
             var tag = rel.GetProperty("tag_name").GetString() ?? string.Empty;
             var name = rel.TryGetProperty("name", out var n) ? n.GetString() ?? tag : tag;
             var pre = rel.TryGetProperty("prerelease", out var p) && p.GetBoolean();
-            var published = rel.TryGetProperty("published_at", out var pub) && pub.ValueKind == JsonValueKind.String ? pub.GetDateTimeOffset() : DateTimeOffset.MinValue;
             if (!rel.TryGetProperty("assets", out var assetsProp) || assetsProp.ValueKind != JsonValueKind.Array)
             {
                 continue;
@@ -573,7 +535,7 @@ public sealed partial class ToolkitLibrary
                 continue;
             }
 
-            releases.Add(new ToolkitRelease(tag, name, pre, published, template.Value.Name, template.Value.Url, template.Value.Size));
+            releases.Add(new ToolkitRelease(tag, name, pre, template.Value.Name, template.Value.Url, template.Value.Size));
         }
 
         return releases;
@@ -643,7 +605,7 @@ public sealed partial class ToolkitLibrary
         }
     }
 
-    public static void CopyDirectory(string source, string target, Func<string, bool>? include = null, CancellationToken ct = default)
+    public static void CopyDirectory(string source, string target, CancellationToken ct = default)
     {
         Directory.CreateDirectory(target);
         var pending = new Queue<DirectoryInfo>();
@@ -663,20 +625,12 @@ public sealed partial class ToolkitLibrary
                         continue;
                     }
 
-                    if (include is null || include(rel))
-                    {
-                        Directory.CreateDirectory(System.IO.Path.Combine(target, rel));
-                    }
+                    Directory.CreateDirectory(System.IO.Path.Combine(target, rel));
 
                     pending.Enqueue(subDir);
                 }
                 else if (entry is FileInfo file)
                 {
-                    if (include is not null && !include(rel))
-                    {
-                        continue;
-                    }
-
                     var dest = System.IO.Path.Combine(target, rel);
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
                     FileTree.Copy(file.FullName, dest);

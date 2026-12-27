@@ -618,7 +618,7 @@
                                         </Grid.ColumnDefinitions>
                                         <Border Width="34" Height="34" CornerRadius="6"
                                                 Background="{x:Bind Vm.AccentSwatch, Mode=OneWay, Converter={StaticResource HexToBrush}}" />
-                                        <TextBox x:Name="AccentColorBox" Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
+                                        <TextBox Grid.Column="1" Style="{StaticResource CodeTextBoxStyle}"
                                                  Text="{x:Bind Vm.AccentColor, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                                  KeyDown="OnAccentColorKeyDown"
                                                  PlaceholderText="#0078D4" AutomationProperties.Name="Accent colour" />

@@ -43,8 +43,6 @@ public sealed partial class ExtensionLibrary
             && !trimmed.Contains("..", StringComparison.Ordinal);
     }
 
-    public static bool IsValidName(string name) => IsValidExtensionFolderName(name);
-
     private static bool HasMatchingModuleFile(string folder, string name) =>
         File.Exists(System.IO.Path.Combine(folder, name + ".psd1"))
         || File.Exists(System.IO.Path.Combine(folder, name + ".psm1"));
@@ -261,7 +259,7 @@ public sealed partial class ExtensionLibrary
             ?? throw new InvalidOperationException("Choose a folder named PSAppDeployToolkit.<Name> containing <Name>.psd1 or <Name>.psm1.");
 
         var destination = System.IO.Path.Combine(Root, info.Name);
-        if (!IsChildOfRoot(destination))
+        if (!FileTree.IsInside(destination, Root))
         {
             throw new InvalidDataException($"'{info.Name}' isn't a valid extension folder name.");
         }
@@ -295,7 +293,7 @@ public sealed partial class ExtensionLibrary
             Directory.Move(staged, fullDestination);
             if (backup is not null)
             {
-                TryDeleteDirectory(backup);
+                FileTree.TryDelete(backup);
             }
 
             return Inspect(fullDestination)!;
@@ -313,7 +311,7 @@ public sealed partial class ExtensionLibrary
                 }
             }
 
-            TryDeleteDirectory(staged);
+            FileTree.TryDelete(staged);
             throw;
         }
     }
@@ -326,7 +324,7 @@ public sealed partial class ExtensionLibrary
         }
 
         var path = System.IO.Path.Combine(Root, name.Trim());
-        if (!IsChildOfRoot(path))
+        if (!FileTree.IsInside(path, Root))
         {
             throw new ArgumentException($"'{name}' resolves outside the extension library.", nameof(name));
         }
@@ -335,48 +333,5 @@ public sealed partial class ExtensionLibrary
         {
             FileTree.Delete(path);
         }
-    }
-
-    private bool IsChildOfRoot(string path)
-    {
-        var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Root)) + System.IO.Path.DirectorySeparatorChar;
-        var full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
-        return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && full.Length > root.Length;
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                FileTree.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    /// <summary>Resolves either a central extension name (e.g. PSAppDeployToolkit.Custom) or a folder path.</summary>
-    public string? Resolve(string nameOrPath, Func<string, string>? resolveProjectPath = null)
-    {
-        var trimmed = (nameOrPath ?? string.Empty).Trim();
-        if (trimmed.Length == 0)
-        {
-            return null;
-        }
-
-        if (!trimmed.Contains('\\') && !trimmed.Contains('/'))
-        {
-            var central = System.IO.Path.Combine(Root, trimmed);
-            if (Directory.Exists(central))
-            {
-                return System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(central));
-            }
-        }
-
-        var resolved = resolveProjectPath is not null ? resolveProjectPath(trimmed) : trimmed;
-        return Directory.Exists(resolved) ? System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(resolved)) : null;
     }
 }

@@ -55,15 +55,6 @@ public static class SandboxConfig
         _ => "Installs with every dialog showing, so you can see the welcome, progress and restart prompts.",
     };
 
-    public static void Write(PackageProject project, string packageDir, string sandboxDir, Guid? buildId = null)
-    {
-        WriteFiles(project, packageDir, sandboxDir, sandboxDir, buildId);
-        foreach (var path in RetiredLaunchers(packageDir, sandboxDir))
-        {
-            File.Delete(path);
-        }
-    }
-
     // The .wsb mappings must use the final host folders even when staging a build.
     internal static void WriteFiles(PackageProject project, string packageDir, string sandboxDir, string hostSandboxDir, Guid? buildId)
     {
@@ -859,7 +850,7 @@ public static class SandboxConfig
         }
         catch
         {
-            $where = if ($_.InvocationInfo) { " (Run-Test.ps1 line $($_.InvocationInfo.ScriptLineNumber))" } else { '' }
+            $where = if ($_.InvocationInfo -and $_.InvocationInfo.ScriptName) { " ($([System.IO.Path]::GetFileName($_.InvocationInfo.ScriptName)) line $($_.InvocationInfo.ScriptLineNumber))" } else { '' }
             Add-Check -Id 'test-error' -Title 'Test finished' -Status 'failed' -Detail "The test stopped early with an error$($where): $($_.Exception.Message)" -Run 'Sandbox'
         }
 

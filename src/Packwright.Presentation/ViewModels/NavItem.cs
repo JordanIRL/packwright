@@ -20,8 +20,6 @@ public sealed partial class NavItem(PageViewModel page, NavGroup group, params I
 
     public IReadOnlyList<IssueArea> Areas { get; } = areas;
 
-    public IssueArea? Area => Areas.Count > 0 ? Areas[0] : null;
-
     public string Title => Page.Title;
 
     public string Icon => Page.Icon;

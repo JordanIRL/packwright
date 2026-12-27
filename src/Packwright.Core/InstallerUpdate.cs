@@ -16,7 +16,6 @@ public sealed partial class InstallerUpdate
     public List<string> Warnings { get; } = [];
     public int StepsChanged { get; private set; }
     public int RulesChanged { get; private set; }
-    public bool HasWarnings => Warnings.Count > 0;
 
     public static bool Supports(InstallerAnalysis? analysis) =>
         analysis?.Kind is InstallerKind.Msi or InstallerKind.Exe or InstallerKind.Msix or InstallerKind.Msp;

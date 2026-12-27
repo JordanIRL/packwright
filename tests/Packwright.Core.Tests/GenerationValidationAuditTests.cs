@@ -1,16 +1,15 @@
-using System.Diagnostics;
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using System.Text;
 using System.Text.Json;
-using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Editing;
 using Packwright.Core.Generation;
 using Packwright.Core.Library;
 using Packwright.Core.Models;
 using Packwright.Core.Validation;
+using static Packwright.Core.Tests.PowerShellRunner;
 
 namespace Packwright.Core.Tests;
 
@@ -20,31 +19,6 @@ public class GenerationValidationAuditTests
 
     private static readonly IReadOnlyList<Suggestion> Snippets =
         [.. SnippetExamples.All.Select(s => Suggestion.ForSnippet(s, isExample: true))];
-
-    private static (int ExitCode, string StdOut, string StdErr) RunWindowsPowerShell(string scriptPath)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe"),
-            Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var proc = Process.Start(psi)!;
-        var outTask = proc.StandardOutput.ReadToEndAsync();
-        var errTask = proc.StandardError.ReadToEndAsync();
-        if (!proc.WaitForExit(60_000))
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { }
-            Assert.Fail("Windows PowerShell timed out after 60 seconds.");
-        }
-
-        return (proc.ExitCode, outTask.GetAwaiter().GetResult(), errTask.GetAwaiter().GetResult());
-    }
 
     // ------------------------------------------------------------------ Generation
 

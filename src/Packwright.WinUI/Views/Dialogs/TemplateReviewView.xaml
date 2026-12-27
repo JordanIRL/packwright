@@ -10,7 +10,7 @@
             <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="{x:Bind Vm.Intro}" TextWrapping="Wrap" />
 
             <StackPanel Spacing="10" Visibility="{x:Bind local:Bind.Visible(Vm.CanEditDetails)}">
-                <TextBox x:Name="NameBox" Header="Name" MaxLength="100"
+                <TextBox Header="Name" MaxLength="100"
                          Text="{x:Bind Vm.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          PlaceholderText="For example, User-facing upgrade"
                          AutomationProperties.Name="Template name" />

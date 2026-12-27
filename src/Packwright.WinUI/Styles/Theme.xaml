@@ -62,10 +62,6 @@
 
     <FontFamily x:Key="CodeFontFamily">Cascadia Mono, Consolas</FontFamily>
 
-    <!-- Standardised spacing tokens -->
-    <Thickness x:Key="PageContentMargin">28,20,28,36</Thickness>
-    <Thickness x:Key="StandardCardPadding">20,18</Thickness>
-
     <!-- Converters -->
     <cv:NotNullToVisibilityConverter x:Key="NotNullToVisibility" />
     <cv:NullableBoolConverter x:Key="NullableBool" />

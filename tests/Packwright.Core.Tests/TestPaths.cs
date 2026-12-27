@@ -51,6 +51,38 @@ internal static class TestPaths
         return dir;
     }
 
+    /// <summary>A toolkit folder with only what a library needs to list it.</summary>
+    public static void CreateToolkitFolder(string dir, string version, string prerelease)
+    {
+        var mod = Directory.CreateDirectory(Path.Combine(dir, "PSAppDeployToolkit")).FullName;
+        File.WriteAllBytes(Path.Combine(dir, "Invoke-AppDeployToolkit.exe"), [0x4D, 0x5A]);
+        var preLine = prerelease.Length > 0 ? $"Prerelease = '{prerelease}'" : "# Prerelease = ''";
+        File.WriteAllText(Path.Combine(mod, "PSAppDeployToolkit.psd1"), $$"""
+            @{
+                ModuleVersion = '{{version}}'
+                PrivateData = @{
+                    PSData = @{
+                        {{preLine}}
+                    }
+                }
+            }
+            """);
+    }
+
+    public static void CreateJunction(string junctionPath, string targetPath)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionPath}\" \"{targetPath}\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        proc.WaitForExit(10_000);
+        Assert.Equal(0, proc.ExitCode);
+    }
+
     internal static void CleanupRunRoot()
     {
         if (RunRoot.IsValueCreated)

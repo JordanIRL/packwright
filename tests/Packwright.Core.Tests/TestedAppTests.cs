@@ -6,7 +6,6 @@ using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
-using Xunit;
 
 namespace Packwright.Core.Tests;
 

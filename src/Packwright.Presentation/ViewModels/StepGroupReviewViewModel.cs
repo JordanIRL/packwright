@@ -304,8 +304,6 @@ public sealed partial class StepGroupStepViewModel : ObservableObject
 
     private StepDefinition? Definition => StepCatalog.Find(Step.Type);
 
-    public string Icon => StepIcons.For(Definition);
-
     public string Summary => Definition?.GetSummary(Step) ?? Step.Type;
 
     /// <summary>The kind of step, when it runs, and how it deals with failures.</summary>

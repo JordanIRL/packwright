@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Management.Automation;
 using System.Management.Automation.Language;
@@ -21,7 +20,7 @@ namespace Packwright.Core.Tests;
 public sealed class PackagingValidationTests
 {
     // -------------------------------------------------------------------------
-    // P0-3: WelcomeMode.WhenAppsToClose with no processes
+    // WelcomeMode.WhenAppsToClose with no processes
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -66,7 +65,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P0-4 & #7: ExtensionLibrary safety, validation, inspection, serialization
+    // ExtensionLibrary safety, validation, inspection, serialization
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -196,18 +195,11 @@ public sealed class PackagingValidationTests
 
         var centralExt = CreateExtensionFolder(centralRoot, "PSAppDeployToolkit.Shared", "function Invoke-ADTCentral {}", description: "Central copy");
         var localExt = CreateExtensionFolder(projectDirA, "PSAppDeployToolkit.Shared", "function Invoke-ADTLocal {}", description: "Local copy");
-        var library = new ExtensionLibrary(centralRoot);
-
         // Bare folder name resolves to central library; .\ prefixed path resolves to project-local copy.
-        var resolvedCentral = library.Resolve("PSAppDeployToolkit.Shared", p => Path.Combine(projectDirA, p));
-        Assert.Equal(Path.GetFullPath(centralExt), Path.GetFullPath(resolvedCentral!));
         Assert.Equal(Path.GetFullPath(centralExt), Path.GetFullPath(ExtensionLibrary.ResolvePath("PSAppDeployToolkit.Shared", projectDirA, centralRoot)!));
 
-        var resolvedLocal = library.Resolve(@".\PSAppDeployToolkit.Shared", p => Path.Combine(projectDirA, p));
-        Assert.Equal(Path.GetFullPath(localExt), Path.GetFullPath(resolvedLocal!));
         Assert.Equal(Path.GetFullPath(localExt), Path.GetFullPath(ExtensionLibrary.ResolvePath(@".\PSAppDeployToolkit.Shared", projectDirA, centralRoot)!));
 
-        Assert.Null(library.Resolve("PSAppDeployToolkit.NonExistent", p => Path.Combine(projectDirA, p)));
         Assert.Null(ExtensionLibrary.ResolvePath("PSAppDeployToolkit.NonExistent", projectDirA, centralRoot));
 
         // Saving a project with a sibling local extension writes .\PSAppDeployToolkit.Shared and keeps fingerprint + Save As stable.
@@ -236,7 +228,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P0-5: ScriptAnalyzer local functions, extension commands & colon-bound args
+    // ScriptAnalyzer local functions, extension commands & colon-bound args
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -300,7 +292,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P0-6 & P2-18: Psd1Patcher multi-line safety, accent colours & localized strings
+    // Psd1Patcher multi-line safety, accent colours & localized strings
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -482,7 +474,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P0-7 & P2-20: LeftoverAnalysis file classification & per-user vendor guard
+    // LeftoverAnalysis file classification & per-user vendor guard
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -560,7 +552,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P0-8 & P1-15: SandboxConfig custom logs, legacy/compressed, append offsets, brackets
+    // SandboxConfig custom logs, legacy/compressed, append offsets, brackets
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -670,7 +662,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P1-9: IntuneWinPacker streaming ExtractAsync
+    // IntuneWinPacker streaming ExtractAsync
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -756,7 +748,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P1-12 & #6: ProjectValidator rules, routing, contracts & updated copy
+    // ProjectValidator rules, routing, contracts & updated copy
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -952,7 +944,7 @@ public sealed class PackagingValidationTests
     }
 
     // -------------------------------------------------------------------------
-    // P2-19, P2-20 & #7: ToolkitLibrary extraction/junctions & PackageBuilder guards/icons/compat
+    // ToolkitLibrary extraction/junctions & PackageBuilder guards/icons/compat
     // -------------------------------------------------------------------------
 
     [Fact]
@@ -1032,16 +1024,7 @@ public sealed class PackagingValidationTests
         File.WriteAllText(Path.Combine(secret, "secret.txt"), "do-not-copy");
 
         var junction = Path.Combine(src, "LinkedDir");
-        var psi = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junction}\" \"{secret}\"")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        using var proc = Process.Start(psi)!;
-        proc.WaitForExit(10_000);
-        Assert.Equal(0, proc.ExitCode);
+        TestPaths.CreateJunction(junction, secret);
         Assert.True((File.GetAttributes(junction) & FileAttributes.ReparsePoint) != 0);
 
         try

@@ -113,8 +113,6 @@ public sealed class UpgradePlan
 
     public bool ChecksVersions => Older != OlderVersionAction.Installer || Newer != NewerVersionAction.Installer;
 
-    public bool IsActive => ChecksVersions || LegacyApps.Count > 0;
-
     /// <summary>True when the package uninstalls something before it installs.</summary>
     public bool RemovesApps => Older == OlderVersionAction.Remove || LegacyApps.Count > 0;
 

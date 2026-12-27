@@ -220,20 +220,6 @@ public class WingetCatalogTests
         Assert.Equal(["Citrix.Workspace", "Citrix.Workspace.LTSR"], WingetCatalog.ParseSearchOutput(output));
     }
 
-    private sealed class FakeRepo : IWingetRepository
-    {
-        public Dictionary<string, string[]> Folders { get; } = new(StringComparer.Ordinal);
-
-        public Dictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
-
-        public Task<IReadOnlyList<string>> ListAsync(string path, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<string>>(Folders.TryGetValue(path, out var f) ? f : []);
-
-        public Task<string?> ReadAsync(string path, CancellationToken ct) => Task.FromResult(Files.GetValueOrDefault(path));
-
-        public string UrlOf(string path) => "https://example.test/" + path;
-    }
-
     private FakeRepo CitrixRepo()
     {
         var repo = new FakeRepo();
@@ -301,7 +287,7 @@ public class WingetCatalogTests
     [Fact]
     public async Task TheExactFileIsRecognisedByItsHash()
     {
-        var file = Path.Combine(Path.GetTempPath(), $"pw-{Guid.NewGuid():N}.exe");
+        var file = Path.Combine(TestPaths.NewTempDirectory(), "setup.exe");
         await File.WriteAllTextAsync(file, "pretend installer");
         try
         {

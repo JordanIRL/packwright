@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using Packwright.Core.Models;
-using SharpCompress.Compressors.LZMA;
 
 namespace Packwright.Core.Analysis;
 
@@ -82,7 +81,6 @@ internal sealed partial class NsisScript
         var text = Text();
         IsElectron = PackedElectronApp().IsMatch(text);
         TakesAllUsers = AllUsersSwitch().IsMatch(text);
-        TakesCurrentUser = CurrentUserSwitch().IsMatch(text);
     }
 
     /// <summary>True for an installer electron-builder made, which packs the app as app-64.7z.</summary>
@@ -90,9 +88,6 @@ internal sealed partial class NsisScript
 
     /// <summary>True when the script reads /allusers from its command line.</summary>
     public bool TakesAllUsers { get; }
-
-    /// <summary>True when the script reads /currentuser from its command line.</summary>
-    public bool TakesCurrentUser { get; }
 
     /// <summary>The Installed apps entry the script writes, or null when it doesn't write one that can be read.</summary>
     public DeclaredEntry? Entry { get; private set; }
@@ -102,9 +97,6 @@ internal sealed partial class NsisScript
 
     [GeneratedRegex(@"(?:^|\0)/?allusers(?:\0|$)", RegexOptions.IgnoreCase)]
     private static partial Regex AllUsersSwitch();
-
-    [GeneratedRegex(@"(?:^|\0)/?currentuser(?:\0|$)", RegexOptions.IgnoreCase)]
-    private static partial Regex CurrentUserSwitch();
 
     [GeneratedRegex(@"^Software\\(?:Wow6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Uninstall\\(?<key>[^\\]+)\\?$", RegexOptions.IgnoreCase)]
     private static partial Regex UninstallKey();

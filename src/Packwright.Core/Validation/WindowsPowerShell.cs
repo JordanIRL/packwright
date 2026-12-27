@@ -9,6 +9,13 @@ namespace Packwright.Core.Validation;
 /// </summary>
 internal static partial class WindowsPowerShell
 {
+    /// <summary>Windows PowerShell 5.1 on this PC.</summary>
+    internal static string ExePath()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+        return File.Exists(path) ? path : "powershell.exe";
+    }
+
     public static List<ScriptProblem> NewerSyntax(ScriptBlockAst tree, IReadOnlyList<Token> tokens)
     {
         var problems = new List<ScriptProblem>();

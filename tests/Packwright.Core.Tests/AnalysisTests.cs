@@ -20,7 +20,6 @@ public class AnalysisTests
         Assert.Equal("Contoso Ltd.", msi.Get("Manufacturer"));
         Assert.Equal("https://contoso.example/agent", msi.Get("ARPURLINFOABOUT"));
         Assert.Equal("x64;1033", msi.Template);
-        Assert.Contains("Property", msi.Tables);
     }
 
     [Fact]
@@ -84,15 +83,6 @@ public class AnalysisTests
         Assert.Equal("Fabrikam Notes", pe!.Get("ProductName"));
         Assert.Equal(new Version(5, 2, 0, 0), pe.FileVersion);
         Assert.True(pe.OverlayOffset > 0);
-        Assert.False(pe.IsDotNet);
-    }
-
-    [Fact]
-    public void PeInfoRecognisesManagedAssemblies()
-    {
-        var pe = PeInfo.TryRead(typeof(PeInfo).Assembly.Location);
-        Assert.NotNull(pe);
-        Assert.True(pe!.IsDotNet);
     }
 
     [Fact]

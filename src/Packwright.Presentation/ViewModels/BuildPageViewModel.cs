@@ -80,7 +80,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             OnPropertyChanged(nameof(HasRemediationFiles));
             OnPropertyChanged(nameof(CanPublishRemediation));
-            OnPropertyChanged(nameof(CanExportRemediation));
             OnPropertyChanged(nameof(RemediationPublishCommandText));
             BuildCommand.NotifyCanExecuteChanged();
             CopyRemediationPublishCommand.NotifyCanExecuteChanged();
@@ -320,10 +319,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public IReadOnlyList<TestRunView> SelectedRuns => SelectedReport?.Runs.Select(r => new TestRunView(r)).ToList() ?? [];
 
-    public bool ShowTestCard => HasResult || HasSandboxFiles || MissingSandboxFiles;
-
-    public bool ShowPublishCard => HasResult || HasPublishFiles || MissingPublishFiles;
-
     public bool SelectedHasLeftovers => SelectedReport?.Leftovers.Count > 0;
 
     public string SelectedLeftoversText => SelectedReport is null ? string.Empty : string.Join(Environment.NewLine, SelectedReport.Leftovers);
@@ -538,8 +533,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool CanPublishRemediation => Intune.RemovalCanFind
         && ((CanUseBuild && _hasBuiltRemediationFiles && !_session.IsCheckingSources) || Intune.ExportedMatchesCurrent);
-
-    public bool CanExportRemediation => Intune.CanExportRemediation;
 
     public IAsyncRelayCommand ExportRemediationCommand => Intune.ExportRemediationCommand;
 
@@ -1425,8 +1418,6 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(CanUseSandbox));
         OnPropertyChanged(nameof(CanRunTest));
         OnPropertyChanged(nameof(ExpectationText));
-        OnPropertyChanged(nameof(ShowTestCard));
-        OnPropertyChanged(nameof(ShowPublishCard));
     }
 
     public override string Title => "Build & test";

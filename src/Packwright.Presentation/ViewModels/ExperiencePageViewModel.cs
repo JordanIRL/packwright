@@ -261,8 +261,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     public void SelectBranding() => SelectedTab = ExperienceTab.Branding;
 
-    public void SelectMessages() => SelectedTab = ExperienceTab.Messages;
-
     public DialogWordingOptions Wording => Experience.Wording;
 
     public bool HasCustomWording => Wording.HasAnyOverride || !string.IsNullOrWhiteSpace(Experience.WelcomeCustomMessage);
@@ -1134,9 +1132,6 @@ public sealed partial class ExperiencePageViewModel : PageViewModel
 
     [RelayCommand]
     private void ApplySettingsDefaults() => _main.ApplySettingsDefaults();
-
-    [RelayCommand]
-    private void EditAppIcon() => _main.GoToSection("application");
 
     [RelayCommand]
     private async Task CopyWelcomeCall()

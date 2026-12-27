@@ -70,12 +70,12 @@ public static partial class InstallerOptions
         "capture", "dynamic", "context", "default", "self", "local", "endpoint", "recording", "session", "device", "trust", "browser",
         "engine", "third", "party", "offline", "installer", "debug", "clean", "detect", "telemetry", "language", "url", "app", "apps",
         "protection", "level", "pass", "through", "sign", "single", "support", "feedback", "data", "file", "files", "type", "version",
-        "menu", "startup", "login", "first", "time", "run", "setup", "triggered", "updater", "features", "feature", "component",
-        "components", "addons", "add-ons", "media", "extension", "extensions", "launch", "tray", "notifications", "theme",
+        "menu", "startup", "login", "first", "time", "setup", "triggered", "updater", "features", "feature", "component",
+        "components", "addons", "add-ons", "media", "extension", "extensions", "tray", "notifications", "theme",
         "settings", "setting", "channel", "preview", "stable", "chat", "meeting", "meetings", "video", "audio", "camera", "printer",
         "printing", "proxy", "cache", "log", "logs", "logging", "usage", "help", "report", "reports", "crash", "error", "errors",
         "policy", "policies", "security", "password", "account", "accounts", "connection", "network", "remote", "web", "online",
-        "license", "licence", "key", "certificate", "registry", "profile", "profiles", "sync", "backup", "screen", "window", "start",
+        "license", "licence", "key", "certificate", "registry", "profile", "profiles", "sync", "backup", "screen", "window",
     };
 
     private static readonly Dictionary<string, string> WordReplacements = new(StringComparer.OrdinalIgnoreCase)
@@ -942,7 +942,7 @@ public static partial class InstallerOptions
     /// <summary>The value the arguments give the option, "on" for a flag that's present, or null when they don't mention it.</summary>
     public static string? CurrentValue(string arguments, InstallerOption option)
     {
-        foreach (var (_, _, text) in SplitArgumentTokens(arguments ?? string.Empty))
+        foreach (var text in SplitArgumentTokens(arguments ?? string.Empty))
         {
             if (TryMatchOptionToken(text, option, out var value))
             {
@@ -958,7 +958,7 @@ public static partial class InstallerOptions
     {
         var input = arguments ?? string.Empty;
         var kept = new List<string>();
-        foreach (var (_, _, text) in SplitArgumentTokens(input))
+        foreach (var text in SplitArgumentTokens(input))
         {
             if (!TryMatchOptionToken(text, option, out _))
             {
@@ -976,9 +976,9 @@ public static partial class InstallerOptions
         return without.Length == 0 ? token : $"{without} {token}";
     }
 
-    private static List<(int Start, int Length, string Text)> SplitArgumentTokens(string arguments)
+    private static List<string> SplitArgumentTokens(string arguments)
     {
-        var tokens = new List<(int Start, int Length, string Text)>();
+        var tokens = new List<string>();
         var i = 0;
         var n = arguments.Length;
         while (i < n)
@@ -1039,7 +1039,7 @@ public static partial class InstallerOptions
                 i++;
             }
 
-            tokens.Add((start, i - start, arguments[start..i]));
+            tokens.Add(arguments[start..i]);
         }
 
         return tokens;

@@ -6,7 +6,6 @@ using Packwright.App.Services;
 using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
-using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 
 namespace Packwright.App.ViewModels;
@@ -509,7 +508,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             var filled = ProjectFactory.FillDetails(Project, found.Details, replaces);
             if (says)
             {
-                _main.ShowToast(filled.Count > 0 ? $"Filled in the {JoinWords(filled)} from the winget catalogue. Check them before you publish."
+                _main.ShowToast(filled.Count > 0 ? $"Filled in the {InstallerOptions.List(filled)} from the winget catalogue. Check them before you publish."
                     : !found.Finding.Found && found.Finding.Problem.Length > 0 ? found.Finding.Problem
                     : found.Details.IsEmpty ? $"The winget catalogue has no details that are surely for {a.BestName}."
                     : "The winget catalogue has nothing for the fields that are still empty.");
@@ -524,9 +523,6 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             }
         });
     }
-
-    private static string JoinWords(IReadOnlyList<string> words) =>
-        words.Count == 1 ? words[0] : string.Join(", ", words.SkipLast(1)) + " and " + words[^1];
 
     [RelayCommand]
     private void OpenWingetManifest()

@@ -31,7 +31,7 @@
                 <!-- Left column: Rules + Method choices -->
                 <StackPanel Spacing="14">
                     <Border Style="{StaticResource CardStyle}" Padding="14,14"
-                            Visibility="{x:Bind local:Bind.Visible(Vm.ShowsRuleList), Mode=OneWay}">
+                            Visibility="{x:Bind local:Bind.Visible(Vm.HasRules), Mode=OneWay}">
                         <StackPanel Spacing="10">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -154,7 +154,7 @@
                                 <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Top"
                                         ToolTipService.ToolTip="Remove this rule"
                                         AutomationProperties.Name="Remove this rule"
-                                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowsRuleList), Mode=OneWay}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasRules), Mode=OneWay}"
                                         Command="{x:Bind Vm.RemoveRuleCommand}"
                                         CommandParameter="{x:Bind Vm.SelectedRule, Mode=OneWay}">
                                     <c:GlyphIcon IconKey="trash" />

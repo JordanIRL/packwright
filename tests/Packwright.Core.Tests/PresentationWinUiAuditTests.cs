@@ -1,13 +1,9 @@
-using System.ComponentModel;
 using Packwright.App.Services;
 using Packwright.App.ViewModels;
-using Packwright.Core;
 using Packwright.Core.Catalog;
-using Packwright.Core.Editing;
 using Packwright.Core.Generation;
 using Packwright.Core.Import;
 using Packwright.Core.Models;
-using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 
@@ -219,7 +215,7 @@ public sealed class PresentationWinUiAuditTests
                 throw new InvalidOperationException("Superseded check exploded.");
             }
 
-            return [new ScriptProblem(1, 0, "Current mistake") { Start = 0, Length = 5 }];
+            return [new ScriptProblem(1, "Current mistake") { Start = 0, Length = 5 }];
         };
 
         editor.Start("Write-ADTLogEntry -Message 'superseded'");
@@ -238,9 +234,9 @@ public sealed class PresentationWinUiAuditTests
         // 3. Out-of-range problem offsets (negative, past EOF, or overflowing length) clamp cleanly without throwing.
         editor.Check = (_, _, _) =>
         [
-            new ScriptProblem(1, 0, "Negative start") { Start = -4, Length = 3 },
-            new ScriptProblem(1, 99, "Past end") { Start = 500, Length = 10 },
-            new ScriptProblem(1, 2, "Overflowing span") { Start = 2, Length = 500 },
+            new ScriptProblem(1, "Negative start") { Start = -4, Length = 3 },
+            new ScriptProblem(1, "Past end") { Start = 500, Length = 10 },
+            new ScriptProblem(1, "Overflowing span") { Start = 2, Length = 500 },
         ];
 
         editor.Start("abcde");

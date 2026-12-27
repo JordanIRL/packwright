@@ -223,7 +223,6 @@ public sealed class PsadtDialogPreviewTests
         using var renderer = new PsadtDialogPreviewRenderer();
         var result = await renderer.RenderAsync(request);
 
-        Assert.Equal(ToolkitUiLayout.Unsupported, result.Layout);
         Assert.False(result.HasAnyImage);
         Assert.NotNull(result.Error);
     }
@@ -231,13 +230,13 @@ public sealed class PsadtDialogPreviewTests
     [Fact]
     public void ExperiencePageFallsBackToMockupWhenToolkitHasNoCompiledUiAssemblies()
     {
-        UiPlatform.Current = new ImmediateUiPlatform();
+        UiPlatform.Current = new QuietPlatform();
         using var temp = TestPaths.Temp();
         var library = new ToolkitLibrary(Path.Combine(temp, "toolkits"));
         library.Import(TestPaths.CreateToolkit());
         var settings = AppSettings.Load(Path.Combine(temp, "settings"));
 
-        using var main = new MainWindowViewModel(new NoOpDialogs(), settings, library);
+        using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, library);
         main.OpenSession(ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT"), path: null);
         main.GoToSection("experience");
 
@@ -342,12 +341,12 @@ public sealed class PsadtDialogPreviewTests
             return;
         }
 
-        UiPlatform.Current = new ImmediateUiPlatform();
+        UiPlatform.Current = new QuietPlatform();
         using var temp = TestPaths.Temp();
         var settings = AppSettings.Load(Path.Combine(temp, "settings"));
         settings.DefaultToolkitVersion = toolkit.Version;
 
-        using var main = new MainWindowViewModel(new NoOpDialogs(), settings, new ToolkitLibrary());
+        using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, new ToolkitLibrary());
         main.OpenSession(ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Packaging team", "Contoso IT"), path: null);
         main.GoToSection("experience");
 
@@ -479,30 +478,5 @@ public sealed class PsadtDialogPreviewTests
         }
 
         Assert.True(predicate(), "Timed out waiting for real dialog preview render.");
-    }
-
-    private sealed class ImmediateUiPlatform : UiPlatform
-    {
-        public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new DummyTimer();
-        public override void Post(Action action) => action();
-        public override void ApplyTheme(string theme) { }
-
-        private sealed class DummyTimer : IUiTimer
-        {
-            public void Start() { }
-            public void Stop() { }
-        }
-    }
-
-    private sealed class NoOpDialogs : IDialogs
-    {
-        public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult<string?>(null);
-        public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types) => Task.FromResult<string?>(null);
-        public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
-        public Task<int> AskAsync(string title, string message, params string[] buttons) => Task.FromResult(-1);
-        public Task<bool> ConfirmInstallerUpdateAsync(Core.InstallerUpdate update) => Task.FromResult(false);
-        public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
-
-        public Task CopyTextAsync(string text) => Task.CompletedTask;
     }
 }

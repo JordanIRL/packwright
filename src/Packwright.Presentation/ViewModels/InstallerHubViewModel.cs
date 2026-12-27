@@ -46,9 +46,6 @@ public sealed partial class InstallerHubViewModel : PageViewModel
 
     public bool FilesHaveErrors => _session.Issues.Any(i => i.Area == IssueArea.Files && i.Severity == IssueSeverity.Error);
 
-    public bool FilesHaveWarningsOnly => !FilesHaveErrors
-        && _session.Issues.Any(i => i.Area == IssueArea.Files && i.Severity == IssueSeverity.Warning);
-
     partial void OnSelectedTabChanged(InstallerHubTab oldValue, InstallerHubTab newValue)
     {
         if (oldValue == InstallerHubTab.Installer)
@@ -139,6 +136,5 @@ public sealed partial class InstallerHubViewModel : PageViewModel
     {
         OnPropertyChanged(nameof(FilesTabLabel));
         OnPropertyChanged(nameof(FilesHaveErrors));
-        OnPropertyChanged(nameof(FilesHaveWarningsOnly));
     }
 }

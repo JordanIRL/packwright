@@ -121,7 +121,7 @@ public class PackageTestTests
         project.Detection.Rules.Add(new DetectionRule { Kind = DetectionKind.Registry, Path = "HKLM\\SOFTWARE\\Contoso", Item = "Mode", RegistryType = RegistryDetectionType.String, Operator = ComparisonOperator.Equal, Value = "It's managed" });
         var sandbox = TestPaths.NewTempDirectory();
 
-        SandboxConfig.Write(project, TestPaths.NewTempDirectory(), sandbox);
+        SandboxConfig.WriteFiles(project, TestPaths.NewTempDirectory(), sandbox, sandbox, buildId: null);
 
         Assert.Equal([TestScenario.Lifecycle, TestScenario.Interactive], SandboxConfig.Scenarios);
         Assert.Equal(["Test-Interactive.wsb", "Test-Lifecycle.wsb"], Directory.GetFiles(sandbox, "*.wsb").Select(Path.GetFileName).Order());
@@ -151,26 +151,6 @@ public class PackageTestTests
     }
 
     [Fact]
-    public void RebuildRetiresOnlyUnchangedSandboxLaunchers()
-    {
-        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
-        var package = TestPaths.NewTempDirectory();
-        var sandbox = TestPaths.NewTempDirectory();
-        var old = Path.Combine(sandbox, "Test-Install.wsb");
-        var custom = Path.Combine(sandbox, "Test-InstallUninstall.wsb");
-        var config = SandboxConfig.Wsb(package, sandbox, TestScenario.Lifecycle);
-        File.WriteAllText(old, config.Replace("-Scenario Lifecycle", "-Scenario Install"));
-        File.WriteAllText(custom, "<Configuration />");
-
-        SandboxConfig.Write(project, package, sandbox);
-
-        Assert.False(File.Exists(old));
-        Assert.Equal("<Configuration />", File.ReadAllText(custom));
-        Assert.True(File.Exists(Path.Combine(sandbox, "Test-Lifecycle.wsb")));
-        Assert.True(File.Exists(Path.Combine(sandbox, "Test-Interactive.wsb")));
-    }
-
-    [Fact]
     public void APackageStoppedAtTheTimeLimitIsReadAsStopped()
     {
         var sandbox = TestPaths.NewTempDirectory();
@@ -190,7 +170,6 @@ public class PackageTestTests
         var report = TestReport.ReadAll(sandbox).Single();
 
         Assert.Null(report.Runs[0].ExitCode);
-        Assert.True(report.Sandbox!.SelfTest!.Works);
         Assert.Equal("1 failed, 0 warnings, 1 passed", report.Summary);
     }
 
@@ -200,7 +179,7 @@ public class PackageTestTests
         var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
         var sandbox = TestPaths.NewTempDirectory();
 
-        SandboxConfig.Write(project, TestPaths.NewTempDirectory(), sandbox);
+        SandboxConfig.WriteFiles(project, TestPaths.NewTempDirectory(), sandbox, sandbox, buildId: null);
 
         Assert.True(File.Exists(Path.Combine(sandbox, DetectionTestGenerator.DetectionScriptFileName)));
         var detection = File.ReadAllText(Path.Combine(sandbox, "Test-Detection.ps1"));
@@ -259,15 +238,6 @@ public class PackageTestTests
         Assert.Equal(SandboxPrep.CheckProductCode, msi.Get("ProductCode"));
         Assert.Equal("Packwright Sandbox Check", msi.Get("ProductName"));
     }
-
-    [Theory]
-    [InlineData("Passed", true)]
-    [InlineData("Slow", true)]
-    [InlineData("Missing", false)]
-    [InlineData("Failed", false)]
-    [InlineData("TimedOut", false)]
-    public void ASandboxThatCannotInstallIsToldApart(string outcome, bool works) =>
-        Assert.Equal(works, new SandboxSelfTest { Outcome = outcome, InstallSeconds = 600, ExitCode = 1603 }.Works);
 
     [Theory]
     [InlineData(2L, 4096)]

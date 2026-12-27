@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text;
 using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
@@ -11,30 +10,6 @@ namespace Packwright.Core.Tests;
 
 public class AnalysisImportImprovementTests
 {
-    private static string CreateTempDir(string prefix)
-    {
-        var dir = Path.Combine(Path.GetTempPath(), $"packwright-imp-{prefix}-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
-
-    private static void SafeDeleteDir(string dir)
-    {
-        try
-        {
-            if (Directory.Exists(dir))
-            {
-                Directory.Delete(dir, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
-
     [Fact]
     public void TruncatedLzxStreamsAndOverfullLongCodeHuffmanTablesThrowCompressedDataException()
     {
@@ -132,7 +107,8 @@ public class AnalysisImportImprovementTests
         overflowPe[1] = (byte)'Z';
         BitConverter.TryWriteBytes(overflowPe.AsSpan(0x3C), int.MaxValue - 4);
         var emptyResult = BinaryStrings.Read(overflowPe);
-        Assert.False(emptyResult.IsDotNet);
+        Assert.Empty(emptyResult.Literals);
+        Assert.Empty(emptyResult.Identifiers);
 
         // Real .NET assembly with 0xFF padding at the end of its #US heap still preserves LiteralRuns.
         var dllBytes = File.ReadAllBytes(Path.Combine(TestPaths.Fixtures, "Options", "ContosoSetupHelper.dll"));
@@ -147,7 +123,6 @@ public class AnalysisImportImprovementTests
         dllBytes[rootIdx + usOffset + usSize - 1] = 0xFF;
 
         var parsed = BinaryStrings.Read(dllBytes);
-        Assert.True(parsed.IsDotNet);
         Assert.Contains("installchatplugin", parsed.Literals);
         Assert.Contains(parsed.LiteralRuns, run => run.Count >= 2 && run[0] == "INSTALLCHATPLUGIN" && run[1] == "Y");
     }
@@ -202,7 +177,7 @@ public class AnalysisImportImprovementTests
     [Fact]
     public void PeInfoDecodesUtf16ApplicationManifestsAndBoundsUnterminatedVersionKeys()
     {
-        var dir = CreateTempDir("pe-utf16");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             var utf16Manifest = Encoding.Unicode.GetPreamble()
@@ -234,14 +209,14 @@ public class AnalysisImportImprovementTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
     [Fact]
     public void InstallerAnalyzerExtractsVersionsWithLeadingNonDigitsAndUtf8BomHelpFilesAreRecognised()
     {
-        var dir = CreateTempDir("ver-bom");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             // ProductVersion starting with "." (such as ".NET 8.0.11") must fall back to embedded version 8.0.11 rather than "".
@@ -273,7 +248,7 @@ public class AnalysisImportImprovementTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
@@ -293,7 +268,7 @@ public class AnalysisImportImprovementTests
         Assert.Null(WingetCatalog.PathOf("Contoso..App"));
 
         // A 32-bit installer with "64" in its version number (1.64.2-x86.exe) and uppercase YAML Architecture picks x86, not x64.
-        var repo = new SimpleWingetRepo();
+        var repo = new FakeRepo();
         repo.Files["manifests/c/Contoso/Editor/1.64.2/Contoso.Editor.installer.yaml"] = """
             PackageIdentifier: Contoso.Editor
             PackageVersion: 1.64.2
@@ -511,7 +486,7 @@ public class AnalysisImportImprovementTests
         }
         finally
         {
-            SafeDeleteDir(folder);
+            TestPaths.TryDeleteDirectory(folder);
         }
     }
 
@@ -571,7 +546,7 @@ public class AnalysisImportImprovementTests
     [Fact]
     public void CommandCatalogPrioritisesDefaultParameterSetAndLongDialogBoxStepsSplatCleanly()
     {
-        var dir = CreateTempDir("defset");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             var modDir = Directory.CreateDirectory(Path.Combine(dir, "PSAppDeployToolkit")).FullName;
@@ -599,7 +574,7 @@ public class AnalysisImportImprovementTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
 
         // Long dialog-box step splats via $dialogParams and round-trips back to dialog-box.
@@ -791,19 +766,5 @@ public class AnalysisImportImprovementTests
         BitConverter.TryWriteBytes(header.AsSpan(0x188 + 20), (uint)rsrcFileOffset);
 
         return [.. header, .. rsrcBytes];
-    }
-
-    private sealed class SimpleWingetRepo : IWingetRepository
-    {
-        public Dictionary<string, string[]> Folders { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
-
-        public Task<IReadOnlyList<string>> ListAsync(string path, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<string>>(Folders.TryGetValue(path, out var f) ? f : []);
-
-        public Task<string?> ReadAsync(string path, CancellationToken ct) =>
-            Task.FromResult(Files.GetValueOrDefault(path));
-
-        public string UrlOf(string path) => "https://example.test/" + path;
     }
 }

@@ -751,8 +751,7 @@ public static class ProjectValidator
             .GroupBy(s => (s.Type, Name: s.Step.Get("RuleName").Trim().ToUpperInvariant()))
             .SelectMany(g => g.Skip(1)))
         {
-            var area = rule.Type switch { DeploymentType.Install => IssueArea.Install, DeploymentType.Uninstall => IssueArea.Uninstall, _ => IssueArea.Repair };
-            issues.Add(new(IssueSeverity.Warning, area, $"{rule.Type} › {PhaseName(rule.Phase)}: the firewall rule \"{rule.Step.Get("RuleName").Trim()}\" is set by an earlier step too, so this one replaces it. Give it another name to keep both.", rule.Step));
+            issues.Add(new(IssueSeverity.Warning, AreaOf(rule.Type), $"{rule.Type} › {PhaseName(rule.Phase)}: the firewall rule \"{rule.Step.Get("RuleName").Trim()}\" is set by an earlier step too, so this one replaces it. Give it another name to keep both.", rule.Step));
         }
 
         if (!project.Install.Main.Any(s => s.Enabled))
@@ -771,8 +770,8 @@ public static class ProjectValidator
         IEnumerable<(DeploymentType Type, Phase Phase, Step Step)> steps,
         List<ValidationIssue> issues,
         PsadtCommandCatalog catalog,
-        bool checkFilesOnDisk = false,
-        string? extensionLibraryRoot = null,
+        bool checkFilesOnDisk,
+        string? extensionLibraryRoot,
         bool validateUninstallProductCodes = true,
         bool checkToolkitCompatibility = true)
     {
@@ -875,7 +874,7 @@ public static class ProjectValidator
                 }
             }
 
-            foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind is FieldKind.Integer or FieldKind.Seconds or FieldKind.Minutes && step.Has(f.Name)))
+            foreach (var field in def.Fields.Where(f => f.IsVisible(step.Get) && f.Kind is FieldKind.Integer or FieldKind.Seconds && step.Has(f.Name)))
             {
                 if (!int.TryParse(step.Get(field.Name).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
                 {

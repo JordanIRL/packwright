@@ -17,7 +17,7 @@ namespace Packwright.WinUI.Controls;
 public sealed partial class ScriptEditor : UserControl
 {
     public static readonly DependencyProperty FieldProperty =
-        DependencyProperty.Register(nameof(Field), typeof(FieldViewModel), typeof(ScriptEditor), new PropertyMetadata(null, (d, e) => ((ScriptEditor)d).OnFieldChanged(e.OldValue as FieldViewModel)));
+        DependencyProperty.Register(nameof(Field), typeof(FieldViewModel), typeof(ScriptEditor), new PropertyMetadata(null, (d, _) => ((ScriptEditor)d).OnFieldChanged()));
 
     private ScriptEditorViewModel? _editor;
     private ScrollViewer? _scroller;
@@ -36,7 +36,7 @@ public sealed partial class ScriptEditor : UserControl
         set => SetValue(FieldProperty, value);
     }
 
-    private void OnFieldChanged(FieldViewModel? before)
+    private void OnFieldChanged()
     {
         if (IsLoaded)
         {

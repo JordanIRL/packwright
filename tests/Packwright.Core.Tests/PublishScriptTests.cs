@@ -551,10 +551,7 @@ public class PublishScriptTests
         var launch = IntunePublisher.CreateLaunch(folder, project, resultPath);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(launch.Command));
         var state = InitialSessionState.CreateDefault2();
-        if (OperatingSystem.IsWindows())
-        {
-            state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        }
+        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
 
         using (var ps = PowerShell.Create(state))
         {
@@ -685,10 +682,7 @@ public class PublishScriptTests
             """);
 
         var state = InitialSessionState.CreateDefault2();
-        if (OperatingSystem.IsWindows())
-        {
-            state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        }
+        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
 
         using var ps = PowerShell.Create(state);
         ps.Runspace.SessionStateProxy.SetVariable("graph", graph);

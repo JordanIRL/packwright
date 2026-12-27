@@ -123,7 +123,7 @@ public sealed partial class LeftoverAnalysis
             var text = parts.Count switch
             {
                 0 => Total == 0 ? "Nothing is left behind." : "Nothing the app owns is left behind.",
-                _ => Capitalize(StepCatalog.JoinWords(parts)) + (LeftBehindCount + StillInstalledApps.Count == 1 ? ". The fix below removes it." : ". The fixes below remove them."),
+                _ => Capitalize(InstallerOptions.List(parts)) + (LeftBehindCount + StillInstalledApps.Count == 1 ? ". The fix below removes it." : ". The fixes below remove them."),
             };
 
             if (KeptApps.Count > 0)
@@ -366,7 +366,7 @@ public sealed partial class LeftoverAnalysis
             }
 
             var ignored = Ignored.Items.Count + KeptApps.Count > 0 ? " Shared runtimes and changes Windows or the test made don't count." : string.Empty;
-            return $"{Capitalize(StepCatalog.JoinWords(parts))}. The section below shows what they are and how to remove them.{ignored}";
+            return $"{Capitalize(InstallerOptions.List(parts))}. The section below shows what they are and how to remove them.{ignored}";
         }
     }
 
@@ -1084,7 +1084,7 @@ public sealed partial class LeftoverAnalysis
             parts.Add(cache == 1 ? "its setup files in Package Cache" : $"{cache} setup folders in Package Cache");
         }
 
-        return StepCatalog.JoinWords(parts);
+        return InstallerOptions.List(parts);
     }
 
     private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];

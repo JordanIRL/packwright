@@ -226,13 +226,6 @@
                                         <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource PhaseAfterBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
-                                <VisualState x:Name="SelectedStep">
-                                    <VisualState.Setters>
-                                        <Setter Target="PART_Border.Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                                        <Setter Target="PART_Border.BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
-                                        <Setter Target="PART_AccentBar.Visibility" Value="Visible" />
-                                    </VisualState.Setters>
-                                </VisualState>
                                 <VisualState x:Name="UnselectedStep">
                                     <VisualState.Setters>
                                         <Setter Target="PART_Border.Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />

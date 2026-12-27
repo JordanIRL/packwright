@@ -247,7 +247,7 @@ public class ImportFidelityTests
             : Import(TestPaths.V4Template, "Start-ADTProcess -FilePath $setup -ArgumentList \"/key=$key\"", top);
 
         Assert.Equal("$key = 'ABC'", result.Project.Install.Pre[0].Get("Script"));
-        Assert.Contains(result.Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("The script sets $setup together with the app's details") && m.Line > 0);
+        Assert.Contains(result.Messages, m => m.Severity == IssueSeverity.Warning && m.Message.Contains("The script sets $setup together with the app's details"));
         Assert.Contains(ProjectValidator.Validate(result.Project, checkFilesOnDisk: false), i => i.Message.Contains("nothing sets $setup"));
     }
 
@@ -295,7 +295,7 @@ public class ImportFidelityTests
         new[] { result.Project.App.Name, result.Project.App.Vendor, result.Project.App.InstallTitle }
             .Concat(result.Project.Experience.ProcessesToClose.Select(p => $"{p.Name}={p.Description}"))
             .Concat(result.Project.AllSteps().Select(s => $"{s.Type} {s.Phase} {s.Step.Type} [{string.Join("; ", s.Step.Values.OrderBy(v => v.Key).Select(v => $"{v.Key}={v.Value}"))}] {s.Step.Note} {s.Step.Condition.Kind} {s.Step.Condition.Value} {s.Step.Condition.Value2}"))
-            .Concat(result.Messages.Select(m => $"{m.Severity} {m.Line} {m.Message}")));
+            .Concat(result.Messages.Select(m => $"{m.Severity} {m.Message}")));
 
     [Fact]
     public void WordsThatAreHiddenFromTheParserImportLikeAnyOtherWord()

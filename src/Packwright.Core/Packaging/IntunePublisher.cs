@@ -216,7 +216,7 @@ public static class IntunePublisher
     {
         var script = Path.Combine(folder, scriptName);
         var command = WrapperScript(script, resultPath, parameters, title);
-        var start = new ProcessStartInfo(WindowsPowerShell())
+        var start = new ProcessStartInfo(Validation.WindowsPowerShell.ExePath())
         {
             UseShellExecute = false,
             CreateNoWindow = false,
@@ -331,10 +331,4 @@ public static class IntunePublisher
 
     /// <summary>The result someone's own run of a publish script left in its folder, if any.</summary>
     public static PublishResult? ReadManualResult(string folder) => PublishResult.Read(Path.Combine(folder, ResultName));
-
-    private static string WindowsPowerShell()
-    {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-        return File.Exists(path) ? path : "powershell.exe";
-    }
 }

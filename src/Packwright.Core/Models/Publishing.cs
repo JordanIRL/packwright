@@ -31,9 +31,6 @@ public partial class PublishingSettings : ObservableObject
     /// <summary>Each time the removal remediation was published from this project, oldest first.</summary>
     public ObservableCollection<PublishedRemediation> Remediations { get; set; } = [];
 
-    /// <summary>The latest removal remediation published to each tenant, newest first.</summary>
-    public IReadOnlyList<PublishedRemediation> PreviousRemediations() => LatestPerTenant(Remediations);
-
     /// <summary>The latest removal remediation published to each tenant for <paramref name="scope"/>, newest first.</summary>
     public IReadOnlyList<PublishedRemediation> PreviousRemediations(RemovalScope scope) =>
         LatestPerTenant(Remediations.Where(r => r.MatchesScope(scope)));

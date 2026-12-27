@@ -31,6 +31,15 @@ internal static class UntrustedData
         return new LzmaStream([properties[0], .. BitConverter.GetBytes(dictionary)], packed, packedSize, -1);
     }
 
+    /// <summary>Reads exactly <paramref name="count"/> bytes from <paramref name="at"/>.</summary>
+    public static byte[] ReadAt(Stream stream, long at, int count)
+    {
+        var data = new byte[count];
+        stream.Position = at;
+        stream.ReadExactly(data);
+        return data;
+    }
+
     /// <summary>The value of each "name=value" line. Quotes around a value go, and the first of several counts.</summary>
     public static Dictionary<string, string> Settings(string text)
     {

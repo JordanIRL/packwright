@@ -56,10 +56,6 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public void SelectToolkits() => SelectedTab = SettingsTab.Toolkits;
 
-    public void SelectBranding() => SelectedTab = SettingsTab.Branding;
-
-    public void SelectDefaults() => SelectedTab = SettingsTab.Defaults;
-
     public void SelectTemplates() => SelectedTab = SettingsTab.Templates;
 
     public void SelectExtensions() => SelectedTab = SettingsTab.Extensions;

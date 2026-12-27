@@ -64,3 +64,18 @@ internal sealed class FakeCatalogue : IWingetRepository
         }
     }
 }
+
+/// <summary>The winget community repository as the folders and files a test sets.</summary>
+internal sealed class FakeRepo : IWingetRepository
+{
+    public Dictionary<string, string[]> Folders { get; } = new(StringComparer.Ordinal);
+
+    public Dictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
+
+    public Task<IReadOnlyList<string>> ListAsync(string path, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>(Folders.TryGetValue(path, out var f) ? f : []);
+
+    public Task<string?> ReadAsync(string path, CancellationToken ct) => Task.FromResult(Files.GetValueOrDefault(path));
+
+    public string UrlOf(string path) => "https://example.test/" + path;
+}

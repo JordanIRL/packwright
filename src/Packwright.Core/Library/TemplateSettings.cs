@@ -208,7 +208,7 @@ public abstract partial class TemplateSetting
 
         // Only names from the shared library travel. A folder attached to one package is a path on this PC.
         yield return new Setting<string[]>(TemplateSection.Extensions, "names", string.Empty, "Adds",
-            p => [.. p.Toolkit.Extensions.Select(e => e.Trim()).Where(ExtensionLibrary.IsValidName).Distinct(StringComparer.OrdinalIgnoreCase)],
+            p => [.. p.Toolkit.Extensions.Select(e => e.Trim()).Where(ExtensionLibrary.IsValidExtensionFolderName).Distinct(StringComparer.OrdinalIgnoreCase)],
             (p, names) =>
             {
                 foreach (var name in names.Where(n => !p.Toolkit.Extensions.Any(e => string.Equals(e.Trim(), n, StringComparison.OrdinalIgnoreCase))))
@@ -217,7 +217,7 @@ public abstract partial class TemplateSetting
                 }
             },
             names => string.Join(", ", names),
-            names => names is { Length: > 0 } && names.All(n => n is not null && ExtensionLibrary.IsValidName(n))
+            names => names is { Length: > 0 } && names.All(n => n is not null && ExtensionLibrary.IsValidExtensionFolderName(n))
                 ? (true, [.. names.Select(n => n.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)])
                 : (false, []));
 

@@ -55,12 +55,6 @@ public class SigningTests
         return folder;
     }
 
-    private static string[] Snapshot(string output) =>
-        Directory.GetFileSystemEntries(output, "*", SearchOption.AllDirectories)
-            .Order(StringComparer.Ordinal)
-            .Select(path => Path.GetRelativePath(output, path) + (Directory.Exists(path) ? "/" : " " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))))
-            .ToArray();
-
     private static bool HasBom(string file) => File.ReadAllBytes(file).AsSpan().StartsWith(Encoding.UTF8.Preamble);
 
     // ------------------------------------------------------------------ what a build signs
@@ -241,11 +235,11 @@ public class SigningTests
         var options = Options();
         var first = await PackageBuilder.BuildAsync(ProjectFactory.CreateFromInstaller(TestPaths.Msi), options);
         File.WriteAllText(Path.Combine(first.SandboxPath, "Results", "report.json"), "previous report");
-        var before = Snapshot(options.OutputPath);
+        var before = RebuildTests.Snapshot(options.OutputPath);
         var project = Project(everything: true);
         project.App.Version = "9.9.9";
         using var cancel = new CancellationTokenSource();
-        var progress = new Watcher(_ => { });
+        var progress = new SyncProgress<string>(_ => { });
         void Replace(SigningCertificate certificate)
         {
             _signer.Certificates.Clear();
@@ -313,13 +307,8 @@ public class SigningTests
             Assert.Contains(message, Assert.IsType<SigningException>(error).Message, StringComparison.Ordinal);
         }
 
-        Assert.Equal(before, Snapshot(options.OutputPath));
+        Assert.Equal(before, RebuildTests.Snapshot(options.OutputPath));
         Assert.True(PackageBuilder.HasPublishFiles(first.IntunePath, first.BuildId));
-    }
-
-    private sealed class Watcher(Action<string> report) : IProgress<string>
-    {
-        public void Report(string value) => report(value);
     }
 
     [Fact]
@@ -329,7 +318,7 @@ public class SigningTests
         var log = new List<string>();
         var options = Options();
 
-        await Assert.ThrowsAsync<SigningException>(() => PackageBuilder.BuildAsync(Project(), options, new Watcher(log.Add)));
+        await Assert.ThrowsAsync<SigningException>(() => PackageBuilder.BuildAsync(Project(), options, new SyncProgress<string>(log.Add)));
 
         Assert.Empty(log);
         Assert.Empty(Directory.GetFileSystemEntries(options.OutputPath));
@@ -405,7 +394,7 @@ public class SigningTests
         project.Signing.Remediation = true;
         var folder = TestPaths.NewTempDirectory();
         RemovalRemediation.Export(folder, project, signer: _signer);
-        var before = Snapshot(folder);
+        var before = RebuildTests.Snapshot(folder);
         if (certificateIsMissing)
         {
             _signer.Certificates.Clear();
@@ -417,7 +406,7 @@ public class SigningTests
 
         Assert.Throws<SigningException>(() => RemovalRemediation.Export(folder, project, signer: _signer));
 
-        Assert.Equal(before, Snapshot(folder));
+        Assert.Equal(before, RebuildTests.Snapshot(folder));
     }
 
     // ------------------------------------------------------------------ project, fingerprint and template
@@ -499,7 +488,7 @@ public class SigningTests
         source.Signing.Remediation = true;
         source.Signing.Extensions = false;
         var format = new TemplateFormat();
-        var template = PackageTemplate.Capture(source, [TemplateSection.Signing]);
+        var template = PackageTemplate.Capture(source).Only([TemplateSection.Signing]);
         template.Name = "Signed packages";
 
         var json = format.Serialize(template);

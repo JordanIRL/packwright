@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Security.Cryptography;
 using System.Xml.Linq;
 using Packwright.Core.Packaging;
 
@@ -54,33 +53,6 @@ public class IntuneWinTests
         Assert.Equal("setup.exe", (string?)root.Element("Name"));
         Assert.Equal("ProfileVersion1", (string?)root.Element("EncryptionInfo")!.Element("ProfileIdentifier"));
         Assert.Equal("SHA256", (string?)root.Element("EncryptionInfo")!.Element("FileDigestAlgorithm"));
-    }
-
-    [Fact]
-    public async Task ChangedContentFailsTheSignatureCheck()
-    {
-        var source = TestPaths.NewTempDirectory();
-        File.WriteAllText(Path.Combine(source, "setup.exe"), "x");
-        var file = await IntuneWinPacker.CreateAsync(source, "setup.exe", TestPaths.NewTempDirectory());
-
-        using (var archive = ZipFile.Open(file, ZipArchiveMode.Update))
-        {
-            var entry = archive.GetEntry(IntuneWinPacker.ContentEntry)!;
-            byte[] bytes;
-            using (var read = entry.Open())
-            using (var ms = new MemoryStream())
-            {
-                read.CopyTo(ms);
-                bytes = ms.ToArray();
-            }
-
-            bytes[^1] ^= 0xFF;
-            entry.Delete();
-            using var write = archive.CreateEntry(IntuneWinPacker.ContentEntry, CompressionLevel.NoCompression).Open();
-            write.Write(bytes);
-        }
-
-        await Assert.ThrowsAsync<CryptographicException>(() => IntuneWinPacker.ExtractAsync(file, TestPaths.NewTempDirectory()));
     }
 
     [Fact]

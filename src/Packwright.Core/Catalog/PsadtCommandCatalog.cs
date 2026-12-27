@@ -42,8 +42,6 @@ public sealed class PsadtCommandCatalog
     /// <summary>True when loaded directly from an installed toolkit folder rather than the bundled fallback.</summary>
     public bool IsFromToolkit { get; }
 
-    public IEnumerable<string> CommandNames => _commands.Keys.Order(StringComparer.OrdinalIgnoreCase);
-
     public IEnumerable<CommandInfo> Commands => _commands.Values;
 
     public bool Contains(string command) => _commands.ContainsKey(command);
@@ -170,7 +168,7 @@ public sealed class PsadtCommandCatalog
                 .ToList();
             if (missing.Count == 0)
             {
-                return ParameterCheck.Ok(set);
+                return ParameterCheck.Ok();
             }
 
             lastProblem ??= $"{command} also needs -{string.Join(", -", missing)} with these options.";
@@ -793,9 +791,9 @@ public sealed record ParameterInfo(string Name, string Type, IReadOnlyDictionary
     public bool IsSwitch => Type == "switch";
 }
 
-public readonly record struct ParameterCheck(bool IsValid, string? Message, string? ParameterSet)
+public readonly record struct ParameterCheck(bool IsValid, string? Message)
 {
-    public static ParameterCheck Ok(string set) => new(true, null, set);
+    public static ParameterCheck Ok() => new(true, null);
 
-    public static ParameterCheck Fail(string message) => new(false, message, null);
+    public static ParameterCheck Fail(string message) => new(false, message);
 }

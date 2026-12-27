@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Packwright.App.ViewModels;
-using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -39,7 +38,8 @@ public class UpgradeWorkflowTests
         var package = Directory.CreateDirectory(Path.Combine(output, "Package")).FullName;
         File.WriteAllBytes(Path.Combine(package, IntuneArtifacts.SetupFile), [0x4D, 0x5A]);
         File.WriteAllText(Path.Combine(package, "Invoke-AppDeployToolkit.ps1"), ScriptGenerator.Generate(project));
-        SandboxConfig.Write(project, package, Path.Combine(output, "Sandbox"), Guid.NewGuid());
+        var sandbox = Path.Combine(output, "Sandbox");
+        SandboxConfig.WriteFiles(project, package, sandbox, sandbox, Guid.NewGuid());
         return output;
     }
 

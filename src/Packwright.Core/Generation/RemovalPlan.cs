@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Packwright.Core.Analysis;
-using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 
@@ -39,11 +38,7 @@ public sealed class RemovalCleanup
     public List<string> Services { get; } = [];
     public List<string> Tasks { get; } = [];
 
-    public int MachineCount => Folders.Count + Files.Count + RegistryKeys.Count + Services.Count + Tasks.Count;
-
     public int UserCount => ProfilePaths.Count + UserKeys.Count;
-
-    public bool IsEmpty => MachineCount + UserCount + EmptyFolders.Count + EmptyKeys.Count + EmptyProfilePaths.Count + EmptyUserKeys.Count + ChildlessKeys.Count + ChildlessUserKeys.Count == 0;
 }
 
 /// <summary>
@@ -438,7 +433,7 @@ public sealed partial class RemovalPlan
         var lines = new List<string>();
         if (Names.Count > 0)
         {
-            lines.Add("Installed apps entries " + StepCatalog.JoinWords(Names.Select(n => n.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList()));
+            lines.Add("Installed apps entries " + InstallerOptions.List(Names.Select(n => n.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList()));
         }
 
         var codes = ProductCodes.Count;
@@ -464,17 +459,17 @@ public sealed partial class RemovalPlan
 
         if (MsixPackages.Count > 0)
         {
-            lines.Add("MSIX packages " + StepCatalog.JoinWords(MsixPackages.Select(p => $"named {p}").ToList()));
+            lines.Add("MSIX packages " + InstallerOptions.List(MsixPackages.Select(p => $"named {p}").ToList()));
         }
 
         if (Processes.Count > 0)
         {
-            lines.Add("Closes " + StepCatalog.JoinWords(Processes.Select(p => p + ".exe").ToList()) + " first");
+            lines.Add("Closes " + InstallerOptions.List(Processes.Select(p => p + ".exe").ToList()) + " first");
         }
 
         if (ExcludedProcesses.Count > 0)
         {
-            lines.Add("Never stops " + StepCatalog.JoinWords(ExcludedProcesses.Select(p => p + ".exe").ToList()));
+            lines.Add("Never stops " + InstallerOptions.List(ExcludedProcesses.Select(p => p + ".exe").ToList()));
         }
 
         var cleanup = new List<string>();
@@ -498,7 +493,7 @@ public sealed partial class RemovalPlan
         Count(Cleanup.UserCount, "item in each user's profile", "items in each user's profile");
         if (cleanup.Count > 0)
         {
-            lines.Add("Then deletes what the uninstall leaves behind: " + StepCatalog.JoinWords(cleanup));
+            lines.Add("Then deletes what the uninstall leaves behind: " + InstallerOptions.List(cleanup));
         }
 
         if (Scope == RemovalScope.InstalledByUsers)
@@ -707,36 +702,19 @@ public sealed partial class RemovalPlan
 
     private void AddCleanup(Step step)
     {
-        void Add(string key, List<string> target, Func<string, string?>? convert = null, bool checkVariables = false)
+        void Add(string key, List<string> target, Func<string, string?> convert)
         {
             foreach (var raw in Ps.SplitList(step.Get(key)))
             {
-                var item = convert is null ? raw : convert(raw);
+                var item = convert(raw);
                 if (item is null)
                 {
                     continue;
                 }
 
-                // A Sandbox GUID identifies the tested bundle. The script uses each installed bundle's
-                // own cache directory instead, and only after the uninstaller has emptied it.
-                if (key is "Folders" or "Files" or "EmptyFolders" && PackageCachePath().IsMatch(item.Trim().Trim('"', '\'').Replace('/', '\\')))
-                {
-                    continue;
-                }
-
                 // Removing an Installed apps entry would conceal a failed or unrelated installation.
-                if (key is "RegistryKeys" or "UserKeys" or "EmptyKeys" or "EmptyUserKeys" or "ChildlessKeys" or "ChildlessUserKeys" && UninstallRegistration().IsMatch(item.Replace('/', '\\')))
+                if (key is "UserKeys" or "EmptyUserKeys" or "ChildlessUserKeys" && UninstallRegistration().IsMatch(item.Replace('/', '\\')))
                 {
-                    continue;
-                }
-
-                if (checkVariables && !UsesKnownVariables(item))
-                {
-                    if (!LeftOut.Contains(item, StringComparer.OrdinalIgnoreCase))
-                    {
-                        LeftOut.Add(item);
-                    }
-
                     continue;
                 }
 
@@ -768,6 +746,8 @@ public sealed partial class RemovalPlan
                     continue;
                 }
 
+                // A Sandbox GUID identifies the tested bundle. The script uses each installed bundle's
+                // own cache directory instead, and only after the uninstaller has emptied it.
                 if (PackageCachePath().IsMatch(item.Trim().Trim('"', '\'').Replace('/', '\\')))
                 {
                     continue;

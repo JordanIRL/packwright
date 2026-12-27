@@ -55,7 +55,7 @@ public class AppStateTests
         using var app = await SavedAsync();
         app.Vm.GoToSection("install");
 
-        await app.Vm.SaveAndBuildCommand.ExecuteAsync(null);
+        await app.Vm.PrimaryCtaCommand.ExecuteAsync(null);
 
         Assert.StartsWith("Built ", app.Vm.Toast);
     }

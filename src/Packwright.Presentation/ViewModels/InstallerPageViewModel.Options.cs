@@ -3,7 +3,6 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
-using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 
@@ -37,8 +36,6 @@ public sealed class InstallerOptionGroupViewModel(string title, string subtitle,
     public string Subtitle { get; } = subtitle;
 
     public IReadOnlyList<InstallerOptionRowViewModel> Items { get; } = items;
-
-    public int Count => Items.Count;
 
     public string CountText => $"· {Items.Count}";
 
@@ -106,8 +103,6 @@ public sealed partial class InstallerPageViewModel
     public bool HasOptionFinding => Analysis?.Options is not null && !IsScanningOptions;
 
     public bool ShowsLookInside => Analysis?.Options is null && !IsScanningOptions;
-
-    public bool HasMainOptions => MainOptions.Count > 0 && !IsScanningOptions;
 
     public bool HasMsiOptions => MsiOptions.Count > 0 && !IsScanningOptions;
 
@@ -209,7 +204,7 @@ public sealed partial class InstallerPageViewModel
     {
         foreach (var name in new[]
         {
-            nameof(ShowsOptionsCard), nameof(HasOptionFinding), nameof(ShowsLookInside), nameof(HasMainOptions), nameof(HasMsiOptions),
+            nameof(ShowsOptionsCard), nameof(HasOptionFinding), nameof(ShowsLookInside), nameof(HasMsiOptions),
             nameof(TotalOptionCount), nameof(HasAnyOptions), nameof(ShowsEmptyOptionsSummary), nameof(HasActiveOptions), nameof(OptionsFoundNothing), nameof(CanScanOptions),
             nameof(OptionsHeaderCount), nameof(OptionsSummary), nameof(MsiOptionsIntro), nameof(IsMsiPassThroughUncertain),
         })
@@ -688,8 +683,6 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
 
     public string Name => Option.Prefix + Option.Name;
 
-    public string Description => Option.Description;
-
     /// <summary>Only real help descriptions are shown inline; generated provenance notes stay in the section header and tooltip.</summary>
     public string DisplayDescription => Option.Origin == OptionOrigin.Help && !string.Equals(Option.Description, BurnBoilerplate, StringComparison.Ordinal)
         ? Option.Description
@@ -698,13 +691,6 @@ public sealed partial class InstallerOptionRowViewModel : ObservableObject
     public bool HasDisplayDescription => DisplayDescription.Length > 0;
 
     public string SourceTooltip { get; }
-
-    public string SourceText => Option.Origin switch
-    {
-        OptionOrigin.Help => "From its help",
-        OptionOrigin.Msi => Option.FoundIn.FirstOrDefault() ?? "MSI",
-        _ => "From its code",
-    };
 
     public bool IsChoice => Option.Kind == OptionKind.Value && Option.Choices.Count > 0;
 

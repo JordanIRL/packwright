@@ -10,7 +10,6 @@ namespace Packwright.WinUI.Views;
 /// <summary>Which slice of the Intune settings to display when hosted inside the Intune &amp; detection hub.</summary>
 public enum IntuneSection
 {
-    All,
     CompanyPortal,
     Remediation,
 }
@@ -18,10 +17,6 @@ public enum IntuneSection
 /// <summary>Company Portal metadata, install experience, removal remediation and return codes.</summary>
 public sealed partial class IntunePage : UserControl, IStoppableView
 {
-    public IntunePage(IntunePageViewModel vm) : this(vm, IntuneSection.All)
-    {
-    }
-
     public IntunePage(IntunePageViewModel vm, IntuneSection section)
     {
         Vm = vm;
@@ -35,26 +30,15 @@ public sealed partial class IntunePage : UserControl, IStoppableView
 
     public string RemovalScopeGroup { get; } = $"RemovalScope-{Guid.NewGuid():N}";
 
-    public bool ShowCompanyPortal => Section is IntuneSection.All or IntuneSection.CompanyPortal;
+    public bool ShowCompanyPortal => Section == IntuneSection.CompanyPortal;
 
-    public bool ShowRemediation => Section is IntuneSection.All or IntuneSection.Remediation;
+    public bool ShowRemediation => Section == IntuneSection.Remediation;
 
     public IReadOnlyList<ValidationIssueView> IssuesForSection(
-        IReadOnlyList<ValidationIssueView> all,
         IReadOnlyList<ValidationIssueView> portal,
-        IReadOnlyList<ValidationIssueView> remediation) => Section switch
-    {
-        IntuneSection.CompanyPortal => portal,
-        IntuneSection.Remediation => remediation,
-        _ => all,
-    };
+        IReadOnlyList<ValidationIssueView> remediation) => ShowCompanyPortal ? portal : remediation;
 
-    public Visibility IssuesVisibilityForSection(bool all, bool portal, bool remediation) => Bind.Visible(Section switch
-    {
-        IntuneSection.CompanyPortal => portal,
-        IntuneSection.Remediation => remediation,
-        _ => all,
-    });
+    public Visibility IssuesVisibilityForSection(bool portal, bool remediation) => Bind.Visible(ShowCompanyPortal ? portal : remediation);
 
     public void StopTracking()
     {

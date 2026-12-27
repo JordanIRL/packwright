@@ -24,10 +24,6 @@ public static class Bind
 
     public static Visibility VisibleAny(bool a, bool b) => a || b ? Visibility.Visible : Visibility.Collapsed;
 
-    public static Visibility VisibleAny(bool a, bool b, bool c) => a || b || c ? Visibility.Visible : Visibility.Collapsed;
-
-    public static Visibility VisibleAny(bool a, bool b, bool c, bool d) => a || b || c || d ? Visibility.Visible : Visibility.Collapsed;
-
     public static Style ButtonStyle(bool primary) =>
         (Style)Application.Current.Resources[primary ? "AccentButtonStyle" : "DefaultButtonStyle"];
 
@@ -40,8 +36,6 @@ public static class Bind
     public static double StepOpacity(bool isDisabled) => isDisabled ? 0.55 : 1.0;
 
     public static double MutedOpacity(bool isMuted) => isMuted ? 0.65 : 1.0;
-
-    public static Thickness StepBorderThickness(bool isSelected) => new(1);
 
     public static FontFamily CodeFont(bool isCode) =>
         (FontFamily)Application.Current.Resources[isCode ? "CodeFontFamily" : "ContentControlThemeFontFamily"];

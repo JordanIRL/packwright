@@ -48,8 +48,6 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
     public bool HasMissing => Files.Any(f => !f.Exists);
 
-    public static IReadOnlyList<PackageFolder> Folders { get; } = [PackageFolder.Files, PackageFolder.SupportFiles];
-
     private void Reload()
     {
         Files.Clear();
@@ -409,8 +407,6 @@ public sealed partial class PackageFileViewModel : ObservableObject
         : FormatSize(File.Analysis?.FileSize ?? _cachedBytes);
 
     public string LocateLabel => File.IsDirectory ? "Locate folder" : "Locate file";
-
-    public InstallerAnalysis? Analysis => File.Analysis;
 
     public bool IsInstaller => File.Analysis is not null;
 

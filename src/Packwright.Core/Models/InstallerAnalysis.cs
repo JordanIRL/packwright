@@ -262,14 +262,6 @@ public sealed partial class InstallerAnalysis
     /// <summary>True when the installer needs no switch hunting: MSI, MSP and MSIX are always silent.</summary>
     public bool IsAlwaysSilent => Kind is InstallerKind.Msi or InstallerKind.Msp or InstallerKind.Msix;
 
-    public string ConfidenceText => Confidence switch
-    {
-        Confidence.High => "Sure",
-        Confidence.Medium => "Likely",
-        Confidence.Low => "A guess",
-        _ => "Unknown",
-    };
-
     public string BestName => FirstNonEmpty(ProductName, FileDescription, KnownApp, DisplayNameFromFile(FileName));
 
     public string BestVersion => FirstNonEmpty(ProductVersion, FileVersion, WingetDownload().Match(Path.GetFileNameWithoutExtension(FileName ?? string.Empty)).Groups["version"].Value);
@@ -305,7 +297,7 @@ public sealed partial class InstallerAnalysis
 
     public string BestPublisher => FirstNonEmpty(Manufacturer, CompanyName, PackagePublisher);
 
-    private static string FirstNonEmpty(params string[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
+    internal static string FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
 
     [GeneratedRegex(@"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", RegexOptions.CultureInvariant)]
     private static partial Regex CamelBoundary();

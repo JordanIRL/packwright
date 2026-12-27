@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
 using Packwright.App.ViewModels;
-using Packwright.Core.Editing;
 using Packwright.Core.Library;
 using Packwright.Core.Models;
-using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
 
@@ -331,10 +329,10 @@ public sealed class ScriptEditorTests : IDisposable
                 started.SetResult();
                 release.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
                 cancelled = ct.IsCancellationRequested;
-                return [new ScriptProblem(1, 1, "Old")];
+                return [new ScriptProblem(1, "Old")];
             }
 
-            return [new ScriptProblem(1, 1, "New")];
+            return [new ScriptProblem(1, "New")];
         };
         _field.Value = "old";
         var old = Editor.Checking;
@@ -618,7 +616,7 @@ public sealed class ScriptEditorTests : IDisposable
             started.TrySetResult();
             release.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
             wasCancelled = ct.IsCancellationRequested;
-            return [new ScriptProblem(1, 1, "Stale script problem")];
+            return [new ScriptProblem(1, "Stale script problem")];
         };
 
         hub.SelectScript();

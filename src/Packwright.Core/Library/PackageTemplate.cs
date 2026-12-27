@@ -36,15 +36,14 @@ public sealed class PackageTemplate : SavedItem
         _ => "Install account",
     };
 
-    /// <summary>Copies the reusable settings of <paramref name="project"/>, or only those in <paramref name="sections"/>.</summary>
-    public static PackageTemplate Capture(PackageProject project, IEnumerable<TemplateSection>? sections = null)
+    /// <summary>Copies the reusable settings of <paramref name="project"/>.</summary>
+    public static PackageTemplate Capture(PackageProject project)
     {
         var template = new PackageTemplate();
-        var wanted = sections?.ToHashSet();
         for (var i = 0; i < TemplateSetting.All.Count; i++)
         {
             var setting = TemplateSetting.All[i];
-            if (wanted?.Contains(setting.Section) != false && setting.TryCapture(project, out var value))
+            if (setting.TryCapture(project, out var value))
             {
                 template._values[i] = value;
             }

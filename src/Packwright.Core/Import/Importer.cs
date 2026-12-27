@@ -110,7 +110,7 @@ internal sealed partial class Importer
             .ToList();
         foreach (var (_, statement) in statements.Where(s => s.Names.Count == 0 && s.Statement.Find(a => a is CommandAst { InvocationOperator: TokenKind.Dot }, searchNestedScriptBlocks: true) is not null))
         {
-            _result.Add(IssueSeverity.Warning, $"The script runs another script at its top, which wasn't imported: {TextAt(statement.Extent).ReplaceLineEndings("\n").Split('\n')[0]}. Steps that need something from it need a script step that runs it first.", statement.Extent.StartLineNumber);
+            _result.Add(IssueSeverity.Warning, $"The script runs another script at its top, which wasn't imported: {TextAt(statement.Extent).ReplaceLineEndings("\n").Split('\n')[0]}. Steps that need something from it need a script step that runs it first.");
         }
 
         // The app's details can't be changed any more once the deployment runs, and every generated script sets the others.
@@ -190,7 +190,7 @@ internal sealed partial class Importer
         // Also when only something else that's set at the top is made from them.
         foreach (var (names, statement) in mixed.Where(m => m.Names.Overlaps(allNeeded)))
         {
-            _result.Add(IssueSeverity.Warning, $"The script sets {string.Join(", ", names.Select(n => "$" + n))} together with the app's details, so that part wasn't imported. Set what the steps need in a script step at the start of the deployment.", statement.Extent.StartLineNumber);
+            _result.Add(IssueSeverity.Warning, $"The script sets {string.Join(", ", names.Select(n => "$" + n))} together with the app's details, so that part wasn't imported. Set what the steps need in a script step at the start of the deployment.");
         }
 
         if (carried.Count > 0)
@@ -484,10 +484,6 @@ internal sealed partial class Importer
     private void ImportSessionTable(HashtableAst table)
     {
         var app = _project.App;
-        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "DeployAppScriptFriendlyName", "DeployAppScriptParameters", "DeployAppScriptVersion",
-        };
 
         foreach (var (keyAst, valueAst) in table.KeyValuePairs)
         {
@@ -523,12 +519,12 @@ internal sealed partial class Importer
                 case "apprebootexitcodes": app.RebootExitCodes = IntListText(value) ?? app.RebootExitCodes; break;
                 case "appprocessestoclose": ImportProcesses(value); break;
                 default:
-                    if (known.Contains(key) || key.StartsWith("DeployApp", StringComparison.OrdinalIgnoreCase))
+                    if (key.StartsWith("DeployApp", StringComparison.OrdinalIgnoreCase))
                     {
                         break;
                     }
 
-                    _result.Add(IssueSeverity.Warning, $"The session setting '{key}' isn't available in Packwright and was not imported.", keyAst.Extent.StartLineNumber);
+                    _result.Add(IssueSeverity.Warning, $"The session setting '{key}' isn't available in Packwright and was not imported.");
                     break;
             }
         }
@@ -572,7 +568,7 @@ internal sealed partial class Importer
                     AddProcess(PlainText(element), null);
                     break;
                 default:
-                    _result.Add(IssueSeverity.Warning, $"The apps to close couldn't be read from {TextAt(element.Extent).ReplaceLineEndings("\n").Split('\n')[0]}. Add them under User experience → Welcome & apps.", element.Extent.StartLineNumber);
+                    _result.Add(IssueSeverity.Warning, $"The apps to close couldn't be read from {TextAt(element.Extent).ReplaceLineEndings("\n").Split('\n')[0]}. Add them under User experience → Welcome & apps.");
                     break;
             }
         }
@@ -612,7 +608,7 @@ internal sealed partial class Importer
         standard.UnionWith(UpgradeScript.FunctionNames);
         foreach (var fn in _ast.EndBlock.Statements.OfType<FunctionDefinitionAst>().Where(f => !standard.Contains(f.Name)))
         {
-            _result.Add(IssueSeverity.Warning, $"The script defines its own function {fn.Name}. Move it into PSAppDeployToolkit.Extensions or a script step so the steps that use it keep working.", fn.Extent.StartLineNumber);
+            _result.Add(IssueSeverity.Warning, $"The script defines its own function {fn.Name}. Move it into PSAppDeployToolkit.Extensions or a script step so the steps that use it keep working.");
         }
     }
 
@@ -634,7 +630,7 @@ internal sealed partial class Importer
 
         if (deploymentIf.ElseClause is not null)
         {
-            _result.Add(IssueSeverity.Warning, "The script's final Else block isn't part of install, uninstall or repair and was not imported.", deploymentIf.ElseClause.Extent.StartLineNumber);
+            _result.Add(IssueSeverity.Warning, "The script's final Else block isn't part of install, uninstall or repair and was not imported.");
         }
 
         var extensions = _folder is null ? null : Path.Combine(_folder, "AppDeployToolkit", "AppDeployToolkitExtensions.ps1");
@@ -753,10 +749,6 @@ internal sealed partial class Importer
                     var summary = StepCatalog.Find(step.Type)?.GetSummary(step) ?? string.Empty;
                     step.Note = DropSummaryLine(notes, summary);
                     flow.Get(phase).Add(step);
-                    if (outcome.Review)
-                    {
-                        _result.StepsToReview.Add(step.Id);
-                    }
                 }
             }
 
@@ -807,8 +799,6 @@ internal sealed partial class Importer
         public List<Step> Steps { get; } = [];
 
         public int Consumed { get; set; } = 1;
-
-        public bool Review { get; set; }
     }
 
     private Outcome? TryImport(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
@@ -844,14 +834,14 @@ internal sealed partial class Importer
         {
             if (AssignedVariable(left) == UpgradeScript.RulesVariable)
             {
-                _result.Add(IssueSeverity.Warning, "The package's upgrade rules weren't imported. Choose them again under Deployment → Upgrade.", statement.Extent.StartLineNumber);
+                _result.Add(IssueSeverity.Warning, "The package's upgrade rules weren't imported. Choose them again under Deployment → Upgrade.");
             }
 
             return new Outcome();
         }
 
         // Packwright's generated retry wrapper ($retryAttempt = 0; while ($true) { try { ...; break } catch { ... } }).
-        if (TryImportRetry(type, phase, statements, index, remaining) is { } retryOutcome)
+        if (TryImportRetry(type, phase, statements, index) is { } retryOutcome)
         {
             return retryOutcome;
         }
@@ -991,7 +981,7 @@ internal sealed partial class Importer
     private static List<StatementAst> WithoutExitCode(IEnumerable<StatementAst> statements) =>
         statements.Where(s => s.Extent.Text is not (StepEmitter.SaveExitCode or StepEmitter.RestoreExitCode or "$adtSession.SetExitCode($exitCodeBefore)")).ToList();
 
-    private Outcome? TryImportRetry(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
+    private Outcome? TryImportRetry(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index)
     {
         if (index + 1 >= statements.Count)
         {
@@ -1076,11 +1066,9 @@ internal sealed partial class Importer
         var inner = tryStatements.Take(tryStatements.Count - 1).ToList();
         var innerOutcome = TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
         Step step;
-        var review = false;
         if (innerOutcome is { Steps.Count: 1 } && innerOutcome.Consumed == inner.Count && innerOutcome.Steps[0].RetryCount == 0)
         {
             step = innerOutcome.Steps[0];
-            review = innerOutcome.Review;
         }
         else
         {
@@ -1089,7 +1077,7 @@ internal sealed partial class Importer
 
         step.RetryCount = maxRetries.Value;
         step.RetryDelaySeconds = delaySeconds;
-        var outcome = new Outcome { Consumed = 2, Review = review };
+        var outcome = new Outcome { Consumed = 2 };
         outcome.Steps.Add(step);
         return outcome;
     }
@@ -1673,7 +1661,8 @@ internal sealed partial class Importer
                 return null;
             }
 
-            return ApplyWelcome(type, call, whenAppsToClose) ? new Outcome() : null;
+            ApplyWelcome(type, call, whenAppsToClose);
+            return new Outcome();
         }
 
         if (command.Equals("Show-ADTInstallationProgress", StringComparison.OrdinalIgnoreCase) && phase == Phase.Pre && !_project.Experience.GetProgress(type).Enabled
@@ -2062,10 +2051,10 @@ internal sealed partial class Importer
         return outcome;
     }
 
-    private bool ApplyWelcome(DeploymentType type, ParsedCall call, bool whenAppsToClose)
+    private void ApplyWelcome(DeploymentType type, ParsedCall call, bool whenAppsToClose)
     {
         var o = new WelcomeOptions { Mode = whenAppsToClose ? WelcomeMode.WhenAppsToClose : WelcomeMode.Always };
-        void NotRead(ParsedArg a) => _result.Add(IssueSeverity.Warning, $"The welcome option -{a.Name} ({type}) couldn't be read from {(a.Value is null ? a.Raw : TextAt(a.Value.Extent))}. Set it under User experience → Welcome & apps.", a.Value?.Extent.StartLineNumber ?? 0);
+        void NotRead(ParsedArg a) => _result.Add(IssueSeverity.Warning, $"The welcome option -{a.Name} ({type}) couldn't be read from {(a.Value is null ? a.Raw : TextAt(a.Value.Extent))}. Set it under User experience → Welcome & apps.");
         bool On(ParsedArg a)
         {
             if (a.Raw is null && a.Value is not null && BoolValue(a.Value) is null)
@@ -2138,7 +2127,7 @@ internal sealed partial class Importer
                 case "customtext" or "custommessage": break;
                 case "custommessagetext": SetIfValue(Read(arg, TextOf(arg)), v => _project.Experience.WelcomeCustomMessage = Ps.UnescapeVariables(v)); break;
                 default:
-                    _result.Add(IssueSeverity.Warning, $"The welcome option -{arg.Name} ({type}) isn't available in Packwright and was not imported.", arg.Value?.Extent.StartLineNumber ?? 0);
+                    _result.Add(IssueSeverity.Warning, $"The welcome option -{arg.Name} ({type}) isn't available in Packwright and was not imported.");
                     break;
             }
         }
@@ -2154,8 +2143,6 @@ internal sealed partial class Importer
             case DeploymentType.Uninstall: _project.Experience.UninstallWelcome = o; break;
             default: _project.Experience.RepairWelcome = o; break;
         }
-
-        return true;
     }
 
     /// <summary>Rewrites a v3 call into its v4 command and parameters. Returns false when it can't be represented as a step.</summary>
@@ -3012,8 +2999,6 @@ internal sealed partial class Importer
                 return double.TryParse(TextOf(arg), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d.ToString(CultureInfo.InvariantCulture) : null;
             case FieldKind.Seconds:
                 return SecondsOf(arg)?.ToString(CultureInfo.InvariantCulture);
-            case FieldKind.Minutes:
-                return SecondsOf(arg) is { } s ? (s / 60).ToString(CultureInfo.InvariantCulture) : null;
             case FieldKind.List:
                 return ListOf(arg.Value) is { Count: > 0 } items && items.All(i => Ps.SplitList(i).SequenceEqual([i])) ? string.Join('\n', items) : null;
             case FieldKind.IntList:

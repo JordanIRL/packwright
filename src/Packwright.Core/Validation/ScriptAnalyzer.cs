@@ -5,7 +5,7 @@ using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Validation;
 
-public sealed record ScriptProblem(int Line, int Column, string Message)
+public sealed record ScriptProblem(int Line, string Message)
 {
     public bool IsUnknownCommand { get; init; }
 
@@ -23,7 +23,7 @@ public sealed record ScriptProblem(int Line, int Column, string Message)
         // Something that's missing at the end is said to be after the last character.
         var end = extent.StartScriptPosition?.GetFullScript()?.Length ?? 0;
         var start = Math.Clamp(extent.StartOffset, 0, end);
-        return new(extent.StartLineNumber, extent.StartColumnNumber, ScriptSyntax.Restore(message)) { Start = start, Length = Math.Clamp(extent.EndOffset, start, end) - start };
+        return new(extent.StartLineNumber, ScriptSyntax.Restore(message)) { Start = start, Length = Math.Clamp(extent.EndOffset, start, end) - start };
     }
 }
 
@@ -587,10 +587,8 @@ public static class ScriptAnalyzer
         return map;
     }
 
-    private static readonly HashSet<string> CommonSwitchParameters = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Verbose", "Debug", "WhatIf", "Confirm",
-    };
+    private static readonly HashSet<string> CommonSwitchParameters =
+        new(CommonParameterDefinitions.Where(p => p.IsSwitch).Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
 
     private static bool IsSwitch(CommandInfo info, string parameter) =>
         CommonSwitchParameters.Contains(parameter) || (info.Find(parameter)?.IsSwitch ?? false);

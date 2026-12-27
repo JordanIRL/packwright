@@ -79,7 +79,6 @@ public static class Psd1Reader
     private static object? Negate(object? value, string fallback) => value switch
     {
         long l => -l,
-        int i => -(long)i,
         double d => -d,
         _ => fallback,
     };

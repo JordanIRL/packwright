@@ -210,7 +210,9 @@ public class AnalysisImportAuditTests
         BitConverter.TryWriteBytes(romPe.AsSpan(0x80), 0x00004550u);
         BitConverter.TryWriteBytes(romPe.AsSpan(0x80 + 20), (ushort)224);
         BitConverter.TryWriteBytes(romPe.AsSpan(0x80 + 24), (ushort)0x0107);
-        Assert.False(BinaryStrings.Read(romPe).IsDotNet);
+        var notManaged = BinaryStrings.Read(romPe);
+        Assert.Empty(notManaged.Literals);
+        Assert.Empty(notManaged.Identifiers);
 
         // Even-length #US entry (length = 6 -> 5 payload bytes instead of 4 + 1 flag) decodes UTF-16 without U+FFFD.
         var dllBytes = File.ReadAllBytes(Path.Combine(TestPaths.Fixtures, "Options", "ContosoSetupHelper.dll"));

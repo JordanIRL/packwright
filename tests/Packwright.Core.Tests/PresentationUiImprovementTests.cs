@@ -1,12 +1,9 @@
 using Packwright.App.Services;
 using Packwright.App.ViewModels;
-using Packwright.Core;
 using Packwright.Core.Analysis;
-using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
-using Packwright.Core.Serialization;
 
 namespace Packwright.Core.Tests;
 
@@ -122,21 +119,7 @@ public sealed class PresentationUiImprovementTests
         return (work, library, settings, dialogs, vm);
     }
 
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-        }
-    }
-
-    private static string RemediationResultJson(string scriptId, bool updated, string tenantId = "tenant-1") =>
+    internal static string RemediationResultJson(string scriptId, bool updated, string tenantId = "tenant-1") =>
         System.Text.Json.JsonSerializer.Serialize(new
         {
             tenantId,
@@ -207,7 +190,7 @@ public sealed class PresentationUiImprovementTests
         }
         finally
         {
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -291,7 +274,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -424,7 +407,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -494,7 +477,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -575,7 +558,7 @@ public sealed class PresentationUiImprovementTests
             platform.HoldBackgroundPosts = false;
             platform.ReleaseBackgroundPosts.Set();
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -615,7 +598,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -655,7 +638,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -676,12 +659,12 @@ public sealed class PresentationUiImprovementTests
             var rule = det.Rules.Single();
             Assert.Equal($"MSI product code, {rule.Detail}", rule.ToString());
             Assert.Equal("ContosoAgent-2.4.1-x64.msi, Files", new PackageFileViewModel(vm.Session!.Project.Files.Single(), vm.Session).ToString());
-            Assert.Equal("Line 3, Missing closing brace.", new ScriptProblemViewModel(3, 1, "Missing closing brace.").ToString());
+            Assert.Equal("Line 3, Missing closing brace.", new ScriptProblemViewModel(3, "Missing closing brace.").ToString());
         }
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -713,7 +696,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -759,7 +742,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -807,7 +790,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -846,7 +829,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -889,7 +872,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -915,7 +898,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -944,7 +927,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -971,12 +954,12 @@ public sealed class PresentationUiImprovementTests
             Assert.Equal("{0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0}", det.SelectedRule.Rule.ProductCode);
             Assert.False(det.SelectedRule.Rule.CheckProductVersion);
             Assert.Contains("5.1.0", det.SelectedRule.Caution);
-            Assert.True(Assert.Single(det.OtherMsiCandidates).Candidate.IsPacked);
+            Assert.Contains("packed inside", Assert.Single(det.OtherMsiCandidates).Candidate.Source);
         }
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1039,7 +1022,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1112,7 +1095,7 @@ public sealed class PresentationUiImprovementTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 }

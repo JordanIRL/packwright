@@ -225,11 +225,6 @@ public static partial class SwitchText
             return $"{string.Join(", ", shown)} and {more} more";
         }
 
-        return shown.Count switch
-        {
-            0 => string.Empty,
-            1 => shown[0],
-            _ => $"{string.Join(", ", shown.Take(shown.Count - 1))} and {shown[^1]}",
-        };
+        return InstallerOptions.List(shown);
     }
 }

@@ -157,11 +157,9 @@ public sealed partial class SnippetPickerViewModel : DialogViewModel
 
     public bool IsEmpty => Rows.Count == 0;
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSelection), nameof(IsOwn), nameof(IsExample), nameof(Script), nameof(Details), nameof(HasDetails))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsOwn), nameof(IsExample), nameof(Script), nameof(Details), nameof(HasDetails))]
     [NotifyCanExecuteChangedFor(nameof(EditCommand), nameof(CopyExampleCommand), nameof(DuplicateCommand), nameof(ExportCommand), nameof(DeleteCommand))]
     public partial SnippetRowViewModel? Selected { get; set; }
-
-    public bool HasSelection => Selected is not null;
 
     public bool IsOwn => Selected is { IsExample: false };
 

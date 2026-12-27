@@ -141,7 +141,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
     partial void OnAttentionIssuesChanged(IReadOnlyList<ValidationIssueView> value) => OnPropertyChanged(nameof(HasAttentionIssues));
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NeedsToolkit), nameof(ShowArchive), nameof(NeedsName), nameof(ShowContinue),
-        nameof(ReviewSwitches), nameof(PrimaryAction))]
+        nameof(ReviewSwitches))]
     public partial OverviewAction Next { get; private set; } = new("build", "", "", "", "hammer");
 
     public bool NeedsToolkit => Next.Key == "toolkit";
@@ -149,7 +149,6 @@ public sealed partial class OverviewPageViewModel : PageViewModel
     public bool ShowArchive => Next.Key is "test" or "built-warnings";
     public bool ShowContinue => Next.Key is not ("name" or "progress" or "verifying");
     public bool ReviewSwitches => Next.Key == "switches";
-    public bool PrimaryAction => Next.Key is not ("checking" or "switches");
     public bool IsProgressBusy => Build.IsBuilding || Build.Installer.IsCheckingInstaller || Session.IsCheckingSources || Build.IsGettingToolkit;
 
     private bool CanContinue() => !Session.IsCheckingSources && !Build.IsGettingToolkit;
@@ -253,22 +252,18 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
         _configureStage.Update(
             configDone ? "Success" : state.ErrorCount > 0 ? "Error" : "Warning",
-            !configDone,
             configDone ? "Ready" : state.ErrorCount > 0 ? $"{PackageWorkflow.Plural(state.ErrorCount, "problem")} to fix" : "Needs attention");
 
         _buildStage.Update(
             Build.IsBuilding ? "Accent" : built ? "Success" : state.ChangedSinceBuild ? "Warning" : configDone ? "Accent" : "Default",
-            configDone && !built,
             Build.IsBuilding ? "Building…" : built ? $"{Build.IntuneWinSize}" : state.ChangedSinceBuild ? "Rebuild needed" : "Not built yet");
 
         _testStage.Update(
             testFailed ? "Error" : tested ? "Success" : built ? "Accent" : "Default",
-            built && !tested,
             testFailed ? "Checks failed" : tested ? "Passed in Sandbox" : built ? "Ready to test" : "Build first");
 
         _publishStage.Update(
-            tested && Build.CanPublish ? "Accent" : built && Build.CanPublish ? "Default" : "Default",
-            tested && Build.CanPublish,
+            tested && Build.CanPublish ? "Accent" : "Default",
             Build.CanPublish ? "Publish-IntuneApp.ps1 ready" : "Build first");
 
         // Actionable attention list (errors + warnings other than inline-guided Publisher/Version).
@@ -493,13 +488,11 @@ public sealed partial class PipelineStageItem(string title, string subtitle) : O
     public string Subtitle { get; } = subtitle;
 
     [ObservableProperty] public partial string Tone { get; private set; } = "Default";
-    [ObservableProperty] public partial bool IsCurrent { get; private set; }
     [ObservableProperty] public partial string Detail { get; private set; } = string.Empty;
 
-    internal void Update(string tone, bool isCurrent, string detail)
+    internal void Update(string tone, string detail)
     {
         Tone = tone;
-        IsCurrent = isCurrent;
         Detail = detail;
     }
 }

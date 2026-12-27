@@ -14,7 +14,7 @@ public enum ScriptFormat
     V4,
 }
 
-public sealed record ImportMessage(IssueSeverity Severity, string Message, int Line = 0);
+public sealed record ImportMessage(IssueSeverity Severity, string Message);
 
 /// <summary>The project created from an existing deployment script, with notes on anything that needs a second look.</summary>
 public sealed class ImportResult
@@ -24,8 +24,6 @@ public sealed class ImportResult
     public PackageProject Project { get; }
 
     public ScriptFormat Format { get; internal set; }
-
-    public string? ScriptPath { get; internal set; }
 
     public List<ImportMessage> Messages { get; } = [];
 
@@ -38,5 +36,5 @@ public sealed class ImportResult
 
     public bool Success => Format != ScriptFormat.Unknown;
 
-    internal void Add(IssueSeverity severity, string message, int line = 0) => Messages.Add(new ImportMessage(severity, Validation.ScriptSyntax.Restore(message), line));
+    internal void Add(IssueSeverity severity, string message) => Messages.Add(new ImportMessage(severity, Validation.ScriptSyntax.Restore(message)));
 }

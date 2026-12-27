@@ -37,7 +37,8 @@ public class UpgradeTestTests
         File.WriteAllText(Path.Combine(package, "Invoke-AppDeployToolkit.ps1"), ScriptGenerator.Generate(project), new UTF8Encoding(true));
         if (withSandbox)
         {
-            SandboxConfig.Write(project, package, Path.Combine(output, "Sandbox"), project.Status.LastBuildId);
+            var sandbox = Path.Combine(output, "Sandbox");
+            SandboxConfig.WriteFiles(project, package, sandbox, sandbox, project.Status.LastBuildId);
         }
 
         return output;
@@ -146,6 +147,16 @@ public class UpgradeTestTests
     private static string Status(TestReport report, string id) => Assert.Single(report.Checks, c => c.Id == id).Status;
 
     private static string Detail(TestReport report, string id) => Assert.Single(report.Checks, c => c.Id == id).Detail;
+
+    [Fact]
+    public void AnErrorThatStopsATestNamesTheScriptItCameFrom()
+    {
+        var where = UpgradeRunner.Script.Split('\n').Single(l => l.TrimStart().StartsWith("$where = ", StringComparison.Ordinal));
+        var script = Path.Combine(TestPaths.NewTempDirectory(), "Run-UpgradeTest.ps1");
+        File.WriteAllText(script, $"try\n{{\n    throw 'Broken'\n}}\ncatch\n{{\n{where}\n    $where\n}}\n");
+
+        Assert.Equal(" (Run-UpgradeTest.ps1 line 3)", PowerShellRunner.EvaluatePowerShellExpression($"& '{script}'", "Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force"));
+    }
 
     // ------------------------------------------------------------------ what the test finds
 

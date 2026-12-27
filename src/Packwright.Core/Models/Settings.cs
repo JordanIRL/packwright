@@ -198,10 +198,6 @@ public partial class ToolkitOptions : ObservableObject
 
     [ObservableProperty] public partial string BannerPath { get; set; } = string.Empty;
 
-    public static readonly string[] DialogStyles = ["Fluent", "Classic"];
-    public static readonly string[] FileCopyModes = ["", "Native", "Robocopy"];
-    public static readonly string[] LogStyles = ["", "CMTrace", "Legacy"];
-
     public static readonly string[] Languages =
     [
         "", "ar", "bg", "cs", "da", "de", "en", "el", "es", "fi", "fr", "he", "hu", "it", "ja", "ko", "lv", "nl", "nb",

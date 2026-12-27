@@ -612,7 +612,7 @@ public class InstallerIdentityTests
         Assert.NotEmpty(step.Note);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(ScriptGenerator.Generate(project)));
 
-        var folder = Directory.CreateTempSubdirectory("packwright-xampp").FullName;
+        var folder = TestPaths.NewTempDirectory();
         try
         {
             const string call = "cmd.exe /C start \"\" /MIN call \"{0}\\killprocess.bat\" \"httpd.exe\"\r\n";

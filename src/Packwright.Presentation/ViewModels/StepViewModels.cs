@@ -88,7 +88,7 @@ public sealed partial class FieldViewModel : ObservableObject
         FieldKind.MultiLine or FieldKind.List or FieldKind.IntList or FieldKind.CsvStrings => "MultiLine",
         FieldKind.Code => "Code",
         FieldKind.PackageFile => "PackageFile",
-        FieldKind.Integer or FieldKind.Number or FieldKind.Seconds or FieldKind.Minutes => "Number",
+        FieldKind.Integer or FieldKind.Number or FieldKind.Seconds => "Number",
         FieldKind.Path or FieldKind.RegistryPath or FieldKind.Guid => "Path",
         _ => "Text",
     };
@@ -96,7 +96,6 @@ public sealed partial class FieldViewModel : ObservableObject
     public string Unit => Definition.Kind switch
     {
         FieldKind.Seconds => "seconds",
-        FieldKind.Minutes => "minutes",
         _ => string.Empty,
     };
 

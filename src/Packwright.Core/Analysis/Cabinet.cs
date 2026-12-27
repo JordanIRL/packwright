@@ -34,9 +34,6 @@ public sealed class Cabinet
 
     public IReadOnlyList<CabinetEntry> Files { get; private set; } = [];
 
-    /// <summary>The total size of the files once unpacked.</summary>
-    public long UnpackedSize => Files.Sum(f => f.Size);
-
     /// <summary>The compression each folder uses: None, MSZIP, Quantum or LZX.</summary>
     public IReadOnlyList<string> Compression => _folders.Select(f => f.Type switch
     {

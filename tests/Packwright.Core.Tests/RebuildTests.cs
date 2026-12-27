@@ -15,7 +15,7 @@ public class RebuildTests
     };
 
     // Include empty folders and hidden staging files, not just the generated scripts.
-    private static string[] Snapshot(string output) =>
+    internal static string[] Snapshot(string output) =>
         Directory.GetFileSystemEntries(output, "*", SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal)
             .Select(path => Path.GetRelativePath(output, path) +

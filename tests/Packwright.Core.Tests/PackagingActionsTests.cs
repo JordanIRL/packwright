@@ -78,8 +78,7 @@ public class PackagingActionsTests
     [Fact]
     public void ReadsAdvertisedAndDirectShortcutsWithoutRunningAnInstaller()
     {
-        if (!OperatingSystem.IsWindows()) return;
-        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".msi");
+        var path = Path.Combine(TestPaths.NewTempDirectory(), "shortcuts.msi");
         try
         {
             using var ps = PowerShell.Create();
@@ -215,7 +214,7 @@ public class PackagingActionsTests
     [Fact]
     public void RegistryFileReadsUtf16()
     {
-        var path = Path.GetTempFileName();
+        var path = Path.Combine(TestPaths.NewTempDirectory(), "values.reg");
         try
         {
             File.WriteAllText(path, Header + "\"Name\"=\"Café\"", System.Text.Encoding.Unicode);

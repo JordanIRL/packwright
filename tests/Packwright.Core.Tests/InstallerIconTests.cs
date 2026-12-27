@@ -6,7 +6,6 @@ using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
-using Packwright.Core.Workflow;
 using static Packwright.Core.Tests.IconWriter;
 
 namespace Packwright.Core.Tests;
@@ -485,18 +484,18 @@ public class InstallerIconTests
         using var app = new AppHarness();
         var project = await app.CreateAsync(Write(app.Work, Msi("App.ico", [("App.ico", TealIcon)]), "Notes.msi"));
         var icon = app.Vm.AppIcon!;
-        Assert.True(icon is { HasIcon: true, HasPreview: true, IsFromInstaller: true, HasProblem: false, CanUseInstallerIcon: false });
+        Assert.True(icon is { HasIcon: true, HasPreview: true, HasProblem: false, CanUseInstallerIcon: false });
         Assert.Equal("Icon from the installer", icon.StatusText);
         Assert.Equal(project.App.InstallerIcon, File.ReadAllBytes(icon.PreviewPath));
 
         var own = Write(app.Work, Png(64, Orange), "own.png");
         app.Dialogs.OpenPath = own;
         await icon.BrowseCommand.ExecuteAsync(null);
-        Assert.True(icon is { IsFromInstaller: false, CanUseInstallerIcon: true });
+        Assert.True(icon is { CanUseInstallerIcon: true });
         Assert.Equal(("own.png", own), (icon.StatusText, icon.PreviewPath));
 
         await icon.UseInstallerIconCommand.ExecuteAsync(null);
-        Assert.True(icon is { IsFromInstaller: true, CanUseInstallerIcon: false, IsReadingInstaller: false });
+        Assert.True(icon is { StatusText: "Icon from the installer", CanUseInstallerIcon: false, IsReadingInstaller: false });
         Assert.Equal((string.Empty, (256, Teal, Clear)), (project.App.IconPath, Look(project.App.InstallerIcon)));
 
         icon.ClearCommand.Execute(null);
@@ -512,10 +511,10 @@ public class InstallerIconTests
         app.Settings.DefaultLogoPath = Write(app.Work, Png(64, Orange), "company.png");
         await app.CreateAsync(Write(app.Work, Msi("App.ico", [("App.ico", TealIcon)]), "Notes.msi"));
         var icon = app.Vm.AppIcon!;
-        Assert.True(icon is { IsFromInstaller: true, IsUsingDefaultLogo: false });
+        Assert.Equal("Icon from the installer", icon.StatusText);
 
         icon.ClearCommand.Execute(null);
-        Assert.True(icon is { IsFromInstaller: false, IsUsingDefaultLogo: true, CanUseInstallerIcon: true });
+        Assert.True(icon is { StatusText: "company.png (default logo)", CanUseInstallerIcon: true });
         Assert.Equal(app.Settings.DefaultLogoPath, icon.PreviewPath);
     }
 

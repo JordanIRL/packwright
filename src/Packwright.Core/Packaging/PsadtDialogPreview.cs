@@ -407,7 +407,6 @@ public sealed record DialogPreviewResult
     public byte[]? CompletionPng { get; init; }
     public byte[]? RestartPng { get; init; }
     public string ToolkitVersion { get; init; } = string.Empty;
-    public ToolkitUiLayout Layout { get; init; }
     public string? Error { get; init; }
 
     public bool HasAnyImage => WelcomePng is not null || ProgressPng is not null || CompletionPng is not null || RestartPng is not null;
@@ -495,7 +494,6 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                 return new DialogPreviewResult
                 {
                     ToolkitVersion = request.ToolkitVersion,
-                    Layout = ToolkitUiLayout.Unsupported,
                     Error = "The selected toolkit doesn't include compiled Fluent dialog assemblies.",
                 };
             }
@@ -505,7 +503,6 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                 return new DialogPreviewResult
                 {
                     ToolkitVersion = request.ToolkitVersion,
-                    Layout = layout,
                 };
             }
 
@@ -551,7 +548,6 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                         CompletionPng = completionPng,
                         RestartPng = restartPng,
                         ToolkitVersion = request.ToolkitVersion,
-                        Layout = layout,
                     };
                 }
 
@@ -637,7 +633,6 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                     CompletionPng = completionPng,
                     RestartPng = restartPng,
                     ToolkitVersion = request.ToolkitVersion,
-                    Layout = layout,
                     Error = error,
                 };
             }
@@ -656,7 +651,6 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
                 return new DialogPreviewResult
                 {
                     ToolkitVersion = request.ToolkitVersion,
-                    Layout = layout,
                     Error = ex.Message,
                 };
             }
@@ -729,7 +723,7 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
             scriptPath = _scriptPath;
         }
 
-        var powershell = ResolveWindowsPowerShellPath();
+        var powershell = Validation.WindowsPowerShell.ExePath();
 
         var psi = new ProcessStartInfo
         {
@@ -1103,12 +1097,6 @@ public sealed class PsadtDialogPreviewRenderer : IDisposable
         var path = Path.Combine(Path.GetTempPath(), $"packwright-preview-{Environment.ProcessId}-{Guid.NewGuid():N}.ps1");
         File.WriteAllText(path, PsadtDialogPreviewWorker.Script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         return path;
-    }
-
-    private static string ResolveWindowsPowerShellPath()
-    {
-        var sys = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-        return File.Exists(sys) ? sys : "powershell.exe";
     }
 
     private static void TryDeleteFile(string? path)

@@ -1,3 +1,4 @@
+using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
@@ -56,17 +57,17 @@ public static class StepCatalog
     private static FieldDefinition Text(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string defaultValue = "", string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
         => new() { Name = name, Label = label, Kind = FieldKind.Text, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultValue, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
 
-    private static FieldDefinition Multi(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.MultiLine, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition Multi(string name, string label, string help = "", bool required = false, string placeholder = "", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.MultiLine, Help = help, Required = required, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
 
-    private static FieldDefinition PathF(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.Path, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
+    private static FieldDefinition PathF(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", (string Field, string[] Values)? visibleWhen = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Path, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = name, VisibleWhen = visibleWhen };
 
-    private static FieldDefinition Reg(string name, string label, string help = "", bool required = false, string placeholder = "HKLM:\\SOFTWARE\\Vendor\\App", string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.RegistryPath, Help = help, Required = required, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
+    private static FieldDefinition Reg(string name, string label, bool required = false, string placeholder = "HKLM:\\SOFTWARE\\Vendor\\App", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.RegistryPath, Required = required, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
 
-    private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, bool advanced = false, string? parameter = "", string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition File(string name, string label, string[] extensions, string help = "", bool required = false, bool advanced = false, string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.PackageFile, FileExtensions = extensions, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter };
 
     private static FieldDefinition Switch(string name, string label, string help = "", bool advanced = false, string? parameter = "", bool defaultOn = false, bool remembersOff = false, string? minToolkitVersion = null, (string Field, string[] Values)? visibleWhen = null)
         => new() { Name = name, Label = label, Kind = FieldKind.Switch, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, DefaultValue = defaultOn ? "true" : string.Empty, RemembersOff = remembersOff, MinToolkitVersion = minToolkitVersion, VisibleWhen = visibleWhen };
@@ -74,20 +75,20 @@ public static class StepCatalog
     private static FieldDefinition Choice(string name, string label, string[] choices, string help = "", bool required = false, bool advanced = false, string defaultValue = "", string? parameter = "", string? minToolkitVersion = null)
         => new() { Name = name, Label = label, Kind = FieldKind.Choice, Choices = choices, Help = help, Required = required, Advanced = advanced, DefaultValue = defaultValue, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
 
-    private static FieldDefinition List(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "", string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.List, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition List(string name, string label, string help = "", bool required = false, bool advanced = false, string placeholder = "", string? parameter = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.List, Help = help, Required = required, Advanced = advanced, Placeholder = placeholder, Parameter = parameter == "" ? name : parameter };
 
-    private static FieldDefinition Int(string name, string label, string help = "", bool advanced = false, string? parameter = "", string placeholder = "", string defaultValue = "", string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.Integer, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder, DefaultValue = defaultValue, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition Int(string name, string label, string help = "", bool advanced = false, string placeholder = "", string defaultValue = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Integer, Help = help, Advanced = advanced, Parameter = name, Placeholder = placeholder, DefaultValue = defaultValue };
 
-    private static FieldDefinition Seconds(string name, string label, string help = "", bool advanced = true, string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.Seconds, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = "seconds" };
+    private static FieldDefinition Seconds(string name, string label, string help = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Seconds, Help = help, Advanced = true, Parameter = name, Placeholder = "seconds" };
 
-    private static FieldDefinition GuidF(string name, string label, string help = "", bool advanced = false, string? parameter = "")
-        => new() { Name = name, Label = label, Kind = FieldKind.Guid, Help = help, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = "{00000000-0000-0000-0000-000000000000}" };
+    private static FieldDefinition GuidF(string name, string label, string help = "")
+        => new() { Name = name, Label = label, Kind = FieldKind.Guid, Help = help, Parameter = name, Placeholder = "{00000000-0000-0000-0000-000000000000}" };
 
-    private static FieldDefinition CodeF(string name, string label, string help = "", bool required = false, bool advanced = false, string? parameter = "", string placeholder = "", (string Field, string[] Values)? visibleWhen = null, string? minToolkitVersion = null)
-        => new() { Name = name, Label = label, Kind = FieldKind.Code, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder, VisibleWhen = visibleWhen, MinToolkitVersion = minToolkitVersion };
+    private static FieldDefinition CodeF(string name, string label, string help = "", bool required = false, bool advanced = false, string? parameter = "", string placeholder = "", (string Field, string[] Values)? visibleWhen = null)
+        => new() { Name = name, Label = label, Kind = FieldKind.Code, Help = help, Required = required, Advanced = advanced, Parameter = parameter == "" ? name : parameter, Placeholder = placeholder, VisibleWhen = visibleWhen };
 
     private static FieldDefinition[] ExitCodeFields() =>
     [
@@ -100,7 +101,7 @@ public static class StepCatalog
 
     private static string FirstLine(string value) => value.Split('\n').FirstOrDefault()?.Trim() ?? string.Empty;
 
-    private static string Truncate(string value, int max = 70) => value.Length <= max ? value : value[..(max - 1)] + "…";
+    private static string Truncate(string value, int max) => value.Length <= max ? value : value[..(max - 1)] + "…";
 
     // ---------------------------------------------------------------- catalog
 
@@ -568,7 +569,7 @@ public static class StepCatalog
                     Count("ChildlessUserKeys", "shared key in each user's registry", "shared keys in each user's registry");
                 }
 
-                return parts.Count == 0 ? "Clean up leftovers (add what to delete)" : $"Clean up leftovers: {JoinWords(parts)}";
+                return parts.Count == 0 ? "Clean up leftovers (add what to delete)" : $"Clean up leftovers: {InstallerOptions.List(parts)}";
             },
             Emit = LeftoverCleanupLines,
         },
@@ -748,8 +749,8 @@ public static class StepCatalog
             Summarize = s => s.Has("Name")
                 ? $"Set {s.Get("LiteralPath")}\\{s.Get("Name")} = {s.Get("Value")} ({s.Get("Type").DefaultIfEmpty("String")})"
                 : $"Create key {s.Get("LiteralPath").DefaultIfEmpty("(key)")}",
-            BuildParameters = s => RegistryParameters(s, includeValue: true).ToList(),
-            Emit = s => [CommandLine("Set-ADTRegistryKey", RegistryParameters(s, includeValue: true))],
+            BuildParameters = s => RegistryParameters(s).ToList(),
+            Emit = s => [CommandLine("Set-ADTRegistryKey", RegistryParameters(s))],
         },
         new()
         {
@@ -789,7 +790,7 @@ public static class StepCatalog
             Emit = s =>
             [
                 "Invoke-ADTAllUsersRegistryAction -ScriptBlock {",
-                "    " + CommandLine("Set-ADTRegistryKey", [("SID", "$_.SID"), .. RegistryParameters(s, includeValue: true)]),
+                "    " + CommandLine("Set-ADTRegistryKey", [("SID", "$_.SID"), .. RegistryParameters(s)]),
                 "}",
             ],
         },
@@ -1659,7 +1660,7 @@ public static class StepCatalog
         return p;
     }
 
-    private static IReadOnlyList<string> FormatAssignment(string variable, string command, IReadOnlyList<(string Name, string Value)> parameters, string splatName = "params")
+    private static IReadOnlyList<string> FormatAssignment(string variable, string command, IReadOnlyList<(string Name, string Value)> parameters, string splatName)
     {
         var lines = StepEmitter.FormatCall(command, parameters, splatName).ToList();
         if (lines.Count > 0)
@@ -1719,14 +1720,6 @@ public static class StepCatalog
     }
 
     private static string DefaultIfEmpty(this string value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
-
-    /// <summary>"a", "a and b", "a, b and c".</summary>
-    internal static string JoinWords(IReadOnlyList<string> parts) => parts.Count switch
-    {
-        0 => string.Empty,
-        1 => parts[0],
-        _ => string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1],
-    };
 
     /// <summary>
     /// The cleanup step's code. Everything is checked before it's deleted, so a leftover that is already gone
@@ -1857,15 +1850,7 @@ public static class StepCatalog
     public static string PackageFileArgument(string value)
     {
         var trimmed = value.Trim();
-        if ((trimmed.Contains('\\') || trimmed.Contains('/'))
-            && !Ps.ContainsVariable(trimmed) && !System.IO.Path.IsPathRooted(trimmed) && !trimmed.StartsWith("\\\\", StringComparison.Ordinal)
-            && !(trimmed.Length > 1 && trimmed[1] == ':'))
-        {
-            var relative = Ps.UnescapeVariables(trimmed).Replace('/', '\\').TrimStart('\\');
-            return "\"$($adtSession.DirFiles)\\" + Ps.DoubleQuote(relative, literal: true)[1..];
-        }
-
-        return Ps.Quote(trimmed);
+        return trimmed.Contains('\\') || trimmed.Contains('/') ? FilesPath(trimmed) : Ps.Quote(trimmed);
     }
 
     /// <summary>Path expression for a file shipped in the Files folder.</summary>
@@ -1887,7 +1872,7 @@ public static class StepCatalog
         return "\"$($adtSession.DirFiles)\\" + Ps.DoubleQuote(relative, literal: true)[1..];
     }
 
-    private static IEnumerable<(string, string)> RegistryParameters(Step s, bool includeValue)
+    private static IEnumerable<(string, string)> RegistryParameters(Step s)
     {
         Func<string, string> quote = s.GetBool("LiteralData") ? Ps.Literal : Ps.Quote;
         yield return ("LiteralPath", quote(s.Get("LiteralPath")));
@@ -1896,7 +1881,7 @@ public static class StepCatalog
             yield return ("Name", quote(s.Get("Name")));
         }
 
-        if (includeValue && (s.Has("Name") || s.Has("Value")))
+        if (s.Has("Name") || s.Has("Value"))
         {
             var type = s.Get("Type");
             var value = s.Get("Value");
@@ -2032,8 +2017,6 @@ public static class StepCatalog
                 return double.TryParse(raw.Trim(), System.Globalization.NumberStyles.Float, inv, out var d) ? Ps.Number(d) : null;
             case FieldKind.Seconds:
                 return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, inv, out var sec) ? Ps.TimeSpanFromSeconds(sec) : null;
-            case FieldKind.Minutes:
-                return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer, inv, out var min) ? Ps.TimeSpanFromMinutes(min) : null;
             case FieldKind.List:
                 var items = Ps.SplitList(raw).ToList();
                 return items.Count == 0 ? null : Ps.QuoteList(items, bare);

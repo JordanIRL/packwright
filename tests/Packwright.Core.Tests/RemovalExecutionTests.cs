@@ -149,7 +149,8 @@ public class RemovalExecutionTests
             ["UserKeys"] = @"HKCU\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Example",
             ["EmptyKeys"] = @"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall",
         }));
-        Assert.True(RemovalPlan.For(project).Cleanup.IsEmpty);
+        var cleanup = RemovalPlan.For(project).Cleanup;
+        Assert.Empty(cleanup.RegistryKeys.Concat(cleanup.UserKeys).Concat(cleanup.EmptyKeys).Concat(cleanup.EmptyUserKeys));
     }
 
     [Fact]

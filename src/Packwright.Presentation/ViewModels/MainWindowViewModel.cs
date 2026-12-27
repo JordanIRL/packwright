@@ -135,9 +135,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (sender is BuildPageViewModel build && build == _buildPage && Session == build.Session
             && e.PropertyName is nameof(build.CanUseBuild) or nameof(build.IsBuilding) or nameof(build.IsGettingToolkit)
-                or nameof(build.HasPublishFiles) or nameof(build.HasSandboxFiles) or nameof(build.LatestProgress) or nameof(build.BuildError))
+                or nameof(build.HasPublishFiles) or nameof(build.HasSandboxFiles) or nameof(build.BuildError))
         {
-            RefreshStatus(build.Session, build);
             RefreshWorkspaceHeader();
         }
     }
@@ -168,11 +167,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             or nameof(IntunePageViewModel.IsReadingInstaller) or nameof(IntunePageViewModel.IsCheckingInstaller)
             or nameof(IntunePageViewModel.CanExportRemediation))
         {
-            if (Session is { } session)
-            {
-                RefreshStatus(session, _buildPage);
-            }
-
             RefreshWorkspaceHeader();
         }
     }
@@ -280,8 +274,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial ProjectSession? Session { get; set; }
 
-    [ObservableProperty] public partial string StatusText { get; set; } = string.Empty;
-
     /// <summary>Shown briefly at the bottom of the window after an action.</summary>
     [ObservableProperty] public partial string? Toast { get; set; }
 
@@ -306,8 +298,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string BuildingLabel { get; private set; } = "Building…";
 
     [ObservableProperty] public partial bool IsBusyWorking { get; private set; }
-
-    [ObservableProperty] public partial string BuildProgressLine { get; private set; } = string.Empty;
 
     public bool HasActiveBuild => _buildPage?.IsBuilding == true;
 
@@ -339,8 +329,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool IsStart => CurrentPage == Home;
 
-    public bool IsOverview => CurrentPage is OverviewPageViewModel;
-
     public bool ShowRail => HasProject || !IsStart;
 
     /// <summary>True on the 6 project hubs where the persistent workspace command bar sits at top.</summary>
@@ -356,10 +344,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool CanUpdateInstaller => _installerHub?.Installer.SupportsUpdate == true && !IsBuilding;
 
     public string WindowTitle => Session is null ? "Packwright" : $"{Session.DisplayName}{(Session.IsDirty ? " •" : string.Empty)} – Packwright";
-
-    public string ProjectState => Session is null ? string.Empty
-        : Session.IsDirty ? (Session.FilePath is null ? "Not saved yet" : "Unsaved changes")
-        : "All changes saved";
 
     /// <summary>Clean app name for the sidebar identity card without repeating the version.</summary>
     public string ProjectPrimaryLabel
@@ -401,13 +385,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool HasOutputItems => NavItems.Any(n => n.Group == NavGroup.Output);
 
-    public IEnumerable<NavItem> StartItems => VisibleItems.Where(n => n.Group == NavGroup.Start);
+    public IEnumerable<NavItem> StartItems => NavItems.Where(n => n.Group == NavGroup.Start);
 
-    public IEnumerable<NavItem> PackageItems => VisibleItems.Where(n => n.Group == NavGroup.Package);
+    public IEnumerable<NavItem> PackageItems => NavItems.Where(n => n.Group == NavGroup.Package);
 
-    public IEnumerable<NavItem> OutputItems => VisibleItems.Where(n => n.Group == NavGroup.Output);
+    public IEnumerable<NavItem> OutputItems => NavItems.Where(n => n.Group == NavGroup.Output);
 
-    public IEnumerable<NavItem> ToolItems => VisibleItems.Where(n => n.Group == NavGroup.Tools);
+    public IEnumerable<NavItem> ToolItems => NavItems.Where(n => n.Group == NavGroup.Tools);
 
     partial void OnSelectedNavChanged(NavItem? oldValue, NavItem? newValue)
     {
@@ -419,7 +403,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(IsStart));
-        OnPropertyChanged(nameof(IsOverview));
         OnPropertyChanged(nameof(ShowRail));
         OnPropertyChanged(nameof(ShowWorkspaceBar));
         OnPropertyChanged(nameof(ShowSimpleHeader));
@@ -447,11 +430,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     partial void OnSessionChanged(ProjectSession? oldValue, ProjectSession? newValue)
     {
         oldValue?.Dispose();
-        if (newValue is null)
-        {
-            StatusText = string.Empty;
-        }
-
         OnPropertyChanged(nameof(HasProject));
         OnPropertyChanged(nameof(IsRemediationOnly));
         OnPropertyChanged(nameof(PackageSectionHeader));
@@ -464,7 +442,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowWorkspaceBar));
         OnPropertyChanged(nameof(ShowSimpleHeader));
         OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(ProjectState));
         OnPropertyChanged(nameof(ProjectPrimaryLabel));
         OnPropertyChanged(nameof(ProjectSecondaryLabel));
         RefreshWorkspaceHeader();
@@ -565,8 +542,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(OutputItems));
         OnPropertyChanged(nameof(ToolItems));
     }
-
-    private IEnumerable<NavItem> VisibleItems => NavItems;
 
     /// <summary>Opens a hub and exact sub-tab from Overview or anywhere in the app.</summary>
     public void GoToSection(string key)
@@ -857,7 +832,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         CurrentPage?.OnProjectChanged();
     }
 
-    /// <summary>Navigates to either a top-level hub or a child page inside its owning hub.</summary>
+    /// <summary>Navigates to either a top-level hub or Detection inside its hub.</summary>
     public void Navigate<T>()
         where T : PageViewModel
     {
@@ -867,34 +842,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var target = typeof(T);
-        if (target == typeof(ApplicationPageViewModel))
-        {
-            GoToSection("application");
-        }
-        else if (target == typeof(InstallerPageViewModel))
-        {
-            GoToSection("installer");
-        }
-        else if (target == typeof(FilesPageViewModel))
-        {
-            GoToSection("files");
-        }
-        else if (target == typeof(FlowPageViewModel))
-        {
-            GoToSection("install");
-        }
-        else if (target == typeof(ScriptPageViewModel))
-        {
-            GoToSection("script");
-        }
-        else if (target == typeof(DetectionPageViewModel))
+        if (typeof(T) == typeof(DetectionPageViewModel))
         {
             GoToSection("detection");
-        }
-        else if (target == typeof(IntunePageViewModel))
-        {
-            GoToSection("intune");
         }
     }
 
@@ -1351,43 +1301,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 item.ErrorCount = s.Issues.Count(i => item.Covers(i.Area) && i.Severity == IssueSeverity.Error);
                 item.WarningCount = s.Issues.Count(i => item.Covers(i.Area) && i.Severity == IssueSeverity.Warning);
             }
-            else if (item.Page is BuildPageViewModel)
-            {
-                item.ErrorCount = s.ErrorCount;
-                item.WarningCount = s.WarningCount;
-            }
         }
 
         _overviewPage?.Refresh();
-        RefreshStatus(s, _buildPage);
         OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(ProjectState));
         OnPropertyChanged(nameof(ProjectPrimaryLabel));
         OnPropertyChanged(nameof(ProjectSecondaryLabel));
         OnPropertyChanged(nameof(IsDirty));
         RefreshWorkspaceHeader();
-    }
-
-    private void RefreshStatus(ProjectSession s, BuildPageViewModel? build)
-    {
-        if (s.Project.RemediationOnly)
-        {
-            var remStatus = _remediationPage?.IsExportingRemediation == true ? "Exporting remediation…"
-                : _remediationPage?.IsCheckingInstaller == true ? "Checking installer…"
-                : s.ErrorCount > 0 ? $"{Plural(s.ErrorCount, "problem")} to fix"
-                : _remediationPage?.ExportedMatchesCurrent == true ? "Exported"
-                : "Ready to export";
-            StatusText = s.WarningCount == 0 ? remStatus : $"{remStatus}, {Plural(s.WarningCount, "warning")}";
-            return;
-        }
-
-        var status = build?.IsBuilding == true ? "Building package…"
-            : s.ErrorCount > 0 ? $"{Plural(s.ErrorCount, "problem")} to fix"
-            : build?.Installer.IsCheckingInstaller == true ? "Checking installer…"
-            : s.Workflow?.Stage == WorkflowStage.ReadyToBuild && !SettingsPage.HasToolkits ? "Toolkit needed"
-            : build is { IsBuiltForCurrentVersion: true } && (!build.HasPublishFiles || !build.HasSandboxFiles) ? "Rebuild needed"
-            : s.Workflow?.StageTitle ?? string.Empty;
-        StatusText = s.WarningCount == 0 ? status : $"{status}, {Plural(s.WarningCount, "warning")}";
     }
 
     private void RefreshWorkspaceHeader()
@@ -1399,7 +1320,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             BuildingLabel = "Exporting…";
             OnPropertyChanged(nameof(HasActiveBuild));
             IsBusyWorking = rem.IsExportingRemediation || rem.IsPublishingRemediation || rem.IsReadingInstaller || rem.IsCheckingInstaller;
-            BuildProgressLine = rem.IsExportingRemediation ? "Exporting remediation scripts…" : string.Empty;
             ShowQuickArchive = rem.HasExportedRemediation;
 
             if (rem.IsExportingRemediation)
@@ -1414,7 +1334,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
             else if (s.ErrorCount > 0)
             {
-                StagePillText = Plural(s.ErrorCount, "problem");
+                StagePillText = PackageWorkflow.Plural(s.ErrorCount, "problem");
                 StagePillTone = "Error";
             }
             else if (rem.ExportedMatchesCurrent)
@@ -1429,7 +1349,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
             else if (s.WarningCount > 0)
             {
-                StagePillText = $"Ready · {Plural(s.WarningCount, "warning")}";
+                StagePillText = $"Ready · {PackageWorkflow.Plural(s.WarningCount, "warning")}";
                 StagePillTone = "Warning";
             }
             else
@@ -1452,7 +1372,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             else if (s.ErrorCount > 0)
             {
                 ShowPrimaryCta = true;
-                PrimaryCtaLabel = $"Fix {Plural(s.ErrorCount, "problem")}";
+                PrimaryCtaLabel = $"Fix {PackageWorkflow.Plural(s.ErrorCount, "problem")}";
                 PrimaryCtaIcon = "triangle-alert";
                 PrimaryCtaAccent = true;
             }
@@ -1466,7 +1386,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
             OnPropertyChanged(nameof(CanUpdateInstaller));
             PrimaryCtaCommand.NotifyCanExecuteChanged();
-            SaveAndBuildCommand.NotifyCanExecuteChanged();
             UpdateInstallerCommand.NotifyCanExecuteChanged();
             ConvertToPackageCommand.NotifyCanExecuteChanged();
             SaveAsTemplateCommand.NotifyCanExecuteChanged();
@@ -1485,10 +1404,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             BuildingLabel = "Building…";
             OnPropertyChanged(nameof(HasActiveBuild));
             IsBusyWorking = false;
-            BuildProgressLine = string.Empty;
             OnPropertyChanged(nameof(CanUpdateInstaller));
             PrimaryCtaCommand.NotifyCanExecuteChanged();
-            SaveAndBuildCommand.NotifyCanExecuteChanged();
             UpdateInstallerCommand.NotifyCanExecuteChanged();
             ConvertToPackageCommand.NotifyCanExecuteChanged();
             SaveAsTemplateCommand.NotifyCanExecuteChanged();
@@ -1499,7 +1416,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         BuildingLabel = "Building…";
         OnPropertyChanged(nameof(HasActiveBuild));
         IsBusyWorking = build.IsBuilding || build.Installer.IsCheckingInstaller || s.IsCheckingSources || build.IsGettingToolkit;
-        BuildProgressLine = build.LatestProgress;
         ShowQuickArchive = overview.ShowArchive;
 
         var wf = s.Workflow;
@@ -1515,7 +1431,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else if (s.ErrorCount > 0)
         {
-            StagePillText = Plural(s.ErrorCount, "problem");
+            StagePillText = PackageWorkflow.Plural(s.ErrorCount, "problem");
             StagePillTone = "Error";
         }
         else if (build.Installer.IsCheckingInstaller)
@@ -1555,7 +1471,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else if (s.WarningCount > 0)
         {
-            StagePillText = $"Ready · {Plural(s.WarningCount, "warning")}";
+            StagePillText = $"Ready · {PackageWorkflow.Plural(s.WarningCount, "warning")}";
             StagePillTone = "Warning";
         }
         else
@@ -1586,7 +1502,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         else if (s.ErrorCount > 0)
         {
             ShowPrimaryCta = true;
-            PrimaryCtaLabel = $"Fix {Plural(s.ErrorCount, "problem")}";
+            PrimaryCtaLabel = $"Fix {PackageWorkflow.Plural(s.ErrorCount, "problem")}";
             PrimaryCtaIcon = "triangle-alert";
             PrimaryCtaAccent = true;
         }
@@ -1628,13 +1544,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(CanUpdateInstaller));
         PrimaryCtaCommand.NotifyCanExecuteChanged();
-        SaveAndBuildCommand.NotifyCanExecuteChanged();
         UpdateInstallerCommand.NotifyCanExecuteChanged();
         ConvertToPackageCommand.NotifyCanExecuteChanged();
         SaveAsTemplateCommand.NotifyCanExecuteChanged();
     }
-
-    private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     public void ReturnToProject()
     {
@@ -1688,7 +1601,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Pulls central branding, toolkit and extension defaults from Settings into the open package.</summary>
-    [RelayCommand]
     public void ApplySettingsDefaults()
     {
         if (Session is not { } session)
@@ -1846,50 +1758,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (_overviewPage.ContinueCommand.CanExecute(null))
         {
             await _overviewPage.ContinueCommand.ExecuteAsync(null);
-        }
-    }
-
-    private bool CanSaveAndBuild() => Session is not null && !IsBuilding;
-
-    [RelayCommand(CanExecute = nameof(CanSaveAndBuild))]
-    private async Task SaveAndBuild()
-    {
-        if (Session is null)
-        {
-            return;
-        }
-
-        RefreshSession(force: true);
-        if (Session.Project.RemediationOnly)
-        {
-            if (_remediationPage?.ExportRemediationCommand.CanExecute(null) == true)
-            {
-                await _remediationPage.ExportRemediationCommand.ExecuteAsync(null);
-            }
-            else if (Session.Issues.FirstOrDefault(i => i.Severity == IssueSeverity.Error) is { } remError)
-            {
-                GoTo(remError);
-            }
-
-            return;
-        }
-
-        if (_buildPage is null)
-        {
-            return;
-        }
-
-        if (_buildPage.BuildCommand.CanExecute(null))
-        {
-            await _buildPage.BuildCommand.ExecuteAsync(null);
-        }
-        else if (Session.Issues.FirstOrDefault(i => i.Severity == IssueSeverity.Error) is { } error)
-        {
-            GoTo(error);
-        }
-        else
-        {
-            GoToSection("build");
         }
     }
 

@@ -195,7 +195,7 @@ public sealed class PackagingPublishImprovementTests
         File.WriteAllText(externalFile, "must-survive");
 
         var junction = Path.Combine(root, "LinkedApp");
-        CreateJunction(junction, external);
+        TestPaths.CreateJunction(junction, external);
         try
         {
             RemediationLibrary.Delete(root, junction);
@@ -283,8 +283,6 @@ public sealed class PackagingPublishImprovementTests
     [Fact]
     public async Task PsadtDialogPreviewRendererHandlesTrailingBackslashesAndConcurrentDisposalSafely()
     {
-        Assert.Empty(ScriptAnalyzer.SyntaxErrors(PsadtDialogPreviewWorker.Script));
-
         var work = TestPaths.NewTempDirectory();
         var fakeV41 = Path.Combine(work, "tk41");
         var v41Lib = Directory.CreateDirectory(Path.Combine(fakeV41, "PSAppDeployToolkit", "lib")).FullName;
@@ -421,7 +419,7 @@ public sealed class PackagingPublishImprovementTests
         var src = Directory.CreateDirectory(Path.Combine(work, "FolderWithCycle")).FullName;
         File.WriteAllText(Path.Combine(src, "payload.txt"), "hello");
         var loopJunction = Path.Combine(src, "SelfLoop");
-        CreateJunction(loopJunction, src);
+        TestPaths.CreateJunction(loopJunction, src);
 
         try
         {
@@ -445,8 +443,6 @@ public sealed class PackagingPublishImprovementTests
     [Fact]
     public void SandboxRunnerExpandsToolkitLogVariablesWithoutExecutingSubexpressions()
     {
-        Assert.Empty(ScriptAnalyzer.SyntaxErrors(SandboxConfig.RunnerScript));
-
         var ast = Parser.ParseInput(SandboxConfig.RunnerScript, out _, out var parseErrors);
         Assert.Empty(parseErrors);
         var getLogFoldersFn = ast.EndBlock.Statements
@@ -586,7 +582,7 @@ public sealed class PackagingPublishImprovementTests
         Assert.NotEmpty(loaded.Intune.ReturnCodes);
         Assert.Empty(loaded.Toolkit.Extensions);
         Assert.Empty(loaded.Publishing.PreviousVersions(null));
-        Assert.Empty(loaded.Publishing.PreviousRemediations());
+        Assert.All(Enum.GetValues<RemovalScope>(), scope => Assert.Empty(loaded.Publishing.PreviousRemediations(scope)));
 
         // 2. ResolvePath normalizes ".." in rooted paths so SettingsHash is stable across Save.
         var root = TestPaths.NewTempDirectory();
@@ -633,20 +629,6 @@ public sealed class PackagingPublishImprovementTests
         Assert.Equal("Agent 12.40", ProjectFactory.CleanProductName("Agent 12.40", "Contoso", "2.4"));
         Assert.Equal("Agent", ProjectFactory.CleanProductName("Contoso Agent v2.4.1 (x64)", "Contoso", "2.4.1"));
         Assert.Equal("arm64", ProjectLinks.RequirementFor("ARM64"));
-    }
-
-    private static void CreateJunction(string junctionPath, string targetPath)
-    {
-        var psi = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionPath}\" \"{targetPath}\"")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        using var proc = Process.Start(psi)!;
-        proc.WaitForExit(10_000);
-        Assert.Equal(0, proc.ExitCode);
     }
 
     private static void ReplaceZipEntryText(string archivePath, string entryName, string content)

@@ -5,7 +5,7 @@ namespace Packwright.Core.Analysis;
 
 /// <summary>
 /// Reads the Property table and summary information of a Windows Installer database directly from the
-/// compound file, so MSI metadata can be read on any operating system without msi.dll.
+/// compound file, without msi.dll.
 /// </summary>
 public sealed class MsiReader
 {
@@ -28,11 +28,6 @@ public sealed class MsiReader
 
     /// <summary>The streams that don't belong to a table, which is where a package keeps its cabinets.</summary>
     private readonly List<string> _packed = [];
-
-    public int Codepage { get; private set; }
-
-    /// <summary>Raw names of the tables found in the database.</summary>
-    public List<string> Tables { get; } = [];
 
     /// <summary>What a patch (.msp) says about itself, such as DisplayName, ManufacturerName and TargetProductName.</summary>
     public Dictionary<string, string> PatchMetadata { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -71,7 +66,6 @@ public sealed class MsiReader
             var decoded = DecodeStreamName(entry.Name, out var isTable);
             if (isTable)
             {
-                reader.Tables.Add(decoded);
                 streams[decoded] = entry.Name;
             }
             else
@@ -92,8 +86,7 @@ public sealed class MsiReader
         {
             var pool = ReadAll(root, poolName);
             var data = ReadAll(root, dataName);
-            var (strings, longRefs, codepage) = LoadStringTable(pool, data);
-            reader.Codepage = codepage;
+            var (strings, longRefs) = LoadStringTable(pool, data);
             if (streams.ContainsKey("Shortcut") && streams.ContainsKey("_Columns"))
             {
                 try
@@ -293,14 +286,14 @@ public sealed class MsiReader
     }
 
     /// <summary>Loads the shared string table. Index 0 is the null string.</summary>
-    internal static (List<string?> Strings, bool LongRefs, int Codepage) LoadStringTable(byte[] pool, byte[] data)
+    internal static (List<string?> Strings, bool LongRefs) LoadStringTable(byte[] pool, byte[] data)
     {
         var words = new ushort[pool.Length / 2];
         Buffer.BlockCopy(pool, 0, words, 0, words.Length * 2);
         var strings = new List<string?> { null };
         if (words.Length < 2)
         {
-            return (strings, false, 0);
+            return (strings, false);
         }
 
         var codepage = words[0] | ((words[1] & ~0x8000) << 16);
@@ -353,7 +346,7 @@ public sealed class MsiReader
             i += 1;
         }
 
-        return (strings, longRefs, codepage);
+        return (strings, longRefs);
     }
 
     private static Encoding GetEncoding(int codepage)

@@ -19,8 +19,6 @@ public class RemovalRemediationTests
     private const string MachineUninstall = @"Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
     private const string MachineUninstall32 = @"Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 
-    private static TestReport CitrixReport() => TestReport.Read(Path.Combine(TestPaths.Fixtures, "Results", "citrix-workspace-lifecycle.json"))!;
-
     private static PackageProject Exe()
     {
         var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
@@ -82,7 +80,7 @@ public class RemovalRemediationTests
         project.App.Vendor = "Citrix Systems";
         project.App.Name = "Workspace";
         project.Intune.RemovalScope = RemovalScope.Everywhere;
-        var report = CitrixReport();
+        var report = LeftoverTests.CitrixReport();
         var analysis = LeftoverAnalysis.Analyze(report, project.App.Name, project.App.Vendor);
         var cleanup = Assert.Single(analysis.Group(LeftoverGroupKind.LeftBehind)!.Fix);
 
@@ -205,7 +203,7 @@ public class RemovalRemediationTests
             project.App.Name += " Pro\u00ae";
             project.App.Vendor = "Z\u00fcrich Soft";
             project.Intune.RemovalScope = scope;
-            var plan = RemovalPlan.For(project, CitrixReport());
+            var plan = RemovalPlan.For(project, LeftoverTests.CitrixReport());
             foreach (var script in new[] { RemovalRemediation.DetectionScript(project, plan), RemovalRemediation.RemediationScript(project, plan), RemovalRemediation.PublishScript(project, plan) })
             {
                 Assert.Empty(ScriptAnalyzer.SyntaxErrors(script));
@@ -870,7 +868,7 @@ public class RemovalRemediationTests
             var target = Path.Combine(work, "Remediation");
             Assert.False(RemovalRemediation.HasExistingFiles(target));
             var exported = RemovalRemediation.Export(target, blank);
-            Assert.Equal(target, exported.Folder);
+            Assert.Equal(target, exported);
             Assert.True(RemovalRemediation.HasExistingFiles(target));
 
             foreach (var file in RemovalRemediation.OutputFiles)

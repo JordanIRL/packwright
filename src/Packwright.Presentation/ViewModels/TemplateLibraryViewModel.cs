@@ -49,8 +49,6 @@ public sealed partial class TemplateLibraryViewModel : SavedLibraryViewModel<Pac
         }
     }
 
-    public bool HasChoice => SelectedChoice != NoTemplate;
-
     public bool HasChoices => Choices.Count > 1;
 
     /// <summary>The default template, including one whose file is there but can't be read, so it's never skipped silently.</summary>
@@ -212,7 +210,6 @@ public sealed partial class TemplateLibraryViewModel : SavedLibraryViewModel<Pac
     private void RaiseChoice()
     {
         OnPropertyChanged(nameof(SelectedChoice));
-        OnPropertyChanged(nameof(HasChoice));
         PreviewChoiceCommand.NotifyCanExecuteChanged();
     }
 }

@@ -42,7 +42,6 @@
     <AppxBundle Condition="'$(AppxBundle)' == ''">Never</AppxBundle>
     <AppxBundlePlatforms Condition="'$(AppxBundlePlatforms)' == ''">x64</AppxBundlePlatforms>
     <AppxSymbolPackageEnabled Condition="'$(AppxSymbolPackageEnabled)' == ''">false</AppxSymbolPackageEnabled>
-    <GenerateTestArtifacts Condition="'$(GenerateTestArtifacts)' == ''">false</GenerateTestArtifacts>
     <HoursBetweenUpdateChecks Condition="'$(HoursBetweenUpdateChecks)' == ''">0</HoursBetweenUpdateChecks>
   </PropertyGroup>
 

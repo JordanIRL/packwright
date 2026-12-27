@@ -8,7 +8,7 @@ namespace Packwright.Core.Tests;
 
 public class LeftoverTests
 {
-    private static TestReport CitrixReport()
+    internal static TestReport CitrixReport()
     {
         var report = TestReport.Read(Path.Combine(TestPaths.Fixtures, "Results", "citrix-workspace-lifecycle.json"));
         Assert.NotNull(report);

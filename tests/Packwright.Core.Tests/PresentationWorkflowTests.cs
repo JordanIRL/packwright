@@ -125,7 +125,6 @@ public sealed class PresentationWorkflowTests
         var settings = new AppSettings
         {
             PersistChanges = false,
-            ShowAdvanced = false,
             Author = "Packaging team",
             Company = "Contoso IT",
         };
@@ -134,22 +133,8 @@ public sealed class PresentationWorkflowTests
         return (work, library, settings, dialogs, vm);
     }
 
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-        }
-    }
-
     [Fact]
-    public void SimpleAndAdvancedNavigationExposeExpectedPagesAndSyncAccountAndExperiencePresets()
+    public void NavigationShowsThePagesAndSyncsTheInstallAccountAndPromptPresets()
     {
         var (work, _, _, _, vm) = CreateHarness();
         try
@@ -165,10 +150,6 @@ public sealed class PresentationWorkflowTests
             Assert.Equal(3, vm.ToolItems.Count());
             Assert.Equal("build", overview.Next.Key);
             Assert.Null(overview.Build.OutputPath);
-
-            // Fixed 6-hub navigation exposes 5 Package hubs and 1 Output hub.
-            Assert.Equal(5, vm.PackageItems.Count());
-            Assert.Single(vm.OutputItems);
 
             overview.Intune.SelectedInstallExperience = overview.Intune.InstallExperiences.Single(x => x.Value == "user");
             Assert.Equal("user", overview.Session.Project.Intune.InstallExperience);
@@ -199,7 +180,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -307,7 +288,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -344,7 +325,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -375,7 +356,7 @@ public sealed class PresentationWorkflowTests
             vm.PublishRunner = (launch, _) =>
             {
                 launches.Add(launch);
-                File.WriteAllText(launch.ResultPath, RemediationResultJson(id, updated));
+                File.WriteAllText(launch.ResultPath, PresentationUiImprovementTests.RemediationResultJson(id, updated));
                 return Task.FromResult(0);
             };
             await intune.PublishRemediationCommand.ExecuteAsync(null);
@@ -406,7 +387,7 @@ public sealed class PresentationWorkflowTests
             intune.UpdateRemediation = true;
 
             // A run from PowerShell is recorded when the page opens. Exporting again records it before replacing the scripts.
-            File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), RemediationResultJson("7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", false));
+            File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), PresentationUiImprovementTests.RemediationResultJson("7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", false));
             intune.OnShown();
             Assert.Equal(3, intune.Project.Publishing.Remediations.Count);
             await intune.ExportRemediationCommand.ExecuteAsync(null);
@@ -431,7 +412,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -456,7 +437,7 @@ public sealed class PresentationWorkflowTests
             vm.PublishRunner = (launch, _) =>
             {
                 launches.Add(launch);
-                File.WriteAllText(launch.ResultPath, RemediationResultJson("6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", false));
+                File.WriteAllText(launch.ResultPath, PresentationUiImprovementTests.RemediationResultJson("6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", false));
                 return Task.FromResult(0);
             };
             await build.PublishRemediationCommand.ExecuteAsync(null);
@@ -468,7 +449,7 @@ public sealed class PresentationWorkflowTests
             Assert.Contains("-UpdateScriptId '6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10'", build.RemediationPublishCommandText);
 
             // Someone's own run is recorded before a rebuild replaces the scripts and drops its result.
-            File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), RemediationResultJson("7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", true));
+            File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), PresentationUiImprovementTests.RemediationResultJson("7d3b1e52-4c8f-4a1f-8b62-3e8a0c9f5d21", true));
             overview.App.Description = "Second release";
             vm.RefreshSession(force: true);
             await SourcesCheckedAsync(overview);
@@ -481,7 +462,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -519,7 +500,7 @@ public sealed class PresentationWorkflowTests
                 launches.Add(launch);
                 File.WriteAllText(launch.ResultPath, launch.ScriptPath.EndsWith(IntunePublisher.ScriptName, StringComparison.Ordinal)
                     ? PublishResultJson(build.Project.Status.LastBuildId, "bbbbbbbb-2222-4222-8222-222222222222")
-                    : RemediationResultJson("6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", true));
+                    : PresentationUiImprovementTests.RemediationResultJson("6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10", true));
                 return Task.FromResult(0);
             };
 
@@ -549,7 +530,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -571,7 +552,7 @@ public sealed class PresentationWorkflowTests
             vm.PublishRunner = (launch, _) =>
             {
                 launches.Add(launch);
-                File.WriteAllText(launch.ResultPath, RemediationResultJson(published, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
+                File.WriteAllText(launch.ResultPath, PresentationUiImprovementTests.RemediationResultJson(published, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
                 return Task.FromResult(0);
             };
 
@@ -619,7 +600,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -668,7 +649,7 @@ public sealed class PresentationWorkflowTests
             vm.PublishRunner = (launch, _) =>
             {
                 launches.Add(launch);
-                File.WriteAllText(launch.ResultPath, RemediationResultJson(published, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
+                File.WriteAllText(launch.ResultPath, PresentationUiImprovementTests.RemediationResultJson(published, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
                 return Task.FromResult(0);
             };
             await page.PublishCommand.ExecuteAsync(entry);
@@ -714,7 +695,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -726,18 +707,6 @@ public sealed class PresentationWorkflowTests
             await Task.Delay(25);
         }
     }
-
-    private static string RemediationResultJson(string scriptId, bool updated) =>
-        System.Text.Json.JsonSerializer.Serialize(new
-        {
-            tenantId = "tenant-1",
-            scriptId,
-            displayName = "Remove Contoso Agent",
-            updated,
-            published = DateTime.UtcNow.ToString("o"),
-            warnings = Array.Empty<string>(),
-            error = (string?)null,
-        });
 
     private static string PublishResultJson(Guid? build, string appId, string superseded = "", string type = "", int copied = 0, params string[] warnings) =>
         System.Text.Json.JsonSerializer.Serialize(new
@@ -838,7 +807,6 @@ public sealed class PresentationWorkflowTests
             File.Move(archive, archive + ".old");
             vm.Navigate<BuildPageViewModel>();
             Assert.False(overview.Build.CanPublish);
-            Assert.True(overview.Build.ShowPublishCard);
             Assert.True(overview.Build.MissingPublishFiles);
             vm.Navigate<OverviewPageViewModel>();
             await vm.VerifySourcesAsync(overview.Session);
@@ -852,7 +820,6 @@ public sealed class PresentationWorkflowTests
             vm.Navigate<BuildPageViewModel>();
             await vm.VerifySourcesAsync(overview.Session);
             Assert.False(overview.Build.CanUseSandbox);
-            Assert.True(overview.Build.ShowTestCard);
             Assert.True(overview.Build.MissingSandboxFiles);
             File.Move(launcher + ".old", launcher);
 
@@ -896,7 +863,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -933,7 +900,7 @@ public sealed class PresentationWorkflowTests
             Assert.True(overview.ReviewSwitches);
             Assert.True(overview.Next.Attention);
 
-            vm.Navigate<InstallerPageViewModel>();
+            vm.GoToSection("installer");
             var installerHub = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage);
             Assert.Equal(InstallerHubTab.Installer, installerHub.SelectedTab);
             var installerPage = installerHub.Installer;
@@ -943,7 +910,7 @@ public sealed class PresentationWorkflowTests
         {
             vm.Dispose();
             SynchronizationContext.SetSynchronizationContext(previousSync);
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1034,7 +1001,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1067,7 +1034,7 @@ public sealed class PresentationWorkflowTests
             Assert.False(overview.Build.ShowsEarlierBuildWarning);
             Assert.Contains("Took 8 min.", overview.Build.SelectedReportWhen, StringComparison.Ordinal);
 
-            vm.Navigate<IntunePageViewModel>();
+            vm.GoToSection("intune");
             var intuneHub = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage);
             Assert.Equal(IntuneHubTab.CompanyPortal, intuneHub.SelectedTab);
             var intunePage = intuneHub.Intune;
@@ -1093,7 +1060,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1168,7 +1135,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1199,7 +1166,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1243,7 +1210,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1268,7 +1235,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1332,7 +1299,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1354,7 +1321,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1445,7 +1412,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1485,7 +1452,7 @@ public sealed class PresentationWorkflowTests
             regRule.SelectedOperator = regRule.SelectedOperator;
             Assert.Equal(0, regEvents);
 
-            vm.Navigate<IntunePageViewModel>();
+            vm.GoToSection("intune");
             var intune = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Intune;
             var intuneEvents = 0;
             intune.PropertyChanged += (_, _) => intuneEvents++;
@@ -1512,7 +1479,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1618,7 +1585,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1679,7 +1646,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1727,15 +1694,15 @@ public sealed class PresentationWorkflowTests
             removedRuleVm.Rule.ProductCode = "{11111111-1111-1111-1111-111111111111}";
             Assert.Equal(0, removedRuleEvents);
 
-            // Closing the project clears StatusText and stops BuildPageViewModel's polling timer.
+            // Closing the project clears StagePillText and stops BuildPageViewModel's polling timer.
             vm.Navigate<BuildPageViewModel>();
-            Assert.NotEmpty(vm.StatusText);
+            Assert.NotEmpty(vm.StagePillText);
             Assert.True(platform.Timers.Count(t => t.IsRunning) >= 2);
             vm.Session!.Project.Notes = string.Empty;
             vm.Session.Save(Path.Combine(work, "Clean.pwproj"));
             await vm.CloseProjectCommand.ExecuteAsync(null);
             Assert.Null(vm.Session);
-            Assert.Equal(string.Empty, vm.StatusText);
+            Assert.Equal(string.Empty, vm.StagePillText);
 
             // Disposing MainWindowViewModel stops all timers cleanly.
             vm.Dispose();
@@ -1744,7 +1711,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1774,7 +1741,7 @@ public sealed class PresentationWorkflowTests
             Assert.True(overview.Next.Attention);
 
             // Script export reports IO errors via dialog instead of throwing.
-            vm.Navigate<ScriptPageViewModel>();
+            vm.GoToSection("script");
             var scriptHub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);
             Assert.Equal(DeploymentHubTab.Script, scriptHub.SelectedTab);
             var script = scriptHub.Script;
@@ -1805,7 +1772,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -1887,7 +1854,7 @@ public sealed class PresentationWorkflowTests
             var project = ProjectFactory.CreateEmpty();
             ProjectFactory.AddInstaller(project, exe, analysis, populateMetadata: true);
             vm.OpenSession(project, null);
-            vm.Navigate<InstallerPageViewModel>();
+            vm.GoToSection("installer");
             var page = Assert.IsType<InstallerHubViewModel>(vm.CurrentPage).Installer;
 
             // Evidence disclosure starts collapsed and toggles on demand.
@@ -1979,7 +1946,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2036,7 +2003,7 @@ public sealed class PresentationWorkflowTests
             project.Toolkit.CompanyName = string.Empty;
             vm.OpenSession(project, null);
 
-            vm.Navigate<ApplicationPageViewModel>();
+            vm.GoToSection("application");
             var detailsOverview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
             Assert.Equal(OverviewTab.Details, detailsOverview.SelectedTab);
             var appPage = detailsOverview.Application;
@@ -2075,7 +2042,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2109,9 +2076,9 @@ public sealed class PresentationWorkflowTests
             Assert.True(overview.AppIcon.HasIcon);
             Assert.True(overview.AppIcon.HasPreview);
             Assert.Equal(png, overview.AppIcon.PreviewPath);
-            Assert.Equal("contoso.png", overview.AppIcon.FileName);
+            Assert.Equal("contoso.png", overview.AppIcon.StatusText);
 
-            vm.Navigate<ApplicationPageViewModel>();
+            vm.GoToSection("application");
             var appPage = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage).Application;
             Assert.Same(overview.AppIcon, appPage.AppIcon);
 
@@ -2121,14 +2088,14 @@ public sealed class PresentationWorkflowTests
             Assert.Equal("contoso.png", expPage.AppIcon.DialogTitleText);
             Assert.Equal("Shared with Company Portal", expPage.AppIcon.DialogSummaryText);
 
-            vm.Navigate<IntunePageViewModel>();
+            vm.GoToSection("intune");
             var intunePage = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Intune;
             Assert.Same(overview.AppIcon, intunePage.AppIcon);
             intunePage.EditDetailsCommand.Execute(null);
             var editedOverview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
             Assert.Equal(OverviewTab.Details, editedOverview.SelectedTab);
 
-            vm.Navigate<ScriptPageViewModel>();
+            vm.GoToSection("script");
             var scriptPage = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage).Script;
             scriptPage.SelectedFile = scriptPage.Files.Single(f => f.Kind == GeneratedFileKind.Settings);
             Assert.Contains(@"Assets.Logo = '..\Assets\Logo.png'", scriptPage.Text);
@@ -2137,7 +2104,7 @@ public sealed class PresentationWorkflowTests
             // Deleting the file on disk surfaces a problem state on refresh.
             File.Delete(png);
             overview.AppIcon.Refresh();
-            Assert.True(overview.AppIcon.IsMissing);
+            Assert.Contains("can't be found", overview.AppIcon.ProblemText);
             Assert.True(overview.AppIcon.HasProblem);
             Assert.False(overview.AppIcon.HasPreview);
 
@@ -2150,7 +2117,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2237,7 +2204,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2268,7 +2235,7 @@ public sealed class PresentationWorkflowTests
         }
         finally
         {
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2301,7 +2268,6 @@ public sealed class PresentationWorkflowTests
             Assert.True(remediation.RemovalCanFind);
             Assert.True(remediation.CanExportRemediation);
             Assert.Equal("Ready to export", vm.StagePillText);
-            Assert.Equal("Ready to export", vm.StatusText);
             Assert.Contains(remediation.RemovalSummary, line => line.Contains("Fabrikam Notes", StringComparison.Ordinal));
             Assert.Contains(remediation.RemovalSummary, line => line.Contains("FabrikamNotes.exe", StringComparison.Ordinal));
 
@@ -2377,7 +2343,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2415,7 +2381,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2477,7 +2443,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -2503,7 +2469,7 @@ public sealed class PresentationWorkflowTests
             vm.PublishRunner = (launch, _) =>
             {
                 launches.Add(launch);
-                File.WriteAllText(launch.ResultPath, RemediationResultJson(userScriptId, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
+                File.WriteAllText(launch.ResultPath, PresentationUiImprovementTests.RemediationResultJson(userScriptId, launch.Command.Contains("-UpdateScriptId", StringComparison.Ordinal)));
                 return Task.FromResult(0);
             };
 
@@ -2527,7 +2493,7 @@ public sealed class PresentationWorkflowTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 }

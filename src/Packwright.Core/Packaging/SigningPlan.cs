@@ -53,7 +53,7 @@ public static partial class SigningPlan
     internal static IReadOnlyList<SigningFile> InBuild(PackageProject project, string root)
     {
         var package = Path.Combine(root, Package);
-        return [.. All(project, package, ExtensionFolders(package), _ => false, File.Exists(Path.Combine(root, Intune, DetectionTestGenerator.DetectionScriptFileName)))
+        return [.. All(package, ExtensionFolders(package), _ => false, File.Exists(Path.Combine(root, Intune, DetectionTestGenerator.DetectionScriptFileName)))
             .Where(f => Includes(project, f.Group))];
     }
 
@@ -87,10 +87,10 @@ public static partial class SigningPlan
             !string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), "Strings", StringComparison.OrdinalIgnoreCase)
             || Psd1Patcher.LocalizedStringsPatches(File.ReadAllText(file), project).Count > 0;
 
-        return [.. All(project, toolkitPath, folders, LosesSignature, DetectionScriptGenerator.ForProject(project) is not null)];
+        return [.. All(toolkitPath, folders, LosesSignature, DetectionScriptGenerator.ForProject(project) is not null)];
     }
 
-    private static IEnumerable<SigningFile> All(PackageProject project, string? template, SortedDictionary<string, string> extensions, Func<string, bool> losesSignature, bool hasDetectionScript)
+    private static IEnumerable<SigningFile> All(string? template, SortedDictionary<string, string> extensions, Func<string, bool> losesSignature, bool hasDetectionScript)
     {
         yield return new(SigningGroup.DeploymentScript, Path.Combine(Package, IntuneArtifacts.ScriptFile));
 

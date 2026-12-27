@@ -19,7 +19,6 @@ public sealed class TestCheck
     [JsonIgnore] public bool IsPassed => Status == "passed";
     [JsonIgnore] public bool IsWarning => Status == "warning";
     [JsonIgnore] public bool IsFailed => Status == "failed";
-    [JsonIgnore] public bool IsNeutral => Status is "skipped" or "info";
 }
 
 /// <summary>One run of the package during a test.</summary>
@@ -27,7 +26,6 @@ public sealed class TestRun
 {
     public string Run { get; set; } = string.Empty;
     public string DeploymentType { get; set; } = string.Empty;
-    public string DeployMode { get; set; } = string.Empty;
     /// <summary>Exit code, or null when the package was still running at the time limit and was stopped.</summary>
     public int? ExitCode { get; set; }
 
@@ -103,7 +101,6 @@ public sealed class TestReport
     /// <summary>When the test last saved its results. A test that is still running saves at least every 30 seconds.</summary>
     public DateTimeOffset? Heartbeat { get; set; }
 
-    public string Computer { get; set; } = string.Empty;
     public string Windows { get; set; } = string.Empty;
     public List<TestRun> Runs { get; set; } = [];
     public List<TestCheck> Checks { get; set; } = [];
@@ -227,7 +224,6 @@ public sealed class TestReport
 
             report.Scenario ??= string.Empty;
             report.AppName ??= string.Empty;
-            report.Computer ??= string.Empty;
             report.Windows ??= string.Empty;
             report.Expected ??= string.Empty;
             foreach (var input in new[] { report.Previous, report.Target }.OfType<TestInput>())
@@ -248,7 +244,6 @@ public sealed class TestReport
             {
                 run.Run ??= string.Empty;
                 run.DeploymentType ??= string.Empty;
-                run.DeployMode ??= string.Empty;
                 run.Result ??= string.Empty;
             }
 
@@ -268,16 +263,6 @@ public sealed class TestReport
             {
                 sandbox.Windows ??= string.Empty;
                 sandbox.Host ??= string.Empty;
-                sandbox.User ??= string.Empty;
-                sandbox.SmartAppControl ??= string.Empty;
-                sandbox.RealtimeScanning ??= string.Empty;
-                sandbox.Internet ??= string.Empty;
-                sandbox.WebView2 ??= string.Empty;
-                if (sandbox.SelfTest is { } selfTest)
-                {
-                    selfTest.Outcome ??= string.Empty;
-                    selfTest.Detail ??= string.Empty;
-                }
             }
 
             report.Folder = Path.GetDirectoryName(file) ?? string.Empty;

@@ -102,7 +102,7 @@ public static partial class PackageBuilder
         CheckSource(effectiveDarkIcon);
         CheckSource(project.ResolvePath(project.Toolkit.BannerPath));
         CheckSource(effectiveTaskbarIcon);
-        var resolvedExtensions = new List<(string Entry, string SourcePath, string Name)>();
+        var resolvedExtensions = new List<(string SourcePath, string Name)>();
         var seenExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in project.Toolkit.Extensions.Where(e => !string.IsNullOrWhiteSpace(e)))
         {
@@ -125,7 +125,7 @@ public static partial class PackageBuilder
             }
 
             CheckSource(normalizedExtPath, directory: true);
-            resolvedExtensions.Add((entry, normalizedExtPath, extName));
+            resolvedExtensions.Add((normalizedExtPath, extName));
         }
         foreach (var rule in RegistryTarget.Markers(project, DeploymentType.Install))
         {
@@ -265,7 +265,7 @@ public static partial class PackageBuilder
                 : "Added taskbar icon");
         }
 
-        foreach (var (_, extSource, extName) in resolvedExtensions)
+        foreach (var (extSource, extName) in resolvedExtensions)
         {
             ct.ThrowIfCancellationRequested();
             var targetDir = Path.Combine(packageDir, extName);
@@ -390,7 +390,7 @@ public static partial class PackageBuilder
         }
 
         Report("Creating .intunewin package...");
-        var created = await CreateIntuneWinAsync(packageDir, intuneDir, IntuneArtifacts.DisplayName(project), ct).ConfigureAwait(false);
+        var created = await IntuneWinPacker.CreateAsync(packageDir, IntuneArtifacts.SetupFile, intuneDir, IntuneArtifacts.DisplayName(project), ct).ConfigureAwait(false);
         var archivePath = Path.Combine(intuneDir, intunewinName);
         if (!string.Equals(created, archivePath, StringComparison.OrdinalIgnoreCase))
         {
@@ -519,11 +519,6 @@ public static partial class PackageBuilder
         var relative = Path.GetRelativePath(folder, path);
         return !Path.IsPathRooted(relative) && relative != ".."
             && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-    }
-
-    public static async Task<string> CreateIntuneWinAsync(string packageDir, string outputDir, string name, CancellationToken ct)
-    {
-        return await IntuneWinPacker.CreateAsync(packageDir, IntuneArtifacts.SetupFile, outputDir, name, ct).ConfigureAwait(false);
     }
 
     private static string IntuneReadme(PackageProject project, string intunewinName, string? detectionFile)

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Packwright.Core.Analysis;
+using Packwright.Core.Library;
 using Packwright.Core.Models;
 
 namespace Packwright.Core.Serialization;
@@ -378,30 +379,7 @@ public static class ProjectSerializer
             }
         }
 
-        var tmp = Path.Combine(dir, $".packwright-{Guid.NewGuid():N}.tmp");
-        var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write);
-        try
-        {
-            using (stream)
-            {
-                JsonSerializer.Serialize(stream, saved, Options);
-            }
-
-            File.Move(tmp, full, overwrite: true);
-        }
-        catch
-        {
-            try
-            {
-                File.Delete(tmp);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Keep the original save error if the temporary file is locked.
-            }
-
-            throw;
-        }
+        AtomicFile.WriteAllText(full, Serialize(saved));
 
         project.FilePath = full;
         for (var i = 0; i < project.Files.Count; i++)

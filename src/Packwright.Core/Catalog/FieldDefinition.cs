@@ -46,9 +46,6 @@ public enum FieldKind
 
     /// <summary>Number of seconds, emitted as a TimeSpan.</summary>
     Seconds,
-
-    /// <summary>Number of minutes, emitted as a TimeSpan.</summary>
-    Minutes,
 }
 
 /// <summary>Describes one input of a step. Most fields map one-to-one to a PSADT parameter.</summary>

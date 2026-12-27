@@ -9,7 +9,7 @@
         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="{x:Bind Field.Label, Mode=OneWay}" TextWrapping="Wrap" />
         <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="6" Margin="0,0,0,8">
             <!-- These leave the caret and the open list alone when they're clicked. -->
-            <Button x:Name="SuggestButton" Click="OnSuggest" AllowFocusOnInteraction="False" Padding="10,5" AutomationProperties.Name="Suggestions"
+            <Button Click="OnSuggest" AllowFocusOnInteraction="False" Padding="10,5" AutomationProperties.Name="Suggestions"
                     ToolTipService.ToolTip="List the toolkit commands, parameters and snippets that can go in at the caret">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <c:GlyphIcon IconKey="list-tree" GlyphSize="13" />

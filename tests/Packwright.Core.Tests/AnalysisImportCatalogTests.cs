@@ -12,30 +12,6 @@ namespace Packwright.Core.Tests;
 
 public class AnalysisImportCatalogTests
 {
-    private static string CreateTempDir(string prefix)
-    {
-        var dir = Path.Combine(Path.GetTempPath(), $"packwright-{prefix}-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
-
-    private static void SafeDeleteDir(string dir)
-    {
-        try
-        {
-            if (Directory.Exists(dir))
-            {
-                Directory.Delete(dir, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
-
     private static PsadtCommandCatalog CreateCatalog42(string root)
     {
         var modDir = Path.Combine(root, "PSAppDeployToolkit");
@@ -195,7 +171,7 @@ public class AnalysisImportCatalogTests
         Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Step == badWim && i.Message.Contains("can't be used together", StringComparison.OrdinalIgnoreCase));
 
         // remove-desktop-shortcut and prompt-list validate cleanly against a PSADT 4.2 catalog.
-        var dir = CreateTempDir("cat42");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             var cat42 = CreateCatalog42(dir);
@@ -210,7 +186,7 @@ public class AnalysisImportCatalogTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
@@ -248,7 +224,7 @@ public class AnalysisImportCatalogTests
     [Fact]
     public void CommandCatalogHandlesCaseInsensitiveSetsDuplicateAliasesAndVariableBackedDynamicParams()
     {
-        var dir = CreateTempDir("dyncat");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             var modDir = Path.Combine(dir, "PSAppDeployToolkit");
@@ -314,7 +290,7 @@ public class AnalysisImportCatalogTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
@@ -393,7 +369,7 @@ public class AnalysisImportCatalogTests
     [Fact]
     public void ImportingResolvesV42AliasesAllUsersRegistryTerminalServerModeAndWildcardConditions()
     {
-        var dir = CreateTempDir("imp42");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             _ = CreateCatalog42(dir);
@@ -441,7 +417,7 @@ public class AnalysisImportCatalogTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
@@ -597,9 +573,9 @@ public class AnalysisImportCatalogTests
         }
         finally
         {
-            SafeDeleteDir(stockFolder);
-            SafeDeleteDir(oneFnFolder);
-            SafeDeleteDir(ps1Folder);
+            TestPaths.TryDeleteDirectory(stockFolder);
+            TestPaths.TryDeleteDirectory(oneFnFolder);
+            TestPaths.TryDeleteDirectory(ps1Folder);
         }
     }
 
@@ -636,7 +612,7 @@ public class AnalysisImportCatalogTests
         pw.Write((ushort)1);
 
         var data = s1.Concat(big).Concat(s3).Concat(s4).ToArray();
-        var (strings, _, _) = MsiReader.LoadStringTable(poolMs.ToArray(), data);
+        var (strings, _) = MsiReader.LoadStringTable(poolMs.ToArray(), data);
 
         Assert.Equal("First", strings[1]);
         Assert.Equal(70_000, strings[2]!.Length);
@@ -739,20 +715,6 @@ public class AnalysisImportCatalogTests
         Assert.Equal(["Yes", "No"], finished.Choices.Select(c => c.Value));
     }
 
-    private sealed class MockWingetRepo : IWingetRepository
-    {
-        public Dictionary<string, string[]> Folders { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
-
-        public Task<IReadOnlyList<string>> ListAsync(string path, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<string>>(Folders.TryGetValue(path, out var f) ? f : []);
-
-        public Task<string?> ReadAsync(string path, CancellationToken ct) =>
-            Task.FromResult(Files.GetValueOrDefault(path));
-
-        public string UrlOf(string path) => "https://example.test/" + path;
-    }
-
     [Fact]
     public async Task WingetCatalogHandlesLocalizedSearchNumericFoldersEncodedUrlsAndKnownIdFallback()
     {
@@ -772,7 +734,7 @@ public class AnalysisImportCatalogTests
         Assert.Equal(["Notepad++.Notepad++"], WingetCatalog.ParseSearchOutput(japanese));
 
         // Multi-level numeric folder (Python.Python.3.12) resolves when BestVersion is "3.12.0" (TrimVersion -> "3.12").
-        var pyRepo = new MockWingetRepo();
+        var pyRepo = new FakeRepo();
         pyRepo.Folders["manifests/p"] = ["Python"];
         pyRepo.Folders["manifests/p/Python"] = ["Python"];
         pyRepo.Folders["manifests/p/Python/Python"] = ["3"];
@@ -826,7 +788,7 @@ public class AnalysisImportCatalogTests
     public void InstallerAnalyzerSupportsCaseInsensitiveMsixAndWixBurnAndSwitchTextSupportsUnattendedAndQn()
     {
         // Case-insensitive AppxManifest.xml inside MSIX.
-        var dir = CreateTempDir("msix");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             var msixPath = Path.Combine(dir, "sample.msix");
@@ -852,7 +814,7 @@ public class AnalysisImportCatalogTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
 
         // Case-insensitive .WIXBURN PE section detection.
@@ -917,7 +879,7 @@ public class AnalysisImportCatalogTests
         Assert.True(disposed);
 
         // InstallerContents handles invalid CAB entry filenames and short (<50 null bytes) BOM-less UTF-16LE help files.
-        var dir = CreateTempDir("cab-contents");
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             const string shortHelpText = "/q  Quiet\n/nr  No reboot\n/DIR=<p>  Dir\n";
@@ -939,7 +901,7 @@ public class AnalysisImportCatalogTests
         }
         finally
         {
-            SafeDeleteDir(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
 
         // Malformed PE with NumberOfRvaAndSizes = 0 must not throw or crash BinaryStrings.Read.
@@ -951,7 +913,8 @@ public class AnalysisImportCatalogTests
         BitConverter.TryWriteBytes(bogusPe.AsSpan(0x80 + 20), (ushort)224); // optional header size
         BitConverter.TryWriteBytes(bogusPe.AsSpan(0x80 + 24), (ushort)0x10B); // PE32
         var strings = BinaryStrings.Read(bogusPe);
-        Assert.False(strings.IsDotNet);
+        Assert.Empty(strings.Literals);
+        Assert.Empty(strings.Identifiers);
     }
 
     // ================================================================== Workflow

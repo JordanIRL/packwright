@@ -12,9 +12,9 @@ namespace Packwright.App.ViewModels;
 
 public sealed partial class ApplicationPageViewModel : PageViewModel
 {
-    private readonly MainWindowViewModel? _main;
+    private readonly MainWindowViewModel _main;
 
-    public ApplicationPageViewModel(ProjectSession session, AppIconViewModel appIcon, MainWindowViewModel? main = null)
+    public ApplicationPageViewModel(ProjectSession session, AppIconViewModel appIcon, MainWindowViewModel main)
     {
         _main = main;
         Session = session;
@@ -94,15 +94,9 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
             OnPropertyChanged(nameof(SelectedFileCopyMode));
         }
 
-        if (all || e.PropertyName is nameof(ToolkitOptions.LogPath) or nameof(ToolkitOptions.LogPathNoAdminRights)
-            or nameof(ToolkitOptions.LogToSubfolder) or nameof(ToolkitOptions.LogToHierarchy) or nameof(ToolkitOptions.LogStyle)
-            or nameof(ToolkitOptions.CompressLogs) or nameof(ToolkitOptions.LogDebugMessage) or nameof(ToolkitOptions.LogAppend)
-            or nameof(ToolkitOptions.LogMaxHistory) or nameof(ToolkitOptions.LogMaxSizeMB) or nameof(ToolkitOptions.LogMaxHierarchy)
-            or nameof(ToolkitOptions.FileCopyMode) or nameof(ToolkitOptions.PathsBasedOnSystemContext))
+        if (all || e.PropertyName == nameof(ToolkitOptions.LogMaxHierarchy))
         {
             OnPropertyChanged(nameof(ShowToolkit42LoggingOptions));
-            OnPropertyChanged(nameof(LoggingSummary));
-            OnPropertyChanged(nameof(HasCustomLogging));
         }
 
         if (all || e.PropertyName == nameof(ToolkitOptions.CachePathNoAdminRights))
@@ -133,8 +127,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     public ToolkitOptions Toolkit => Session.Project.Toolkit;
 
     public PackageProject Project => Session.Project;
-
-    public bool CanApplySettingsDefaults => _main is not null;
 
     [ObservableProperty] public partial OverviewTab ActiveSection { get; set; } = OverviewTab.Details;
 
@@ -168,8 +160,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
             return custom == 0 ? "Dialog naming & script metadata · Defaults" : $"Dialog naming & script metadata · {custom} set";
         }
     }
-
-    public string ExitCodesSummary => $"Installer exit codes · Success: {App.SuccessExitCodes} · Restart: {App.RebootExitCodes}";
 
     public IReadOnlyList<ChoiceItem> LogLayouts { get; } =
     [
@@ -257,201 +247,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
     public bool ShowToolkit42PathOptions => Session.SupportsToolkit42 || !string.IsNullOrWhiteSpace(Toolkit.CachePathNoAdminRights);
 
-    // ------------------------------------------------------------------ Live section header summaries
-
-    public bool HasCustomLogging =>
-        !ToolkitOptions.IsDefaultLogPath(Toolkit.LogPath)
-        || !string.IsNullOrWhiteSpace(Toolkit.LogPathNoAdminRights)
-        || Toolkit.LogToSubfolder
-        || Toolkit.LogToHierarchy
-        || Toolkit.CompressLogs
-        || Toolkit.LogDebugMessage
-        || string.Equals(Toolkit.LogStyle, "Legacy", StringComparison.OrdinalIgnoreCase)
-        || Toolkit.LogAppend == false
-        || Toolkit.LogMaxHistory.HasValue
-        || Toolkit.LogMaxSizeMB.HasValue
-        || Toolkit.LogMaxHierarchy.HasValue
-        || string.Equals(Toolkit.FileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase)
-        || Toolkit.PathsBasedOnSystemContext;
-
-    public string LoggingSummary
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (!ToolkitOptions.IsDefaultLogPath(Toolkit.LogPath))
-            {
-                parts.Add("Custom folder");
-            }
-
-            if (Toolkit.LogToHierarchy)
-            {
-                parts.Add("Hierarchy");
-            }
-            else if (Toolkit.LogToSubfolder)
-            {
-                parts.Add("Subfolder");
-            }
-
-            if (string.Equals(Toolkit.LogStyle, "Legacy", StringComparison.OrdinalIgnoreCase))
-            {
-                parts.Add("Legacy format");
-            }
-
-            if (Toolkit.CompressLogs)
-            {
-                parts.Add("Compressed");
-            }
-
-            if (Toolkit.LogDebugMessage)
-            {
-                parts.Add("Debug");
-            }
-
-            if (string.Equals(Toolkit.FileCopyMode, "Robocopy", StringComparison.OrdinalIgnoreCase))
-            {
-                parts.Add("Robocopy");
-            }
-
-            var extras = (Toolkit.LogAppend == false ? 1 : 0)
-                + (Toolkit.LogMaxHistory.HasValue ? 1 : 0)
-                + (Toolkit.LogMaxSizeMB.HasValue ? 1 : 0)
-                + (Toolkit.LogMaxHierarchy.HasValue ? 1 : 0)
-                + (!string.IsNullOrWhiteSpace(Toolkit.LogPathNoAdminRights) ? 1 : 0)
-                + (Toolkit.PathsBasedOnSystemContext ? 1 : 0);
-            if (extras > 0)
-            {
-                parts.Add($"+{extras} more");
-            }
-
-            return parts.Count == 0 ? "Intune diagnostics folder" : string.Join(" · ", parts);
-        }
-    }
-
-    public bool HasCustomMsi =>
-        !string.IsNullOrWhiteSpace(Toolkit.MsiInstallParams)
-        || !string.IsNullOrWhiteSpace(Toolkit.MsiSilentParams)
-        || !string.IsNullOrWhiteSpace(Toolkit.MsiUninstallParams)
-        || !string.IsNullOrWhiteSpace(Toolkit.MsiLoggingOptions)
-        || !string.IsNullOrWhiteSpace(Toolkit.MsiLogPath)
-        || !string.IsNullOrWhiteSpace(Toolkit.MsiLogPathNoAdminRights)
-        || Toolkit.MsiMutexWaitTimeSeconds.HasValue;
-
-    public string MsiSummary
-    {
-        get
-        {
-            var count = new[] { Toolkit.MsiInstallParams, Toolkit.MsiSilentParams, Toolkit.MsiUninstallParams, Toolkit.MsiLoggingOptions, Toolkit.MsiLogPath, Toolkit.MsiLogPathNoAdminRights }
-                .Count(v => !string.IsNullOrWhiteSpace(v)) + (Toolkit.MsiMutexWaitTimeSeconds.HasValue ? 1 : 0);
-            return count == 0 ? "Using toolkit defaults" : count == 1 ? "1 customised" : $"{count} customised";
-        }
-    }
-
-    public bool HasCustomUiTimings =>
-        Toolkit.DialogTimeoutSeconds.HasValue
-        || Toolkit.DefaultExitCode.HasValue
-        || Toolkit.DeferExitCode.HasValue
-        || Toolkit.PromptToSaveTimeoutSeconds.HasValue
-        || Toolkit.PromptPersistIntervalSeconds.HasValue
-        || Toolkit.RestartPromptPersistIntervalSeconds.HasValue
-        || !Toolkit.BalloonNotifications;
-
-    public string UiTimingsSummary
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (Toolkit.DialogTimeoutSeconds is { } t)
-            {
-                parts.Add($"{t}s timeout");
-            }
-
-            if (Toolkit.DefaultExitCode is { } defExit)
-            {
-                parts.Add($"Default exit {defExit}");
-            }
-
-            if (Toolkit.DeferExitCode is { } deferExit)
-            {
-                parts.Add($"Defer exit {deferExit}");
-            }
-
-            if (!Toolkit.BalloonNotifications)
-            {
-                parts.Add("No tray balloons");
-            }
-
-            var extras = (Toolkit.PromptToSaveTimeoutSeconds.HasValue ? 1 : 0)
-                + (Toolkit.PromptPersistIntervalSeconds.HasValue ? 1 : 0)
-                + (Toolkit.RestartPromptPersistIntervalSeconds.HasValue ? 1 : 0);
-            if (extras > 0)
-            {
-                parts.Add($"+{extras} timings");
-            }
-
-            return parts.Count == 0 ? "Using toolkit defaults" : string.Join(" · ", parts);
-        }
-    }
-
-    public bool HasCustomPaths =>
-        !string.IsNullOrWhiteSpace(Toolkit.CachePath)
-        || !string.IsNullOrWhiteSpace(Toolkit.CachePathNoAdminRights)
-        || !string.IsNullOrWhiteSpace(Toolkit.TempPath)
-        || !string.IsNullOrWhiteSpace(Toolkit.TempPathNoAdminRights)
-        || !string.IsNullOrWhiteSpace(Toolkit.RegPath)
-        || !string.IsNullOrWhiteSpace(Toolkit.RegPathNoAdminRights);
-
-    public string PathsSummary
-    {
-        get
-        {
-            var count = new[] { Toolkit.CachePath, Toolkit.CachePathNoAdminRights, Toolkit.TempPath, Toolkit.TempPathNoAdminRights, Toolkit.RegPath, Toolkit.RegPathNoAdminRights }
-                .Count(v => !string.IsNullOrWhiteSpace(v));
-            return count == 0 ? "Using toolkit defaults" : count == 1 ? "1 path overridden" : $"{count} paths overridden";
-        }
-    }
-
-    public bool HasSessionOverrides =>
-        Toolkit.NoSessionDetection
-        || Toolkit.NoOobeDetection
-        || Toolkit.NoProcessDetection
-        || Toolkit.TerminalServerMode
-        || !string.IsNullOrWhiteSpace(Toolkit.CustomLogName);
-
-    public string SessionOverridesSummary
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (Toolkit.NoSessionDetection)
-            {
-                parts.Add("NoSessionDetection");
-            }
-
-            if (Toolkit.NoOobeDetection)
-            {
-                parts.Add("NoOobeDetection");
-            }
-
-            if (Toolkit.NoProcessDetection)
-            {
-                parts.Add("NoProcessDetection");
-            }
-
-            if (Toolkit.TerminalServerMode)
-            {
-                parts.Add("TerminalServerMode");
-            }
-
-            if (!string.IsNullOrWhiteSpace(Toolkit.CustomLogName))
-            {
-                parts.Add("Custom log name");
-            }
-
-            return parts.Count == 0 ? "Standard session detection" : string.Join(" · ", parts);
-        }
-    }
-
     // ------------------------------------------------------------------ PSADT Extensions
 
     public ObservableCollection<PackageExtensionOptionViewModel> CentralExtensions { get; } = [];
@@ -461,15 +256,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     public bool HasCentralExtensions => CentralExtensions.Count > 0;
 
     public bool HasCustomExtensions => CustomExtensions.Count > 0;
-
-    public bool HasPackageExtensions => Toolkit.Extensions.Count > 0;
-
-    public string ExtensionsSummary => Toolkit.Extensions.Count switch
-    {
-        0 => "None",
-        1 => "1 extension bundled",
-        var n => $"{n} extensions bundled",
-    };
 
     private bool _syncingExtensions;
 
@@ -485,7 +271,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         {
             CentralExtensions.Clear();
             CustomExtensions.Clear();
-            var central = _main?.Extensions.List() ?? [];
+            var central = _main.Extensions.List();
             var centralNames = new HashSet<string>(central.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
 
             foreach (var info in central)
@@ -502,7 +288,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
                     continue;
                 }
 
-                var resolved = ExtensionLibrary.ResolvePath(trimmed, Project.ProjectDirectory, _main?.Extensions.Root);
+                var resolved = ExtensionLibrary.ResolvePath(trimmed, Project.ProjectDirectory, _main.Extensions.Root);
                 var name = Path.GetFileName(trimmed.TrimEnd('\\', '/'));
                 var missing = resolved is null || ExtensionLibrary.ValidateFolder(resolved) is not null;
                 CustomExtensions.Add(new PackageCustomExtensionViewModel(entry, name.Length > 0 ? name : trimmed, resolved ?? trimmed, missing));
@@ -515,7 +301,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
         OnPropertyChanged(nameof(HasCentralExtensions));
         OnPropertyChanged(nameof(HasCustomExtensions));
-        OnPropertyChanged(nameof(HasPackageExtensions));
     }
 
     private void ToggleCentralExtension(string name, bool include)
@@ -539,11 +324,6 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     [RelayCommand]
     private async Task AddExtensionFolder()
     {
-        if (_main is null)
-        {
-            return;
-        }
-
         var folder = await _main.Dialogs.PickFolderAsync("Choose a PSAppDeployToolkit.<Name> extension folder");
         if (string.IsNullOrWhiteSpace(folder))
         {
@@ -581,7 +361,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     public bool LacksDetails => ProjectFactory.LacksDetails(Project) && InstallerSwitches.AppInstaller(Project) is not null;
 
     /// <summary>True while the catalogue is asked, also when a new package or the check of an EXE's switches does that by itself.</summary>
-    public bool IsFindingDetails => _main?.InstallerPage is { IsFindingDetails: true } or { IsCheckingWinget: true };
+    public bool IsFindingDetails => _main.InstallerPage is { IsFindingDetails: true } or { IsCheckingWinget: true };
 
     public string FindDetailsLabel => IsFindingDetails ? "Looking in the winget catalogue…" : "Find description and links";
 
@@ -591,7 +371,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanFindDetails))]
     private async Task FindDetailsAsync()
     {
-        if (_main?.InstallerPage is not { } page || _main.Session != Session)
+        if (_main.InstallerPage is not { } page || _main.Session != Session)
         {
             return;
         }
@@ -600,10 +380,10 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     }
 
     [RelayCommand]
-    private void ApplySettingsDefaults() => _main?.ApplySettingsDefaults();
+    private void ApplySettingsDefaults() => _main.ApplySettingsDefaults();
 
     [RelayCommand]
-    private void OpenSettingsExtensions() => _main?.GoToSection("settings-extensions");
+    private void OpenSettingsExtensions() => _main.GoToSection("settings-extensions");
 
     public override void OnShown()
     {

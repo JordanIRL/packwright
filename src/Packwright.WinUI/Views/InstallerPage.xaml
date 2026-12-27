@@ -519,7 +519,7 @@
                                                  Command="{x:Bind Vm.ClearOptionSearchCommand}" />
                             </StackPanel>
 
-                            <AutoSuggestBox x:Name="OptionSearchBox" Grid.Column="1" QueryIcon="Find"
+                            <AutoSuggestBox Grid.Column="1" QueryIcon="Find"
                                             Text="{x:Bind Vm.OptionSearch, Mode=OneWay}"
                                             TextChanged="OnOptionSearchTextChanged"
                                             PlaceholderText="Search options or switches…"

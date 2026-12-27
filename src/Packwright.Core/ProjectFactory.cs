@@ -48,7 +48,7 @@ public static partial class ProjectFactory
     /// Reads an installer into a removal remediation project to populate the app name, publisher,
     /// MSI codes and silent uninstall switches, keeping scope, processes and leftover cleanup.
     /// </summary>
-    public static InstallerAnalysis PopulateRemovalFromInstaller(PackageProject project, string installerPath, InstallerAnalysis? analysis = null)
+    public static void PopulateRemovalFromInstaller(PackageProject project, string installerPath, InstallerAnalysis? analysis = null)
     {
         analysis ??= InstallerAnalyzer.Analyze(installerPath);
 
@@ -96,8 +96,6 @@ public static partial class ProjectFactory
         {
             AddDefaultDetection(project, analysis);
         }
-
-        return analysis;
     }
 
     /// <summary>Creates a ready-to-build project from an installer file.</summary>

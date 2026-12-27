@@ -331,8 +331,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         else if (action.Marker is { } marker)
         {
             _main.Navigate<DetectionPageViewModel>();
-            var detection = _main.CurrentPage as DetectionPageViewModel
-                ?? (_main.CurrentPage as IntuneHubViewModel)?.Detection;
+            var detection = (_main.CurrentPage as IntuneHubViewModel)?.Detection;
             if (detection is not null)
             {
                 detection.SelectedRule = detection.Rules.FirstOrDefault(r => r.Rule == marker);
@@ -658,8 +657,6 @@ public sealed partial class PhaseViewModel : ObservableObject
         OnPropertyChanged(nameof(HasToolkitAfter));
         OnPropertyChanged(nameof(IsEmpty));
     }
-
-    public FlowPageViewModel Page => _page;
 
     public ObservableCollection<StepViewModel> Steps { get; }
 

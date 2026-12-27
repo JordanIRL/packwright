@@ -142,7 +142,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
         {
             var commands = source.Load();
             Problems = Analyze(text, commands.Catalog, commands.Extensions, CancellationToken.None)
-                .Select(p => new ScriptProblemViewModel(p.Line, p.Column, p.Message))
+                .Select(p => new ScriptProblemViewModel(p.Line, p.Message))
                 .ToList();
             _lastAnalyzedKey = key;
             Analyzing = Task.CompletedTask;
@@ -175,7 +175,7 @@ public sealed partial class ScriptPageViewModel : PageViewModel
                 return;
             }
 
-            Problems = found.Select(p => new ScriptProblemViewModel(p.Line, p.Column, p.Message)).ToList();
+            Problems = found.Select(p => new ScriptProblemViewModel(p.Line, p.Message)).ToList();
             _lastAnalyzedKey = (text, source);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -373,7 +373,7 @@ public enum GeneratedFileKind
 
 public sealed record GeneratedFile(string Name, string Description, GeneratedFileKind Kind);
 
-public sealed record ScriptProblemViewModel(int Line, int Column, string Message)
+public sealed record ScriptProblemViewModel(int Line, string Message)
 {
     public string Location => $"Line {Line}";
 

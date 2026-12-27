@@ -10,7 +10,6 @@ using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
-using Xunit;
 
 namespace Packwright.Core.Tests;
 
@@ -274,7 +273,7 @@ public class DetectionDefaultsTests
         analysis.Options = new OptionFinding { Msis = [new PackedMsi { File = "Notes.msi", ProductName = "Fabrikam Notes", ProductVersion = "5.2.0", ProductCode = "{99999999-2222-3333-4444-555555555555}" }] };
         var candidates = DetectionSuggestions.MsiCandidates(project);
         Assert.Equal(["Fabrikam Notes", "Contoso Driver", "Fabrikam Notes"], candidates.Select(c => c.ProductName));
-        Assert.True(candidates[0].IsPacked);
+        Assert.Contains("packed inside", candidates[0].Source);
         Assert.True(candidates[2].IsOtherVersion);
     }
 

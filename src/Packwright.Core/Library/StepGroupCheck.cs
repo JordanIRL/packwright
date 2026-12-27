@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -47,7 +48,7 @@ public static partial class StepGroupCheck
             return new($"Needs PSAppDeployToolkit {definition.MinToolkitVersion} or later. You use {toolkitVersion}.", Blocks: true);
         }
 
-        return step.Type is "firewall-set" or "firewall-remove" && InstallsAsUser(project)
+        return step.Type is "firewall-set" or "firewall-remove" && DetectionSuggestions.InstallsAsUser(project)
             ? new("Windows Firewall steps need a System installation. This package installs as the signed-in user.", Blocks: true)
             : null;
     }
@@ -239,17 +240,15 @@ public static partial class StepGroupCheck
             yield break;
         }
 
-        if (InstallsAsUser(project) && step.Type is not ("firewall-set" or "firewall-remove") && StepEffects.NeedsAdministrator(step))
+        if (DetectionSuggestions.InstallsAsUser(project) && step.Type is not ("firewall-set" or "firewall-remove") && StepEffects.NeedsAdministrator(step))
         {
             yield return new("Needs administrator rights. This package installs as the signed-in user, who may not have them.");
         }
-        else if (!InstallsAsUser(project) && StepEffects.UsesCurrentUser(step))
+        else if (!DetectionSuggestions.InstallsAsUser(project) && StepEffects.UsesCurrentUser(step))
         {
             yield return new("Writes to HKEY_CURRENT_USER. This package installs as System, so the value goes to the SYSTEM account and not to people.");
         }
     }
-
-    private static bool InstallsAsUser(PackageProject project) => string.Equals(project.Intune.InstallExperience?.Trim(), "user", StringComparison.OrdinalIgnoreCase);
 
     /// <param name="isStart">The text goes on after the path, as in arguments, so a file's name only has to start it.</param>
     private static bool Has(PackageProject project, PackageFolder folder, string path, bool isStart = false)

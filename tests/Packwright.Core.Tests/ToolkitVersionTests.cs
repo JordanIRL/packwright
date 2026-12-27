@@ -104,22 +104,20 @@ public sealed class ToolkitVersionTests
     public void ToolkitLibraryOrdersSemVerPrereleasesNaturally()
     {
         var root = TestPaths.NewTempDirectory();
-        CreateToolkitFolder(Path.Combine(root, "4.1.8"), "4.1.8", string.Empty);
-        CreateToolkitFolder(Path.Combine(root, "4.2.0-beta1"), "4.2.0", "beta1");
-        CreateToolkitFolder(Path.Combine(root, "4.2.0-rc1"), "4.2.0", "rc1");
-        CreateToolkitFolder(Path.Combine(root, "4.2.0-rc2"), "4.2.0", "rc2");
-        CreateToolkitFolder(Path.Combine(root, "4.2.0-rc10"), "4.2.0", "rc10");
-        CreateToolkitFolder(Path.Combine(root, "4.2.0"), "4.2.0", string.Empty);
+        TestPaths.CreateToolkitFolder(Path.Combine(root, "4.1.8"), "4.1.8", string.Empty);
+        TestPaths.CreateToolkitFolder(Path.Combine(root, "4.2.0-beta1"), "4.2.0", "beta1");
+        TestPaths.CreateToolkitFolder(Path.Combine(root, "4.2.0-rc1"), "4.2.0", "rc1");
+        TestPaths.CreateToolkitFolder(Path.Combine(root, "4.2.0-rc2"), "4.2.0", "rc2");
+        TestPaths.CreateToolkitFolder(Path.Combine(root, "4.2.0-rc10"), "4.2.0", "rc10");
+        TestPaths.CreateToolkitFolder(Path.Combine(root, "4.2.0"), "4.2.0", string.Empty);
 
         var library = new ToolkitLibrary(root);
         var versions = library.List().Select(t => t.Version).ToArray();
 
         Assert.Equal(["4.2.0", "4.2.0-rc10", "4.2.0-rc2", "4.2.0-rc1", "4.2.0-beta1", "4.1.8"], versions);
-        Assert.Equal("4.2.0", library.Latest(includePrerelease: false)?.Version);
 
-        library.Remove(library.Find("4.2.0")!);
-        Assert.Equal("4.1.8", library.Latest(includePrerelease: false)?.Version);
-        Assert.Equal("4.2.0-rc10", library.Latest(includePrerelease: true)?.Version);
+        library.Remove(library.List().Single(t => t.Version == "4.2.0"));
+        Assert.Equal(["4.2.0-rc10", "4.2.0-rc2", "4.2.0-rc1", "4.2.0-beta1", "4.1.8"], library.List().Select(t => t.Version));
     }
 
     [Fact]
@@ -133,12 +131,9 @@ public sealed class ToolkitVersionTests
         var imported = library.Import(archive);
 
         Assert.Equal("4.2.0-rc2", imported.Version);
-        Assert.Equal("4.2.0", imported.CoreVersionText);
         Assert.True(imported.IsPrerelease);
         Assert.True(imported.IsAtLeast(4, 2));
-        Assert.Single(library.List());
-        Assert.Null(library.Latest(includePrerelease: false));
-        Assert.Equal("4.2.0-rc2", library.Latest(includePrerelease: true)?.Version);
+        Assert.Equal("4.2.0-rc2", Assert.Single(library.List()).Version);
     }
 
     [Fact]
@@ -391,16 +386,16 @@ public sealed class ToolkitVersionTests
     [Fact]
     public void SettingsPageFiltersPrereleasesAndSwitchingToolkitUpdatesScriptAndValidation()
     {
-        UiPlatform.Current = new SimpleUiPlatform();
+        UiPlatform.Current = new QuietPlatform();
         var work = TestPaths.NewTempDirectory();
         var library = new ToolkitLibrary(Path.Combine(work, "toolkits"));
-        CreateToolkitFolder(Path.Combine(work, "src-418"), "4.1.8", string.Empty);
-        CreateToolkitFolder(Path.Combine(work, "src-420rc2"), "4.2.0", "rc2");
+        TestPaths.CreateToolkitFolder(Path.Combine(work, "src-418"), "4.1.8", string.Empty);
+        TestPaths.CreateToolkitFolder(Path.Combine(work, "src-420rc2"), "4.2.0", "rc2");
         library.Import(Path.Combine(work, "src-418"));
         library.Import(Path.Combine(work, "src-420rc2"));
 
         var settings = new AppSettings { PersistChanges = false };
-        var vm = new MainWindowViewModel(new DummyDialogs(), settings, library);
+        var vm = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, library);
         try
         {
             // Default stays on the stable release until the user explicitly switches.
@@ -408,8 +403,8 @@ public sealed class ToolkitVersionTests
             Assert.False(vm.SettingsPage.IncludePrereleases);
 
             vm.SettingsPage.SetAvailableReleases([
-                new ToolkitRelease("4.2.0-rc2", "PSAppDeployToolkit 4.2.0 RC2", true, DateTimeOffset.UtcNow, "PSAppDeployToolkit_Template_v4_4.2.0-RC2.7z", "https://example.invalid/rc2.7z", 2880622),
-                new ToolkitRelease("4.1.8", "PSAppDeployToolkit 4.1.8", false, DateTimeOffset.UtcNow.AddMonths(-6), "PSAppDeployToolkit_Template_v4.zip", "https://example.invalid/418.zip", 3000000),
+                new ToolkitRelease("4.2.0-rc2", "PSAppDeployToolkit 4.2.0 RC2", true, "PSAppDeployToolkit_Template_v4_4.2.0-RC2.7z", "https://example.invalid/rc2.7z", 2880622),
+                new ToolkitRelease("4.1.8", "PSAppDeployToolkit 4.1.8", false, "PSAppDeployToolkit_Template_v4.zip", "https://example.invalid/418.zip", 3000000),
             ]);
 
             Assert.Single(vm.SettingsPage.Releases);
@@ -423,7 +418,7 @@ public sealed class ToolkitVersionTests
 
             var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi, "Jordan", "Contoso IT");
             vm.OpenSession(project, null);
-            vm.Navigate<ScriptPageViewModel>();
+            vm.GoToSection("script");
             var hub = Assert.IsType<DeploymentHubViewModel>(vm.CurrentPage);
             Assert.Contains("ModuleVersion = '4.1.8'", hub.Script.Text);
             Assert.DoesNotContain("NoProcessDetection", hub.Script.Text);
@@ -442,47 +437,5 @@ public sealed class ToolkitVersionTests
         {
             vm.Dispose();
         }
-    }
-
-    private static void CreateToolkitFolder(string dir, string version, string prerelease)
-    {
-        var mod = Directory.CreateDirectory(Path.Combine(dir, "PSAppDeployToolkit")).FullName;
-        File.WriteAllBytes(Path.Combine(dir, "Invoke-AppDeployToolkit.exe"), [0x4D, 0x5A]);
-        var preLine = prerelease.Length > 0 ? $"Prerelease = '{prerelease}'" : "# Prerelease = ''";
-        File.WriteAllText(Path.Combine(mod, "PSAppDeployToolkit.psd1"), $$"""
-            @{
-                ModuleVersion = '{{version}}'
-                PrivateData = @{
-                    PSData = @{
-                        {{preLine}}
-                    }
-                }
-            }
-            """);
-    }
-
-    private sealed class SimpleUiPlatform : UiPlatform
-    {
-        public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new NoOpTimer();
-        public override void Post(Action action) => action();
-        public override void ApplyTheme(string theme) { }
-
-        private sealed class NoOpTimer : IUiTimer
-        {
-            public void Start() { }
-            public void Stop() { }
-        }
-    }
-
-    private sealed class DummyDialogs : IDialogs
-    {
-        public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult<string?>(null);
-        public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types) => Task.FromResult<string?>(null);
-        public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
-        public Task<int> AskAsync(string title, string message, params string[] buttons) => Task.FromResult(-1);
-        public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(false);
-        public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
-
-        public Task CopyTextAsync(string text) => Task.CompletedTask;
     }
 }

@@ -850,11 +850,11 @@ public sealed partial class IntunePageViewModel : PageViewModel
             }
 
             _exportedFingerprint = ProjectFingerprint.Compute(snapshot, string.Empty);
-            ExportedRemediationPath = exported.Folder;
+            ExportedRemediationPath = exported;
             RefreshExportState();
-            var folderLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(exported.Folder));
-            _main.ShowToast($"Exported removal remediation to {(folderLabel.Length > 0 ? folderLabel : exported.Folder)}.");
-            await AfterRemediationWrittenAsync(exported.Folder);
+            var folderLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(exported));
+            _main.ShowToast($"Exported removal remediation to {(folderLabel.Length > 0 ? folderLabel : exported)}.");
+            await AfterRemediationWrittenAsync(exported);
         }
         catch (Exception ex)
         {
@@ -1113,12 +1113,6 @@ public sealed partial class IntunePageViewModel : PageViewModel
         RefreshExportState();
     }
 
-    [ObservableProperty] public partial IReadOnlyList<ValidationIssueView> Issues { get; set; } = [];
-
-    public bool HasIssues => Issues.Count > 0;
-
-    partial void OnIssuesChanged(IReadOnlyList<ValidationIssueView> value) => OnPropertyChanged(nameof(HasIssues));
-
     [ObservableProperty] public partial IReadOnlyList<ValidationIssueView> CompanyPortalIssues { get; set; } = [];
 
     public bool HasCompanyPortalIssues => CompanyPortalIssues.Count > 0;
@@ -1158,14 +1152,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
                 i.Area is IssueArea.Intune or IssueArea.Uninstall
                 && !(i.Severity == IssueSeverity.Error && i.Step is null && i.Target is null
                     && i.Message.Contains("so the remediation can find the app", StringComparison.OrdinalIgnoreCase))).ToList();
-            Issues = ValidationIssueView.From(all);
             CompanyPortalIssues = [];
-            RemediationIssues = Issues;
+            RemediationIssues = ValidationIssueView.From(all);
         }
         else
         {
             var all = _session.Issues.Where(i => i.Area == IssueArea.Intune).ToList();
-            Issues = ValidationIssueView.From(all);
             CompanyPortalIssues = ValidationIssueView.From(all.Where(i => !IsRemediationIssue(i)));
             RemediationIssues = ValidationIssueView.From(all.Where(IsRemediationIssue));
         }

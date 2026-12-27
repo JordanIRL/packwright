@@ -218,7 +218,6 @@
                                      PlaceholderText="Optional, e.g. Contoso IT" AutomationProperties.Name="Organisation name" />
                         </StackPanel>
                         <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Center"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.CanApplySettingsDefaults)}"
                                 Command="{x:Bind Vm.ApplySettingsDefaultsCommand}"
                                 ToolTipService.ToolTip="Copy your organisation, logging, branding and default extensions from Settings into this package" AutomationProperties.Name="Apply Settings defaults">
                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -599,7 +598,6 @@
                                        Text="Extensions are reusable PowerShell modules (folders named PSAppDeployToolkit.&lt;Name&gt;) bundled with your package and loaded automatically when the script starts — handy for shared company functions such as VPN checks, custom logging, or licence activation." />
                         </StackPanel>
                         <Button Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" VerticalAlignment="Top"
-                                Visibility="{x:Bind local:Bind.Visible(Vm.CanApplySettingsDefaults)}"
                                 Command="{x:Bind Vm.OpenSettingsExtensionsCommand}" AutomationProperties.Name="Manage shared library">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <c:GlyphIcon IconKey="settings" GlyphSize="14" Tone="Accent" />

@@ -31,7 +31,7 @@ public class CabinetTests
         Assert.Equal(cab.Length, cabinet.Size);
         Assert.Equal([compression], cabinet.Compression);
         Assert.Equal(files.Select(f => f.Name), cabinet.Files.Select(f => f.Name));
-        Assert.Equal(files.Sum(f => f.Data.Length), cabinet.UnpackedSize);
+        Assert.Equal(files.Select(f => (long)f.Data.Length), cabinet.Files.Select(f => f.Size));
 
         var unpacked = new Dictionary<string, byte[]>();
         cabinet.Extract(_ => true, _ => new MemoryStream(), (entry, s) => unpacked[entry.Name] = ((MemoryStream)s).ToArray());
@@ -91,7 +91,6 @@ public class BinaryStringsTests
     public void LiteralsNamesAndComparisonsAreReadFromADotNetProgram()
     {
         var strings = BinaryStrings.Read(File.ReadAllBytes(HelperDll));
-        Assert.True(strings.IsDotNet);
         Assert.Contains("installchatplugin", strings.Literals);
         Assert.Contains("CommandLineParser : reading the command line", strings.Literals);
         Assert.Contains("CommandLineParameter_InstallChatPlugin", strings.Identifiers);
@@ -106,7 +105,8 @@ public class BinaryStringsTests
         bytes.Add(0);
         bytes.AddRange(Encoding.ASCII.GetBytes("Commandline parameter detected\0"));
         var strings = BinaryStrings.Read(bytes.ToArray());
-        Assert.False(strings.IsDotNet);
+        Assert.Empty(strings.Literals);
+        Assert.Empty(strings.Identifiers);
         Assert.Contains("InstallWidgetPlugin", strings.Native);
         Assert.Contains("Commandline parameter detected", strings.Native);
     }

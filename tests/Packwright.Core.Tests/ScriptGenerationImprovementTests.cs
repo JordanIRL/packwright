@@ -1,56 +1,18 @@
-using System.Collections;
-using System.Diagnostics;
-using System.IO.Compression;
 using System.Management.Automation;
-using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using System.Text;
 using System.Text.Json;
-using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
+using static Packwright.Core.Tests.PowerShellRunner;
 using static Packwright.Core.Tests.RemovalRemediationTests;
 
 namespace Packwright.Core.Tests;
 
 public class ScriptGenerationImprovementTests
 {
-    private static string EvaluatePowerShellExpression(string expression, string setup = "")
-    {
-        using var ps = PowerShell.Create();
-        ps.AddScript("$ErrorActionPreference = 'Stop'\n" + setup + "\n" + expression);
-        var results = ps.Invoke();
-        Assert.False(ps.HadErrors, string.Join(Environment.NewLine, ps.Streams.Error.Select(e => e.ToString())));
-        return Assert.Single(results)?.BaseObject?.ToString() ?? string.Empty;
-    }
-
-    private static (int ExitCode, string StdOut, string StdErr) RunWindowsPowerShell(string scriptPath)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe"),
-            Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var proc = Process.Start(psi)!;
-        var outTask = proc.StandardOutput.ReadToEndAsync();
-        var errTask = proc.StandardError.ReadToEndAsync();
-        if (!proc.WaitForExit(60_000))
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { }
-            Assert.Fail("Windows PowerShell timed out after 60 seconds.");
-        }
-
-        return (proc.ExitCode, outTask.GetAwaiter().GetResult(), errTask.GetAwaiter().GetResult());
-    }
-
     [Theory]
     [InlineData("Cost $(1 + )", "Cost $(1 + )")]
     [InlineData("Note $(1, )", "Note $(1, )")]
@@ -62,7 +24,7 @@ public class ScriptGenerationImprovementTests
         const string setup = "$adtSession = @{ DirFiles = 'C:\\Pkg' }";
 
         var quoted = Ps.Quote(input);
-        var doubleQuoted = Ps.DoubleQuote(input);
+        var doubleQuoted = Ps.DoubleQuote(input, literal: false);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(quoted));
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(doubleQuoted));
         Assert.Equal(expected, EvaluatePowerShellExpression(quoted, setup));
@@ -309,7 +271,7 @@ public class ScriptGenerationImprovementTests
         }
 
         using var folder = TestPaths.Temp();
-        var subDir = Directory.CreateDirectory(Path.Combine(folder, "SubFolder")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "SubFolder"));
         var unversionedFile = Path.Combine(folder, "plain.txt");
         File.WriteAllText(unversionedFile, "hello");
 
@@ -428,10 +390,7 @@ public class ScriptGenerationImprovementTests
         {
             var resultFile = Path.Combine(folder, $"res-{Guid.NewGuid():N}.json");
             var state = InitialSessionState.CreateDefault2();
-            if (OperatingSystem.IsWindows())
-            {
-                state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-            }
+            state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
 
             using var ps = PowerShell.Create(state);
             ps.AddScript($$"""

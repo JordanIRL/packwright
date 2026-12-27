@@ -167,8 +167,6 @@ public static class Ps
         return sb.ToString();
     }
 
-    public static string DoubleQuote(string value) => DoubleQuote(value, literal: false);
-
     /// <summary>
     /// A double-quoted string. Backticks and double quotes are always escaped so user text cannot break out of the
     /// string or trigger unintended escape sequences. With <paramref name="literal"/>, every <c>$</c> is also escaped

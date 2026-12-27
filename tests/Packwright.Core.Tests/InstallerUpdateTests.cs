@@ -47,7 +47,7 @@ public class InstallerUpdateTests
         var code = file.Analysis!.ProductCode;
 
         Assert.Equal(saved, ProjectSerializer.Serialize(current));
-        Assert.False(update.HasWarnings);
+        Assert.Empty(update.Warnings);
         Assert.Equal(3, update.StepsChanged);
         Assert.Equal(1, update.RulesChanged);
         Assert.Equal("Managed Agent", result.App.Name);
@@ -164,7 +164,7 @@ public class InstallerUpdateTests
         Assert.Equal("/remove", result.Uninstall.Main[0].Get("ArgumentList"));
         Assert.Equal("user", result.Intune.InstallExperience);
         Assert.Equal(DetectionKind.UninstallEntry, Assert.Single(result.Detection.Rules).Kind);
-        Assert.True(update.HasWarnings);
+        Assert.NotEmpty(update.Warnings);
         Assert.True(result.Files[0].Analysis is { Help: null, Winget: null, Options: null, InstalledApp: null });
     }
 
@@ -252,7 +252,7 @@ public class InstallerUpdateTests
         current.Detection.Rules[0].Script += "# custom";
         var custom = InstallerUpdate.Preview(current, "2.msix", fresh);
         Assert.Equal(current.Detection.Rules[0].Script, custom.Updated.Detection.Rules[0].Script);
-        Assert.True(custom.HasWarnings);
+        Assert.NotEmpty(custom.Warnings);
         fresh.PackagePublisher = "CN=Someone else";
         Assert.Throws<InvalidOperationException>(() => InstallerUpdate.Preview(current, "2.msix", fresh));
     }

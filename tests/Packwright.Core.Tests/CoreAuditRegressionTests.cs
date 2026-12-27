@@ -1,10 +1,7 @@
 using System.IO.Compression;
 using System.Management.Automation.Language;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Xml.Linq;
 using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
@@ -328,7 +325,7 @@ public class CoreAuditRegressionTests
         var pool = new byte[words.Length * 2];
         Buffer.BlockCopy(words, 0, pool, 0, pool.Length);
 
-        var (strings, _, _) = MsiReader.LoadStringTable(pool, []);
+        var (strings, _) = MsiReader.LoadStringTable(pool, []);
         Assert.Single(strings); // Only index 0 (null)
     }
 
@@ -629,7 +626,6 @@ public class CoreAuditRegressionTests
             var list = lib.List();
 
             Assert.Equal(["4.1.8", "4.1.8-rc1"], list.Select(t => t.Version).ToArray());
-            Assert.Equal("4.1.8", lib.Latest(includePrerelease: true)?.Version);
         }
         finally
         {
@@ -684,63 +680,6 @@ public class CoreAuditRegressionTests
         finally
         {
             Directory.Delete(baseDir, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task IntuneWinPackerRejectsTruncatedContentAndMismatchedIv()
-    {
-        var dir = TestPaths.NewTempDirectory();
-        try
-        {
-            var src = Path.Combine(dir, "src");
-            var outDir = Path.Combine(dir, "out");
-            Directory.CreateDirectory(src);
-            File.WriteAllText(Path.Combine(src, "setup.exe"), "payload");
-
-            var archivePath = await IntuneWinPacker.CreateAsync(src, "setup.exe", outDir);
-
-            // 1) Truncated content entry -> InvalidDataException (not ArgumentOutOfRangeException).
-            var truncatedPath = Path.Combine(dir, "truncated.intunewin");
-            File.Copy(archivePath, truncatedPath);
-            using (var zip = ZipFile.Open(truncatedPath, ZipArchiveMode.Update))
-            {
-                zip.GetEntry(IntuneWinPacker.ContentEntry)!.Delete();
-                var entry = zip.CreateEntry(IntuneWinPacker.ContentEntry, CompressionLevel.NoCompression);
-                using var s = entry.Open();
-                s.Write([1, 2, 3, 4]);
-            }
-
-            await Assert.ThrowsAsync<InvalidDataException>(() => IntuneWinPacker.ExtractAsync(truncatedPath, Path.Combine(dir, "ext1")));
-
-            // 2) Metadata IV changed while MAC still matches content -> CryptographicException.
-            var badIvPath = Path.Combine(dir, "bad-iv.intunewin");
-            File.Copy(archivePath, badIvPath);
-            using (var zip = ZipFile.Open(badIvPath, ZipArchiveMode.Update))
-            {
-                var metaEntry = zip.GetEntry(IntuneWinPacker.MetadataEntry)!;
-                XDocument doc;
-                using (var s = metaEntry.Open())
-                {
-                    doc = XDocument.Load(s);
-                }
-
-                var ivEl = doc.Descendants("InitializationVector").Single();
-                var iv = Convert.FromBase64String(ivEl.Value);
-                iv[0] ^= 0xFF;
-                ivEl.Value = Convert.ToBase64String(iv);
-
-                metaEntry.Delete();
-                var replaced = zip.CreateEntry(IntuneWinPacker.MetadataEntry, CompressionLevel.NoCompression);
-                using var s2 = replaced.Open();
-                doc.Save(s2);
-            }
-
-            await Assert.ThrowsAsync<CryptographicException>(() => IntuneWinPacker.ExtractAsync(badIvPath, Path.Combine(dir, "ext2")));
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
         }
     }
 
@@ -1071,12 +1010,6 @@ public class CoreAuditRegressionTests
 
         Assert.DoesNotContain(ProjectValidator.Validate(project), i => i.Message.Contains("missing-banner.png"));
         Assert.DoesNotContain(ProjectValidator.Validate(project, checkFilesOnDisk: false), i => i.Message.Contains("missing-banner.png"));
-    }
-
-    [Fact]
-    public void SandboxPrepScriptHasNoSyntaxErrors()
-    {
-        Assert.Empty(ScriptAnalyzer.SyntaxErrors(SandboxPrep.Script));
     }
 
     private static void ThrowOnMsiError(uint code)

@@ -8,7 +8,6 @@ using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
-using Xunit;
 
 namespace Packwright.Core.Tests;
 
@@ -130,7 +129,7 @@ public class DetectionTests
         Assert.Equal(ComparisonOperator.GreaterThanOrEqual, fill.Rule.Operator);
         Assert.Contains("packed inside ContosoWorkspace-4.2.0-setup.exe", fill.Source);
         Assert.Contains("one part of the app", fill.Caution);
-        Assert.True(Assert.Single(DetectionSuggestions.MsiCandidates(project)).IsPacked);
+        Assert.Contains("packed inside", Assert.Single(DetectionSuggestions.MsiCandidates(project)).Source);
     }
 
     [Fact]

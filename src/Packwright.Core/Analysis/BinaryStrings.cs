@@ -20,9 +20,7 @@ public sealed class BinaryStrings
     /// <summary>Strings of native code and data, UTF-16 and single-byte, in file order.</summary>
     public List<string> Native { get; } = [];
 
-    public bool IsDotNet => Literals.Count > 0 || Identifiers.Count > 0;
-
-    public static BinaryStrings Read(ReadOnlySpan<byte> data, int minimumLength = 3)
+    public static BinaryStrings Read(ReadOnlySpan<byte> data)
     {
         var result = new BinaryStrings();
         try
@@ -34,11 +32,11 @@ public sealed class BinaryStrings
             // Not a well-formed assembly; the plain strings below still apply.
         }
 
-        result.ReadNative(data, minimumLength);
+        result.ReadNative(data);
         return result;
     }
 
-    private void ReadNative(ReadOnlySpan<byte> data, int minimumLength)
+    private void ReadNative(ReadOnlySpan<byte> data)
     {
         var builder = new StringBuilder();
         var all = new List<(int Position, string Text)>();
@@ -63,7 +61,7 @@ public sealed class BinaryStrings
                     continue;
                 }
 
-                if (builder.Length >= minimumLength && c == 0 && data[i + 1] == 0)
+                if (builder.Length >= 3 && c == 0 && data[i + 1] == 0)
                 {
                     found.Add((start, builder.ToString()));
                 }
@@ -91,7 +89,7 @@ public sealed class BinaryStrings
                 continue;
             }
 
-            if (builder.Length >= Math.Max(4, minimumLength) && c == 0)
+            if (builder.Length >= 4 && c == 0)
             {
                 all.Add((asciiStart, builder.ToString()));
             }

@@ -16,7 +16,7 @@ internal static class SevenZipHeader
     {
         try
         {
-            var start = Read(archive, 0, 32);
+            var start = UntrustedData.ReadAt(archive, 0, 32);
             var offset = BitConverter.ToInt64(start, 12);
             var size = BitConverter.ToInt64(start, 20);
             if (offset < 0 || size is <= 0 or > MaxHeaderBytes || offset > archive.Length - 32 - size)
@@ -24,7 +24,7 @@ internal static class SevenZipHeader
                 return false;
             }
 
-            var header = Read(archive, 32 + offset, (int)size);
+            var header = UntrustedData.ReadAt(archive, 32 + offset, (int)size);
             for (var packed = 0; packed < 3 && header.Length > 0 && header[0] == 0x17; packed++)
             {
                 header = new Reader(header, 1).Unpack(archive);
@@ -36,14 +36,6 @@ internal static class SevenZipHeader
         {
             return false;
         }
-    }
-
-    private static byte[] Read(Stream stream, long at, int count)
-    {
-        var data = new byte[count];
-        stream.Position = at;
-        stream.ReadExactly(data);
-        return data;
     }
 
     private sealed class Reader(byte[] data, int position)
@@ -68,7 +60,7 @@ internal static class SevenZipHeader
 
             if (folder.Method is [0])
             {
-                return Read(archive, 32 + _packedAt, (int)Math.Min(packed, unpacked));
+                return UntrustedData.ReadAt(archive, 32 + _packedAt, (int)Math.Min(packed, unpacked));
             }
 
             if (folder.Method is not [3, 1, 1] || folder.Settings.Length != 5)

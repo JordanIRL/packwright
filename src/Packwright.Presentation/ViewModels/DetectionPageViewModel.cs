@@ -90,11 +90,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public bool HasRules => Rules.Count > 0;
 
-    /// <summary>Several rules, all of which must match. Shown as a list; with one rule the list is left out.</summary>
-    public bool HasSeveralRules => Rules.Count > 1;
-
-    public bool ShowsRuleList => HasRules;
-
     /// <summary>Intune takes either one script or a set of manual rules, so a script can't be combined with other rules.</summary>
     public bool CanAddAnotherRule => !Rules.Any(r => r.Rule.IsScriptBased);
 
@@ -106,10 +101,8 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     public bool HasIssues => Issues.Count > 0;
 
-    public bool HasScriptPreview => ScriptPreview.Length > 0;
-
     /// <summary>The script Packwright writes for an Installed apps entry, shown inside a collapsible section.</summary>
-    public bool ShowsScriptPreview => HasScriptPreview;
+    public bool ShowsScriptPreview => ScriptPreview.Length > 0;
 
     public bool HasHardwareRequirements =>
         Requirements.MinimumFreeDiskSpaceMB.HasValue
@@ -219,7 +212,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
     partial void OnScriptPreviewChanged(string value)
     {
-        OnPropertyChanged(nameof(HasScriptPreview));
         OnPropertyChanged(nameof(ShowsScriptPreview));
     }
 
@@ -363,8 +355,6 @@ public sealed partial class DetectionPageViewModel : PageViewModel
 
         ScriptPreview = DetectionScriptGenerator.ForProject(_session.Project) is { } script && Rules.Any(r => r.Rule.Kind == DetectionKind.UninstallEntry) ? script : string.Empty;
         OnPropertyChanged(nameof(HasRules));
-        OnPropertyChanged(nameof(HasSeveralRules));
-        OnPropertyChanged(nameof(ShowsRuleList));
         OnPropertyChanged(nameof(CanAddAnotherRule));
         OnPropertyChanged(nameof(RulesHelp));
         AddAnotherRuleCommand.NotifyCanExecuteChanged();
@@ -395,7 +385,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
             _quiet--;
         }
 
-        OnPropertyChanged(nameof(ShowsRuleList));
+        OnPropertyChanged(nameof(HasRules));
     }
 
     private void RefreshMsiCandidates()

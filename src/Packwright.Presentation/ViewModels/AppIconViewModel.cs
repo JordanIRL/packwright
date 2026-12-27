@@ -41,11 +41,6 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial bool HasEffectiveIcon { get; private set; }
 
-    [ObservableProperty] public partial bool IsUsingDefaultLogo { get; private set; }
-
-    /// <summary>True when the icon in use is the one Packwright found in the installer.</summary>
-    [ObservableProperty] public partial bool IsFromInstaller { get; private set; }
-
     /// <summary>True when the package has an installer to take the icon from, and doesn't use that icon now.</summary>
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(UseInstallerIconCommand))]
     public partial bool CanUseInstallerIcon { get; private set; }
@@ -55,8 +50,6 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
 
     public string InstallerIconLabel => IsReadingInstaller ? "Reading the installer…" : "Use installer's icon";
 
-    [ObservableProperty] public partial bool IsMissing { get; private set; }
-
     [ObservableProperty] public partial bool HasProblem { get; private set; }
 
     [ObservableProperty] public partial bool HasPreview { get; private set; }
@@ -64,8 +57,6 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string PreviewPath { get; private set; } = string.Empty;
 
     [ObservableProperty] public partial long PreviewStamp { get; private set; }
-
-    [ObservableProperty] public partial string FileName { get; private set; } = string.Empty;
 
     [ObservableProperty] public partial string FullPath { get; private set; } = string.Empty;
 
@@ -141,15 +132,11 @@ public sealed partial class AppIconViewModel : ObservableObject, IDisposable
         _lastStamp = stamp;
 
         HasIcon = hasOwnIcon;
-        IsFromInstaller = fromInstaller;
         HasEffectiveIcon = hasEffective;
-        IsUsingDefaultLogo = usingDefault && !hasProblem;
-        IsMissing = missing;
         HasProblem = hasProblem;
         HasPreview = hasPreview;
         PreviewPath = hasPreview ? fullPath : string.Empty;
         PreviewStamp = stamp;
-        FileName = fileName;
         FullPath = fromInstaller ? string.Empty : fullPath;
         BrowseLabel = hasOwnIcon ? "Change" : "Choose image";
         StatusText = hasOwnIcon

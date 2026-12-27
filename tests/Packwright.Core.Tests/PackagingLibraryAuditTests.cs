@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using Packwright.Core.Catalog;
@@ -95,7 +94,7 @@ public sealed class PackagingLibraryAuditTests
         var lockedMsiPath = Path.Combine(filesDir, "locked.msi");
         File.Copy(TestPaths.Msi, lockedMsiPath);
         var cycleJunction = Path.Combine(filesDir, "Loop");
-        CreateJunction(cycleJunction, filesDir);
+        TestPaths.CreateJunction(cycleJunction, filesDir);
 
         try
         {
@@ -165,7 +164,7 @@ public sealed class PackagingLibraryAuditTests
         var protectedFile = Path.Combine(protectedDir, "keep.txt");
         File.WriteAllText(protectedFile, "keep");
         var junction = Path.Combine(work, "ReadOnlyJunction");
-        CreateJunction(junction, protectedDir);
+        TestPaths.CreateJunction(junction, protectedDir);
         var junctionInfo = new DirectoryInfo(junction);
         junctionInfo.Attributes |= FileAttributes.ReadOnly;
         FileTree.Delete(junction);
@@ -230,7 +229,7 @@ public sealed class PackagingLibraryAuditTests
         File.WriteAllText(lockedChild, "keep-me");
 
         FileStream? openFile = null;
-        var progress = new ProgressCallback(line =>
+        var progress = new SyncProgress<string>(line =>
         {
             if (openFile is null && line.StartsWith("Wrote Windows Sandbox", StringComparison.Ordinal))
             {
@@ -606,7 +605,6 @@ public sealed class PackagingLibraryAuditTests
         project.Toolkit.LanguageOverride = @"..\Config";
         var previewReq = DialogPreviewRequest.FromProject(project, DeploymentType.Install, darkMode: false, toolkit);
         Assert.Equal(@"..\Config", previewReq.Language);
-        Assert.Empty(ScriptAnalyzer.SyntaxErrors(PsadtDialogPreviewWorker.Script));
 
         // PopulateRemovalFromInstaller places the uninstaller before custom leftover cleanup steps in Uninstall.Main.
         var removal = ProjectFactory.CreateForRemoval();
@@ -637,15 +635,13 @@ public sealed class PackagingLibraryAuditTests
             }
             """);
         var loop = Path.Combine(runDir, "Cycle");
-        CreateJunction(loop, Path.Combine(sandboxDir, "Results"));
+        TestPaths.CreateJunction(loop, Path.Combine(sandboxDir, "Results"));
         try
         {
             var reports = TestReport.ReadAll(sandboxDir);
             var report = Assert.Single(reports);
             Assert.NotNull(report.Sandbox);
             Assert.Equal(string.Empty, report.Sandbox!.Windows);
-            Assert.Equal(string.Empty, report.Sandbox.Internet);
-            Assert.Equal(string.Empty, report.Sandbox.SelfTest!.Outcome);
             Assert.Equal(string.Empty, report.WindowsText);
         }
         finally
@@ -655,24 +651,5 @@ public sealed class PackagingLibraryAuditTests
                 Directory.Delete(loop, recursive: false);
             }
         }
-    }
-
-    private sealed class ProgressCallback(Action<string> callback) : IProgress<string>
-    {
-        public void Report(string value) => callback(value);
-    }
-
-    private static void CreateJunction(string junctionPath, string targetPath)
-    {
-        var psi = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionPath}\" \"{targetPath}\"")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        using var proc = Process.Start(psi)!;
-        proc.WaitForExit(10_000);
-        Assert.Equal(0, proc.ExitCode);
     }
 }

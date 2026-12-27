@@ -113,26 +113,27 @@ internal sealed class AppHarness : IDisposable
             },
             CancellationToken.None, TaskCreationOptions.HideScheduler, _turns);
     }
+}
 
-    private sealed class QuietPlatform : UiPlatform
+/// <summary>A window's platform without a window: posts run at once, and timers never fire.</summary>
+internal sealed class QuietPlatform : UiPlatform
+{
+    public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new NoTimer();
+
+    public override void Post(Action action) => action();
+
+    public override void ApplyTheme(string theme)
     {
-        public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new NoTimer();
+    }
 
-        public override void Post(Action action) => action();
-
-        public override void ApplyTheme(string theme)
+    private sealed class NoTimer : IUiTimer
+    {
+        public void Start()
         {
         }
 
-        private sealed class NoTimer : IUiTimer
+        public void Stop()
         {
-            public void Start()
-            {
-            }
-
-            public void Stop()
-            {
-            }
         }
     }
 }

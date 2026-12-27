@@ -459,7 +459,7 @@ public static class InstallerAnalyzer
     private static string Clean(string value) => value.Replace("\0", string.Empty).Trim();
 
     private static string FixedVersion(Version? version) =>
-        version is null || (version.Major == 0 && version.Minor == 0 && version.Build <= 0 && version.Revision <= 0)
+        version is null || PeInfo.IsZeroVersion(version)
             ? string.Empty
             : version.ToString();
 

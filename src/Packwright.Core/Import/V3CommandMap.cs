@@ -134,7 +134,7 @@ public static partial class V3CommandMap
         [
             ("Exit-Script", "Close-ADTSession"), ("Invoke-HKCURegistrySettingsForAllUsers", "Invoke-ADTAllUsersRegistryAction"),
             ("Get-FreeDiskSpace", "Get-ADTFreeDiskSpace"), ("Remove-InvalidFileNameChars", "Remove-ADTInvalidFileNameChars"),
-            ("Get-InstalledApplication", "Get-ADTApplication"), ("Get-FileVersion", "Get-ADTFileVersion"), ("Get-UserProfiles", "Get-ADTUserProfiles"),
+            ("Get-FileVersion", "Get-ADTFileVersion"), ("Get-UserProfiles", "Get-ADTUserProfiles"),
             ("Update-SessionEnvironmentVariables", "Update-ADTEnvironmentPsProvider"), ("Get-WindowTitle", "Get-ADTWindowTitle"),
             ("Copy-ContentToCache", "Copy-ADTContentToCache"), ("Remove-ContentFromCache", "Remove-ADTContentFromCache"),
             ("Test-NetworkConnection", "Test-ADTNetworkConnection"), ("Get-LoggedOnUser", "Get-ADTLoggedOnUser"), ("Get-IniValue", "Get-ADTIniValue"),
@@ -159,10 +159,7 @@ public static partial class V3CommandMap
         };
         foreach (var (v3, v4) in renamed)
         {
-            if (!map.ContainsKey(v3))
-            {
-                map[v3] = new Mapping(v4, new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["ContinueOnError"] = null }, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ContinueOnError" }, carriedOn.Contains(v3));
-            }
+            map[v3] = new Mapping(v4, new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["ContinueOnError"] = null }, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ContinueOnError" }, carriedOn.Contains(v3));
         }
 
         return map;

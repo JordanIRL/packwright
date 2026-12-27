@@ -269,7 +269,7 @@ public sealed class TemplateWorkflowTests : IDisposable
         // The default is remembered for the next start of the app, and can be cleared.
         Assert.Equal(row.Template.Id.ToString("N"), AppSettings.Load(_work).DefaultTemplateId);
         _vm.Templates.Rows.Single().ClearDefaultCommand.Execute(null);
-        Assert.False(_vm.Templates.HasChoice);
+        Assert.Empty(_vm.Templates.SelectedChoice.Value);
         Assert.Empty(AppSettings.Load(_work).DefaultTemplateId);
     }
 
@@ -313,7 +313,8 @@ public sealed class TemplateWorkflowTests : IDisposable
         await _vm.Home.OpenDroppedAsync(TestPaths.NsisExe);
         Assert.Contains("\"Short-lived\"", _dialogs.Asked[^1].Message);
         Assert.Same(session, _vm.Session);
-        Assert.False(_vm.Templates.HasTemplates || _vm.Templates.HasChoice);
+        Assert.False(_vm.Templates.HasTemplates);
+        Assert.Empty(_vm.Templates.SelectedChoice.Value);
 
         // A damaged file says what's wrong, and starting without it works.
         row = await SaveTemplateAsync("Damaged");

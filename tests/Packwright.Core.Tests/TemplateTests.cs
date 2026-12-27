@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Packwright.Core.Library;
 using Packwright.Core.Models;
@@ -176,7 +175,7 @@ public sealed class TemplateTests
     [Fact]
     public void OnlyTheChosenGroupsChangeInAnUnrelatedPackage()
     {
-        var template = PackageTemplate.Capture(Customised(), [TemplateSection.Branding, TemplateSection.Restart]);
+        var template = PackageTemplate.Capture(Customised()).Only([TemplateSection.Branding, TemplateSection.Restart]);
         var plain = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe, "Packaging team", "Fabrikam");
         var project = ProjectSerializer.Snapshot(plain);
         template.ApplyTo(project, "4.2.0");
@@ -234,7 +233,7 @@ public sealed class TemplateTests
         var before = project.Detection.Rules[0].Path;
         var user = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
         user.Intune.InstallExperience = "user";
-        PackageTemplate.Capture(user, [TemplateSection.InstallAccount]).ApplyTo(project, "4.1.8");
+        PackageTemplate.Capture(user).Only([TemplateSection.InstallAccount]).ApplyTo(project, "4.1.8");
 
         Assert.Equal("user", project.Intune.InstallExperience);
         Assert.False(project.App.RequireAdmin);
@@ -248,7 +247,7 @@ public sealed class TemplateTests
         var project = ProjectFactory.CreateEmpty();
         project.Toolkit.Extensions.Add("psappdeploytoolkit.contoso");
         project.Toolkit.Extensions.Add("PSAppDeployToolkit.Vpn");
-        var template = PackageTemplate.Capture(Customised(), [TemplateSection.Extensions]);
+        var template = PackageTemplate.Capture(Customised()).Only([TemplateSection.Extensions]);
         template.ApplyTo(project, "4.1.8");
         Assert.Equal(["psappdeploytoolkit.contoso", "PSAppDeployToolkit.Vpn"], project.Toolkit.Extensions);
 
@@ -452,7 +451,7 @@ public sealed class TemplateTests
     [InlineData("Contoso upgrade", "  ", true)]
     public void SearchFindsEveryWordInTheNameDescriptionOrGroups(string name, string query, bool found)
     {
-        var template = Named(PackageTemplate.Capture(Customised(), [TemplateSection.Logging]), name);
+        var template = Named(PackageTemplate.Capture(Customised()).Only([TemplateSection.Logging]), name);
         template.Description = name.Length == 0 ? "The Contoso upgrade" : string.Empty;
         Assert.Equal(found, template.Matches(query));
     }
@@ -481,7 +480,7 @@ public sealed class TemplateTests
         source.Toolkit.Extensions.Clear();
         source.Experience.InstallWelcome.Silent = false;
         var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
-        PackageTemplate.Capture(source, [TemplateSection.Prompts, TemplateSection.Branding, TemplateSection.Logging]).ApplyTo(project, "4.1.8");
+        PackageTemplate.Capture(source).Only([TemplateSection.Prompts, TemplateSection.Branding, TemplateSection.Logging]).ApplyTo(project, "4.1.8");
         ProjectSerializer.Save(project, Path.Combine(work, "Notes.pwproj"));
         var result = await PackageBuilder.BuildAsync(project, new BuildOptions { ToolkitPath = TestPaths.CreateToolkit(), OutputPath = Path.Combine(work, "Output") });
 

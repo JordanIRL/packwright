@@ -36,6 +36,29 @@ internal static class FileTree
         file.Delete();
     }
 
+    /// <summary>True when <paramref name="path"/> is somewhere below <paramref name="root"/>, and not the folder itself.</summary>
+    public static bool IsInside(string path, string root)
+    {
+        var parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        return full.StartsWith(parent, StringComparison.OrdinalIgnoreCase) && full.Length > parent.Length;
+    }
+
+    /// <summary>Deletes a folder if it can, and leaves what's in use.</summary>
+    public static void TryDelete(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder))
+            {
+                Delete(folder);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     /// <summary>Deletes a folder with everything in it. A linked folder goes without what it points to.</summary>
     public static void Delete(string folder)
     {

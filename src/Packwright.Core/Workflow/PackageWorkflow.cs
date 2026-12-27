@@ -29,27 +29,16 @@ public sealed class WorkflowState
     public bool ChangedSinceBuild { get; init; }
     public string RebuildReason { get; init; } = string.Empty;
     public int ErrorCount { get; init; }
-    public int WarningCount { get; init; }
     public IReadOnlyList<GuideStep> Steps { get; init; } = [];
 
     /// <summary>Resolve build errors before recommendations and unfinished steps.</summary>
     public GuideStep? Next => Steps.FirstOrDefault(s => s.Issue is not null)
         ?? Steps.FirstOrDefault(s => s.State == GuideState.Attention)
         ?? Steps.FirstOrDefault(s => s.State != GuideState.Done);
-
-    public string StageTitle => PackageWorkflow.StageTitle(Stage);
 }
 
 public static class PackageWorkflow
 {
-    public static string StageTitle(WorkflowStage stage) => stage switch
-    {
-        WorkflowStage.SettingUp => "Setting up",
-        WorkflowStage.ReadyToBuild => "Ready to build",
-        WorkflowStage.Built => "Built",
-        _ => "Tested",
-    };
-
     public static WorkflowState Evaluate(PackageProject project, IReadOnlyList<ValidationIssue> issues, string? sourceHash = null,
         CancellationToken ct = default)
     {
@@ -60,7 +49,6 @@ public static class PackageWorkflow
             {
                 Stage = errors.Count > 0 ? WorkflowStage.SettingUp : WorkflowStage.ReadyToBuild,
                 ErrorCount = errors.Count,
-                WarningCount = issues.Count(i => i.Severity == IssueSeverity.Warning),
                 Steps = [],
             };
         }
@@ -109,7 +97,6 @@ public static class PackageWorkflow
             ChangedSinceBuild = changedSinceBuild,
             RebuildReason = reason,
             ErrorCount = errors.Count,
-            WarningCount = issues.Count(i => i.Severity == IssueSeverity.Warning),
             Steps = steps,
         };
     }

@@ -33,7 +33,6 @@ public static class FileTypes
     public static readonly FileType Projects = new("Packwright projects", "*.pwproj");
     public static readonly FileType Scripts = new("Deployment scripts", "Invoke-AppDeployToolkit.ps1", "Deploy-Application.ps1", "*.ps1");
     public static readonly FileType PowerShell = new("PowerShell script", "*.ps1");
-    public static readonly FileType Zip = new("ZIP archives", "*.zip");
     public static readonly FileType ToolkitArchives = new("Toolkit archives", "*.zip", "*.7z");
     public static readonly FileType Images = new("Images", "*.png", "*.jpg", "*.jpeg");
     public static readonly FileType TaskbarIcons = new("Icons & images", "*.png", "*.jpg", "*.jpeg", "*.ico");

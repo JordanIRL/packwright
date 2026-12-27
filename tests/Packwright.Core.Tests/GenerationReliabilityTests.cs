@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Text;
@@ -9,39 +8,13 @@ using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Serialization;
 using Packwright.Core.Validation;
+using static Packwright.Core.Tests.PowerShellRunner;
 using static Packwright.Core.Tests.RemovalRemediationTests;
 
 namespace Packwright.Core.Tests;
 
 public class GenerationReliabilityTests
 {
-    private static string EvaluatePowerShellExpression(string expression, string setup = "")
-    {
-        using var ps = PowerShell.Create();
-        ps.AddScript("$ErrorActionPreference = 'Stop'\n" + setup + "\n" + expression);
-        var results = ps.Invoke();
-        Assert.False(ps.HadErrors, string.Join(Environment.NewLine, ps.Streams.Error.Select(e => e.ToString())));
-        return Assert.Single(results)?.BaseObject?.ToString() ?? string.Empty;
-    }
-
-    private static (int ExitCode, string StdOut, string StdErr) RunWindowsPowerShell(string scriptPath)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe"),
-            Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{scriptPath}\"",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var proc = Process.Start(psi)!;
-        var outTask = proc.StandardOutput.ReadToEndAsync();
-        var errTask = proc.StandardError.ReadToEndAsync();
-        Assert.True(proc.WaitForExit(60_000), "powershell.exe timed out.");
-        return (proc.ExitCode, outTask.GetAwaiter().GetResult(), errTask.GetAwaiter().GetResult());
-    }
-
     [Fact]
     public void LiteralMetadataWithDollarAndSubexpressionsNeverExpandsInGeneratedScript()
     {
@@ -127,7 +100,7 @@ public class GenerationReliabilityTests
         foreach (var (input, expected) in cases)
         {
             var quoted = Ps.Quote(input);
-            var doubleQuoted = Ps.DoubleQuote(input);
+            var doubleQuoted = Ps.DoubleQuote(input, literal: false);
             Assert.Empty(ScriptAnalyzer.SyntaxErrors(quoted));
             Assert.Empty(ScriptAnalyzer.SyntaxErrors(doubleQuoted));
             Assert.Equal(expected, EvaluatePowerShellExpression(quoted, setup));
@@ -151,7 +124,7 @@ public class GenerationReliabilityTests
         const string setup = "$var = 'VALUE'";
 
         var quoted = Ps.Quote(input);
-        var doubleQuoted = Ps.DoubleQuote(input);
+        var doubleQuoted = Ps.DoubleQuote(input, literal: false);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(quoted));
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(doubleQuoted));
         Assert.Equal(expected, EvaluatePowerShellExpression(quoted, setup));
@@ -394,8 +367,7 @@ public class GenerationReliabilityTests
         var testScript = DetectionTestGenerator.Script(project);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(testScript));
 
-        var tempDir = Path.Combine(Path.GetTempPath(), "Packwright-DetTest-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
+        var tempDir = TestPaths.NewTempDirectory();
         try
         {
             var utf8Bom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
@@ -503,8 +475,7 @@ public class GenerationReliabilityTests
             ["ProductCode"] = oldCode,
         }));
 
-        var tempDir = Path.Combine(Path.GetTempPath(), "Packwright-UpdTest-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
+        var tempDir = TestPaths.NewTempDirectory();
         try
         {
             var replacement = Path.Combine(tempDir, "ContosoAgent-3.0.0-x64.msi");
@@ -566,8 +537,7 @@ public class GenerationReliabilityTests
     [Fact]
     public void LiveMsiProgressHonoursDisableLoggingAndCustomMsiLoggingOptions()
     {
-        var tempDir = Path.Combine(Path.GetTempPath(), "Packwright-LiveLog-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
+        var tempDir = TestPaths.NewTempDirectory();
         try
         {
             var disabledLogDir = Path.Combine(tempDir, "should-not-be-created");

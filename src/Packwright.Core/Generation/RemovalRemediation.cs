@@ -5,9 +5,6 @@ using Packwright.Core.Packaging;
 
 namespace Packwright.Core.Generation;
 
-/// <summary>The folder and plan produced by exporting only the removal remediation.</summary>
-public sealed record RemediationExportResult(string Folder, RemovalPlan Plan);
-
 /// <summary>
 /// An Intune remediation that finds copies of the app on a PC and removes them: Detect.ps1 exits with 1 when it finds
 /// one, so Intune runs Remediate.ps1. Both run as System in 64-bit PowerShell, outside the toolkit.
@@ -48,9 +45,9 @@ public static class RemovalRemediation
     /// <summary>
     /// Generates and writes Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt to
     /// <paramref name="folder"/> without requiring PSAppDeployToolkit or a full package build. Scripts the project
-    /// wants signed are signed and checked before any file in the folder is replaced.
+    /// wants signed are signed and checked before any file in the folder is replaced. Returns the folder's full path.
     /// </summary>
-    public static RemediationExportResult Export(string folder, PackageProject project, TestReport? test = null, IScriptSigner? signer = null)
+    public static string Export(string folder, PackageProject project, TestReport? test = null, IScriptSigner? signer = null)
     {
         var plan = RemovalPlan.For(project, test);
         if (!plan.CanFind)
@@ -100,7 +97,7 @@ public static class RemovalRemediation
             }
         }
 
-        return new RemediationExportResult(target, plan);
+        return target;
     }
 
     /// <summary>Writes the four files to <paramref name="folder"/>.</summary>

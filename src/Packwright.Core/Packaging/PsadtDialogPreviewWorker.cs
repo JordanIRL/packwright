@@ -41,7 +41,6 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
-using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -135,7 +134,7 @@ public static class PackwrightPreviewWorker
         }
         engine.InitializeApplication(app);
 
-        WriteJson(serializer, new Dictionary<string, object> { { "ready", true }, { "layout", layout } });
+        WriteJson(serializer, new Dictionary<string, object> { { "ready", true } });
 
         var readerThread = new Thread(() =>
         {
@@ -158,11 +157,6 @@ public static class PackwrightPreviewWorker
                     }
 
                     if (request == null) continue;
-                    object cmdObj;
-                    if (request.TryGetValue("cmd", out cmdObj) && string.Equals(Convert.ToString(cmdObj), "exit", StringComparison.OrdinalIgnoreCase))
-                    {
-                        break;
-                    }
 
                     Dictionary<string, object> response = null;
                     try
@@ -263,7 +257,6 @@ public static class PackwrightPreviewWorker
         private readonly MethodInfo _inkoreSetRequestedThemeMethod;
 
         private readonly BitmapSource _genericAppIcon;
-        private string _appliedTheme = null;
 
         private const BindingFlags AllInstance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         private const BindingFlags AllStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
@@ -669,8 +662,6 @@ public static class PackwrightPreviewWorker
                     _inkoreAppThemeProp.SetValue(currentMgr, appTheme);
                 }
             }
-
-            _appliedTheme = themeName;
         }
 
         private void ApplyThemeToDialog(Window dialog, string themeName)

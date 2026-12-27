@@ -14,8 +14,8 @@
     <ScrollViewer>
         <StackPanel Margin="28,16,28,36" MaxWidth="1220" HorizontalAlignment="Stretch" Spacing="16">
 
-            <ItemsControl ItemsSource="{x:Bind IssuesForSection(Vm.Issues, Vm.CompanyPortalIssues, Vm.RemediationIssues), Mode=OneWay}"
-                          Visibility="{x:Bind IssuesVisibilityForSection(Vm.HasIssues, Vm.HasCompanyPortalIssues, Vm.HasRemediationIssues), Mode=OneWay}">
+            <ItemsControl ItemsSource="{x:Bind IssuesForSection(Vm.CompanyPortalIssues, Vm.RemediationIssues), Mode=OneWay}"
+                          Visibility="{x:Bind IssuesVisibilityForSection(Vm.HasCompanyPortalIssues, Vm.HasRemediationIssues), Mode=OneWay}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Spacing="6" />

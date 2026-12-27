@@ -7,7 +7,7 @@ namespace Packwright.Core.Analysis;
 
 /// <summary>An MSI product code Packwright found for the app, and where it came from.</summary>
 /// <param name="FromCatalogue">The version is the winget catalogue's, which may differ from the one Windows Installer records.</param>
-public sealed record MsiProductCandidate(string ProductCode, string ProductName, string ProductVersion, string Source, bool IsPacked, bool FromCatalogue = false)
+public sealed record MsiProductCandidate(string ProductCode, string ProductName, string ProductVersion, string Source, bool FromCatalogue = false)
 {
     /// <summary>The code belongs to another version of the app than the installer's.</summary>
     public bool IsOtherVersion { get; init; }
@@ -109,9 +109,9 @@ public static partial class DetectionSuggestions
     private static partial Regex UserProfileFolder();
 
     /// <summary>The detection method that suits the project's installer best.</summary>
-    public static DetectionKind Recommended(PackageProject project) => Recommended(project, InstallerSwitches.MainInstaller(project));
+    public static DetectionKind Recommended(PackageProject project) => Recommended(InstallerSwitches.MainInstaller(project));
 
-    private static DetectionKind Recommended(PackageProject project, PackageFile? installer)
+    private static DetectionKind Recommended(PackageFile? installer)
     {
         var a = installer?.Analysis;
         if (a is null)
@@ -230,7 +230,7 @@ public static partial class DetectionSuggestions
             return null;
         }
 
-        var fill = Create(project, Recommended(project, installer), installer);
+        var fill = Create(project, Recommended(installer), installer);
         return fill.IsFilled ? fill : null;
     }
 
@@ -268,10 +268,10 @@ public static partial class DetectionSuggestions
             a.Reader == 0 ? ProjectFactory.EarlierProductName(a.EarlierName, a.EarlierVersion) + "*" : ProjectFactory.CleanProductName(a.BestName, string.Empty, a.BestVersion, a.Reader) + "*",
             .. a.Reader >= 2 ? [ProjectFactory.UninstallName(a.BestName, a.BestVersion, a.Reader).Name.TrimEnd('*') + "*"] : Array.Empty<string>(),
             .. a.InstalledApp is { DisplayName.Length: > 0 } seen ? [EarlierWildcard(seen.DisplayName, seen.DisplayVersion, a.Reader)] : Array.Empty<string>(),
-            .. a.Entry is { DisplayName.Length: > 0 } declared ? [EarlierWildcard(declared.DisplayName, FirstNonEmpty(declared.DisplayVersion, a.BestVersion), a.Reader)] : Array.Empty<string>(),
+            .. a.Entry is { DisplayName.Length: > 0 } declared ? [EarlierWildcard(declared.DisplayName, InstallerAnalysis.FirstNonEmpty(declared.DisplayVersion, a.BestVersion), a.Reader)] : Array.Empty<string>(),
             .. a.Winget is { DisplayName.Length: > 0 } w ? [EarlierWildcard(w.DisplayName, w.Version, a.Reader), EarlierWildcard(w.DisplayName, w.DisplayVersion, a.Reader)] : Array.Empty<string>(),
         ];
-        string[] versions = [current.MinimumVersion, FirstNonEmpty(a.InstalledApp?.DisplayVersion, project.App.Version, a.EarlierVersion)];
+        string[] versions = [current.MinimumVersion, InstallerAnalysis.FirstNonEmpty(a.InstalledApp?.DisplayVersion, project.App.Version, a.EarlierVersion)];
         return (from name in names.Distinct(StringComparer.OrdinalIgnoreCase)
                 from version in versions.Distinct(StringComparer.Ordinal)
                 select new DetectionRule { Kind = DetectionKind.UninstallEntry, DisplayName = name, PublisherFilter = current.PublisherFilter, MinimumVersion = version, Operator = ComparisonOperator.GreaterThanOrEqual })
@@ -331,7 +331,7 @@ public static partial class DetectionSuggestions
             Kind = DetectionKind.UninstallEntry,
             DisplayName = current.DisplayName,
             PublisherFilter = current.PublisherFilter,
-            MinimumVersion = FirstNonEmpty(a.InstalledApp?.DisplayVersion, project.App.Version, a.BestVersion),
+            MinimumVersion = InstallerAnalysis.FirstNonEmpty(a.InstalledApp?.DisplayVersion, project.App.Version, a.BestVersion),
             Operator = ComparisonOperator.GreaterThanOrEqual,
         };
     }
@@ -490,14 +490,14 @@ public static partial class DetectionSuggestions
         var main = installer?.Analysis;
         if (main is { Kind: InstallerKind.Msi })
         {
-            Add(new(main.ProductCode, main.ProductName, main.ProductVersion, $"Read from {FileName(installer!)}.", false));
+            Add(new(main.ProductCode, main.ProductName, main.ProductVersion, $"Read from {FileName(installer!)}."));
         }
 
         if (main is { Kind: InstallerKind.Msp, PatchTargets: { } targets })
         {
             foreach (var target in targets)
             {
-                Add(new(target, main.ProductName, main.ProductVersion, $"The product {FileName(installer!)} updates, and the version it brings.", false)
+                Add(new(target, main.ProductName, main.ProductVersion, $"The product {FileName(installer!)} updates, and the version it brings.")
                 {
                     Caution = targets.Count > 1 ? $"The patch updates {targets.Count} products. Check which one your devices have." : string.Empty,
                     VersionCaution = DetectionRules.IsVersion(main.ProductVersion) ? string.Empty : "Enter the version the patch brings. The product code alone also finds the app without the patch.",
@@ -507,12 +507,12 @@ public static partial class DetectionSuggestions
 
         if (main?.InstalledApp is { WindowsInstaller: true } seen)
         {
-            Add(new(seen.ProductCode, seen.DisplayName, seen.DisplayVersion, $"The Windows Sandbox check saw {installer!.FileName} install it as {seen.DisplayName}.", false));
+            Add(new(seen.ProductCode, seen.DisplayName, seen.DisplayVersion, $"The Windows Sandbox check saw {installer!.FileName} install it as {seen.DisplayName}."));
         }
 
         if (main?.Entry is { WindowsInstaller: true } declared)
         {
-            Add(new(declared.Key, declared.DisplayName, ShownVersion(main), $"The MSI {FileName(installer!)} installs, according to {declared.Source}.", false));
+            Add(new(declared.Key, declared.DisplayName, ShownVersion(main), $"The MSI {FileName(installer!)} installs, according to {declared.Source}."));
         }
 
         MsiProductCandidate? otherVersion = null;
@@ -520,7 +520,7 @@ public static partial class DetectionSuggestions
         {
             var name = string.IsNullOrWhiteSpace(w.DisplayName) ? project.App.DisplayTitle : w.DisplayName;
             var version = DetectionRules.IsVersion(w.DisplayVersion) ? w.DisplayVersion : w.Version;
-            var listed = new MsiProductCandidate(w.ProductCode, name, version, $"From the winget catalogue's entry for {w.Id} {w.Version}.", false, FromCatalogue: true);
+            var listed = new MsiProductCandidate(w.ProductCode, name, version, $"From the winget catalogue's entry for {w.Id} {w.Version}.", FromCatalogue: true);
             if (WingetCatalog.IsForInstaller(w, main))
             {
                 Add(listed with
@@ -549,7 +549,7 @@ public static partial class DetectionSuggestions
                 .ThenBy(m => m.ProductName.Length))
             {
                 var part = new MsiProductCandidate(msi.ProductCode, string.IsNullOrWhiteSpace(msi.ProductName) ? msi.File : msi.ProductName, msi.ProductVersion,
-                    $"Read from {msi.File}, which is packed inside {installer!.FileName}.", true);
+                    $"Read from {msi.File}, which is packed inside {installer!.FileName}.");
                 Add(part with
                 {
                     Caution = $"{installer.FileName} carries this MSI, but it may be one part of the app rather than the app itself. Check that {part.Title} is the name the app has in Installed apps.",
@@ -561,7 +561,7 @@ public static partial class DetectionSuggestions
         foreach (var file in project.Files.Where(f => f != installer && f.Analysis is { Kind: InstallerKind.Msi }))
         {
             var a = file.Analysis!;
-            var other = new MsiProductCandidate(a.ProductCode, a.ProductName, a.ProductVersion, $"Read from {FileName(file)}.", false);
+            var other = new MsiProductCandidate(a.ProductCode, a.ProductName, a.ProductVersion, $"Read from {FileName(file)}.");
             Add(other with
             {
                 Caution = installer is null ? string.Empty
@@ -629,7 +629,7 @@ public static partial class DetectionSuggestions
 
         if (a?.Entry is { DisplayName.Length: > 0 } declared)
         {
-            rule.DisplayName = WildcardName(declared.DisplayName, FirstNonEmpty(declared.DisplayVersion, a.BestVersion));
+            rule.DisplayName = WildcardName(declared.DisplayName, InstallerAnalysis.FirstNonEmpty(declared.DisplayVersion, a.BestVersion));
             return new DetectionFill
             {
                 Rule = rule,
@@ -741,7 +741,7 @@ public static partial class DetectionSuggestions
         string[] folders = !perUser ? [programs, PathName(app.Vendor), name]
             : a?.Framework == InstallerFramework.Squirrel ? [UserFolder, "AppData", "Local", name]
             : [UserFolder, "AppData", "Local", "Programs", name];
-        var appVersion = FirstNonEmpty(app.Version, a?.BestVersion);
+        var appVersion = InstallerAnalysis.FirstNonEmpty(app.Version, a?.BestVersion);
         var version = DetectionRules.WithoutTrailingZeros(appVersion);
         var hasVersion = DetectionRules.IsVersion(version);
         return new DetectionFill
@@ -764,7 +764,6 @@ public static partial class DetectionSuggestions
 
     private static DetectionFill RegistryRule(PackageProject project, PackageFile? installer)
     {
-        var app = project.App;
         var a = installer?.Analysis;
         var perUser = IsPerUser(project, a);
         DetectionFill Uninstall(string key, string source, string displayVersion, string note = NoVersion, string caution = "", bool use32BitView = false, bool isGuess = false, bool fromCatalogue = false)
@@ -918,7 +917,7 @@ public static partial class DetectionSuggestions
         { InstalledApp: { } seen } when !string.IsNullOrWhiteSpace(seen.DisplayVersion) => seen.DisplayVersion.Trim(),
         { Kind: InstallerKind.Msi } => a.ProductVersion.Trim(),
         { Entry: { } declared } when !string.IsNullOrWhiteSpace(declared.DisplayVersion) => declared.DisplayVersion.Trim(),
-        { Winget: { } w } when WingetCatalog.IsForInstaller(w, a) => FirstNonEmpty(w.DisplayVersion, w.ExactFile ? w.Version : string.Empty),
+        { Winget: { } w } when WingetCatalog.IsForInstaller(w, a) => InstallerAnalysis.FirstNonEmpty(w.DisplayVersion, w.ExactFile ? w.Version : string.Empty),
         _ => string.Empty,
     };
 
@@ -948,7 +947,7 @@ public static partial class DetectionSuggestions
     /// </summary>
     private static (string Version, string Note) AppVersion(PackageProject project, InstallerAnalysis? a)
     {
-        var version = FirstNonEmpty(project.App.Version, a?.BestVersion);
+        var version = InstallerAnalysis.FirstNonEmpty(project.App.Version, a?.BestVersion);
         if (version.Length == 0)
         {
             return (string.Empty, NoVersion);
@@ -1074,8 +1073,8 @@ public static partial class DetectionSuggestions
     /// <summary>True when the package installs for one user. An MSI's own scope decides where it installs, so it isn't guessed.</summary>
     private static bool IsPerUser(PackageProject project, InstallerAnalysis? a) => a?.Kind != InstallerKind.Msi && InstallsAsUser(project);
 
-    private static bool InstallsAsUser(PackageProject project) =>
-        string.Equals(project.Intune.InstallExperience.Trim(), "user", StringComparison.OrdinalIgnoreCase);
+    internal static bool InstallsAsUser(PackageProject project) =>
+        string.Equals(project.Intune.InstallExperience?.Trim(), "user", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsX86(InstallerAnalysis a) => string.Equals(a.Architecture, "x86", StringComparison.OrdinalIgnoreCase);
 
@@ -1090,8 +1089,6 @@ public static partial class DetectionSuggestions
     private static string Normalise(string code) => Guid.TryParse(code.Trim(), out var g) ? g.ToString("B").ToUpperInvariant() : code.Trim();
 
     private static bool SameCode(string a, string b) => string.Equals(Normalise(a), Normalise(b), StringComparison.OrdinalIgnoreCase);
-
-    private static string FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
 
     private static HashSet<string> Words(string text) =>
         Regex.Split(text.ToLowerInvariant(), @"[^a-z0-9]+").Where(w => w.Length > 1).ToHashSet();

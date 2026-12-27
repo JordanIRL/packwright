@@ -1,6 +1,6 @@
 # Packwright
 
-A desktop app (WinUI 3, .NET 10) that turns a Windows installer into a PSAppDeployToolkit 4.1 package and an `.intunewin` file. `README.md` describes the features as people see them.
+A desktop app (WinUI 3, .NET 10) that turns a Windows installer into a PSAppDeployToolkit 4 package and an `.intunewin` file. `README.md` describes the features as people see them.
 
 ## Build and test
 
@@ -9,7 +9,7 @@ dotnet build
 dotnet test
 ```
 
-Packwright is for 64-bit Windows (x64) only. Core, Presentation and Tests target `net10.0-windows`, and the WinUI app targets `net10.0-windows10.0.26100.0`, so build and test on Windows. One test runs generated PowerShell in Windows PowerShell.
+Packwright is for 64-bit Windows (x64) only. Core, Presentation and Tests target `net10.0-windows`, and the WinUI app targets `net10.0-windows10.0.26100.0`, so build and test on Windows. Several tests run generated PowerShell in Windows PowerShell.
 
 `.github/workflows/build.yml` runs the tests on Windows and builds `Packwright-win-x64.zip` for every pull request and every push to `main`. A push to `main` also replaces the `latest` release with the new build.
 
@@ -34,7 +34,7 @@ Commit every change to `main` and push it there. Don't work on other branches or
 - `src/Packwright.Core/Resources/psadt-commands-4.1.8.json` (140 KB) lists every toolkit command and parameter for `PsadtCommandCatalog`. Search it for the command name.
 - `tests/Packwright.Core.Tests/Fixtures` holds test installers, unmodified toolkit 4.1.8 and 3.10.2 files, winget manifests and a recorded Sandbox result. `Fixtures/README.md` says what each is and how it was made.
 - `docs/images` and `src/Packwright.WinUI/Assets` hold screenshots and icons.
-- `Import/Importer.cs`, `Catalog/StepCatalog.cs`, `Packaging/LeftoverAnalysis.cs`, `Generation/RemovalRemediation.cs` and `Analysis/InstallerOptions.cs` in Core are 40 to 77 KB each. Search for the member you need and read around it.
+- `Import/Importer.cs`, `Catalog/StepCatalog.cs`, `Packaging/LeftoverAnalysis.cs`, `Generation/RemovalRemediation.cs` and `Analysis/InstallerOptions.cs` in Core are 45 to 160 KB each. Search for the member you need and read around it.
 
 ## Conventions
 

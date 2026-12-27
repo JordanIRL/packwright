@@ -1,7 +1,5 @@
 using Packwright.App.Services;
 using Packwright.App.ViewModels;
-using Packwright.Core;
-using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -12,19 +10,6 @@ namespace Packwright.Core.Tests;
 [Collection("Presentation")]
 public sealed class PresentationReliabilityTests
 {
-    private sealed class TestUiPlatform : UiPlatform
-    {
-        public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new NoOpTimer();
-        public override void Post(Action action) => action();
-        public override void ApplyTheme(string theme) { }
-
-        private sealed class NoOpTimer : IUiTimer
-        {
-            public void Start() { }
-            public void Stop() { }
-        }
-    }
-
     private sealed class RecordingDialogs : IDialogs
     {
         public string? NextOpenFile { get; set; }
@@ -57,9 +42,8 @@ public sealed class PresentationReliabilityTests
 
     private static (string Work, ToolkitLibrary Library, AppSettings Settings, RecordingDialogs Dialogs, MainWindowViewModel Vm) CreateHarness(bool withToolkit = true)
     {
-        UiPlatform.Current = new TestUiPlatform();
-        var work = Path.Combine(Path.GetTempPath(), "pw-ui-rel-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
+        UiPlatform.Current = new QuietPlatform();
+        var work = TestPaths.NewTempDirectory();
         var library = new ToolkitLibrary(Path.Combine(work, "toolkits"));
         if (withToolkit)
         {
@@ -104,39 +88,8 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch (IOException)
-        {
-        }
-    }
-
-    private static void CreateToolkitFolder(string dir, string version, string prerelease)
-    {
-        var mod = Directory.CreateDirectory(Path.Combine(dir, "PSAppDeployToolkit")).FullName;
-        File.WriteAllBytes(Path.Combine(dir, "Invoke-AppDeployToolkit.exe"), [0x4D, 0x5A]);
-        var preLine = prerelease.Length > 0 ? $"Prerelease = '{prerelease}'" : "# Prerelease = ''";
-        File.WriteAllText(Path.Combine(mod, "PSAppDeployToolkit.psd1"), $$"""
-            @{
-                ModuleVersion = '{{version}}'
-                PrivateData = @{
-                    PSData = @{
-                        {{preLine}}
-                    }
-                }
-            }
-            """);
     }
 
     [Fact]
@@ -160,7 +113,7 @@ public sealed class PresentationReliabilityTests
         Assert.True(ColorText.TryParse("#abc", out a, out r, out g, out b));
         Assert.Equal((0xFF, 0xAA, 0xBB, 0xCC), (a, r, g, b));
 
-        Assert.True(ColorText.TryParse("CornflowerBlue", out a, out r, out g, out b));
+        Assert.True(ColorText.TryParse("CornflowerBlue", out a, out _, out _, out _));
         Assert.Equal(0xFF, a);
 
         Assert.False(ColorText.TryParse("", out _, out _, out _, out _));
@@ -196,15 +149,14 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
     [Fact]
     public void AppSettingsDefaultsBalloonNotificationsToTrueAndRoundTripsFalse()
     {
-        var work = Path.Combine(Path.GetTempPath(), "pw-balloon-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
+        var work = TestPaths.NewTempDirectory();
         try
         {
             var fresh = new AppSettings { StorageFolder = work, PersistChanges = true };
@@ -213,14 +165,6 @@ public sealed class PresentationReliabilityTests
             var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
             fresh.ApplyToNewPackage(project);
             Assert.True(project.Toolkit.BalloonNotifications);
-
-            UiPlatform.Current = new TestUiPlatform();
-            using var main = new MainWindowViewModel(new RecordingDialogs(), fresh, new ToolkitLibrary(Path.Combine(work, "tk")));
-            main.OpenSession(project, null);
-            main.GoToSection("overview");
-            var overview = Assert.IsType<OverviewPageViewModel>(main.CurrentPage);
-            Assert.False(overview.Application.HasCustomUiTimings);
-            Assert.Equal("Using toolkit defaults", overview.Application.UiTimingsSummary);
 
             // Setting false persists cleanly to JSON and applies false to new packages.
             fresh.DefaultBalloonNotifications = false;
@@ -239,7 +183,7 @@ public sealed class PresentationReliabilityTests
         }
         finally
         {
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -331,7 +275,7 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -399,7 +343,7 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -439,7 +383,7 @@ public sealed class PresentationReliabilityTests
             Assert.NotEmpty(recent.Modified);
 
             // ToolkitSettingsCommand selects the Toolkits tab even when Branding was active.
-            vm.SettingsPage.SelectBranding();
+            vm.SettingsPage.SelectedTab = SettingsTab.Branding;
             Assert.Equal(SettingsTab.Branding, vm.SettingsPage.SelectedTab);
             vm.Home.ToolkitSettingsCommand.Execute(null);
             Assert.Same(vm.SettingsPage, vm.CurrentPage);
@@ -472,7 +416,7 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -526,7 +470,7 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -560,14 +504,13 @@ public sealed class PresentationReliabilityTests
     [Fact]
     public void StepPaletteFilters42StepsOn41ToolkitAndRefreshesWhenDefaultToolkitChanges()
     {
-        var work = Path.Combine(Path.GetTempPath(), "pw-palette42-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
+        var work = TestPaths.NewTempDirectory();
         try
         {
-            UiPlatform.Current = new TestUiPlatform();
+            UiPlatform.Current = new QuietPlatform();
             var library = new ToolkitLibrary(Path.Combine(work, "toolkits"));
-            CreateToolkitFolder(Path.Combine(work, "src-418"), "4.1.8", string.Empty);
-            CreateToolkitFolder(Path.Combine(work, "src-420rc2"), "4.2.0", "rc2");
+            TestPaths.CreateToolkitFolder(Path.Combine(work, "src-418"), "4.1.8", string.Empty);
+            TestPaths.CreateToolkitFolder(Path.Combine(work, "src-420rc2"), "4.2.0", "rc2");
             library.Import(Path.Combine(work, "src-418"));
             library.Import(Path.Combine(work, "src-420rc2"));
 
@@ -608,7 +551,7 @@ public sealed class PresentationReliabilityTests
         }
         finally
         {
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -644,7 +587,7 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -667,12 +610,12 @@ public sealed class PresentationReliabilityTests
             Assert.Equal(OverviewTab.Extensions, overview.SelectedTab);
 
             // 2. IssueArea.Toolkit and Build.OpenToolkitSettingsCommand both select Settings -> Toolkits.
-            vm.SettingsPage.SelectBranding();
+            vm.SettingsPage.SelectedTab = SettingsTab.Branding;
             vm.GoTo(new ValidationIssue(IssueSeverity.Error, IssueArea.Toolkit, "Toolkit missing."));
             Assert.Same(vm.SettingsPage, vm.CurrentPage);
             Assert.Equal(SettingsTab.Toolkits, vm.SettingsPage.SelectedTab);
 
-            vm.SettingsPage.SelectDefaults();
+            vm.SettingsPage.SelectedTab = SettingsTab.Defaults;
             vm.GoToSection("build");
             var build = Assert.IsType<BuildPageViewModel>(vm.CurrentPage);
             build.OpenToolkitSettingsCommand.Execute(null);
@@ -755,7 +698,7 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 
@@ -798,7 +741,7 @@ public sealed class PresentationReliabilityTests
         finally
         {
             vm.Dispose();
-            TryDelete(work);
+            TestPaths.TryDeleteDirectory(work);
         }
     }
 }

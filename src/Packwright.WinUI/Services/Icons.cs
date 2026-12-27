@@ -18,7 +18,6 @@ public static class Icons
         ["box"] = 0xE7B8,
         ["braces"] = 0xE943,
         ["check"] = 0xE73E,
-        ["check-circle"] = 0xE930,
         ["chevron-down"] = 0xE70D,
         ["chevron-right"] = 0xE76C,
         ["chevron-up"] = 0xE70E,
@@ -35,7 +34,6 @@ public static class Icons
         ["copy-plus"] = 0xE8C8,
         ["disc"] = 0xE958,
         ["download"] = 0xE896,
-        ["error"] = 0xEA39,
         ["external-link"] = 0xE8A7,
         ["eye"] = 0xE7B3,
         ["file"] = 0xE8A5,
@@ -50,7 +48,6 @@ public static class Icons
         ["folder-plus"] = 0xE8F4,
         ["globe"] = 0xE774,
         ["hammer"] = 0xEC7A,
-        ["home"] = 0xE80F,
         ["house"] = 0xE80F,
         ["image"] = 0xE91B,
         ["info"] = 0xE946,
@@ -71,7 +68,6 @@ public static class Icons
         ["puzzle"] = 0xEA86,
         ["refresh"] = 0xE72C,
         ["refresh-cw"] = 0xE72C,
-        ["rocket"] = 0xE724,
         ["rotate-ccw"] = 0xE777,
         ["save"] = 0xE74E,
         ["scan-search"] = 0xE958,
@@ -81,17 +77,12 @@ public static class Icons
         ["shield"] = 0xEA18,
         ["shield-check"] = 0xEA18,
         ["sliders-horizontal"] = 0xE9E9,
-        ["sparkles"] = 0xE734,
-        ["stop"] = 0xE71A,
-        ["sun"] = 0xE706,
         ["template"] = 0xE8A4,
-        ["terminal"] = 0xE756,
         ["trash"] = 0xE74D,
         ["triangle-alert"] = 0xE7BA,
         ["upload"] = 0xE898,
         ["user"] = 0xE77B,
         ["users"] = 0xE716,
-        ["warning"] = 0xE7BA,
         ["wrench"] = 0xE90F,
         ["x"] = 0xE711,
     };
@@ -99,5 +90,5 @@ public static class Icons
     /// <summary>The glyph for an icon name, or a document glyph for names without one.</summary>
     public static string Glyph(string name) => ((char)(Codes.TryGetValue(name, out var code) ? code : 0xE8A5)).ToString();
 
-    public static FontIcon Create(string name, double size = 16) => new() { Glyph = Glyph(name), FontSize = size };
+    public static FontIcon Create(string name) => new() { Glyph = Glyph(name), FontSize = 16 };
 }

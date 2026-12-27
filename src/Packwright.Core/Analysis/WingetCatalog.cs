@@ -331,7 +331,7 @@ public static partial class WingetCatalog
 
                         // Custom switches only add to a silent install; on their own they don't make one.
                         finding.Silent = string.IsNullOrWhiteSpace(silent) ? string.Empty : $"{silent} {installer.Custom}".Trim();
-                        finding.ProductCode = FirstNonEmpty(installer.Entry?.ProductCode, installer.ProductCode);
+                        finding.ProductCode = InstallerAnalysis.FirstNonEmpty(installer.Entry?.ProductCode, installer.ProductCode);
                         finding.EntryInstallerType = installer.Entry?.InstallerType ?? string.Empty;
                         finding.DisplayName = installer.Entry?.DisplayName ?? string.Empty;
                         finding.DisplayVersion = installer.Entry?.DisplayVersion ?? string.Empty;
@@ -493,8 +493,6 @@ public static partial class WingetCatalog
     /// <summary>A version run together with the kind of processor, as in PowerShell 7-x64.</summary>
     [GeneratedRegex(@"^\d+(?:x64|x86|arm64|64bit|32bit)$")]
     private static partial Regex VersionWithProcessor();
-
-    private static string FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? string.Empty;
 
     /// <summary>True when the catalogue entry is a kind of installer whose switches apply to an EXE like this one.</summary>
     public static bool AppliesTo(WingetFinding finding) =>

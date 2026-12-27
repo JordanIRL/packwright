@@ -1,6 +1,5 @@
 using Packwright.App.Services;
 using Packwright.App.ViewModels;
-using Packwright.Core;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Import;
@@ -283,7 +282,7 @@ public class PsadtFeatureTests
         Assert.Equal("0xFF0F6CBD", fallbackOptional["UI.FluentAccentColorDark"]);
 
         // Round-trip config.psd1 import.
-        var dir = Path.Combine(Path.GetTempPath(), "packwright-cfg-" + Guid.NewGuid().ToString("N"));
+        var dir = TestPaths.NewTempDirectory();
         try
         {
             Directory.CreateDirectory(Path.Combine(dir, "Config"));
@@ -320,19 +319,19 @@ public class PsadtFeatureTests
     [Fact]
     public void PresentationViewModelsAdaptTidilyToToolkitVersionAndDarkPreview()
     {
-        UiPlatform.Current = new StubUiPlatform();
+        UiPlatform.Current = new QuietPlatform();
         var toolkit41 = new ToolkitInfo("4.1.8", TestPaths.ToolkitTemplate, IsPrerelease: false);
         var toolkit42 = new ToolkitInfo("4.2.0-rc2", TestPaths.ToolkitTemplate, IsPrerelease: true);
         ToolkitInfo? active = toolkit41;
 
-        var tkDir = Path.Combine(Path.GetTempPath(), "pw-tk-" + Guid.NewGuid().ToString("N"));
+        var tkDir = TestPaths.NewTempDirectory();
         try
         {
-            using var main = new MainWindowViewModel(new StubDialogs(), new AppSettings(), new ToolkitLibrary(tkDir));
+            using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, new AppSettings(), new ToolkitLibrary(tkDir));
             var project = ProjectFactory.CreateEmpty();
             var session = new ProjectSession(project, null, () => active);
             var appIcon = new AppIconViewModel(main, session);
-            using var appVm = new ApplicationPageViewModel(session, appIcon);
+            using var appVm = new ApplicationPageViewModel(session, appIcon, main);
 
             // Log layout combo maps cleanly to LogToSubfolder / LogToHierarchy.
             Assert.Equal("Flat", appVm.SelectedLogLayout.Value);
@@ -411,18 +410,17 @@ public class PsadtFeatureTests
     [Fact]
     public async Task CentralDefaultLogoAppliesAsFallbackAcrossUiPreviewAndBuilds()
     {
-        UiPlatform.Current = new StubUiPlatform();
-        var work = Path.Combine(Path.GetTempPath(), "pw-deflogo-" + Guid.NewGuid().ToString("N"));
+        UiPlatform.Current = new QuietPlatform();
+        var work = TestPaths.NewTempDirectory();
         try
         {
-            Directory.CreateDirectory(work);
             var defaultLogo = Path.Combine(work, "company-logo.png");
             var appLogo = Path.Combine(work, "app-specific.png");
             File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), defaultLogo);
             File.Copy(Path.Combine(TestPaths.ToolkitTemplate, "Assets", "AppIcon.png"), appLogo);
 
             var settings = new AppSettings { PersistChanges = false, DefaultLogoPath = defaultLogo };
-            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, new ToolkitLibrary(Path.Combine(work, "tk")));
             var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
             var session = new ProjectSession(project, null, () => null, () => settings.DefaultLogoPath);
             using var iconVm = new AppIconViewModel(main, session);
@@ -430,7 +428,6 @@ public class PsadtFeatureTests
             // Fallback active when app has no own icon.
             Assert.False(iconVm.HasIcon);
             Assert.True(iconVm.HasEffectiveIcon);
-            Assert.True(iconVm.IsUsingDefaultLogo);
             Assert.True(iconVm.HasPreview);
             Assert.Equal(defaultLogo, iconVm.PreviewPath);
             Assert.Contains("default", iconVm.StatusText, StringComparison.OrdinalIgnoreCase);
@@ -466,12 +463,12 @@ public class PsadtFeatureTests
             // Per-app icon overrides central default; clearing falls right back to central default.
             project.App.IconPath = appLogo;
             Assert.True(iconVm.HasIcon);
-            Assert.False(iconVm.IsUsingDefaultLogo);
+            Assert.Equal("app-specific.png", iconVm.StatusText);
             Assert.Equal(appLogo, iconVm.PreviewPath);
 
             project.App.IconPath = string.Empty;
             Assert.False(iconVm.HasIcon);
-            Assert.True(iconVm.IsUsingDefaultLogo);
+            Assert.Contains("(default logo)", iconVm.StatusText);
             Assert.Equal(defaultLogo, iconVm.PreviewPath);
         }
         finally
@@ -486,12 +483,12 @@ public class PsadtFeatureTests
     [Fact]
     public void SettingsDefaultsPersistAndApplyToNewPackages()
     {
-        UiPlatform.Current = new StubUiPlatform();
-        var work = Path.Combine(Path.GetTempPath(), "pw-settings-" + Guid.NewGuid().ToString("N"));
+        UiPlatform.Current = new QuietPlatform();
+        var work = TestPaths.NewTempDirectory();
         try
         {
             var settings = new AppSettings { StorageFolder = work, PersistChanges = true };
-            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, new ToolkitLibrary(Path.Combine(work, "tk")));
             var sp = main.SettingsPage;
 
             sp.Author = "Packaging Team";
@@ -538,12 +535,12 @@ public class PsadtFeatureTests
     [Fact]
     public void DiscoverabilityHelpersSummarizeStepOptionsConditionsPaletteAndFinishPreviews()
     {
-        UiPlatform.Current = new StubUiPlatform();
-        var work = Path.Combine(Path.GetTempPath(), "pw-disc-" + Guid.NewGuid().ToString("N"));
+        UiPlatform.Current = new QuietPlatform();
+        var work = TestPaths.NewTempDirectory();
         try
         {
             var toolkit42 = new ToolkitInfo("4.2.0-rc2", TestPaths.ToolkitTemplate, IsPrerelease: true);
-            using var main = new MainWindowViewModel(new StubDialogs(), new AppSettings { PersistChanges = false }, new ToolkitLibrary(work));
+            using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, new AppSettings { PersistChanges = false }, new ToolkitLibrary(work));
             var project = ProjectFactory.CreateEmpty();
             var session = new ProjectSession(project, null, () => toolkit42);
             var appIcon = new AppIconViewModel(main, session);
@@ -593,7 +590,7 @@ public class PsadtFeatureTests
     [Fact]
     public void StepRetriesEmitValidPowerShellLoopAndSummarizeClearly()
     {
-        UiPlatform.Current = new StubUiPlatform();
+        UiPlatform.Current = new QuietPlatform();
         var step = StepCatalog.Create("exe", new Dictionary<string, string>
         {
             ["FilePath"] = "setup.exe",
@@ -629,7 +626,7 @@ public class PsadtFeatureTests
     [Fact]
     public void NewConditionsGenerateRoundTripAndGateFocusModeToToolkit42()
     {
-        UiPlatform.Current = new StubUiPlatform();
+        UiPlatform.Current = new QuietPlatform();
         var project = ProjectFactory.CreateEmpty();
         project.App.Name = "CondApp";
         project.App.Vendor = "Contoso";
@@ -863,11 +860,10 @@ public class PsadtFeatureTests
     [Fact]
     public async Task ExtensionsAndSeparateDarkLogoBundleIntoPackageAndApplySettingsDefaultsWorks()
     {
-        UiPlatform.Current = new StubUiPlatform();
-        var work = Path.Combine(Path.GetTempPath(), "pw-ext-" + Guid.NewGuid().ToString("N"));
+        UiPlatform.Current = new QuietPlatform();
+        var work = TestPaths.NewTempDirectory();
         try
         {
-            Directory.CreateDirectory(work);
             var extSource = Path.Combine(work, "PSAppDeployToolkit.Company");
             Directory.CreateDirectory(extSource);
             File.WriteAllText(Path.Combine(extSource, "PSAppDeployToolkit.Company.psm1"), "function Write-CompanyNote { Write-ADTLogEntry -Message 'Hi' }\n");
@@ -894,12 +890,12 @@ public class PsadtFeatureTests
                 DefaultExtensions = ["PSAppDeployToolkit.Company"],
             };
 
-            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")), extLib);
+            using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, new ToolkitLibrary(Path.Combine(work, "tk")), extLib);
             var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
             main.OpenSession(project, null);
 
             // One-click Apply Settings defaults pulls Company, LogStyle, and DefaultExtensions into the open package.
-            main.ApplySettingsDefaultsCommand.Execute(null);
+            main.ApplySettingsDefaults();
             Assert.Equal("Fabrikam", project.Toolkit.CompanyName);
             Assert.Equal("Legacy", project.Toolkit.LogStyle);
             Assert.Contains("PSAppDeployToolkit.Company", project.Toolkit.Extensions);
@@ -952,7 +948,7 @@ public class PsadtFeatureTests
 
     private static PsadtCommandCatalog CreateCatalog42(out Action cleanup)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "packwright-cat42-" + Guid.NewGuid().ToString("N"));
+        var dir = TestPaths.NewTempDirectory();
         var modDir = Path.Combine(dir, "PSAppDeployToolkit");
         Directory.CreateDirectory(modDir);
         File.WriteAllText(Path.Combine(modDir, "PSAppDeployToolkit.psd1"), """
@@ -1052,12 +1048,12 @@ public class PsadtFeatureTests
     [Fact]
     public void FocusedTabsAndFluentOnlyUiWorkAcrossOverviewExperienceAndSettings()
     {
-        UiPlatform.Current = new StubUiPlatform();
-        var work = Path.Combine(Path.GetTempPath(), "pw-tabs-" + Guid.NewGuid().ToString("N"));
+        UiPlatform.Current = new QuietPlatform();
+        var work = TestPaths.NewTempDirectory();
         try
         {
             var settings = new AppSettings { StorageFolder = work, PersistChanges = false };
-            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, new ToolkitLibrary(Path.Combine(work, "tk")));
             main.OpenSession(ProjectFactory.CreateEmpty(), null);
             main.GoToSection("overview");
 
@@ -1081,9 +1077,9 @@ public class PsadtFeatureTests
             Assert.Equal(SettingsTab.Extensions, main.SettingsPage.SelectedTab);
             Assert.True(main.SettingsPage.IsExtensionsTab);
 
-            main.SettingsPage.SelectBranding();
+            main.SettingsPage.SelectedTab = SettingsTab.Branding;
             Assert.True(main.SettingsPage.IsBrandingTab);
-            main.SettingsPage.SelectDefaults();
+            main.SettingsPage.SelectedTab = SettingsTab.Defaults;
             Assert.True(main.SettingsPage.IsDefaultsTab);
             main.SettingsPage.SelectToolkits();
             Assert.True(main.SettingsPage.IsToolkitsTab);
@@ -1098,7 +1094,7 @@ public class PsadtFeatureTests
             Assert.True(exp.IsProgressTab);
             exp.SelectBranding();
             Assert.True(exp.IsBrandingTab);
-            exp.SelectMessages();
+            exp.SelectedTab = ExperienceTab.Messages;
             Assert.True(exp.IsMessagesTab);
 
             // Classic-only prompt icon option is removed from the step catalog.
@@ -1117,8 +1113,8 @@ public class PsadtFeatureTests
     [Fact]
     public async Task PackagesDefaultToIntuneDiagnosticsLogFolderAcrossBuildSandboxImportAndValidation()
     {
-        UiPlatform.Current = new StubUiPlatform();
-        var work = Path.Combine(Path.GetTempPath(), "pw-intunelog-" + Guid.NewGuid().ToString("N"));
+        UiPlatform.Current = new QuietPlatform();
+        var work = TestPaths.NewTempDirectory();
         var tk = TestPaths.CreateToolkit();
         try
         {
@@ -1185,9 +1181,9 @@ public class PsadtFeatureTests
                 ProjectValidator.Validate(project, checkFilesOnDisk: false, checkGeneratedScript: false),
                 i => i.Severity == IssueSeverity.Warning && i.Message.Contains("Intune diagnostics", StringComparison.OrdinalIgnoreCase));
 
-            // View model summaries and issue navigation point cleanly to Logging & toolkit.
+            // Issue navigation points cleanly to Logging & toolkit.
             var settings = new AppSettings { StorageFolder = work, PersistChanges = false };
-            using var main = new MainWindowViewModel(new StubDialogs(), settings, new ToolkitLibrary(Path.Combine(work, "tk")));
+            using var main = new MainWindowViewModel(new FakeDialogs { Answer = -1 }, settings, new ToolkitLibrary(Path.Combine(work, "tk")));
             project.Toolkit.LogPath = string.Empty;
             project.Toolkit.LogToHierarchy = false;
             main.OpenSession(project, null);
@@ -1195,14 +1191,6 @@ public class PsadtFeatureTests
             main.GoTo(subfolderWarning);
             var overview = Assert.IsType<OverviewPageViewModel>(main.CurrentPage);
             Assert.Equal(OverviewTab.Toolkit, overview.SelectedTab);
-            Assert.False(overview.Application.HasCustomLogging);
-            Assert.Equal("Intune diagnostics folder", overview.Application.LoggingSummary);
-
-            project.Toolkit.LogPath = ToolkitOptions.DefaultLogPath;
-            Assert.False(overview.Application.HasCustomLogging);
-            project.Toolkit.LogPath = @"C:\Logs\Custom";
-            Assert.True(overview.Application.HasCustomLogging);
-            Assert.Contains("Custom folder", overview.Application.LoggingSummary);
         }
         finally
         {
@@ -1216,31 +1204,5 @@ public class PsadtFeatureTests
                 Directory.Delete(tk, recursive: true);
             }
         }
-    }
-
-    private sealed class StubUiPlatform : UiPlatform
-    {
-        public override IUiTimer CreateTimer(TimeSpan interval, Action tick) => new StubTimer();
-        public override void Post(Action action) => action();
-        public override void ApplyTheme(string theme) { }
-
-        private sealed class StubTimer : IUiTimer
-        {
-            public void Start() { }
-            public void Stop() { }
-            public void Dispose() { }
-        }
-    }
-
-    private sealed class StubDialogs : IDialogs
-    {
-        public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult<string?>(null);
-        public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types) => Task.FromResult<string?>(null);
-        public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
-        public Task<int> AskAsync(string title, string message, params string[] buttons) => Task.FromResult(-1);
-        public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(false);
-        public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
-
-        public Task CopyTextAsync(string text) => Task.CompletedTask;
     }
 }

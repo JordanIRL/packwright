@@ -98,7 +98,7 @@ public static partial class InstallerContents
                 cab.Extract(
                     wanted.Contains,
                     entry => Kind(entry) == FileKind.Msi
-                        ? CreateTempFile(tempFolder, entry.Name)
+                        ? CreateTempFile(tempFolder)
                         : new MemoryStream((int)Math.Min(entry.Size, int.MaxValue)),
                     (entry, s) =>
                     {
@@ -296,7 +296,7 @@ public static partial class InstallerContents
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or ArgumentException or OpenMcdf.FileFormatException)
                 {
-                    finding.FilesRead.Remove(name);
+                    // A damaged MSI only means fewer options.
                 }
 
                 break;
@@ -394,7 +394,7 @@ public static partial class InstallerContents
         return pairs >= 8 && zeros * 4 >= pairs * 3 ? Encoding.Unicode.GetString(bytes, 0, bytes.Length & ~1) : Encoding.UTF8.GetString(bytes);
     }
 
-    private static FileStream CreateTempFile(string folder, string name)
+    private static FileStream CreateTempFile(string folder)
     {
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, Guid.NewGuid().ToString("N")[..12] + ".msi");

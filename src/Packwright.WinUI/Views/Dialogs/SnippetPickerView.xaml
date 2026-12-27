@@ -52,7 +52,7 @@
         <TextBlock Grid.Column="1" Style="{StaticResource CaptionStyle}" FontSize="12.5" Text="{x:Bind Vm.Details, Mode=OneWay}" TextWrapping="Wrap" MaxLines="3"
                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Visibility="{x:Bind local:Bind.Visible(Vm.HasDetails), Mode=OneWay}" />
         <Border Grid.Column="1" Grid.Row="1" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="{StaticResource ControlCornerRadius}">
-            <c:CodeView x:Name="Preview" Text="{x:Bind Vm.Script, Mode=OneWay}" />
+            <c:CodeView Text="{x:Bind Vm.Script, Mode=OneWay}" />
         </Border>
         <StackPanel Grid.Column="1" Grid.Row="2" Spacing="8">
             <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">

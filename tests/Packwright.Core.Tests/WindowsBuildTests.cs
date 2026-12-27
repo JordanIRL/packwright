@@ -1,5 +1,4 @@
 using Packwright.Core.Packaging;
-using Xunit;
 
 namespace Packwright.Core.Tests;
 

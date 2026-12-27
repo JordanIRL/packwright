@@ -110,7 +110,7 @@ public class PackageFileTests
         File.SetAttributes(Path.Combine(output, "Package", "Files", "setup.msi"), FileAttributes.ReadOnly);
         await PackageBuilder.BuildAsync(project, options);
         using var stop = new CancellationTokenSource();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PackageBuilder.BuildAsync(project, options, new Reports(l =>
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PackageBuilder.BuildAsync(project, options, new SyncProgress<string>(l =>
         {
             if (l.StartsWith("Creating .intunewin", StringComparison.Ordinal))
             {
@@ -125,11 +125,6 @@ public class PackageFileTests
         {
             File.SetAttributes(file, FileAttributes.Normal);
         }
-    }
-
-    private sealed class Reports(Action<string> report) : IProgress<string>
-    {
-        public void Report(string value) => report(value);
     }
 
     [Fact]

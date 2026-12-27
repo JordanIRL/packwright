@@ -29,7 +29,7 @@ Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team.
 
 ## winget community repository
 
-Packwright reads manifests from the winget community repository (https://github.com/microsoft/winget-pkgs), © Microsoft Corporation and contributors, MIT licence, when it looks up an app's switches. It doesn't ship them. The test fixtures in `tests/Packwright.Core.Tests/Fixtures/Winget` are two unmodified manifests from that repository.
+Packwright reads manifests from the winget community repository (https://github.com/microsoft/winget-pkgs), © Microsoft Corporation and contributors, MIT licence, when it looks up an app's switches, description and links. It doesn't ship them. The test fixtures in `tests/Packwright.Core.Tests/Fixtures/Winget` are two unmodified manifests from that repository.
 
 ## Used only for development
 
@@ -37,4 +37,3 @@ Packwright reads manifests from the winget community repository (https://github.
 | --- | --- | --- |
 | xUnit, xunit.runner.visualstudio | Apache 2.0 | https://github.com/xunit/xunit |
 | Microsoft.NET.Test.Sdk | MIT | https://github.com/microsoft/vstest |
-| coverlet.collector | MIT | https://github.com/coverlet-coverage/coverlet |

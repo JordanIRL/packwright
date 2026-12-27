@@ -58,18 +58,13 @@ public static partial class ScriptImporter
     public static ImportResult ImportFile(string scriptPath)
     {
         var text = TextFiles.Read(scriptPath);
-        var result = ImportText(text, Path.GetDirectoryName(Path.GetFullPath(scriptPath)));
-        result.ScriptPath = scriptPath;
-        return result;
+        return ImportText(text, Path.GetDirectoryName(Path.GetFullPath(scriptPath)));
     }
 
     /// <summary>Imports script text. When <paramref name="packageFolder"/> is given, the package's files are added too.</summary>
     public static ImportResult ImportText(string script, string? packageFolder = null)
     {
         var project = ProjectFactory.CreateEmpty();
-        project.Install.Pre.Clear();
-        project.Install.Main.Clear();
-        project.Install.Post.Clear();
         var result = new ImportResult(project);
 
         if (packageFolder is not null)
@@ -83,7 +78,7 @@ public static partial class ScriptImporter
         {
             foreach (var e in parsed.Errors.Take(5))
             {
-                result.Add(IssueSeverity.Error, $"The script has a syntax error: {e.Message}", e.Extent.StartLineNumber);
+                result.Add(IssueSeverity.Error, $"The script has a syntax error: {e.Message}");
             }
 
             return result;
@@ -451,7 +446,7 @@ public static partial class ScriptImporter
         foreach (var extDir in Directory.EnumerateDirectories(folder, "PSAppDeployToolkit.*", SearchOption.TopDirectoryOnly).Order(StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileName(extDir);
-            if (!ExtensionLibrary.IsValidName(name) || ExtensionLibrary.ValidateFolder(extDir) is not null)
+            if (!ExtensionLibrary.IsValidExtensionFolderName(name) || ExtensionLibrary.ValidateFolder(extDir) is not null)
             {
                 continue;
             }
@@ -591,7 +586,7 @@ public static partial class ScriptImporter
     }
 
     /// <summary>Fills in empty details and detection from the main installer once the steps are known.</summary>
-    private static void CompleteFromInstallers(PackageProject project, string? packageFolder = null)
+    private static void CompleteFromInstallers(PackageProject project, string? packageFolder)
     {
         var installerSteps = project.Install.Main.Where(s => s.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install").ToList();
         var installers = new List<InstallerAnalysis>();

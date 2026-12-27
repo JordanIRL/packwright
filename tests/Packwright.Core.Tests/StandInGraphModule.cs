@@ -24,14 +24,16 @@ internal static class StandInGraphModule
     public static async Task<int> RunAsync(PublishLaunch launch, string windowsPowerShellModules, (string Documents, string ProgramFiles)? folders = null)
     {
         launch.Start.CreateNoWindow = true;
-        launch.Start.Environment["PSModulePath"] = windowsPowerShellModules + ";" + Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\Modules");
+        var modulePath = windowsPowerShellModules + ";" + Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\Modules");
+        launch.Start.Environment["PSModulePath"] = modulePath;
         if (folders is var (documents, programFiles))
         {
             const string findDocuments = "[System.Environment]::GetFolderPath('MyDocuments')";
             Assert.Contains(findDocuments, launch.Command);
 
-            // Windows sets ProgramFiles again for each new process, so it's changed once PowerShell runs.
-            var command = $"$env:ProgramFiles = '{programFiles}'\r\n{launch.Command.Replace(findDocuments, $"'{documents}'")}";
+            // Windows sets ProgramFiles again for each new process, and Windows PowerShell adds the folder of modules for all
+            // users to PSModulePath as it starts. Both are changed once it runs.
+            var command = $"$env:ProgramFiles = '{programFiles}'\r\n$env:PSModulePath = '{modulePath}'\r\n{launch.Command.Replace(findDocuments, $"'{documents}'")}";
             launch.Start.ArgumentList[^1] = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
         }
 

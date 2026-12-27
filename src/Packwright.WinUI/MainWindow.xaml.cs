@@ -29,7 +29,8 @@ public sealed partial class MainWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        // As high as AppTitleBar without content. Tall buttons would hang over the page below it.
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         SystemBackdrop = new MicaBackdrop();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "packwright.ico");
         if (File.Exists(iconPath))

@@ -338,7 +338,7 @@ public static class RemovalRemediation
                     }
                     foreach ($pkg in $msixList)
                     {
-                        if (Remove-MsixPackage -Package $pkg)
+                        if (Remove-InstalledMsix -Package $pkg)
                         {
                             $removed++
                             if ($pkg.Scope -ne 'User') { $machineRemoved++ }
@@ -1655,10 +1655,11 @@ public static class RemovalRemediation
                     if ($scope -eq 'User')
                     {
                         if ($pkg.PackageFamilyName -and $provisionedFamilies.Contains([string]$pkg.PackageFamilyName)) { continue }
+                        # A copy that is pending removal has been removed. Windows takes it off its list when that person next signs in.
                         foreach ($userInfo in @($pkg.PackageUserInformation))
                         {
                             if (!$userInfo) { continue }
-                            if ($userInfo.PSObject.Properties['InstallState'] -and ([string]$userInfo.InstallState -in 'Staged', 'NotInstalled')) { continue }
+                            if ($userInfo.PSObject.Properties['InstallState'] -and ([string]$userInfo.InstallState -match '^(Staged|NotInstalled)$|pending removal')) { continue }
                             $sid = if ($userInfo.UserSecurityId) { [string]$userInfo.UserSecurityId.Sid } else { '' }
                             if ($sid -notmatch '^S-1-(5-21|12-1)(-\d+){4}$') { continue }
                             [pscustomobject]@{
@@ -1673,13 +1674,15 @@ public static class RemovalRemediation
                     }
                     else
                     {
+                        # Windows can still list a package for a while when nobody has it any more.
+                        if ($pkg.PSObject.Properties['PackageUserInformation'] -and !@($pkg.PackageUserInformation | Where-Object { !$_ -or [string]$_.InstallState -notlike '*pending removal*' }).Count) { continue }
                         $userSids = [System.Collections.Generic.List[string]]::new()
                         if ($pkg.PSObject.Properties['PackageUserInformation'])
                         {
                             foreach ($userInfo in @($pkg.PackageUserInformation))
                             {
                                 if (!$userInfo) { continue }
-                                if ($userInfo.PSObject.Properties['InstallState'] -and ([string]$userInfo.InstallState -in 'Staged', 'NotInstalled')) { continue }
+                                if ($userInfo.PSObject.Properties['InstallState'] -and ([string]$userInfo.InstallState -match '^(Staged|NotInstalled)$|pending removal')) { continue }
                                 $sid = if ($userInfo.UserSecurityId) { [string]$userInfo.UserSecurityId.Sid } else { '' }
                                 if ($sid -match '^S-1-(5-21|12-1)(-\d+){4}$' -and !$userSids.Contains($sid)) { $userSids.Add($sid) }
                             }
@@ -2206,7 +2209,8 @@ public static class RemovalRemediation
             return $last
         }
 
-        function Remove-MsixPackage($Package)
+        # Windows has an alias named Remove-MsixPackage, and an alias runs instead of a function with the same name.
+        function Remove-InstalledMsix($Package)
         {
             if (!$Package -or !$Package.PackageFullName) { return $false }
             try
@@ -2214,7 +2218,12 @@ public static class RemovalRemediation
                 if ($Package.Kind -eq 'Provisioned')
                 {
                     Write-Log "Removing provisioned MSIX package $($Package.PackageFullName)"
-                    $null = Remove-AppxProvisionedPackage -Online -PackageName $Package.PackageFullName -ErrorAction Stop
+                    try { $null = Remove-AppxProvisionedPackage -Online -PackageName $Package.PackageFullName -ErrorAction Stop }
+                    catch
+                    {
+                        # Removing the app for all users can take the provisioned package with it.
+                        if (@(Get-AppxProvisionedPackage -Online -ErrorAction Stop | Where-Object { $_.PackageName -eq $Package.PackageFullName }).Count) { throw }
+                    }
                 }
                 elseif ($Package.Scope -eq 'AllUsers')
                 {

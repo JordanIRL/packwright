@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using System.Text;
 using System.Text.Json;
@@ -13,6 +14,34 @@ namespace Packwright.Core.Tests;
 
 public class ScriptGenerationImprovementTests
 {
+    /// <summary>PowerShell runs an alias before a function with the same name, and the Appx module's only load with its first command.</summary>
+    [Fact]
+    public void NoGeneratedFunctionHasTheNameOfAnAliasInWindows()
+    {
+        using var folder = TestPaths.Temp();
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.Msi);
+        var plan = RemovalPlan.For(project);
+        string[] scripts =
+        [
+            ScriptGenerator.Generate(project), RemovalRemediation.DetectionScript(project, plan), RemovalRemediation.RemediationScript(project, plan), RemovalRemediation.PublishScript(project, plan),
+            DetectionTestGenerator.Script(project), SandboxConfig.RunnerScript, UpgradeRunner.Script, SandboxPrep.Script,
+        ];
+        var names = scripts.SelectMany(s => Parser.ParseInput(s, out _, out _).FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: true))
+            .Select(f => ((FunctionDefinitionAst)f).Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        Assert.Contains("Remove-InstalledMsix", names);
+        File.WriteAllLines(Path.Combine(folder, "names.txt"), names);
+        var check = Path.Combine(folder, "Check.ps1");
+        File.WriteAllText(check, """
+            Import-Module -Name Appx, Dism, ScheduledTasks, CimCmdlets, Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath "$PSScriptRoot\names.txt" | Where-Object { Get-Alias -Name $_ -ErrorAction SilentlyContinue }
+            """);
+
+        var (exitCode, clashes, errors) = RunWindowsPowerShell(check);
+
+        Assert.True(exitCode == 0, errors);
+        Assert.Equal(string.Empty, clashes.Trim());
+    }
+
     [Theory]
     [InlineData("Cost $(1 + )", "Cost $(1 + )")]
     [InlineData("Note $(1, )", "Note $(1, )")]
@@ -526,6 +555,54 @@ public class ScriptGenerationImprovementTests
             plan.Cleanup.ProfilePaths);
     }
 
+    /// <summary>The states Windows 11 gave Bitwarden's package while Remediate.ps1 removed it.</summary>
+    [Fact]
+    public void MsixPackagesWindowsIsDoneWithNoLongerCount()
+    {
+        var project = ProjectFactory.CreateFromInstaller(TestPaths.NsisExe);
+        using var ps = Shell(RemovalRemediation.RemediationScript(project, RemovalPlan.For(project)));
+
+        var output = Run(ps, """
+            $ErrorActionPreference = 'Stop'
+            $msixPackages = @('Contoso.App')
+            $provisioned = @()
+            function Get-AppxProvisionedPackage([switch]$Online, $ErrorAction) { $provisioned }
+            function Copy-In($Users) { [pscustomobject]@{ Name = 'Contoso.App'; PackageFamilyName = 'Contoso.App_abc'; Version = '1.0'; PackageFullName = 'Contoso.App_1.0_x64__abc'; PackageUserInformation = $Users } }
+            function User($State, $Id = 1001) { [pscustomobject]@{ InstallState = $State; UserSecurityId = [pscustomobject]@{ Sid = "S-1-5-21-1-2-3-$Id" } } }
+            function Get-AppxPackage([switch]$AllUsers, $ErrorAction) { $package }
+            function Find($Scope, $Package) { $script:scope = $Scope; $scope = $Scope; @(Get-InstalledMsix | ForEach-Object { "$($_.Scope):$($_.UserSid)$($_.UserSids -join ',')" }) -join ' ' }
+
+            "user has it: $(Find 'User' (Copy-In @(User 'Installed')))"
+            "user pending: $(Find 'User' (Copy-In @(User 'Installed(pending removal)')))"
+            "one of two pending: $(Find 'User' (Copy-In @((User 'Installed(pending removal)'), (User 'Installed' 1002))))"
+            "all has it: $(Find 'All' (Copy-In @(User 'Installed')))"
+            "all pending: $(Find 'All' (Copy-In @(User 'Installed(pending removal)')))"
+            "all nobody: $(Find 'All' (Copy-In @()))"
+            "all staged: $(Find 'All' (Copy-In @(User 'Staged')))"
+
+            # Removing the app for all users took the provisioned package along, or Windows really couldn't remove it.
+            function Remove-AppxProvisionedPackage([switch]$Online, $PackageName, $ErrorAction) { throw 'The system cannot find the file specified.' }
+            $copy = [pscustomobject]@{ Name = 'Contoso.App'; PackageFullName = 'Contoso.App_1.0_x64__abc'; Kind = 'Provisioned'; Scope = 'Machine' }
+            "already gone: $(Remove-InstalledMsix $copy) $($failureReasons.Count)"
+            $provisioned = @([pscustomobject]@{ PackageName = 'Contoso.App_1.0_x64__abc' })
+            "still there: $(Remove-InstalledMsix $copy) $($failureReasons -join ';')"
+            """);
+
+        Assert.Equal(
+            [
+                "user has it: User:S-1-5-21-1-2-3-1001",
+                "user pending: ",
+                "one of two pending: User:S-1-5-21-1-2-3-1002",
+                "all has it: AllUsers:S-1-5-21-1-2-3-1001",
+                "all pending: ",
+                "all nobody: ",
+                "all staged: AllUsers:",
+                "already gone: True 0",
+                "still there: False MSIX removal failed for Contoso.App: The system cannot find the file specified.",
+            ],
+            output);
+    }
+
     [Fact]
     public void RemovalRemediationProtectsCriticalProcessesSystemRootsProvisionedMsixInUserScopeAndDelayedReportUploads()
     {
@@ -624,7 +701,7 @@ public class ScriptGenerationImprovementTests
                 if ($AllUsers) { throw '0x80073CF1 Package not found for current user SYSTEM' }
                 $script:removedForUsers.Add("$Package|$User")
             }
-            $fallbackOk = Remove-MsixPackage ([pscustomobject]@{ Name = 'Contoso.UserApp'; PackageFullName = 'Contoso.UserApp_2.0.0.0_x64__abc'; Kind = 'Appx'; Scope = 'AllUsers'; UserSids = @('S-1-5-21-1-2-3-1001') })
+            $fallbackOk = Remove-InstalledMsix ([pscustomobject]@{ Name = 'Contoso.UserApp'; PackageFullName = 'Contoso.UserApp_2.0.0.0_x64__abc'; Kind = 'Appx'; Scope = 'AllUsers'; UserSids = @('S-1-5-21-1-2-3-1001') })
             "fallbackMsix:$fallbackOk|$($removedForUsers[0])"
 
             # 5. Pre-delay PolicyId report in lookback window cannot cut short a subsequent delayed report upload.

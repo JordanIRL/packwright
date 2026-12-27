@@ -580,7 +580,7 @@ public class RemovalExecutionTests
             $msixPackages = @('Contoso.SampleApp')
             $scope = 'All'
             function Get-AppxPackage([switch]$AllUsers, $ErrorAction) {
-                [pscustomobject]@{ Name = 'Contoso.SampleApp'; PackageFamilyName = 'Contoso.SampleApp_abc'; Version = '1.2.3.0'; PackageFullName = 'Contoso.SampleApp_1.2.3.0_x64__abc'; PackageUserInformation = @() }
+                [pscustomobject]@{ Name = 'Contoso.SampleApp'; PackageFamilyName = 'Contoso.SampleApp_abc'; Version = '1.2.3.0'; PackageFullName = 'Contoso.SampleApp_1.2.3.0_x64__abc'; PackageUserInformation = @([pscustomobject]@{ InstallState = 'Installed'; UserSecurityId = [pscustomobject]@{ Sid = 'S-1-5-21-1-2-3-1001' } }) }
             }
             function Get-AppxProvisionedPackage([switch]$Online, $ErrorAction) {
                 [pscustomobject]@{ DisplayName = 'Contoso.SampleApp'; PackageName = 'Contoso.SampleApp_1.2.3.0_neutral__abc'; Version = '1.2.3.0' }

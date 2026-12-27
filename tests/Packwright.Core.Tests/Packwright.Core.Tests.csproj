@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <None Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Packwright.WinUI\**\*.xaml" Exclude="..\..\src\Packwright.WinUI\bin\**;..\..\src\Packwright.WinUI\obj\**" LinkBase="Xaml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

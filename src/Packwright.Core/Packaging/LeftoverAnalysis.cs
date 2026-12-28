@@ -176,7 +176,7 @@ public sealed partial class LeftoverAnalysis
         {
             Kind = LeftoverGroupKind.Ignored,
             Title = "Ignored",
-            Explanation = "Windows, Microsoft Edge, the toolkit and the test change these on their own, so they say nothing about the app.",
+            Explanation = "Windows, Microsoft Edge, the toolkit and the test change these on their own, or many apps share them, so they say nothing about the app.",
         };
         var kept = new List<Entry>();
         foreach (var entry in entries)
@@ -682,6 +682,13 @@ public sealed partial class LeftoverAnalysis
     }
 
 
+    /// <summary>
+    /// A folder in a user's profile that a library makes for every app that uses it. Microsoft's notification library keeps
+    /// icons in ToastNotificationManagerCompat\Apps\{app}, and Sentry's error reporting an ID in Sentry\{app}. Only the
+    /// folder inside is the app's own.
+    /// </summary>
+    public static bool IsSharedByApps(string path) => SharedByApps().IsMatch(path.Trim().Replace('/', '\\'));
+
     /// <summary>A folder with the app's whole name, such as Zoom, is the app's own.</summary>
     private static bool IsSameName(string folder, string appName) =>
         string.Concat(CompanyWords(folder)).Equals(string.Concat(CompanyWords(appName)), StringComparison.OrdinalIgnoreCase);
@@ -1052,6 +1059,11 @@ public sealed partial class LeftoverAnalysis
                 if (InstallerTemp().IsMatch(entry.Path))
                 {
                     return "Temporary installer files";
+                }
+
+                if (IsSharedByApps(entry.Path))
+                {
+                    return "Many apps keep their own files in here";
                 }
 
                 return WindowsFiles().IsMatch(entry.Path) ? "Windows keeps these up to date on its own" : null;
@@ -1425,6 +1437,9 @@ public sealed partial class LeftoverAnalysis
 
     [GeneratedRegex(@"\\Package Cache\\\.unverified(\\|$)|^[A-Z]:\\Config\.Msi(\\|$)|^[A-Z]:\\Windows\\Installer(\\|$)", RegexOptions.IgnoreCase)]
     private static partial Regex InstallerTemp();
+
+    [GeneratedRegex(@"(AppData\\Local|LocalAppData%?)\\(ToastNotificationManagerCompat(\\Apps)?|Sentry)\\*$", RegexOptions.IgnoreCase)]
+    private static partial Regex SharedByApps();
 
     [GeneratedRegex(@"^[A-Z]:\\Program Files\\(WindowsApps|Microsoft Update Health Tools|Windows Defender[^\\]*)(\\|$)|^[A-Z]:\\ProgramData\\(Microsoft(?!\\Windows\\Start Menu\\)|Microsoft OneDrive|WindowsHolographicDevices|Comms|DeviceSync|Packages|USOShared|USOPrivate|SoftwareDistribution|ssh|regid\.1991-06\.com\.microsoft)(\\|$)|^[A-Z]:\\Users\\[^\\]+\\AppData\\(Local|LocalLow|Roaming)\\(Microsoft(?!\\Windows\\Start Menu\\)|Packages|Temp|D3DSCache|ConnectedDevicesPlatform|PlaceholderTileLogoFolder|Publishers|Comms|CrashDumps|PeerDistRepub|\.IdentityService|IconCache\.db|History|Temporary Internet Files|Application Data|VirtualStore|SquirrelTemp|Diagnostics|ElevatedDiagnostics)(\\|$)|^[A-Z]:\\Users\\[^\\]+\\Desktop\\desktop\.ini$", RegexOptions.IgnoreCase)]
     private static partial Regex WindowsFiles();

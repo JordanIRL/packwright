@@ -1033,6 +1033,13 @@ public static class ProjectValidator
                     $"{where}: the cleanup deletes everything in {shared}, where other apps from {project.App.Vendor.Trim()} may keep their files or settings. Move it to the lists that are only deleted if they're empty.", step));
             }
 
+            if (step.Type == "remove-leftovers"
+                && new[] { "Folders", "ProfilePaths" }.SelectMany(f => Ps.SplitList(step.Get(f))).FirstOrDefault(LeftoverAnalysis.IsSharedByApps) is { } common)
+            {
+                issues.Add(new(IssueSeverity.Warning, area,
+                    $"{where}: the cleanup deletes everything in {common}, where many apps keep their own files. Remove it from the step.", step));
+            }
+
             foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
             {
                 var functions = ScriptAnalyzer.FunctionsBefore(project, step);

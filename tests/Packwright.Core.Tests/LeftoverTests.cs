@@ -145,6 +145,52 @@ public class LeftoverTests
     }
 
     [Fact]
+    public void FoldersThatManyAppsShareStayOutOfTheCleanup()
+    {
+        // The Citrix Workspace test found these. On a real PC, other apps have their notification icons and IDs in them.
+        const string local = @"C:\Users\WDAGUtilityAccount\AppData\Local";
+        var report = Report($@"{local}\ToastNotificationManagerCompat\", $@"{local}\ToastNotificationManagerCompat\Apps\", $@"{local}\Sentry\",
+            $@"{local}\Sentry\0A1B2C\", $@"{local}\CtxUnleashClient\", $@"{local}\CtxUnleashClient\FeatureFlags.json");
+        var project = new PackageProject();
+        project.App.Name = "Citrix Workspace";
+        project.App.Vendor = "Citrix Systems";
+
+        var analysis = LeftoverAnalysis.Analyze(report, project.App.Name, project.App.Vendor);
+
+        Assert.Equal(3, analysis.Ignored.Items.Count);
+        Assert.All(analysis.Ignored.Items, i => Assert.Equal("Many apps keep their own files in here", i.Detail));
+        var step = Assert.Single(analysis.Group(LeftoverGroupKind.LeftBehind)!.Fix);
+        Assert.Equal([@"AppData\Local\CtxUnleashClient", @"AppData\Local\Sentry\0A1B2C"], Lines(step, "ProfilePaths"));
+
+        analysis.ApplyLeftBehind(project);
+        Assert.Equal([@"AppData\Local\CtxUnleashClient", @"AppData\Local\Sentry\0A1B2C"], RemovalPlan.For(project).Cleanup.ProfilePaths);
+    }
+
+    [Theory]
+    [InlineData("ProfilePaths", @"AppData\Local\ToastNotificationManagerCompat", true)]
+    [InlineData("ProfilePaths", @"AppData\Local\ToastNotificationManagerCompat\Apps\", true)]
+    [InlineData("ProfilePaths", "AppData/Local/Sentry", true)]
+    [InlineData("Folders", @"$envLocalAppData\Sentry", true)]
+    [InlineData("ProfilePaths", @"AppData\Local\ToastNotificationManagerCompat\Apps\Citrix.Workspace.App", false)]
+    [InlineData("ProfilePaths", @"AppData\Local\SentryOne", false)]
+    [InlineData("EmptyProfilePaths", @"AppData\Local\Sentry", false)]
+    public void ASavedCleanupThatDeletesAFolderManyAppsShareIsPointedOut(string field, string path, bool isShared)
+    {
+        var project = new PackageProject();
+        project.App.Name = "Citrix Workspace";
+        project.App.Vendor = "Citrix Systems";
+        var step = new Step("remove-leftovers");
+        step.Set(field, path);
+        project.Uninstall.Post.Add(step);
+
+        var issues = ProjectValidator.Validate(project, checkFilesOnDisk: false).Where(i => i.Step == step && i.Message.Contains("many apps")).ToList();
+
+        Assert.Equal(isShared ? 1 : 0, issues.Count);
+        Assert.All(issues, i => Assert.Equal(IssueSeverity.Warning, i.Severity));
+        Assert.All(issues, i => Assert.Contains(path, i.Message));
+    }
+
+    [Fact]
     public void NothingLeftBehindPasses()
     {
         var report = Report(@"C:\ProgramData\Logs\", "Service: OneSyncSvc_4f2a1");

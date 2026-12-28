@@ -80,6 +80,12 @@ public sealed class AppSettings
     [JsonIgnore]
     public string? RemediationsRoot => string.IsNullOrWhiteSpace(RemediationsFolder) ? null : RemediationsFolder.Trim();
 
+    /// <summary>
+    /// Lets a build or export update the removal remediation published before without anyone choosing to. While it's off,
+    /// nothing reaches Intune until someone selects a publish button.
+    /// </summary>
+    public bool UpdateIntuneAutomatically { get; set; }
+
     /// <summary>Applies user defaults from Settings to a newly created package.</summary>
     public void ApplyToNewPackage(PackageProject project)
     {

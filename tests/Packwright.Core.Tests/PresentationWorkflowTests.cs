@@ -416,6 +416,49 @@ public sealed class PresentationWorkflowTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExportingChangedScriptsOnlyUpdatesIntuneWhileAutomaticUpdatesAreOn(bool automatic)
+    {
+        const string published = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
+        var (work, _, settings, dialogs, vm) = CreateHarness(withToolkit: false);
+        try
+        {
+            settings.UpdateIntuneAutomatically = automatic;
+            var msi = Path.Combine(work, "ContosoAgent-2.4.1-x64.msi");
+            File.Copy(TestPaths.Msi, msi);
+            vm.OpenSession(ProjectFactory.CreateFromInstaller(msi), null);
+            vm.GoToSection("remediation");
+            var intune = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage).Intune;
+            var launches = new List<PublishLaunch>();
+            vm.PublishRunner = (launch, _) =>
+            {
+                launches.Add(launch);
+                File.WriteAllText(launch.ResultPath, PresentationUiImprovementTests.RemediationResultJson(published, launches.Count > 1));
+                return Task.FromResult(0);
+            };
+
+            // Nothing was published yet, so even automatic updates leave the first publish to someone.
+            dialogs.FolderPath = Path.Combine(work, "Remediation");
+            await intune.ExportRemediationCommand.ExecuteAsync(null);
+            Assert.Empty(launches);
+            await intune.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.Single(launches);
+            Assert.False(intune.ExportHasUnpublishedChanges);
+
+            intune.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoAgent" });
+            await intune.ExportRemediationCommand.ExecuteAsync(null);
+            Assert.Equal(automatic ? 2 : 1, launches.Count);
+            Assert.Equal(!automatic, intune.ExportHasUnpublishedChanges);
+        }
+        finally
+        {
+            vm.Dispose();
+            TestPaths.TryDeleteDirectory(work);
+        }
+    }
+
     [Fact]
     public async Task TheBuildsRemovalRemediationPublishesFromThePublishTabAndARebuildRecordsAnyRunFirst()
     {
@@ -535,7 +578,7 @@ public sealed class PresentationWorkflowTests
     }
 
     [Fact]
-    public async Task EachBuildKeepsTheRemediationInTheCentralFolderAndUpdatesItInIntuneWhenItsScriptsChange()
+    public async Task EachBuildKeepsTheRemediationInTheCentralFolderAndOnlyUpdatesIntuneOnceAutomaticUpdatesAreOn()
     {
         const string published = "6c2a0f41-3b7e-4f0e-9a51-2d7f9b8e4c10";
         var (work, _, settings, dialogs, vm) = CreateHarness();
@@ -575,25 +618,48 @@ public sealed class PresentationWorkflowTests
             await overview.ContinueCommand.ExecuteAsync(null);
             Assert.Single(launches);
 
-            // New scripts replace the central copy and the remediation in Intune, which keeps its assignments.
+            Assert.False(build.RemediationHasUnpublishedChanges);
+
+            // New scripts replace the central copy, and Intune keeps the earlier ones until someone chooses to update it.
             build.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoAgent" });
             vm.RefreshSession(force: true);
             await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
-            Assert.Equal(2, launches.Count);
-            Assert.Contains($"-UpdateScriptId '{published}'", launches[^1].Command);
-            Assert.True(build.Project.Publishing.Remediations[^1].Updated);
+            Assert.Single(launches);
+            Assert.True(build.Project.Publishing.UpdateRemediationAfterBuild);
+            Assert.False(build.Intune.ShowUpdateAfterBuildOption);
+            Assert.True(build.RemediationHasUnpublishedChanges);
+            Assert.Equal("The remediation's scripts changed. Intune has the earlier ones until you publish these.", vm.Toast);
             Assert.Equal(RemediationLibrary.ScriptsHash(folder), RemediationLibrary.ScriptsHash(copy));
             Assert.Contains("'ContosoAgent'", File.ReadAllText(Path.Combine(copy, Core.Generation.RemovalRemediation.RemediationFile)));
+
+            await build.PublishRemediationCommand.ExecuteAsync(null);
+            Assert.Equal(2, launches.Count);
+            Assert.Contains($"-UpdateScriptId '{published}'", launches[^1].Command);
+            Assert.False(build.RemediationHasUnpublishedChanges);
+
+            // With automatic updates on, the build updates the remediation in Intune, which keeps its assignments.
+            dialogs.AskResult = 0;
+            await vm.SettingsPage.SetUpdateIntuneAutomaticallyAsync(true);
+            Assert.True(build.Intune.ShowUpdateAfterBuildOption);
+            build.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoTray" });
+            vm.RefreshSession(force: true);
+            await SourcesCheckedAsync(overview);
+            await overview.ContinueCommand.ExecuteAsync(null);
+            Assert.Equal(3, launches.Count);
+            Assert.Contains($"-UpdateScriptId '{published}'", launches[^1].Command);
+            Assert.True(build.Project.Publishing.Remediations[^1].Updated);
+            Assert.False(build.RemediationHasUnpublishedChanges);
             Assert.True(build.Session.IsSavedAndClean);
 
-            // Turning it off leaves Intune alone; the central copy still follows the build.
+            // A project can stay out of them; the central copy still follows the build.
             build.Intune.UpdateRemediationAfterBuild = false;
             build.Project.Experience.ProcessesToClose.Add(new ProcessToClose { Name = "ContosoHelper" });
             vm.RefreshSession(force: true);
             await SourcesCheckedAsync(overview);
             await overview.ContinueCommand.ExecuteAsync(null);
-            Assert.Equal(2, launches.Count);
+            Assert.Equal(3, launches.Count);
+            Assert.True(build.RemediationHasUnpublishedChanges);
             Assert.Contains("'ContosoHelper'", File.ReadAllText(Path.Combine(copy, Core.Generation.RemovalRemediation.RemediationFile)));
             Assert.False(ProjectSerializer.Load(dialogs.SavePath).Publishing.UpdateRemediationAfterBuild);
         }
@@ -617,7 +683,7 @@ public sealed class PresentationWorkflowTests
             Assert.False(page.HasFolder);
             page.ChooseFolderCommand.Execute(null);
             Assert.Same(vm.SettingsPage, vm.CurrentPage);
-            Assert.True(vm.SettingsPage.IsDefaultsTab);
+            Assert.True(vm.SettingsPage.IsGeneralTab);
 
             settings.RemediationsFolder = Path.Combine(work, "Remediations");
             vm.GoToSection("remediations");

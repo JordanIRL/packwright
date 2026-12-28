@@ -6,211 +6,297 @@
              xmlns:c="using:Packwright.WinUI.Controls"
              xmlns:vm="using:Packwright.App.ViewModels"
              xmlns:pk="using:Packwright.Core.Packaging">
+    <UserControl.Resources>
+        <!-- A link on the About tab: what it is, and what's there. -->
+        <DataTemplate x:Key="AboutLinkTemplate" x:DataType="vm:AboutLink">
+            <HyperlinkButton NavigateUri="{x:Bind Uri}" Padding="10,8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                             ToolTipService.ToolTip="{x:Bind Url}"
+                             AutomationProperties.Name="{x:Bind Title}" AutomationProperties.HelpText="{x:Bind Detail}">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <c:GlyphIcon IconKey="{x:Bind IconKey}" GlyphSize="17" Tone="Accent" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <c:GlyphIcon Grid.Column="2" IconKey="external-link" GlyphSize="13" Tone="Muted" VerticalAlignment="Center" />
+                </Grid>
+            </HyperlinkButton>
+        </DataTemplate>
+    </UserControl.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Sub-tab bar: Toolkit versions | Branding defaults | Logging & defaults | Templates | Extensions & app -->
         <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="20,2,20,0">
             <SelectorBar x:Name="SettingsBar" SelectionChanged="OnTabSelected">
-                <SelectorBarItem Text="Toolkit versions" Tag="Toolkits" />
-                <SelectorBarItem Text="Branding defaults" Tag="Branding" />
-                <SelectorBarItem Text="Logging &amp; defaults" Tag="Defaults" />
+                <SelectorBarItem Text="About" Tag="About" />
+                <SelectorBarItem Text="General" Tag="General" />
+                <SelectorBarItem Text="Package defaults" Tag="Defaults" />
+                <SelectorBarItem Text="Branding" Tag="Branding" />
                 <SelectorBarItem Text="Templates" Tag="Templates" />
-                <SelectorBarItem Text="Extensions &amp; app" Tag="Extensions" />
+                <SelectorBarItem Text="Toolkits" Tag="Toolkits" />
+                <SelectorBarItem Text="Extensions" Tag="Extensions" />
             </SelectorBar>
         </Border>
 
-        <ScrollViewer Grid.Row="1">
+        <ScrollViewer x:Name="Scroller" Grid.Row="1">
             <StackPanel Margin="28,20,28,40" MaxWidth="1160" HorizontalAlignment="Stretch" Spacing="16">
 
-                <!-- TAB 1: Toolkit versions -->
-                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="860" HorizontalAlignment="Stretch"
-                        Visibility="{x:Bind local:Bind.Visible(Vm.IsToolkitsTab), Mode=OneWay}">
-                    <StackPanel Spacing="16">
-                        <StackPanel Spacing="4">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="PSAppDeployToolkit versions" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Packwright builds packages using the toolkit version marked Default. Download official releases directly from GitHub or add an offline archive." />
-                        </StackPanel>
+                <!-- About: guides, GitHub, licences and privacy -->
+                <Grid ColumnSpacing="20" Visibility="{x:Bind local:Bind.Visible(Vm.IsAboutTab), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
-                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.HasToolkits), Mode=OneWay}"
-                                 Message="No versions yet. Download one from GitHub, or add a PSAppDeployToolkit v4 template archive (.zip or .7z) from the toolkit's releases page." />
-
-                        <ItemsRepeater ItemsSource="{x:Bind Vm.Toolkits}" Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkits), Mode=OneWay}">
-                            <ItemsRepeater.Layout>
-                                <StackLayout Spacing="8" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="vm:ToolkitRowViewModel">
-                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <c:GlyphIcon IconKey="layers" GlyphSize="18" Tone="Accent" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                                    <TextBlock Text="{x:Bind Version}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                    <c:StatusBadge Text="Default" Tone="Accent" Visibility="{x:Bind local:Bind.Visible(IsDefault), Mode=OneWay}" />
-                                                    <c:StatusBadge Text="Pre-release" Tone="Warning" Visibility="{x:Bind local:Bind.Visible(IsPrerelease)}" />
-                                                </StackPanel>
-                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Folder}"
-                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Folder}" />
-                                            </StackPanel>
-                                            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind MakeDefaultCommand}"
-                                                    AutomationProperties.Name="{x:Bind MakeDefaultLabel}"
-                                                    Visibility="{x:Bind local:Bind.Collapsed(IsDefault), Mode=OneWay}" Content="Make default" />
-                                            <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
-                                                    ToolTipService.ToolTip="Show the files" AutomationProperties.Name="{x:Bind local:Bind.ShowFilesLabel(Version)}">
-                                                <c:GlyphIcon IconKey="folder-open" />
-                                            </Button>
-                                            <Button Grid.Column="4" Style="{StaticResource IconButtonStyle}" Command="{x:Bind RemoveCommand}"
-                                                    ToolTipService.ToolTip="Remove" AutomationProperties.Name="{x:Bind local:Bind.RemoveLabel(Version)}">
-                                                <c:GlyphIcon IconKey="trash" />
-                                            </Button>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-
-                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.CheckReleasesCommand}" AutomationProperties.Name="Download from GitHub">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <c:GlyphIcon IconKey="download" Tone="OnAccent" />
-                                    <TextBlock Text="Download from GitHub" />
+                    <StackPanel Spacing="16" VerticalAlignment="Top">
+                        <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Image Source="ms-appx:///Assets/packwright-256.png" Width="56" Height="56" VerticalAlignment="Top"
+                                       AutomationProperties.AccessibilityView="Raw" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Style="{StaticResource HubTitleStyle}" Text="Packwright" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}">
+                                        <Run Text="Version " /><Run Text="{x:Bind Vm.AppVersion}" />
+                                    </TextBlock>
+                                    <TextBlock Margin="0,6,0,0" FontSize="13.5" TextWrapping="Wrap"
+                                               Text="Turns Windows installers into PSAppDeployToolkit packages for Microsoft Intune." />
                                 </StackPanel>
-                            </Button>
-                            <Button Command="{x:Bind Vm.ImportZipCommand}" AutomationProperties.Name="Add from an archive">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <c:GlyphIcon IconKey="file-archive" />
-                                    <TextBlock Text="Add from an archive" />
-                                </StackPanel>
-                            </Button>
-                            <Button Command="{x:Bind Vm.ImportFolderCommand}" AutomationProperties.Name="Add from a folder">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <c:GlyphIcon IconKey="folder-plus" />
-                                    <TextBlock Text="Add from a folder" />
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenLibraryCommand}" AutomationProperties.Name="Open the library folder">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <c:GlyphIcon IconKey="external-link" />
-                                    <TextBlock Text="Open the library folder" />
-                                </StackPanel>
-                            </Button>
-                        </c:WrapPanel>
+                            </Grid>
+                        </Border>
 
-                        <CheckBox IsChecked="{x:Bind Vm.IncludePrereleases, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                  Content="{x:Bind Vm.IncludePrereleasesLabel, Mode=OneWay}" />
-
-                        <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind Vm.DownloadProgress, Mode=OneWay}"
-                                     Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadDeterminate), Mode=OneWay}" />
-                        <ProgressBar IsIndeterminate="True"
-                                     Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadIndeterminate), Mode=OneWay}" />
-
-                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                                 Message="{x:Bind Vm.LibraryMessage, Mode=OneWay}"
-                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasLibraryMessage), Mode=OneWay}" />
-
-                        <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.HasReleases), Mode=OneWay}">
-                            <Border Style="{StaticResource HorizontalDividerStyle}" Margin="0,4,0,4" />
-                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Releases on GitHub" />
-                            <ContentControl IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}"
-                                            HorizontalContentAlignment="Stretch" IsTabStop="False">
-                                <ItemsRepeater ItemsSource="{x:Bind Vm.Releases}">
+                        <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                            <StackPanel Spacing="10">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Guides" />
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.Guides}" ItemTemplate="{StaticResource AboutLinkTemplate}" Margin="-10,0">
                                     <ItemsRepeater.Layout>
-                                        <StackLayout Spacing="8" />
+                                        <StackLayout Spacing="2" />
                                     </ItemsRepeater.Layout>
-                                    <ItemsRepeater.ItemTemplate>
-                                        <DataTemplate x:DataType="pk:ToolkitRelease">
-                                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,9">
-                                                <Grid ColumnSpacing="12">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel VerticalAlignment="Center" Spacing="1">
-                                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                            <c:StatusBadge Text="Pre-release" Tone="Warning"
-                                                                           Visibility="{x:Bind local:Bind.Visible(IsPrerelease)}" />
-                                                        </StackPanel>
-                                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind AssetName}" />
-                                                    </StackPanel>
-                                                    <Button Grid.Column="1" Tag="{x:Bind}" Click="OnDownloadRelease" Content="Download"
-                                                            AutomationProperties.Name="{x:Bind local:Bind.DownloadLabel(Name)}" />
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsRepeater.ItemTemplate>
                                 </ItemsRepeater>
-                            </ContentControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Spacing="16" VerticalAlignment="Top">
+                        <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                            <StackPanel Spacing="10">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="GitHub" />
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.ProjectLinks}" ItemTemplate="{StaticResource AboutLinkTemplate}" Margin="-10,0">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="2" />
+                                    </ItemsRepeater.Layout>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Padding="22,20">
+                            <StackPanel Spacing="10">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Notices" />
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.Notices}" ItemTemplate="{StaticResource AboutLinkTemplate}" Margin="-10,0">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="2" />
+                                    </ItemsRepeater.Layout>
+                                </ItemsRepeater>
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                           Text="Packages contain PSAppDeployToolkit, an open-source project licensed under the GNU Lesser General Public License 3.0. Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team." />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <!-- General: appearance, Intune updates and the remediations folder -->
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsGeneralTab), Mode=OneWay}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Appearance" />
+                        <SelectorBar x:Name="ThemeBar" SelectionChanged="OnThemeSelected" HorizontalAlignment="Left" Margin="-10,0,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsGeneralTab), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="3">
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Automatic Intune updates" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                           Text="While this is off, Packwright sends nothing to Intune until you select a publish button. Turn it on to update published removal remediations after every build or export that changes their scripts. Win32 apps and first publishes always wait for you." />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="AutomaticUpdatesSwitch" Grid.Column="1" MinWidth="0" VerticalAlignment="Top"
+                                          IsOn="{x:Bind Vm.UpdateIntuneAutomatically, Mode=OneWay}" Toggled="OnAutomaticUpdatesToggled"
+                                          AutomationProperties.Name="Automatic Intune updates" />
+                        </Grid>
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.UpdateIntuneAutomatically), Mode=OneWay}"
+                                 Title="Builds and exports can change Intune"
+                                 Message="Assigned devices run the new scripts at their next check, before you've had a chance to test them. To keep one project out, open its Publish tab and clear the automatic update option." />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsGeneralTab), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="3">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Removal remediations" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Every build or export keeps the app's removal remediation here, in a folder named after the app, and replaces the copy from before. Leave blank to keep none." />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Remediations folder" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.RemediationsFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="No folder: remediations stay with each package"
+                                     AutomationProperties.Name="Remediations folder" />
+                        </StackPanel>
+                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                            <Button Command="{x:Bind Vm.BrowseRemediationsFolderCommand}" AutomationProperties.Name="Choose folder…">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="folder-open" />
+                                    <TextBlock Text="Choose folder…" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{x:Bind Vm.OpenRemediationsFolderCommand}" Content="Open folder" />
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.UseDefaultRemediationsFolderCommand}"
+                                    Content="Use Documents\Packwright\Remediations" />
+                        </c:WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Package defaults: who makes packages, prompts, logging and copying -->
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsDefaultsTab), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="3">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="New packages" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Filled in whenever you start a new package. A template you choose on Start comes after these." />
+                        </StackPanel>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Author" />
+                                <TextBox Text="{x:Bind Vm.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Your name or team" AutomationProperties.Name="Author" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation" />
+                                <TextBox Text="{x:Bind Vm.Company, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="Shown in dialogs" AutomationProperties.Name="Organisation" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default prompt style" />
+                                <ComboBox ItemsSource="{x:Bind Vm.DefaultPresets}"
+                                          SelectedItem="{x:Bind Vm.SelectedDefaultPreset, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default prompt style" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog language" />
+                                <ComboBox ItemsSource="{x:Bind Vm.DefaultLanguages}"
+                                          SelectedItem="{x:Bind Vm.SelectedDefaultLanguage, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default dialog language" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsDefaultsTab), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="3">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Default logging &amp; toolkit settings" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Applied automatically to new packages, or pull into an open package with Apply Settings defaults." />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default log folder" />
+                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
+                                     Text="{x:Bind Vm.DefaultLogPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="$env:ProgramData\Microsoft\IntuneManagementExtension\Logs"
+                                     AutomationProperties.Name="Default log folder" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}"
+                                       Text="Leave blank to save deployment and MSI logs in Intune's diagnostics folder so Collect diagnostics includes them." />
+                        </StackPanel>
+                        <Grid ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Folder structure" />
+                                <ComboBox ItemsSource="{x:Bind Vm.DefaultLogLayouts}"
+                                          SelectedItem="{x:Bind Vm.SelectedDefaultLogLayout, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default log organisation" />
+                                <TextBlock Style="{StaticResource HelpTextStyle}"
+                                           Text="Keep Single folder so Intune diagnostics collects the log files." />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log format" />
+                                <ComboBox ItemsSource="{x:Bind Vm.DefaultLogStyles}"
+                                          SelectedItem="{x:Bind Vm.SelectedDefaultLogStyle, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default log format" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
+                            <ComboBox ItemsSource="{x:Bind Vm.DefaultFileCopyModes}"
+                                      SelectedItem="{x:Bind Vm.SelectedDefaultFileCopyMode, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Default file copy engine" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}"
+                                       Text="Robocopy is faster and more reliable when copying large folders with many files." />
+                        </StackPanel>
+                        <StackPanel Spacing="6">
+                            <CheckBox IsChecked="{x:Bind Vm.DefaultCompressLogs, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                      Content="Zip logs into an archive when deployments finish" />
+                            <CheckBox IsChecked="{x:Bind Vm.DefaultLogDebugMessage, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                      Content="Record detailed debug entries in deployment logs" />
+                            <CheckBox IsChecked="{x:Bind Vm.DefaultBalloonNotifications, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                      Content="Show Windows tray notifications when deployments start and end" />
                         </StackPanel>
                     </StackPanel>
                 </Border>
 
-                <!-- TAB 2: Branding defaults -->
+                <!-- Branding: accent colours and logos -->
                 <Grid ColumnSpacing="20" Visibility="{x:Bind local:Bind.Visible(Vm.IsBrandingTab), Mode=OneWay}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left column: Identity, Prompt style, Language & Colours -->
+                    <!-- Left column: accent colours -->
                     <Border Style="{StaticResource CardStyle}" Padding="22,20" VerticalAlignment="Top">
                         <StackPanel Spacing="14">
                             <StackPanel Spacing="3">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="New package defaults" />
+                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Accent colours" />
                                 <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Pre-filled automatically whenever you start a new package, or apply to an existing package anytime." />
+                                           Text="Used in the dialogs of new packages, or pull into an open package with Apply Settings defaults." />
                             </StackPanel>
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Author" />
-                                    <TextBox Text="{x:Bind Vm.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="Your name or team" AutomationProperties.Name="Author" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Organisation" />
-                                    <TextBox Text="{x:Bind Vm.Company, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                             PlaceholderText="Shown in dialogs" AutomationProperties.Name="Organisation" />
-                                </StackPanel>
-                            </Grid>
-
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default prompt style" />
-                                    <ComboBox ItemsSource="{x:Bind Vm.DefaultPresets}"
-                                              SelectedItem="{x:Bind Vm.SelectedDefaultPreset, Mode=TwoWay}"
-                                              HorizontalAlignment="Stretch" AutomationProperties.Name="Default prompt style" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Dialog language" />
-                                    <ComboBox ItemsSource="{x:Bind Vm.DefaultLanguages}"
-                                              SelectedItem="{x:Bind Vm.SelectedDefaultLanguage, Mode=TwoWay}"
-                                              HorizontalAlignment="Stretch" AutomationProperties.Name="Default dialog language" />
-                                </StackPanel>
-                            </Grid>
-
-                            <Border Style="{StaticResource HorizontalDividerStyle}" />
-
                             <StackPanel Spacing="8">
                                 <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Default accent colour (Light mode)" />
                                 <Grid ColumnSpacing="10">
@@ -420,93 +506,7 @@
                     </Border>
                 </Grid>
 
-                <!-- TAB 3: Logging & defaults -->
-                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
-                        Visibility="{x:Bind local:Bind.Visible(Vm.IsDefaultsTab), Mode=OneWay}">
-                    <StackPanel Spacing="14">
-                        <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Default logging &amp; toolkit settings" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Applied automatically to new packages, or pull into an open package with Apply Settings defaults." />
-                        </StackPanel>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Default log folder" />
-                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                     Text="{x:Bind Vm.DefaultLogPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="$env:ProgramData\Microsoft\IntuneManagementExtension\Logs"
-                                     AutomationProperties.Name="Default log folder" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Leave blank to save deployment and MSI logs in Intune's diagnostics folder so Collect diagnostics includes them." />
-                        </StackPanel>
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Folder structure" />
-                                <ComboBox ItemsSource="{x:Bind Vm.DefaultLogLayouts}"
-                                          SelectedItem="{x:Bind Vm.SelectedDefaultLogLayout, Mode=TwoWay}"
-                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default log organisation" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}"
-                                           Text="Keep Single folder so Intune diagnostics collects the log files." />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Log format" />
-                                <ComboBox ItemsSource="{x:Bind Vm.DefaultLogStyles}"
-                                          SelectedItem="{x:Bind Vm.SelectedDefaultLogStyle, Mode=TwoWay}"
-                                          HorizontalAlignment="Stretch" AutomationProperties.Name="Default log format" />
-                            </StackPanel>
-                        </Grid>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="File copy engine" />
-                            <ComboBox ItemsSource="{x:Bind Vm.DefaultFileCopyModes}"
-                                      SelectedItem="{x:Bind Vm.SelectedDefaultFileCopyMode, Mode=TwoWay}"
-                                      HorizontalAlignment="Stretch" AutomationProperties.Name="Default file copy engine" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}"
-                                       Text="Robocopy is faster and more reliable when copying large folders with many files." />
-                        </StackPanel>
-                        <StackPanel Spacing="6">
-                            <CheckBox IsChecked="{x:Bind Vm.DefaultCompressLogs, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Content="Zip logs into an archive when deployments finish" />
-                            <CheckBox IsChecked="{x:Bind Vm.DefaultLogDebugMessage, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Content="Record detailed debug entries in deployment logs" />
-                            <CheckBox IsChecked="{x:Bind Vm.DefaultBalloonNotifications, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                      Content="Show Windows tray notifications when deployments start and end" />
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="760" HorizontalAlignment="Stretch"
-                        Visibility="{x:Bind local:Bind.Visible(Vm.IsDefaultsTab), Mode=OneWay}">
-                    <StackPanel Spacing="14">
-                        <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Removal remediations" />
-                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                       Text="Every build or export keeps the app's removal remediation here, in a folder named after the app, and replaces the copy from before. Leave blank to keep none." />
-                        </StackPanel>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Remediations folder" />
-                            <TextBox Style="{StaticResource CodeTextBoxStyle}"
-                                     Text="{x:Bind Vm.RemediationsFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     PlaceholderText="No folder: remediations stay with each package"
-                                     AutomationProperties.Name="Remediations folder" />
-                        </StackPanel>
-                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button Command="{x:Bind Vm.BrowseRemediationsFolderCommand}" AutomationProperties.Name="Choose folder…">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <c:GlyphIcon IconKey="folder-open" />
-                                    <TextBlock Text="Choose folder…" />
-                                </StackPanel>
-                            </Button>
-                            <Button Command="{x:Bind Vm.OpenRemediationsFolderCommand}" Content="Open folder" />
-                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.UseDefaultRemediationsFolderCommand}"
-                                    Content="Use Documents\Packwright\Remediations" />
-                        </c:WrapPanel>
-                    </StackPanel>
-                </Border>
-
-                <!-- TAB 4: Templates -->
+                <!-- Templates -->
                 <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="860" HorizontalAlignment="Stretch"
                         Visibility="{x:Bind local:Bind.Visible(Vm.IsTemplatesTab), Mode=OneWay}">
                     <StackPanel Spacing="14">
@@ -594,108 +594,208 @@
                     </StackPanel>
                 </Border>
 
-                <!-- TAB 5: Extensions & app -->
-                <Grid ColumnSpacing="20" Visibility="{x:Bind local:Bind.Visible(Vm.IsExtensionsTab), Mode=OneWay}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="1.15*" />
-                        <ColumnDefinition Width="0.85*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Left: Shared PSADT extensions library -->
-                    <Border Style="{StaticResource CardStyle}" Padding="22,20" VerticalAlignment="Top">
-                        <StackPanel Spacing="14">
-                            <StackPanel Spacing="4">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Shared PowerShell extensions" />
-                                <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                           Text="Save reusable PSAppDeployToolkit.&lt;Name&gt; helper modules here so you can include them in any package with one click." />
-                            </StackPanel>
-
-                            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
-                                     Visibility="{x:Bind local:Bind.Collapsed(Vm.HasExtensions), Mode=OneWay}"
-                                     Message="No shared extensions yet. Add a folder named PSAppDeployToolkit.&lt;Name&gt; containing your custom .psm1/.psd1 functions." />
-
-                            <ItemsRepeater ItemsSource="{x:Bind Vm.Extensions}" Visibility="{x:Bind local:Bind.Visible(Vm.HasExtensions), Mode=OneWay}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="8" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:ExtensionRowViewModel">
-                                        <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
-                                            <Grid ColumnSpacing="10">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <c:GlyphIcon IconKey="puzzle" GlyphSize="17" Tone="Accent" VerticalAlignment="Center" />
-                                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}"
-                                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                                    <CheckBox IsChecked="{x:Bind IncludeByDefault, Mode=TwoWay, Converter={StaticResource NullableBool}}"
-                                                              Content="Include automatically in new packages" Margin="0,2,0,0" />
-                                                </StackPanel>
-                                                <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
-                                                        VerticalAlignment="Top" ToolTipService.ToolTip="Open folder" AutomationProperties.Name="{x:Bind local:Bind.OpenFolderLabel(Name)}">
-                                                    <c:GlyphIcon IconKey="folder-open" />
-                                                </Button>
-                                                <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind RemoveCommand}"
-                                                        VerticalAlignment="Top" ToolTipService.ToolTip="Remove" AutomationProperties.Name="{x:Bind local:Bind.RemoveLabel(Name)}">
-                                                    <c:GlyphIcon IconKey="trash" />
-                                                </Button>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-
-                            <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button Command="{x:Bind Vm.ImportExtensionFolderCommand}" AutomationProperties.Name="Add extension folder">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <c:GlyphIcon IconKey="folder-plus" />
-                                        <TextBlock Text="Add extension folder" />
-                                    </StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenExtensionsFolderCommand}" AutomationProperties.Name="Open extensions folder">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <c:GlyphIcon IconKey="external-link" />
-                                        <TextBlock Text="Open extensions folder" />
-                                    </StackPanel>
-                                </Button>
-                            </c:WrapPanel>
-
-                            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                                     Message="{x:Bind Vm.ExtensionMessage, Mode=OneWay}"
-                                     Visibility="{x:Bind local:Bind.Visible(Vm.HasExtensionMessage), Mode=OneWay}" />
+                <!-- Toolkits -->
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="860" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsToolkitsTab), Mode=OneWay}">
+                    <StackPanel Spacing="16">
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="PSAppDeployToolkit versions" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Packwright builds packages using the toolkit version marked Default. Download official releases directly from GitHub or add an offline archive." />
                         </StackPanel>
-                    </Border>
 
-                    <!-- Right: App theme & About -->
-                    <StackPanel Grid.Column="1" Spacing="16" VerticalAlignment="Top">
-                        <Border Style="{StaticResource CardStyle}" Padding="22,20">
-                            <StackPanel Spacing="10">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Packwright appearance" />
-                                <SelectorBar x:Name="ThemeBar" SelectionChanged="OnThemeSelected" HorizontalAlignment="Left" Margin="-10,0,0,0" />
-                            </StackPanel>
-                        </Border>
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.HasToolkits), Mode=OneWay}"
+                                 Message="No versions yet. Download one from GitHub, or add a PSAppDeployToolkit v4 template archive (.zip or .7z) from the toolkit's releases page." />
 
-                        <Border Style="{StaticResource CardStyle}" Padding="22,20">
-                            <StackPanel Spacing="10">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="About Packwright" />
-                                <TextBlock FontWeight="SemiBold">
-                                    <Run Text="Packwright " /><Run Text="{x:Bind Vm.AppVersion}" />
-                                </TextBlock>
-                                <TextBlock Style="{StaticResource CaptionStyle}" FontSize="12.5" TextWrapping="Wrap"
-                                           Text="Builds deployment packages for PSAppDeployToolkit, an open-source project licensed under the GNU Lesser General Public License 3.0. Packwright isn't made by, or affiliated with, the PSAppDeployToolkit team." />
-                                <StackPanel Orientation="Horizontal" Spacing="12" Margin="-10,2,0,0">
-                                    <HyperlinkButton Content="Toolkit documentation" NavigateUri="https://psappdeploytoolkit.com/docs/introduction" />
-                                    <HyperlinkButton Content="Toolkit releases" NavigateUri="https://github.com/PSAppDeployToolkit/PSAppDeployToolkit/releases" />
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.Toolkits}" Visibility="{x:Bind local:Bind.Visible(Vm.HasToolkits), Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ToolkitRowViewModel">
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:GlyphIcon IconKey="layers" GlyphSize="18" Tone="Accent" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{x:Bind Version}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                    <c:StatusBadge Text="Default" Tone="Accent" Visibility="{x:Bind local:Bind.Visible(IsDefault), Mode=OneWay}" />
+                                                    <c:StatusBadge Text="Pre-release" Tone="Warning" Visibility="{x:Bind local:Bind.Visible(IsPrerelease)}" />
+                                                </StackPanel>
+                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Folder}"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Folder}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind MakeDefaultCommand}"
+                                                    AutomationProperties.Name="{x:Bind MakeDefaultLabel}"
+                                                    Visibility="{x:Bind local:Bind.Collapsed(IsDefault), Mode=OneWay}" Content="Make default" />
+                                            <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
+                                                    ToolTipService.ToolTip="Show the files" AutomationProperties.Name="{x:Bind local:Bind.ShowFilesLabel(Version)}">
+                                                <c:GlyphIcon IconKey="folder-open" />
+                                            </Button>
+                                            <Button Grid.Column="4" Style="{StaticResource IconButtonStyle}" Command="{x:Bind RemoveCommand}"
+                                                    ToolTipService.ToolTip="Remove" AutomationProperties.Name="{x:Bind local:Bind.RemoveLabel(Version)}">
+                                                <c:GlyphIcon IconKey="trash" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                            <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Vm.CheckReleasesCommand}" AutomationProperties.Name="Download from GitHub">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="download" Tone="OnAccent" />
+                                    <TextBlock Text="Download from GitHub" />
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
+                            </Button>
+                            <Button Command="{x:Bind Vm.ImportZipCommand}" AutomationProperties.Name="Add from an archive">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="file-archive" />
+                                    <TextBlock Text="Add from an archive" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{x:Bind Vm.ImportFolderCommand}" AutomationProperties.Name="Add from a folder">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="folder-plus" />
+                                    <TextBlock Text="Add from a folder" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenLibraryCommand}" AutomationProperties.Name="Open the library folder">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="external-link" />
+                                    <TextBlock Text="Open the library folder" />
+                                </StackPanel>
+                            </Button>
+                        </c:WrapPanel>
+
+                        <CheckBox IsChecked="{x:Bind Vm.IncludePrereleases, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                  Content="{x:Bind Vm.IncludePrereleasesLabel, Mode=OneWay}" />
+
+                        <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind Vm.DownloadProgress, Mode=OneWay}"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadDeterminate), Mode=OneWay}" />
+                        <ProgressBar IsIndeterminate="True"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.IsDownloadIndeterminate), Mode=OneWay}" />
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                 Message="{x:Bind Vm.LibraryMessage, Mode=OneWay}"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasLibraryMessage), Mode=OneWay}" />
+
+                        <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.HasReleases), Mode=OneWay}">
+                            <Border Style="{StaticResource HorizontalDividerStyle}" Margin="0,4,0,4" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" FontWeight="SemiBold" Text="Releases on GitHub" />
+                            <ContentControl IsEnabled="{x:Bind local:Bind.Not(Vm.IsBusy), Mode=OneWay}"
+                                            HorizontalContentAlignment="Stretch" IsTabStop="False">
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.Releases}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="8" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="pk:ToolkitRelease">
+                                            <Border Style="{StaticResource SunkenCardStyle}" Padding="12,9">
+                                                <Grid ColumnSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                            <c:StatusBadge Text="Pre-release" Tone="Warning"
+                                                                           Visibility="{x:Bind local:Bind.Visible(IsPrerelease)}" />
+                                                        </StackPanel>
+                                                        <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind AssetName}" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="1" Tag="{x:Bind}" Click="OnDownloadRelease" Content="Download"
+                                                            AutomationProperties.Name="{x:Bind local:Bind.DownloadLabel(Name)}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ContentControl>
+                        </StackPanel>
                     </StackPanel>
-                </Grid>
+                </Border>
+
+                <!-- Extensions -->
+                <Border Style="{StaticResource CardStyle}" Padding="22,20" MaxWidth="860" HorizontalAlignment="Stretch"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsExtensionsTab), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Shared PowerShell extensions" />
+                            <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
+                                       Text="Save reusable PSAppDeployToolkit.&lt;Name&gt; helper modules here so you can include them in any package with one click." />
+                        </StackPanel>
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                                 Visibility="{x:Bind local:Bind.Collapsed(Vm.HasExtensions), Mode=OneWay}"
+                                 Message="No shared extensions yet. Add a folder named PSAppDeployToolkit.&lt;Name&gt; containing your custom .psm1/.psd1 functions." />
+
+                        <ItemsRepeater ItemsSource="{x:Bind Vm.Extensions}" Visibility="{x:Bind local:Bind.Visible(Vm.HasExtensions), Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ExtensionRowViewModel">
+                                    <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:GlyphIcon IconKey="puzzle" GlyphSize="17" Tone="Accent" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Description}"
+                                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                <CheckBox IsChecked="{x:Bind IncludeByDefault, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                          Content="Include automatically in new packages" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Command="{x:Bind OpenCommand}"
+                                                    VerticalAlignment="Top" ToolTipService.ToolTip="Open folder" AutomationProperties.Name="{x:Bind local:Bind.OpenFolderLabel(Name)}">
+                                                <c:GlyphIcon IconKey="folder-open" />
+                                            </Button>
+                                            <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Command="{x:Bind RemoveCommand}"
+                                                    VerticalAlignment="Top" ToolTipService.ToolTip="Remove" AutomationProperties.Name="{x:Bind local:Bind.RemoveLabel(Name)}">
+                                                <c:GlyphIcon IconKey="trash" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+
+                        <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                            <Button Command="{x:Bind Vm.ImportExtensionFolderCommand}" AutomationProperties.Name="Add extension folder">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="folder-plus" />
+                                    <TextBlock Text="Add extension folder" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.OpenExtensionsFolderCommand}" AutomationProperties.Name="Open extensions folder">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="external-link" />
+                                    <TextBlock Text="Open extensions folder" />
+                                </StackPanel>
+                            </Button>
+                        </c:WrapPanel>
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                 Message="{x:Bind Vm.ExtensionMessage, Mode=OneWay}"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasExtensionMessage), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
 
             </StackPanel>
         </ScrollViewer>

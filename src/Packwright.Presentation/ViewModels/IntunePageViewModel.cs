@@ -905,7 +905,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool HasPreviousRemediation => Project.Publishing.PreviousRemediations(Intune.RemovalScope).Count > 0;
 
-    /// <summary>After a build or export that changes the scripts, update the remediation published before.</summary>
+    /// <summary>Lets automatic updates, once they're on in Settings, update this project's remediation.</summary>
     public bool UpdateRemediationAfterBuild
     {
         get => Project.Publishing.UpdateRemediationAfterBuild;
@@ -919,7 +919,21 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
     }
 
-    public bool ShowUpdateAfterBuildOption => HasPreviousRemediation && UpdateRemediation;
+    public bool ShowUpdateAfterBuildOption => _main.Settings.UpdateIntuneAutomatically && HasPreviousRemediation && UpdateRemediation;
+
+    /// <summary>The exported scripts aren't the ones Intune has.</summary>
+    public bool ExportHasUnpublishedChanges => ExportedMatchesCurrent && DiffersFromPublished(ExportedRemediationPath);
+
+    private PublishedRemediation? LastPublishedRemediation => Project.Publishing.Remediations
+        .Where(r => r.MatchesScope(Intune.RemovalScope))
+        .OrderBy(r => r.PublishedAt)
+        .LastOrDefault();
+
+    /// <summary>True when the scripts in <paramref name="folder"/> aren't the ones last published for the current scope.</summary>
+    internal bool DiffersFromPublished(string? folder) => !string.IsNullOrEmpty(folder)
+        && LastPublishedRemediation is { ScriptsHash.Length: > 0 } last
+        && RemediationLibrary.ScriptsHash(folder) is { Length: > 0 } hash
+        && hash != last.ScriptsHash;
 
     [ObservableProperty] public partial bool IsPublishingRemediation { get; set; }
 
@@ -932,10 +946,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     public bool HasRemediationPublishWarnings => RemediationPublishWarnings.Length > 0;
 
     /// <summary>What the latest publish of the removal remediation did for the current scope.</summary>
-    public string RemediationPublishedText => Project.Publishing.Remediations
-        .Where(r => r.MatchesScope(Intune.RemovalScope))
-        .OrderBy(r => r.PublishedAt)
-        .LastOrDefault() is { } last ? Describe(last) : string.Empty;
+    public string RemediationPublishedText => LastPublishedRemediation is { } last ? Describe(last) : string.Empty;
 
     public bool HasRemediationPublished => RemediationPublishedText.Length > 0;
 
@@ -1017,30 +1028,34 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     /// <summary>
     /// After a build or export wrote the remediation to <paramref name="folder"/>: keeps the copy in the remediations
-    /// folder and, when its scripts changed since the last publish, updates the remediation published before.
+    /// folder. When its scripts changed since the last publish, updates the remediation published before if automatic
+    /// updates are on in Settings, and otherwise says that Intune still has the earlier ones.
     /// </summary>
     internal async Task AfterRemediationWrittenAsync(string folder, bool updateIntune = true)
     {
-        _main.KeepRemediationCopy(_session, folder);
+        var kept = _main.KeepRemediationCopy(_session, folder);
+        RaiseRemediationPublishing();
+        if (!updateIntune || _main.Session != _session || IsPublishingRemediation)
+        {
+            return;
+        }
+
         var publishing = Project.Publishing;
-        var scope = Project.Intune.RemovalScope;
-        var last = publishing.Remediations
-            .Where(r => r.MatchesScope(scope))
-            .OrderBy(r => r.PublishedAt)
-            .LastOrDefault();
-        if (updateIntune
-            && _main.Session == _session
-            && !IsPublishingRemediation
+        if (_main.Settings.UpdateIntuneAutomatically
             && publishing.UpdateRemediation
             && publishing.UpdateRemediationAfterBuild
-            && publishing.PreviousRemediations(scope).Count > 0
-            && last is not null
+            && HasPreviousRemediation
+            && LastPublishedRemediation is { } last
             && Packwright.Core.Packaging.IntunePublisher.CanReportResult(Path.Combine(folder, RemovalRemediation.PublishFile))
             && RemediationLibrary.ScriptsHash(folder) is { Length: > 0 } hash
             && hash != last.ScriptsHash)
         {
             _main.ShowToast("The remediation's scripts changed. Updating it in Intune.");
             await PublishRemediationAsync(folder);
+        }
+        else if (kept && DiffersFromPublished(folder))
+        {
+            _main.ShowToast("The remediation's scripts changed. Intune has the earlier ones until you publish these.");
         }
     }
 
@@ -1055,7 +1070,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     partial void OnRemediationPublishWarningsChanged(string value) => OnPropertyChanged(nameof(HasRemediationPublishWarnings));
 
-    private void RaiseRemediationPublishing()
+    internal void RaiseRemediationPublishing()
     {
         OnPropertyChanged(nameof(UpdateRemediation));
         OnPropertyChanged(nameof(UpdateRemediationAfterBuild));
@@ -1063,6 +1078,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasPreviousRemediation));
         OnPropertyChanged(nameof(RemediationPublishedText));
         OnPropertyChanged(nameof(HasRemediationPublished));
+        OnPropertyChanged(nameof(ExportHasUnpublishedChanges));
         OnPropertyChanged(nameof(PublishRemediationLabel));
         OnPropertyChanged(nameof(RemediationPublishCommandText));
         OnPropertyChanged(nameof(CanPublishExportedRemediation));

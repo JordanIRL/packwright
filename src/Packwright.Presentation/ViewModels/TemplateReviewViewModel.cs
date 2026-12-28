@@ -155,7 +155,7 @@ public sealed partial class TemplateSectionViewModel : ObservableObject
             var missing = PackageTemplateNames(template).Where(n => !context.HasExtension(n)).ToList();
             if (missing.Count > 0)
             {
-                notes.Add($"Not in your extensions library: {string.Join(", ", missing)}. Add {(missing.Count == 1 ? "it" : "them")} under Settings → Extensions & app, or packages that use this template won't build.");
+                notes.Add($"Not in your extensions library: {string.Join(", ", missing)}. Add {(missing.Count == 1 ? "it" : "them")} under Settings → Extensions, or packages that use this template won't build.");
             }
         }
 

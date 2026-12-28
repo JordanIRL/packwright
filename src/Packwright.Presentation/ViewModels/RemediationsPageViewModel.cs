@@ -191,7 +191,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
     }
 
     [RelayCommand]
-    private void ChooseFolder() => _main.GoToSection("settings-defaults");
+    private void ChooseFolder() => _main.GoToSection("settings-general");
 
     [RelayCommand]
     private void OpenFolder(RemediationEntryViewModel? entry)

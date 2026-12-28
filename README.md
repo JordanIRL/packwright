@@ -61,7 +61,7 @@ gh attestation verify Packwright-win-x64.zip -R JordanIRL/packwright
 2. Drop an installer onto **Start**. On **Overview**, check the publisher, app name, version and **Install as** account.
 3. Review silent switches under **Installer & files**, the install and uninstall steps under **Deployment**, and the detection rule under **Intune & detection**.
 4. Resolve any errors, then select **Save and build**. Saving `Agent.pwproj` puts the archive in `Output\Agent\Intune\` beside the project by default.
-5. With Windows Sandbox enabled, open **Build & test → Sandbox test**, choose **Full lifecycle** and select **Run the test**. Review detection and uninstall results before [publishing to Intune](docs/deployment.md#publish-the-win32-app).
+5. With Windows Sandbox enabled, open **Build & test → Sandbox test**, choose **Full lifecycle** and select **Run the test**. Review detection and uninstall results before [publishing to Intune](docs/deployment.md#publish-the-win32-app). Nothing is uploaded until you select a publish button.
 
 ## Guides
 
@@ -86,5 +86,7 @@ For a portable build, run `dotnet publish src/Packwright.WinUI -c Release -p:Pla
 ## Licence and privacy
 
 [MIT with the Commons Clause](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Privacy](PRIVACY.md)
+
+The app links to these and the guides under **Settings → About**.
 
 Packwright is independent of the PSAppDeployToolkit team.

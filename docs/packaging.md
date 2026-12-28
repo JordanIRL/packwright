@@ -8,7 +8,7 @@ On **Start**, choose an installer, open a `.pwproj` or select **Import PSADT**. 
 
 ![Start offers an installer, a saved project, a PSADT import or a standalone removal remediation](images/start.png)
 
-Under **Settings → Toolkit versions**, download a release or import a `.zip`, `.7z` or extracted template folder. Choose **Make default** to change the toolkit for subsequent builds. Some steps and branding options require 4.2 or later.
+Under **Settings → Toolkits**, download a release or import a `.zip`, `.7z` or extracted template folder. Choose **Make default** to change the toolkit for subsequent builds. Some steps and branding options require 4.2 or later.
 
 ## Check the installer
 

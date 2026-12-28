@@ -80,6 +80,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         {
             OnPropertyChanged(nameof(HasRemediationFiles));
             OnPropertyChanged(nameof(CanPublishRemediation));
+            OnPropertyChanged(nameof(RemediationHasUnpublishedChanges));
             OnPropertyChanged(nameof(RemediationPublishCommandText));
             BuildCommand.NotifyCanExecuteChanged();
             CopyRemediationPublishCommand.NotifyCanExecuteChanged();
@@ -87,6 +88,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
         else if (e.PropertyName == nameof(IntunePageViewModel.RemediationPublishCommandText))
         {
+            OnPropertyChanged(nameof(RemediationHasUnpublishedChanges));
             OnPropertyChanged(nameof(RemediationPublishCommandText));
             BuildCommand.NotifyCanExecuteChanged();
             PublishRemediationCommand.NotifyCanExecuteChanged();
@@ -554,6 +556,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public bool CanPublishRemediation => Intune.RemovalCanFind
         && ((CanUseBuild && _hasBuiltRemediationFiles && !_session.IsCheckingSources) || Intune.ExportedMatchesCurrent);
+
+    /// <summary>The scripts that would be published aren't the ones Intune has.</summary>
+    public bool RemediationHasUnpublishedChanges => CanPublishRemediation
+        && Intune.DiffersFromPublished(UsesExportedRemediation ? Intune.ExportedRemediationPath : BuiltRemediationFolder);
 
     public IAsyncRelayCommand ExportRemediationCommand => Intune.ExportRemediationCommand;
 
@@ -1418,6 +1424,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsLegacyBuild));
         OnPropertyChanged(nameof(CanPublish));
         OnPropertyChanged(nameof(CanPublishRemediation));
+        OnPropertyChanged(nameof(RemediationHasUnpublishedChanges));
         OnPropertyChanged(nameof(MissingPublishFiles));
         OnPropertyChanged(nameof(MissingSandboxFiles));
         OnPropertyChanged(nameof(NeedsBuildBeforeTestOrPublish));
@@ -1791,7 +1798,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             _main.ShowToast($"Built {IntuneWinName}.");
         }
 
-        // Keep the copy in the remediations folder, and update the remediation published before if its scripts changed.
+        // Keep the copy in the remediations folder, and compare its scripts with the ones published before.
         if (_main.Session == _session && Result is { RemediationPath.Length: > 0 } built && Directory.Exists(built.RemediationPath))
         {
             await Intune.AfterRemediationWrittenAsync(built.RemediationPath, updateIntune: !_publishingRemediationAfterBuild);

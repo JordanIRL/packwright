@@ -32,7 +32,13 @@ Check [Microsoft’s prerequisites and licensing](https://learn.microsoft.com/en
 2. Sign in as an Intune administrator. The script uses `Microsoft.Graph.Authentication` 2.34.0 or later, which [Packwright finds or installs](deployment.md#publish-the-win32-app) when you publish from the app. It requests `DeviceManagementScripts.ReadWrite.All`, plus `DeviceManagementRBAC.Read.All` for scope tags.
 3. Check the remediation ID and assignments. New remediations start unassigned. For manual upload, use `Detect.ps1` and `Remediate.ps1` as System in 64-bit PowerShell. The generated `README.txt` lists the settings and log paths.
 
-**Updates keep existing assignments.** Packwright tracks the two scopes separately. After publishing, the default settings can start an Intune update when a build or export changes the scripts for that scope. Clear **Update it in Intune after each build or export that changes its scripts** for manual control. Clear **Update the remediation published before** to publish a separate copy.
+**Updates keep existing assignments.** Packwright tracks the two scopes separately. Clear **Update the remediation published before** to publish a separate copy.
+
+### Automatic updates
+
+Packwright sends nothing to Intune until you select a publish button. When a build or export changes the scripts of a remediation you've published, the publish panel says that Intune still has the earlier ones.
+
+To update published remediations without selecting the button each time, turn on **Automatic Intune updates** under **Settings → General** and accept the warning. It applies to every project, and assigned devices run the new scripts at their next check. To keep one project out, clear **Include it in automatic updates** on its publish panel. Win32 apps and first publishes always wait for you.
 
 ## Read the results
 
@@ -44,4 +50,4 @@ Check [Microsoft’s prerequisites and licensing](https://learn.microsoft.com/en
 
 A per-user uninstaller needs the profile owner signed in. If the script reports it is waiting, run it again while that user is signed in. Windows can accept MSIX removal immediately and finish it at the next sign-in.
 
-Open **Remediations** in the sidebar for the latest scripts and publication status. Packwright keeps a copy per app and scope in `Documents\Packwright\Remediations` by default. Change the folder under **Settings → Logging & defaults**.
+Open **Remediations** in the sidebar for the latest scripts and publication status. Packwright keeps a copy per app and scope in `Documents\Packwright\Remediations` by default. Change the folder under **Settings → General**.

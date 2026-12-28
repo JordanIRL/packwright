@@ -9,7 +9,7 @@ using Windows.System;
 
 namespace Packwright.WinUI.Views;
 
-/// <summary>Preferences and the library of toolkit versions used to build packages.</summary>
+/// <summary>What the app is and where to read more, then preferences and the library of toolkit versions used to build packages.</summary>
 public sealed partial class SettingsPage : UserControl, IStoppableView
 {
     private bool _syncingTheme;
@@ -67,6 +67,7 @@ public sealed partial class SettingsPage : UserControl, IStoppableView
         else if (e.PropertyName == nameof(SettingsPageViewModel.SelectedTab))
         {
             SyncTabSelection();
+            Scroller.ChangeView(null, 0, null, disableAnimation: true);
         }
     }
 
@@ -90,6 +91,17 @@ public sealed partial class SettingsPage : UserControl, IStoppableView
             && Vm.Themes.FirstOrDefault(t => string.Equals(t.Value, value, StringComparison.OrdinalIgnoreCase)) is { } choice)
         {
             Vm.SelectedTheme = choice;
+        }
+    }
+
+    private async void OnAutomaticUpdatesToggled(object sender, RoutedEventArgs e)
+    {
+        if (AutomaticUpdatesSwitch.IsOn != Vm.UpdateIntuneAutomatically)
+        {
+            await Vm.SetUpdateIntuneAutomaticallyAsync(AutomaticUpdatesSwitch.IsOn);
+
+            // Cancelling the warning leaves the setting as it was, so the switch goes back.
+            AutomaticUpdatesSwitch.IsOn = Vm.UpdateIntuneAutomatically;
         }
     }
 

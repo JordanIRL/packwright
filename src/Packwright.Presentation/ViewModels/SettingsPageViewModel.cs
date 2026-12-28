@@ -12,14 +12,16 @@ namespace Packwright.App.ViewModels;
 /// <summary>Sub-tabs inside the Settings page.</summary>
 public enum SettingsTab
 {
-    Toolkits,
-    Branding,
+    About,
+    General,
     Defaults,
+    Branding,
     Templates,
+    Toolkits,
     Extensions,
 }
 
-/// <summary>Preferences and the library of toolkit versions used to build packages.</summary>
+/// <summary>What the app is and where to read more, then preferences and the library of toolkit versions used to build packages.</summary>
 public sealed partial class SettingsPageViewModel : PageViewModel
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
@@ -33,26 +35,35 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         RefreshExtensions();
     }
 
-    [ObservableProperty] public partial SettingsTab SelectedTab { get; set; } = SettingsTab.Toolkits;
+    /// <summary>Settings opens on About. Links from other pages choose their tab first.</summary>
+    [ObservableProperty] public partial SettingsTab SelectedTab { get; set; } = SettingsTab.About;
 
-    public bool IsToolkitsTab => SelectedTab == SettingsTab.Toolkits;
+    public bool IsAboutTab => SelectedTab == SettingsTab.About;
 
-    public bool IsBrandingTab => SelectedTab == SettingsTab.Branding;
+    public bool IsGeneralTab => SelectedTab == SettingsTab.General;
 
     public bool IsDefaultsTab => SelectedTab == SettingsTab.Defaults;
 
+    public bool IsBrandingTab => SelectedTab == SettingsTab.Branding;
+
     public bool IsTemplatesTab => SelectedTab == SettingsTab.Templates;
+
+    public bool IsToolkitsTab => SelectedTab == SettingsTab.Toolkits;
 
     public bool IsExtensionsTab => SelectedTab == SettingsTab.Extensions;
 
     partial void OnSelectedTabChanged(SettingsTab value)
     {
-        OnPropertyChanged(nameof(IsToolkitsTab));
-        OnPropertyChanged(nameof(IsBrandingTab));
+        OnPropertyChanged(nameof(IsAboutTab));
+        OnPropertyChanged(nameof(IsGeneralTab));
         OnPropertyChanged(nameof(IsDefaultsTab));
+        OnPropertyChanged(nameof(IsBrandingTab));
         OnPropertyChanged(nameof(IsTemplatesTab));
+        OnPropertyChanged(nameof(IsToolkitsTab));
         OnPropertyChanged(nameof(IsExtensionsTab));
     }
+
+    public void SelectGeneral() => SelectedTab = SettingsTab.General;
 
     public void SelectToolkits() => SelectedTab = SettingsTab.Toolkits;
 
@@ -64,7 +75,7 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public override string Title => "Settings";
 
-    public override string Subtitle => "Defaults for new packages, appearance and toolkit versions.";
+    public override string Subtitle => "Guides and notices, app preferences and defaults for new packages.";
 
     public override string Icon => "settings";
 
@@ -678,6 +689,14 @@ public sealed partial class SettingsPageViewModel : PageViewModel
 
     public bool IsDownloadIndeterminate => IsBusy && DownloadProgress <= 0;
 
+    // ------------------------------------------------------------------ about
+
+    public IReadOnlyList<AboutLink> Guides { get; } = AboutLink.Guides;
+
+    public IReadOnlyList<AboutLink> ProjectLinks { get; } = AboutLink.Project;
+
+    public IReadOnlyList<AboutLink> Notices { get; } = AboutLink.Notices;
+
     public string AppVersion => typeof(SettingsPageViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.0";
 
     /// <summary>Claims the shared toolkit library busy lock so Settings and Build/Start downloads cannot race.</summary>
@@ -724,6 +743,8 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         RefreshDefaultLogos();
         Templates.Refresh();
     }
+
+    public override void OnHidden() => SelectedTab = SettingsTab.About;
 
     public void RefreshDefaultLogos()
     {
@@ -843,6 +864,37 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         {
             ExtensionMessage = ex.Message;
         }
+    }
+
+    // ------------------------------------------------------------------ automatic Intune updates
+
+    /// <summary>Builds and exports may update a published removal remediation in Intune. Off unless someone turns it on.</summary>
+    public bool UpdateIntuneAutomatically => _main.Settings.UpdateIntuneAutomatically;
+
+    /// <summary>Turns automatic updates off at once, or on after a warning about what they do.</summary>
+    public async Task SetUpdateIntuneAutomaticallyAsync(bool on)
+    {
+        if (UpdateIntuneAutomatically == on)
+        {
+            return;
+        }
+
+        if (on)
+        {
+            var answer = await _main.Dialogs.AskAsync("Update Intune automatically?",
+                "Once it's on, every build or export that changes the scripts of a removal remediation you've published updates it in Intune without asking. "
+                + "It keeps its assignments, so assigned devices run the new scripts at their next check. A mistake in the scripts can remove apps from those devices.\n\n"
+                + "This applies to every project.",
+                "Turn on", "Cancel");
+            if (answer != 0)
+            {
+                return;
+            }
+        }
+
+        _main.Settings.UpdateIntuneAutomatically = on;
+        _main.Settings.Save();
+        OnPropertyChanged(nameof(UpdateIntuneAutomatically));
     }
 
     // ------------------------------------------------------------------ remediations folder

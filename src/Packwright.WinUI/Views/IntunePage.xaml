@@ -715,6 +715,10 @@
                                      Visibility="{x:Bind local:Bind.Visible(Vm.HasRemediationPublished), Mode=OneWay}"
                                      Message="{x:Bind Vm.RemediationPublishedText, Mode=OneWay}" />
 
+                            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                                     Visibility="{x:Bind local:Bind.Visible(Vm.ExportHasUnpublishedChanges), Mode=OneWay}"
+                                     Message="These scripts changed since then. Intune has the earlier ones until you publish these." />
+
                             <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                                      Visibility="{x:Bind local:Bind.Visible(Vm.HasRemediationPublishWarnings), Mode=OneWay}"
                                      Message="{x:Bind Vm.RemediationPublishWarnings, Mode=OneWay}" />
@@ -736,7 +740,7 @@
                                 </CheckBox>
                                 <CheckBox Margin="28,0,0,0" IsChecked="{x:Bind Vm.UpdateRemediationAfterBuild, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                           Visibility="{x:Bind local:Bind.Visible(Vm.ShowUpdateAfterBuildOption), Mode=OneWay}">
-                                    <TextBlock TextWrapping="Wrap" Text="Update it in Intune after each build or export that changes its scripts" />
+                                    <TextBlock TextWrapping="Wrap" Text="Include it in automatic updates, so builds and exports that change its scripts update it in Intune" />
                                 </CheckBox>
 
                                 <StackPanel Orientation="Horizontal" Spacing="12">

@@ -118,6 +118,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 CheckSourcesInBackground(Session, full: true);
             }
         }
+        else if (e.PropertyName == nameof(SettingsPage.UpdateIntuneAutomatically))
+        {
+            _intuneHub?.Intune.RaiseRemediationPublishing();
+            _remediationPage?.RaiseRemediationPublishing();
+        }
         else if (e.PropertyName == nameof(SettingsPage.HasExtensions))
         {
             if (Session is not null)
@@ -560,8 +565,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 SettingsPage.SelectTemplates();
                 Navigate(SettingsPage);
                 break;
-            case "settings-defaults":
-                SettingsPage.SelectedTab = SettingsTab.Defaults;
+            case "settings-general":
+                SettingsPage.SelectGeneral();
                 Navigate(SettingsPage);
                 break;
             case "remediations":
@@ -782,14 +787,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Replaces the app's copy in the remediations folder set in Settings with the scripts in <paramref name="folder"/>.
-    /// Scripts that can't identify the app, which only stop with a warning, aren't kept.
+    /// Scripts that can't identify the app, which only stop with a warning, aren't kept. Returns false when copying failed.
     /// </summary>
-    public void KeepRemediationCopy(ProjectSession s, string folder)
+    public bool KeepRemediationCopy(ProjectSession s, string folder)
     {
         if (Settings.RemediationsRoot is not { } root || Session != s
             || !IntunePublisher.CanReportResult(Path.Combine(folder, Core.Generation.RemovalRemediation.PublishFile)))
         {
-            return;
+            return true;
         }
 
         try
@@ -805,10 +810,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             RemediationLibrary.Save(root, folder, plan, s.FilePath, s.Project.Publishing.Remediations);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             ShowToast($"Couldn't keep a copy in the remediations folder: {ex.Message}");
+            return false;
         }
     }
 

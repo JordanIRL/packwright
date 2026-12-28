@@ -82,7 +82,7 @@ public class RemovalRemediationTests
         project.Intune.RemovalScope = RemovalScope.Everywhere;
         var report = LeftoverTests.CitrixReport();
         var analysis = LeftoverAnalysis.Analyze(report, project.App.Name, project.App.Vendor);
-        var cleanup = Assert.Single(analysis.Group(LeftoverGroupKind.LeftBehind)!.Fix);
+        var cleanup = Assert.Single(analysis.Group(LeftoverGroupKind.LeftBehind)!.Fix, s => s.Type == "remove-leftovers");
 
         var plan = RemovalPlan.For(project, report);
 

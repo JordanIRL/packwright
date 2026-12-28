@@ -61,6 +61,12 @@ public sealed class TestApp
 
     /// <summary>Whether the uninstall removed it; null when the test didn't uninstall.</summary>
     public bool? Removed { get; set; }
+
+    /// <summary>
+    /// The folders an app that's still installed has files in, from Windows Installer's records. Empty for an app without an
+    /// MSI, and in older tests.
+    /// </summary>
+    public List<string> Folders { get; set; } = [];
 }
 
 /// <summary>One of the two packages an upgrade test used.</summary>
@@ -257,6 +263,7 @@ public sealed class TestReport
                 app.Path ??= string.Empty;
                 app.MainFile ??= string.Empty;
                 app.MainFileVersion ??= string.Empty;
+                app.Folders = (app.Folders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
             }
 
             if (report.Sandbox is { } sandbox)

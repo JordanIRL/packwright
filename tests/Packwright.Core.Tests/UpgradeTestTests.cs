@@ -120,6 +120,7 @@ public class UpgradeTestTests
             function Remove-Entry($Id) { $null = $device.RemoveAll([System.Predicate[System.Object]] { param($e) $e.id -eq $Id }.GetNewClosure()) }
             function Write-Host {}
             function Get-UninstallEntries { @($device) }
+            function Get-AppFolders($ProductCodes) { $found = @{}; foreach ($code in $ProductCodes) { $found[$code] = @("C:\Program Files\$code") }; $found }
             function Get-Snapshot { [pscustomobject]@{ files = @($disk); registry = @(); services = @(); tasks = @() } }
             function Get-PackwrightRelatedProduct { @($device | Where-Object { $_.id -in $pkgOld[0], $pkgNew[0] } | ForEach-Object { $_.id }) }
             function Copy-PackageToSandbox([string]$Folder = 'Packwright') { if ($Folder -eq 'Previous' -and $package -ne $previousPackage) { throw 'Wrong package' }; "C:\Windows\IMECache\$Folder\Invoke-AppDeployToolkit.exe" }

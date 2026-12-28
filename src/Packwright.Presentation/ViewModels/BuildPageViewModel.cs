@@ -839,7 +839,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     /// <summary>
     /// After a full lifecycle test, adds what the app left behind to the uninstall's cleanup and builds again, so the
-    /// package removes it. Other apps the install added stay a choice on the results.
+    /// package removes it. That uninstalls plug-ins with files in the app's folders too. Other apps the install added
+    /// stay a choice on the results.
     /// </summary>
     private bool AddLeftoversToCleanup(TestReport report)
     {

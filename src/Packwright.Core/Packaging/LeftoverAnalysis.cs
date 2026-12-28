@@ -89,7 +89,13 @@ public sealed partial class LeftoverAnalysis
 
     public LeftoverGroup? Group(LeftoverGroupKind kind) => kind == LeftoverGroupKind.Ignored ? Ignored : Groups.FirstOrDefault(g => g.Kind == kind);
 
-    public int LeftBehindCount => Group(LeftoverGroupKind.LeftBehind)?.Items.Count ?? 0;
+    public int LeftBehindCount => LeftBehind.Count();
+
+    /// <summary>What the app left, without the plug-ins that are uninstalled with it.</summary>
+    private IEnumerable<LeftoverItem> LeftBehind => Group(LeftoverGroupKind.LeftBehind)?.Items.Where(i => i.Kind != LeftoverItemKind.App) ?? [];
+
+    /// <summary>The apps the install added that are still installed, with the step that uninstalls each.</summary>
+    private readonly List<(AppInfoRecord App, Step Uninstall)> _stillInstalled = [];
 
     public IReadOnlyList<string> StillInstalledApps { get; private set; } = [];
 
@@ -256,29 +262,85 @@ public sealed partial class LeftoverAnalysis
             : [];
         analysis.KeptApps = keptApps.Select(a => a.Name).ToList();
 
-        // Left behind by the app: the cleanup step.
+        // Contoso\Updater belongs to Contoso Updater while that's installed, so it stays when Contoso Agent goes.
+        var ownNames = apps.Where(a => a.Removed).Select(a => a.Name).Append(name).ToList();
+        foreach (var entry in leftBehind.Where(e => IsShared(e, vendors)).ToList())
+        {
+            foreach (var app in stillApps)
+            {
+                var own = entry.Children.Where(c => IsFolderOf(c, app, apps, ownNames)).ToList();
+                if (own.Count == 0)
+                {
+                    continue;
+                }
+
+                entry.Children.RemoveAll(own.Contains);
+                owned.TryAdd(app, []);
+                owned[app].AddRange(own);
+                if (entry.Children.Count == 0)
+                {
+                    leftBehind.Remove(entry);
+                }
+            }
+        }
+
+        LeftoverItem AppItem(AppInfoRecord app)
+        {
+            var with = owned.TryGetValue(app, out var files) ? $", with {Describe(files)}"
+                : app.Folders.Count > 0 ? $", with files in {InstallerOptions.List(app.Folders.Take(2).ToList())}"
+                : string.Empty;
+            return new LeftoverItem { Kind = LeftoverItemKind.App, Text = app.Name, Detail = $"Still in Installed apps{with}" };
+        }
+
+        // Left behind by the app: the cleanup step. A plug-in with files in the folders it deletes would stay in Installed
+        // apps without them, and a later install of the app wouldn't put them back, so it's uninstalled first.
+        var plugIns = new List<AppInfoRecord>();
         if (leftBehind.Count > 0)
         {
+            var cleanup = CleanupStep(leftBehind, vendors, name, report);
+            plugIns = stillApps.Where(a => LosesFilesTo(cleanup, a)).ToList();
+            var names = InstallerOptions.List(plugIns.Select(a => a.Name).ToList());
+            var explanation = leftBehind.Any(e => e.PerUser)
+                ? $"{name}'s uninstall finished, but these were still there. Some are in the user's profile, so the cleanup removes them from every profile on the PC."
+                : $"{name}'s uninstall finished, but these were still there. Nothing else on a clean PC uses them, so the uninstall can delete them.";
+            const string careful = "skips anything already gone, and a vendor folder or key other apps might share is only deleted once it's empty.";
             var group = new LeftoverGroup
             {
                 Kind = LeftoverGroupKind.LeftBehind,
                 Title = $"Left behind by {name}",
-                Explanation = leftBehind.Any(e => e.PerUser)
-                    ? $"{name}'s uninstall finished, but these were still there. Some are in the user's profile, so the cleanup removes them from every profile on the PC."
-                    : $"{name}'s uninstall finished, but these were still there. Nothing else on a clean PC uses them, so the uninstall can delete them.",
+                Explanation = plugIns.Count switch
+                {
+                    0 => explanation,
+                    1 => $"{explanation} {names} is still installed, and the cleanup can delete files it needs, so it's uninstalled first.",
+                    _ => $"{explanation} {names} are still installed, and the cleanup can delete files they need, so they're uninstalled first.",
+                },
                 FixLabel = "Add the cleanup to the uninstall",
-                FixDescription = "Adds one Clean up leftovers step to Post-Uninstall. It skips anything already gone, and a vendor folder or key other apps might share is only deleted once it's empty.",
+                FixDescription = plugIns.Count switch
+                {
+                    0 => $"Adds one Clean up leftovers step to Post-Uninstall. It {careful}",
+                    1 => $"Adds a step that uninstalls {names} and one Clean up leftovers step to Post-Uninstall. The cleanup {careful}",
+                    _ => $"Adds steps that uninstall {names} and one Clean up leftovers step to Post-Uninstall. The cleanup {careful}",
+                },
             };
             foreach (var entry in Order(leftBehind))
             {
                 group.Items.Add(entry.ToItem());
             }
 
-            group.Fix.Add(CleanupStep(leftBehind, vendors, name, report));
+            foreach (var app in plugIns)
+            {
+                group.Items.Add(AppItem(app));
+                group.Fix.Add(UninstallStep(app, name, isWithCleanup: true));
+            }
+
+            group.Fix.Add(cleanup);
             analysis.Groups.Add(group);
         }
 
+        analysis._stillInstalled.AddRange(stillApps.Select(a => (a, UninstallStep(a, name, isWithCleanup: true))));
+
         // Other apps the install added that are still installed.
+        stillApps = stillApps.Except(plugIns).ToList();
         if (stillApps.Count > 0)
         {
             var group = new LeftoverGroup
@@ -293,13 +355,7 @@ public sealed partial class LeftoverAnalysis
             };
             foreach (var app in stillApps)
             {
-                var files = owned.TryGetValue(app, out var list) ? list : [];
-                group.Items.Add(new LeftoverItem
-                {
-                    Kind = LeftoverItemKind.App,
-                    Text = app.Name,
-                    Detail = files.Count == 0 ? "Still in Installed apps" : $"Still in Installed apps, with {Describe(files)}",
-                });
+                group.Items.Add(AppItem(app));
                 group.Fix.Add(UninstallStep(app, name));
             }
 
@@ -395,7 +451,7 @@ public sealed partial class LeftoverAnalysis
         if (report.Checks.FirstOrDefault(c => c.Id == "upgrade-leftovers") is { } old)
         {
             var previous = Analyze(new TestReport { AppName = report.AppName, Apps = report.Apps, Checks = report.Checks, Leftovers = report.PreviousLeftovers }, "The previous version")
-                .Group(LeftoverGroupKind.LeftBehind)?.Items ?? [];
+                .LeftBehind.ToList();
             old.Status = previous.Count > 0 ? "warning" : "passed";
             old.Title = previous.Count > 0 ? "The previous version left things behind" : "Nothing is left of the previous version";
             old.Detail = previous.Count == 0 ? "Everything the previous version added is gone."
@@ -461,17 +517,13 @@ public sealed partial class LeftoverAnalysis
 
     /// <summary>
     /// Adds what the app left behind to the uninstall's cleanup, as a test finishes: into the enabled cleanup step in
-    /// Post-Uninstall, or as a new one, so a test after a rebuild only adds what's new. Other apps the install added
-    /// stay a choice. Nothing is added when someone turned the cleanup step off. Returns how many folders, files,
-    /// keys, services and tasks were added.
+    /// Post-Uninstall, or as a new one, so a test after a rebuild only adds what's new. A plug-in that loses files to the
+    /// cleanup is uninstalled before it, also when an earlier test added the cleanup. Other apps the install added stay a
+    /// choice. Nothing is added when someone turned the cleanup step off. Returns how many folders, files, keys, services,
+    /// tasks and plug-ins were added.
     /// </summary>
     public int ApplyLeftBehind(PackageProject project)
     {
-        if (Group(LeftoverGroupKind.LeftBehind) is not { HasFix: true } group)
-        {
-            return 0;
-        }
-
         var post = project.Uninstall.Post;
         if (post.Any(s => s.Type == CleanupType && !s.Enabled))
         {
@@ -479,9 +531,9 @@ public sealed partial class LeftoverAnalysis
         }
 
         var added = 0;
-        foreach (var step in group.Fix)
+        foreach (var step in Group(LeftoverGroupKind.LeftBehind)?.Fix.Where(s => s.Type == CleanupType) ?? [])
         {
-            var cleanup = step.Type == CleanupType ? post.FirstOrDefault(s => s.Type == CleanupType) : null;
+            var cleanup = post.FirstOrDefault(s => s.Type == CleanupType);
             if (cleanup is null)
             {
                 if (Apply(new LeftoverGroup { Fix = { step } }, project) > 0)
@@ -504,7 +556,49 @@ public sealed partial class LeftoverAnalysis
             }
         }
 
+        if (post.FirstOrDefault(s => s.Type == CleanupType) is { } inProject)
+        {
+            foreach (var (app, uninstall) in _stillInstalled.Where(a => LosesFilesTo(inProject, a.App)))
+            {
+                added += Apply(new LeftoverGroup { Fix = { uninstall } }, project);
+            }
+        }
+
         return added;
+    }
+
+    /// <summary>
+    /// The cleanup deletes files of this app. Windows Installer's records or its install folder can show that. Some plug-ins
+    /// copy a file into the app's folder without a record, as Zoom's does for Citrix Workspace, so for those the name is enough.
+    /// </summary>
+    private static bool LosesFilesTo(Step cleanup, AppInfoRecord app)
+    {
+        var folders = Generation.Ps.SplitList(cleanup.Get("Folders")).Select(f => ToolkitFolder(f.Trim().TrimEnd('\\'))).ToList();
+        var files = Generation.Ps.SplitList(cleanup.Get("Files")).Select(f => ToolkitFolder(f.Trim())).ToList();
+        return app.Folders.Append(app.InstallLocation).Where(p => p.Length > 3).Select(p => ToolkitFolder(Generation.Ps.EscapeVariables(p)))
+                .Any(p => folders.Any(f => IsInside(p, f)) || files.Any(f => f.LastIndexOf('\\') is > 0 and var cut && f[..cut].Equals(p, StringComparison.OrdinalIgnoreCase)))
+            || (PlugIn().IsMatch(app.Name) && folders.Any(f => f.StartsWith("$envProgramFiles", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static bool IsInside(string path, string folder) =>
+        path.Equals(folder, StringComparison.OrdinalIgnoreCase) || path.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The folder or key is this app's own: it's where the app is installed, or it's called like it. Not when an app that
+    /// the uninstall removed is in there or has that name too.
+    /// </summary>
+    private static bool IsFolderOf(Entry entry, AppInfoRecord app, List<AppInfoRecord> apps, List<string> removedNames)
+    {
+        if (entry.Kind is not (LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey)
+            || apps.Any(a => a.Removed && a.InstallLocation.Length > 3 && IsInside(a.InstallLocation, entry.Path)))
+        {
+            return false;
+        }
+
+        var words = Words(entry.Name);
+        bool IsNamedLike(string name) => words.Count > 0 && words.All(w => Words(name).Contains(w, StringComparer.OrdinalIgnoreCase));
+        return (app.InstallLocation.Length > 3 && IsInside(entry.Path, app.InstallLocation))
+            || (IsNamedLike(app.Name) && !removedNames.Any(IsNamedLike));
     }
 
     private const string CleanupType = "remove-leftovers";
@@ -548,6 +642,14 @@ public sealed partial class LeftoverAnalysis
 
     // ------------------------------------------------------------------ steps
 
+    /// <summary>
+    /// A folder or key named after the vendor, such as Program Files\Citrix, can hold the vendor's other apps on a real PC,
+    /// even when it's empty in the sandbox. What the app left in it is deleted one by one, and the folder or key itself only
+    /// once it's empty.
+    /// </summary>
+    private static bool IsShared(Entry entry, VendorNames vendors) =>
+        entry.Kind is LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey && vendors.IsNameOf(entry.Name) && !vendors.IsOnlyTheApps(entry.Name);
+
     private static Step CleanupStep(List<Entry> leftBehind, VendorNames vendors, string appName, TestReport report)
     {
         var folders = new List<string>();
@@ -566,10 +668,7 @@ public sealed partial class LeftoverAnalysis
 
         foreach (var entry in Order(leftBehind))
         {
-            // A folder or key named after the vendor, such as Program Files\Citrix, can hold the vendor's other apps on a
-            // real PC, even when it's empty in the sandbox. What the app left in it is deleted one by one, and the folder
-            // or key itself only once it's empty.
-            var isShared = entry.Kind is LeftoverItemKind.Folder or LeftoverItemKind.RegistryKey && vendors.IsNameOf(entry.Name) && !vendors.IsOnlyTheApps(entry.Name);
+            var isShared = IsShared(entry, vendors);
             switch (entry.Kind)
             {
                 case LeftoverItemKind.Service:
@@ -650,7 +749,7 @@ public sealed partial class LeftoverAnalysis
         return step;
     }
 
-    private static Step UninstallStep(AppInfoRecord app, string appName)
+    private static Step UninstallStep(AppInfoRecord app, string appName, bool isWithCleanup = false)
     {
         var values = new Dictionary<string, string> { ["Name"] = Generation.Ps.EscapeVariables(app.Name), ["NameMatch"] = "Exact" };
         if (app.Msi is true)
@@ -666,6 +765,11 @@ public sealed partial class LeftoverAnalysis
         step.Note = app.Msi is false
             ? $"{appName} installs this, but its own uninstall leaves it. If it shows a window, add its silent uninstall switches."
             : $"{appName} installs this, but its own uninstall leaves it.";
+        if (isWithCleanup)
+        {
+            step.Note += " Keep it with the cleanup, which can delete files it needs.";
+        }
+
         step.ContinueOnError = true;
         return step;
     }
@@ -774,6 +878,9 @@ public sealed partial class LeftoverAnalysis
 
         /// <summary>The entry as the test saved it.</summary>
         public TestApp? Entry { get; set; }
+
+        /// <summary>The folders it has files in, when Windows Installer keeps a record of them.</summary>
+        public IReadOnlyList<string> Folders => Entry?.Folders ?? [];
 
         /// <summary>Runtime family, such as ".NET" or "VC++", for matching files to the runtime.</summary>
         public string Family { get; init; } = string.Empty;
@@ -975,17 +1082,14 @@ public sealed partial class LeftoverAnalysis
             return runtime;
         }
 
-        // A distinctive word of another app in the name, such as "Zoom" in ZoomVDIPluginManagement.
+        // A distinctive word of another app in the name, such as "Zoom" in ZoomVDIPluginManagement. Two apps from one company
+        // can share that word, so the one with files in there comes first, and then the one with the most words in common.
         var words = entry.MatchText;
-        foreach (var app in apps.Where(a => !a.Runtime && !a.Removed))
-        {
-            if (app.Tokens.Any(t => !mainTokens.Contains(t) && words.Contains(t, StringComparison.OrdinalIgnoreCase)))
-            {
-                return app;
-            }
-        }
-
-        return null;
+        int InCommon(AppInfoRecord app) => app.Tokens.Count(t => !mainTokens.Contains(t) && words.Contains(t, StringComparison.OrdinalIgnoreCase));
+        return apps.Where(a => !a.Runtime && !a.Removed && InCommon(a) > 0)
+            .OrderByDescending(a => a.Folders.Any(f => IsInside(f, entry.Path)))
+            .ThenByDescending(InCommon)
+            .FirstOrDefault();
     }
 
     private static AppInfoRecord? RuntimeByFiles(string text, List<AppInfoRecord> apps)
@@ -1404,6 +1508,9 @@ public sealed partial class LeftoverAnalysis
 
     [GeneratedRegex(@"^(Microsoft Update Health Tools|Microsoft Edge|Microsoft Edge Update|Packwright Sandbox Check)", RegexOptions.IgnoreCase)]
     private static partial Regex NoiseApp();
+
+    [GeneratedRegex(@"\bplug-?\s?ins?\b|\badd-?\s?(in|on)s?\b|\bextension\b", RegexOptions.IgnoreCase)]
+    private static partial Regex PlugIn();
 
     [GeneratedRegex(@"(^|\\)dotnet(\\|$)|dotnet-|windowsdesktop-runtime|aspnetcore-", RegexOptions.IgnoreCase)]
     private static partial Regex DotNetFiles();

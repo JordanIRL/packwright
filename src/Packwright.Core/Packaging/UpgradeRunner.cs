@@ -93,7 +93,7 @@ internal static class UpgradeRunner
             foreach ($entry in $Entries)
             {
                 $program = Get-MainProgram -Icon $entry.icon
-                $report.apps.Add([pscustomobject]@{ key = $entry.id; path = $entry.key; name = $entry.name; version = $entry.version; publisher = $entry.publisher; installLocation = $entry.installLocation; mainFile = [System.String]$program.path; mainFileVersion = [System.String]$program.version; msi = $entry.msi; hidden = $entry.hidden; removed = $(if ($null -eq $Remaining) { $null } else { $left -notcontains $entry.key }) })
+                $report.apps.Add([pscustomobject]@{ key = $entry.id; path = $entry.key; name = $entry.name; version = $entry.version; publisher = $entry.publisher; installLocation = $entry.installLocation; mainFile = [System.String]$program.path; mainFileVersion = [System.String]$program.version; msi = $entry.msi; hidden = $entry.hidden; removed = $(if ($null -eq $Remaining) { $null } else { $left -notcontains $entry.key }); folders = @() })
             }
         }
 
@@ -257,6 +257,7 @@ internal static class UpgradeRunner
                 $before = $afterPrevious
             }
             Add-ReportApps -Entries $seen -Remaining $final
+            Add-AppFolders
             $remaining = @($seen | Where-Object { $key = $_.key; -not $_.hidden -and @($final | Where-Object { $_.key -eq $key }).Count -gt 0 })
             if ($remaining.Count -eq 0) { Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'passed' -Detail $(if ($upgrade.expected -eq 'SideBySide') { 'Every entry this package added is gone.' } else { 'Every entry the two installs added is gone.' }) -Run 'Uninstall' }
             else { Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'failed' -Detail "Still listed: $(Get-EntryText $remaining)." -Run 'Uninstall' }

@@ -394,6 +394,65 @@ public static class SandboxConfig
             }
         }
 
+        # The folders MSI apps have files in, by product code. Windows Installer records them for each app, so this also finds
+        # a plug-in's files in another app's folder.
+        function Get-AppFolders([System.String[]]$ProductCodes)
+        {
+            $folders = @{}
+            $packed = @{}
+            foreach ($code in $ProductCodes)
+            {
+                $guid = [System.Guid]::Empty
+                if (-not [System.Guid]::TryParse($code, [ref]$guid)) { continue }
+
+                # Windows Installer writes a product code with the digits of each part turned around.
+                $digits = $guid.ToString('N').ToUpperInvariant()
+                $order = @(7..0) + @(11..8) + @(15..12) + @(for ($i = 16; $i -lt 32; $i += 2) { $i + 1; $i })
+                $packed[$code] = -join ($order | ForEach-Object { $digits[$_] })
+                $folders[$code] = [System.Collections.Generic.SortedSet[System.String]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            }
+            if ($packed.Count -eq 0) { return $folders }
+
+            try
+            {
+                $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+                $users = $machine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData')
+                foreach ($user in $users.GetSubKeyNames())
+                {
+                    $components = $users.OpenSubKey("$user\Components")
+                    if (-not $components) { continue }
+                    foreach ($name in $components.GetSubKeyNames())
+                    {
+                        $component = $components.OpenSubKey($name)
+                        foreach ($code in $packed.Keys)
+                        {
+                            # A shared file has a question mark for the colon. Registry keys start with a number.
+                            $file = [System.String]$component.GetValue($packed[$code]) -replace '^([A-Za-z])\?', '$1:'
+                            if ($file -match '^[A-Za-z]:\\.*\\') { $null = $folders[$code].Add($file.Substring(0, $file.LastIndexOf('\'))) }
+                        }
+                        $component.Dispose()
+                    }
+                    $components.Dispose()
+                }
+            }
+            catch
+            {
+                Write-Host "Windows Installer's records couldn't be read: $($_.Exception.Message)"
+            }
+            return $folders
+        }
+
+        # Adds those folders to the apps in the report that the uninstall didn't remove.
+        function Add-AppFolders
+        {
+            $still = @($report.apps | Where-Object { $_.msi -and $_.removed -eq $false })
+            $folders = Get-AppFolders -ProductCodes @($still | ForEach-Object { $_.key })
+            foreach ($app in $still)
+            {
+                if ($folders.ContainsKey($app.key)) { $app.folders = @($folders[$app.key] | Select-Object -First 200) }
+            }
+        }
+
         function Get-InstalledApps
         {
             Get-UninstallEntries | Where-Object { -not $_.hidden } | ForEach-Object { [pscustomobject]@{ key = $_.key; name = "$($_.name) $($_.version)".Trim() } }
@@ -808,7 +867,7 @@ public static class SandboxConfig
                 foreach ($entry in $addedEntries)
                 {
                     $program = Get-MainProgram -Icon $entry.icon
-                    $report.apps.Add([pscustomobject]@{ key = $entry.id; path = $entry.key; name = $entry.name; version = $entry.version; publisher = $entry.publisher; installLocation = $entry.installLocation; mainFile = [System.String]$program.path; mainFileVersion = [System.String]$program.version; msi = $entry.msi; hidden = $entry.hidden; removed = $null })
+                    $report.apps.Add([pscustomobject]@{ key = $entry.id; path = $entry.key; name = $entry.name; version = $entry.version; publisher = $entry.publisher; installLocation = $entry.installLocation; mainFile = [System.String]$program.path; mainFileVersion = [System.String]$program.version; msi = $entry.msi; hidden = $entry.hidden; removed = $null; folders = @() })
                 }
                 if ($added.Count -gt 0)
                 {
@@ -863,6 +922,7 @@ public static class SandboxConfig
                     {
                         $report.apps[$i].removed = -not ($entriesAfter -contains $addedEntries[$i].key)
                     }
+                    Add-AppFolders
                     if ($remaining.Count -eq 0)
                     {
                         Add-Check -Id 'uninstall-apps' -Title 'Removed from Installed apps' -Status 'passed' -Detail 'Every entry the install added is gone.' -Run 'Uninstall'

@@ -1040,6 +1040,25 @@ public static class ProjectValidator
                     $"{where}: the cleanup deletes everything in {common}, where many apps keep their own files. Remove it from the step.", step));
             }
 
+            if (type == DeploymentType.Uninstall && LeftoverAnalysis.MissingPlugIns(step, project) is { Count: > 0 } plugIns)
+            {
+                var names = InstallerOptions.List(plugIns.Select(p => p.Name));
+                var them = plugIns.Count == 1 ? "it" : "them";
+                var others = string.Concat(plugIns.Where(p => p.AlsoUsedBy.Length > 0)
+                    .Select(p => $" {p.AlsoUsedBy} can use {(plugIns.Count == 1 ? "it" : p.Name)} too, so turn that step off if people need it there."));
+                issues.Add(new(IssueSeverity.Warning, area,
+                    $"{where}: the cleanup deletes files that {names} {(plugIns.Count == 1 ? "needs" : "need")}. Some installs of {project.App.Name.Trim()} add {them}, so uninstall {them} first.{others}", step)
+                {
+                    Fix = new($"Uninstall {them} first", $"The uninstall now removes {names} before the cleanup. Build again to use it.", (target, cleanup) =>
+                    {
+                        if (cleanup is not null)
+                        {
+                            LeftoverAnalysis.AddMissingPlugIns(cleanup, target);
+                        }
+                    }),
+                });
+            }
+
             foreach (var field in def.Fields.Where(f => f.Kind == FieldKind.Code && step.Has(f.Name)))
             {
                 var functions = ScriptAnalyzer.FunctionsBefore(project, step);

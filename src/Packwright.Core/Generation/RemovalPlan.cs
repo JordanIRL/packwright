@@ -246,7 +246,10 @@ public sealed partial class RemovalPlan
             if (type == DeploymentType.Uninstall && step.Enabled)
             {
                 var isPrimaryAutoExe = ReferenceEquals(step, primaryUninstall) && installer is { Kind: InstallerKind.Exe };
-                plan.AddStep(step, vendor, installer, project.App.Version, isPrimaryAutoExe);
+
+                // A plug-in from another company has that company as its publisher.
+                var publisher = KnownInstallers.PlugIn(known, step) is { } plugIn ? PublisherPattern(plugIn.Publishers) : vendor;
+                plan.AddStep(step, publisher, installer, project.App.Version, isPrimaryAutoExe);
             }
         }
 

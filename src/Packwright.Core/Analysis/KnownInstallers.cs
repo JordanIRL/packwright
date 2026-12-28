@@ -49,6 +49,12 @@ public sealed class KnownInstaller
 
     [JsonPropertyName("notes")] public string[] Notes { get; init; } = [];
 
+    /// <summary>
+    /// MSI plug-ins the installer can add, which its uninstall leaves. A package that turns them off can still meet them on a
+    /// PC where someone else installed the app, and its own test never sees them.
+    /// </summary>
+    [JsonPropertyName("plugIns")] public KnownPlugIn[] PlugIns { get; init; } = [];
+
     public bool Matches(InstallerAnalysis analysis)
     {
         if (Product is null && File is null)
@@ -65,9 +71,27 @@ public sealed class KnownInstaller
     }
 }
 
+/// <summary>An app of its own that another app's installer adds, such as Zoom's plug-in for Citrix Workspace.</summary>
+public sealed class KnownPlugIn
+{
+    /// <summary>Its name in Installed apps.</summary>
+    [JsonPropertyName("name")] public string Name { get; init; } = string.Empty;
+
+    [JsonPropertyName("publishers")] public string[] Publishers { get; init; } = [];
+
+    /// <summary>Something else that can use the same plug-in, so people may still need it once the app is gone.</summary>
+    [JsonPropertyName("alsoUsedBy")] public string AlsoUsedBy { get; init; } = string.Empty;
+}
+
 /// <summary>Packwright's list of apps with known silent switches.</summary>
 public static class KnownInstallers
 {
+    /// <summary>The plug-in with this name in Installed apps that the project's installer can add.</summary>
+    public static KnownPlugIn? PlugIn(KnownInstaller? known, Step step) =>
+        step.Type == "uninstall-app"
+            ? known?.PlugIns.FirstOrDefault(p => Generation.Ps.SplitList(step.Get("Name")).Select(Generation.Ps.UnescapeVariables).Contains(p.Name, StringComparer.OrdinalIgnoreCase))
+            : null;
+
     private static readonly Lazy<IReadOnlyList<KnownInstaller>> Catalogue = new(Load);
 
     public static IReadOnlyList<KnownInstaller> All => Catalogue.Value;

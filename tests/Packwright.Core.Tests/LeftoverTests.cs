@@ -2,6 +2,7 @@ using System.Management.Automation;
 using System.Management.Automation.Language;
 using System.Management.Automation.Runspaces;
 using Microsoft.Win32;
+using Packwright.Core.Analysis;
 using Packwright.Core.Catalog;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
@@ -637,6 +638,58 @@ public class LeftoverTests
         // Turning that step off is a choice too.
         project.Uninstall.Post[0].Enabled = false;
         Assert.Equal(0, analysis.ApplyLeftBehind(project));
+    }
+
+    [Fact]
+    public void PlugInsThatOtherInstallsOfTheAppAddAreOfferedWithTheCleanup()
+    {
+        // The package turns Zoom's plug-in off, so its test never sees it. Citrix Workspace adds it by default.
+        var project = new PackageProject();
+        project.App.Name = "Citrix Workspace";
+        project.App.Vendor = "Citrix Systems";
+        project.Uninstall.Main.Add(new Step("uninstall-app", new Dictionary<string, string> { ["Name"] = "Citrix Workspace", ["ApplicationType"] = "EXE" }));
+        project.Uninstall.Post.Add(new Step("uninstall-app", new Dictionary<string, string> { ["Name"] = "Microsoft Teams VDI Citrix plugin", ["NameMatch"] = "Exact", ["ApplicationType"] = "MSI" }));
+        var cleanup = new Step("remove-leftovers", new Dictionary<string, string> { ["Folders"] = @"$envProgramFiles\Citrix\ICA Client" });
+        project.Uninstall.Post.Add(cleanup);
+        List<ValidationIssue> Issues() => ProjectValidator.Validate(project, checkFilesOnDisk: false).Where(i => i.Fix?.Label == "Uninstall it first").ToList();
+
+        var issue = Assert.Single(Issues());
+        Assert.Same(cleanup, issue.Step);
+        Assert.Contains("the cleanup deletes files that Zoom VDI Plugin Management(64bit) needs. Some installs of Citrix Workspace add it, so uninstall it first. Azure Virtual Desktop can use it too", issue.Message);
+        issue.Fix!.Apply(project, issue.Step);
+
+        Assert.Empty(Issues());
+        Assert.Equal(["Microsoft Teams VDI Citrix plugin", "Zoom VDI Plugin Management(64bit)", ""], project.Uninstall.Post.Select(s => s.Get("Name")));
+        Assert.Empty(ScriptAnalyzer.Analyze(ScriptGenerator.Generate(project)));
+
+        // The removal remediation looks for each plug-in with its own publisher.
+        project.Intune.RemovalScope = RemovalScope.Everywhere;
+        foreach (var (name, publisher) in new[] { ("Zoom VDI Plugin Management(64bit)", "Zoom Communications, Inc."), ("Microsoft Teams VDI Citrix plugin", "Microsoft"), ("Citrix Workspace 2610 (x64)", "Citrix Systems, Inc.") })
+        {
+            var rule = Assert.Single(RemovalPlan.For(project).Names, r => System.Text.RegularExpressions.Regex.IsMatch(name, r.Pattern));
+            Assert.Matches(rule.Publisher, publisher);
+            Assert.DoesNotMatch(rule.Publisher, "Fabrikam");
+        }
+
+        // Turning the step off is a choice, and the remediation follows it.
+        project.Uninstall.Post[1].Enabled = false;
+        Assert.Empty(Issues());
+        Assert.DoesNotContain(RemovalPlan.For(project).Names, r => r.Label.Contains("Zoom"));
+
+        // Without a cleanup in Program Files, the plug-in keeps working.
+        project.Uninstall.Post.RemoveAt(1);
+        Assert.Single(Issues());
+        cleanup.Set("Folders", @"$envProgramData\Citrix\Receiver");
+        Assert.Empty(Issues());
+    }
+
+    [Fact]
+    public void EveryKnownPlugInHasANameAndAPublisher()
+    {
+        var plugIns = KnownInstallers.All.SelectMany(k => k.PlugIns).ToList();
+
+        Assert.NotEmpty(plugIns);
+        Assert.All(plugIns, p => Assert.True(p.Name.Length > 0 && p.Publishers.Length > 0, p.Name));
     }
 
     private static TestReport WithApps(string[] leftovers, params TestApp[] apps)

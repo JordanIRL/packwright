@@ -73,7 +73,10 @@
     "processes": [ "AnyDesk" ] },
   { "app": "Citrix Workspace", "product": "Citrix Workspace", "install": "/silent", "uninstall": "/silent /uninstall",
     "publishers": [ "Citrix Systems", "Cloud Software Group", "Citrix" ],
-    "processes": [ "SelfService", "Receiver", "CDViewer", "wfica32", "wfcrun32", "AuthManSvr", "Concentr", "CitrixWorkspaceBrowser" ] },
+    "processes": [ "SelfService", "Receiver", "CDViewer", "wfica32", "wfcrun32", "AuthManSvr", "Concentr", "CitrixWorkspaceBrowser" ],
+    "plugIns": [
+      { "name": "Microsoft Teams VDI Citrix plugin", "publishers": [ "Microsoft" ] },
+      { "name": "Zoom VDI Plugin Management(64bit)", "publishers": [ "Zoom Communications", "Zoom Video Communications", "Zoom" ], "alsoUsedBy": "Azure Virtual Desktop" } ] },
   { "app": "Java Runtime Environment", "product": "^Java( Platform| \\d|\\(TM\\))", "install": "/s INSTALL_SILENT=1 STATIC=0 AUTO_UPDATE=0 REBOOT=0 SPONSORS=0", "uninstall": "", "uninstallType": "MSI",
     "publishers": [ "Oracle", "Oracle America", "Sun Microsystems" ] },
   { "app": "Wireshark", "product": "^Wireshark", "install": "/S /desktopicon=no /quicklaunchicon=no", "uninstall": "/S",

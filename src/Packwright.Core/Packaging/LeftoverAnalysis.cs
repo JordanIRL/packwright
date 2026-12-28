@@ -580,6 +580,45 @@ public sealed partial class LeftoverAnalysis
             || (PlugIn().IsMatch(app.Name) && folders.Any(f => f.StartsWith("$envProgramFiles", StringComparison.OrdinalIgnoreCase)));
     }
 
+    /// <summary>
+    /// The plug-ins the project's installer can add that the uninstall says nothing about, while its cleanup deletes files
+    /// they need. A step that's turned off is a choice, so its plug-in isn't one of these.
+    /// </summary>
+    public static IReadOnlyList<KnownPlugIn> MissingPlugIns(Step cleanup, PackageProject project)
+    {
+        if (cleanup.Type != CleanupType
+            || !Generation.Ps.SplitList(cleanup.Get("Folders")).Any(f => ToolkitFolder(f.Trim()).StartsWith("$envProgramFiles", StringComparison.OrdinalIgnoreCase)))
+        {
+            return [];
+        }
+
+        var known = KnownInstallers.FindFor(project, InstallerSwitches.MainInstaller(project)?.Analysis);
+        return known?.PlugIns.Where(p => FindExisting(project, UninstallStep(p, known.App)) is null).ToList() ?? [];
+    }
+
+    /// <summary>Uninstalls <see cref="MissingPlugIns"/> right before the cleanup that deletes files they need.</summary>
+    public static void AddMissingPlugIns(Step cleanup, PackageProject project)
+    {
+        var phase = new[] { project.Uninstall.Pre, project.Uninstall.Main, project.Uninstall.Post }.FirstOrDefault(p => p.Contains(cleanup));
+        var app = KnownInstallers.FindFor(project, InstallerSwitches.MainInstaller(project)?.Analysis)?.App ?? project.App.Name;
+        foreach (var plugIn in MissingPlugIns(cleanup, project))
+        {
+            phase?.Insert(phase.IndexOf(cleanup), UninstallStep(plugIn, app));
+        }
+    }
+
+    private static Step UninstallStep(KnownPlugIn plugIn, string appName)
+    {
+        var step = StepCatalog.Create("uninstall-app", new Dictionary<string, string>
+        {
+            ["Name"] = Generation.Ps.EscapeVariables(plugIn.Name), ["NameMatch"] = "Exact", ["ApplicationType"] = "MSI",
+        });
+        step.Note = $"{appName} can install this, but its own uninstall leaves it. PCs without it skip this step."
+            + (plugIn.AlsoUsedBy.Length > 0 ? $" {plugIn.AlsoUsedBy} can use it too, so turn this step off if people need it there." : string.Empty);
+        step.ContinueOnError = true;
+        return step;
+    }
+
     private static bool IsInside(string path, string folder) =>
         path.Equals(folder, StringComparison.OrdinalIgnoreCase) || path.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase);
 

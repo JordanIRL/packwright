@@ -271,7 +271,8 @@ public sealed partial class FlowPageViewModel : PageViewModel
 
         if (Type == DeploymentType.Install && ux.RestartPrompt.Enabled)
         {
-            after.Add(new ToolkitAction("Restart prompt", ux.RestartPrompt.NoCountdown ? "Asks the user to restart when they're ready." : $"Restarts after {ux.RestartPrompt.CountdownSeconds ?? 0} seconds unless the user restarts sooner.", "rotate-ccw", ExperienceTab: ExperienceTab.Progress));
+            var seconds = ux.RestartPrompt.CountdownSeconds is > 0 ? ux.RestartPrompt.CountdownSeconds.Value : 60;
+            after.Add(new ToolkitAction("Restart prompt", ux.RestartPrompt.NoCountdown ? "Asks the user to restart when they're ready." : $"Restarts after {seconds} seconds unless the user restarts sooner.", "rotate-ccw", ExperienceTab: ExperienceTab.Progress));
         }
 
         Phases[0].ToolkitBefore = before;

@@ -116,6 +116,11 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         }
     }
 
+    private static RemovalScope? FallbackScope(RemediationRecord record) =>
+        record.Scope.Contains("user", StringComparison.OrdinalIgnoreCase)
+            ? RemovalScope.InstalledByUsers
+            : record.Scope.Length > 0 ? RemovalScope.Everywhere : null;
+
     private bool ImportManualResult(string folder)
     {
         if (IntunePublisher.ReadManualResult(folder) is not { Succeeded: true, ScriptId.Length: > 0 } manual)
@@ -126,10 +131,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         try
         {
             var record = RemediationLibrary.ReadRecord(folder);
-            RemovalScope? fallbackScope = record.Scope.Contains("user", StringComparison.OrdinalIgnoreCase)
-                ? RemovalScope.InstalledByUsers
-                : record.Scope.Length > 0 ? RemovalScope.Everywhere : null;
-            var publication = manual.ToPublishedRemediation(string.IsNullOrWhiteSpace(manual.DisplayName) ? fallbackScope : null);
+            var publication = manual.ToPublishedRemediation(string.IsNullOrWhiteSpace(manual.DisplayName) ? FallbackScope(record) : null);
             publication.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
             RemediationLibrary.AddPublication(folder, publication);
             SyncPublicationToOpenSession(folder, publication);
@@ -250,7 +252,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
             var result = await IntunePublisher.RunRemediationAsync(entry.Folder, entry.Record.Published, _main.PublishRunner);
             if (result.Succeeded && result.ScriptId.Length > 0)
             {
-                var publication = result.ToPublishedRemediation();
+                var publication = result.ToPublishedRemediation(string.IsNullOrWhiteSpace(result.DisplayName) ? FallbackScope(entry.Record) : null);
                 publication.ScriptsHash = scriptsHash;
                 RemediationLibrary.AddPublication(entry.Folder, publication);
 

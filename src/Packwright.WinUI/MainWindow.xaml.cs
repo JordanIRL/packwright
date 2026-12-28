@@ -314,10 +314,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await FinishTypingAsync();
-        if (!_closed && !WinUIDialogs.IsModalActive && command.CanExecute(null))
+        try
         {
-            command.Execute(null);
+            await FinishTypingAsync();
+            if (!_closed && !WinUIDialogs.IsModalActive && command.CanExecute(null))
+            {
+                command.Execute(null);
+            }
+        }
+        catch (Exception)
+        {
+            // Guard async void against unexpected focus or command failures.
         }
     }
 
@@ -345,7 +352,9 @@ public sealed partial class MainWindow : Window
         if (box.IsLoaded)
         {
             box.Focus(FocusState.Programmatic);
-            box.Select(start, length);
+            var clampedStart = Math.Clamp(start, 0, box.Text.Length);
+            var clampedLength = Math.Clamp(length, 0, box.Text.Length - clampedStart);
+            box.Select(clampedStart, clampedLength);
         }
     }
 

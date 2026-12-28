@@ -271,7 +271,16 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
         {
             CentralExtensions.Clear();
             CustomExtensions.Clear();
-            var central = _main.Extensions.List();
+            IReadOnlyList<ExtensionInfo> central;
+            try
+            {
+                central = _main.Extensions.List();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                central = [];
+            }
+
             var centralNames = new HashSet<string>(central.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
 
             foreach (var info in central)

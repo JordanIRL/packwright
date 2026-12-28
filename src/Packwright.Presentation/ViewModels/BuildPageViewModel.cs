@@ -922,7 +922,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
     private async Task SaveAndBuildCleanupAsync(int added)
     {
         // Saving shows its own message, so what the test found comes after it.
-        if (!await _main.SaveAsync() || _main.Session != _session)
+        if (!await _main.SaveAsync() || _disposed || !_main.IsActiveSession(_session))
         {
             return;
         }
@@ -1124,7 +1124,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
 
         var folder = usingExport ? Intune.ExportedRemediationPath : BuiltRemediationFolder;
-        if (folder is not null && _main.Session == _session)
+        if (folder is not null && !_disposed && _main.IsActiveSession(_session))
         {
             await Intune.PublishRemediationAsync(folder);
         }
@@ -1297,7 +1297,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         try
         {
             var result = await IntunePublisher.RunAsync(folder, Project, _main.PublishRunner);
-            if (_main.Session != _session)
+            if (_disposed || !_main.IsActiveSession(_session))
             {
                 return;
             }
@@ -1332,7 +1332,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         var answer = await _main.Dialogs.AskAsync("Build again first?",
             "This build was made by an earlier version of Packwright. Its publish scripts can't tell Packwright what they publish, or update the versions published before. Build again, then publish.",
             "Build and publish", "Cancel");
-        if (answer != 0 || _main.Session != _session || !BuildCommand.CanExecute(null))
+        if (answer != 0 || _disposed || !_main.IsActiveSession(_session) || !BuildCommand.CanExecute(null))
         {
             return false;
         }
@@ -1347,7 +1347,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             _publishingRemediationAfterBuild = false;
         }
 
-        return _main.Session == _session && CanUseBuild && scriptReady();
+        return !_disposed && _main.IsActiveSession(_session) && CanUseBuild && scriptReady();
     }
 
     [RelayCommand]
@@ -1707,7 +1707,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         var generation = ++_buildGeneration;
         var progress = new UiProgress<string>(line =>
         {
-            if (!_disposed && generation == _buildGeneration && !cts.IsCancellationRequested && _main.Session == _session)
+            if (!_disposed && generation == _buildGeneration && !cts.IsCancellationRequested && _main.IsActiveSession(_session))
             {
                 Log.Add(line);
             }
@@ -1725,7 +1725,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 Signer = _main.Signer,
             };
             var result = await Task.Run(() => PackageBuilder.BuildAsync(snapshot, options, progress, cts.Token));
-            if (_main.Session != _session)
+            if (_disposed || !_main.IsActiveSession(_session))
             {
                 return;
             }
@@ -1744,7 +1744,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         catch (OperationCanceledException)
         {
             IsWaitingForSandbox = false;
-            if (_main.Session == _session)
+            if (!_disposed && _main.IsActiveSession(_session))
             {
                 _main.ShowToast("Build stopped. Existing output was kept.");
             }
@@ -1753,10 +1753,10 @@ public sealed partial class BuildPageViewModel : PageViewModel
         }
         catch (PackageInUseException) when (_buildingCleanup)
         {
-            _waitingFor = CurrentPackage;
-            IsWaitingForSandbox = true;
-            if (_main.Session == _session)
+            if (!_disposed && _main.IsActiveSession(_session))
             {
+                _waitingFor = CurrentPackage;
+                IsWaitingForSandbox = true;
                 _main.RefreshSession(force: true);
             }
 
@@ -1765,8 +1765,8 @@ public sealed partial class BuildPageViewModel : PageViewModel
         catch (Exception ex)
         {
             BuildError = ex.Message;
-            IsWaitingForSandbox &= ex is PackageInUseException;
-            if (_main.Session == _session)
+            IsWaitingForSandbox &= ex is PackageInUseException && !_disposed;
+            if (!_disposed && _main.IsActiveSession(_session))
             {
                 _main.RefreshSession(force: true);
                 if (_main.CurrentPage != this)
@@ -1785,7 +1785,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
             }
 
             cts.Dispose();
-            if (!_disposed && _main.Session == _session)
+            if (!_disposed && _main.IsActiveSession(_session))
             {
                 RefreshOutputs();
             }
@@ -1793,13 +1793,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
             IsBuilding = false;
         }
 
-        if (!_disposed && _main.Session == _session && await _main.VerifySourcesAsync(_session) && !_disposed && _main.Session == _session && IsBuiltForCurrentVersion)
+        if (!_disposed && _main.IsActiveSession(_session) && await _main.VerifySourcesAsync(_session) && !_disposed && _main.IsActiveSession(_session) && IsBuiltForCurrentVersion)
         {
             _main.ShowToast($"Built {IntuneWinName}.");
         }
 
         // Keep the copy in the remediations folder, and compare its scripts with the ones published before.
-        if (_main.Session == _session && Result is { RemediationPath.Length: > 0 } built && Directory.Exists(built.RemediationPath))
+        if (!_disposed && _main.IsActiveSession(_session) && Result is { RemediationPath.Length: > 0 } built && Directory.Exists(built.RemediationPath))
         {
             await Intune.AfterRemediationWrittenAsync(built.RemediationPath, updateIntune: !_publishingRemediationAfterBuild);
         }

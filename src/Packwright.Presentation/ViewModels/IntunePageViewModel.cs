@@ -20,6 +20,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     private readonly MainWindowViewModel _main;
     private readonly ProjectSession _session;
     private readonly InstallerPageViewModel? _installer;
+    private bool _disposed;
 
     public IntunePageViewModel(MainWindowViewModel main, ProjectSession session, AppIconViewModel appIcon, InstallerPageViewModel? installer = null)
     {
@@ -44,6 +45,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public override void Dispose()
     {
+        _disposed = true;
         Intune.PropertyChanged -= OnIntunePropertyChanged;
         Intune.ReturnCodes.CollectionChanged -= OnReturnCodesCollectionChanged;
         Project.App.PropertyChanged -= OnAppPropertyChanged;
@@ -666,7 +668,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     private async Task ReadInstaller()
     {
         var path = await _main.Dialogs.OpenFileAsync("Choose an installer to inspect", FileTypes.Installers, FileTypes.AllFiles);
-        if (path is null || _main.Session != _session)
+        if (path is null || _disposed || !_main.IsActiveSession(_session))
         {
             return;
         }
@@ -676,7 +678,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public async Task ReadInstallerFromPathAsync(string path)
     {
-        if (IsReadingInstaller)
+        if (IsReadingInstaller || _disposed || !_main.IsActiveSession(_session))
         {
             return;
         }
@@ -685,7 +687,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         try
         {
             var analysis = await Task.Run(() => InstallerAnalyzer.Analyze(path));
-            if (_main.Session != _session)
+            if (_disposed || !_main.IsActiveSession(_session))
             {
                 return;
             }
@@ -809,7 +811,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     {
         _main.RefreshSession(force: true);
         RefreshRemoval(readTest: true);
-        if (!CanExportRemediation || _main.Session != _session)
+        if (!CanExportRemediation || _disposed || !_main.IsActiveSession(_session))
         {
             return;
         }
@@ -817,7 +819,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         // Exporting again replaces the scripts and the record of publishing them.
         ImportManualRemediationResult(HasExportedRemediation ? ExportedRemediationPath : null);
         var folder = await _main.Dialogs.PickFolderAsync("Choose where to export the removal remediation");
-        if (string.IsNullOrWhiteSpace(folder) || _main.Session != _session)
+        if (string.IsNullOrWhiteSpace(folder) || _disposed || !_main.IsActiveSession(_session))
         {
             return;
         }
@@ -831,7 +833,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
             var answer = await _main.Dialogs.AskAsync("Replace existing remediation files?",
                 $"This folder already contains remediation scripts. Exporting here replaces Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt.\n\n{folder}",
                 "Replace", "Cancel");
-            if (answer != 0 || _main.Session != _session)
+            if (answer != 0 || _disposed || !_main.IsActiveSession(_session))
             {
                 return;
             }
@@ -844,7 +846,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         try
         {
             var exported = await Task.Run(() => RemovalRemediation.Export(folder, snapshot, test, _main.Signer));
-            if (_main.Session != _session)
+            if (_disposed || !_main.IsActiveSession(_session))
             {
                 return;
             }
@@ -964,7 +966,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
     /// <summary>Runs Publish-Remediation.ps1 from <paramref name="folder"/> in a PowerShell window and records what it published.</summary>
     internal async Task PublishRemediationAsync(string folder)
     {
-        if (IsPublishingRemediation || _main.Session != _session)
+        if (IsPublishingRemediation || _disposed || !_main.IsActiveSession(_session))
         {
             return;
         }
@@ -984,7 +986,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         try
         {
             var result = await Packwright.Core.Packaging.IntunePublisher.RunRemediationAsync(folder, Project, _main.PublishRunner);
-            if (_main.Session != _session)
+            if (_disposed || !_main.IsActiveSession(_session))
             {
                 return;
             }
@@ -1033,9 +1035,14 @@ public sealed partial class IntunePageViewModel : PageViewModel
     /// </summary>
     internal async Task AfterRemediationWrittenAsync(string folder, bool updateIntune = true)
     {
+        if (_disposed || !_main.IsActiveSession(_session))
+        {
+            return;
+        }
+
         var kept = _main.KeepRemediationCopy(_session, folder);
         RaiseRemediationPublishing();
-        if (!updateIntune || _main.Session != _session || IsPublishingRemediation)
+        if (!updateIntune || _disposed || !_main.IsActiveSession(_session) || IsPublishingRemediation)
         {
             return;
         }

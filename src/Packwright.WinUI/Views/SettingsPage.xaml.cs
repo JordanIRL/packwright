@@ -14,6 +14,7 @@ public sealed partial class SettingsPage : UserControl, IStoppableView
 {
     private bool _syncingTheme;
     private bool _syncingTab;
+    private bool _togglingAutomaticUpdates;
 
     public SettingsPage(SettingsPageViewModel vm)
     {
@@ -96,12 +97,27 @@ public sealed partial class SettingsPage : UserControl, IStoppableView
 
     private async void OnAutomaticUpdatesToggled(object sender, RoutedEventArgs e)
     {
-        if (AutomaticUpdatesSwitch.IsOn != Vm.UpdateIntuneAutomatically)
+        if (_togglingAutomaticUpdates || AutomaticUpdatesSwitch.IsOn == Vm.UpdateIntuneAutomatically)
+        {
+            return;
+        }
+
+        _togglingAutomaticUpdates = true;
+        try
         {
             await Vm.SetUpdateIntuneAutomaticallyAsync(AutomaticUpdatesSwitch.IsOn);
 
             // Cancelling the warning leaves the setting as it was, so the switch goes back.
             AutomaticUpdatesSwitch.IsOn = Vm.UpdateIntuneAutomatically;
+        }
+        catch (Exception)
+        {
+            // Guard async void against unexpected dialog failures.
+            AutomaticUpdatesSwitch.IsOn = Vm.UpdateIntuneAutomatically;
+        }
+        finally
+        {
+            _togglingAutomaticUpdates = false;
         }
     }
 

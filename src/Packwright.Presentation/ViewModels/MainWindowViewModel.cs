@@ -706,13 +706,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    internal bool IsActiveSession(ProjectSession session) => !_disposed && Session == session;
+
     /// <summary>
     /// Records a build or test in the project. The project file is updated straight away when it
     /// has no other unsaved changes.
     /// </summary>
     public void RecordStatus(ProjectSession s, Action<ProjectStatus> update)
     {
-        if (Session != s)
+        if (!IsActiveSession(s))
         {
             return;
         }
@@ -741,7 +743,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// </summary>
     public void RecordPublication(ProjectSession s, PublishedApp app)
     {
-        if (Session == s && !s.Project.Publishing.History.Any(p => string.Equals(p.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)))
+        if (IsActiveSession(s) && !s.Project.Publishing.History.Any(p => string.Equals(p.AppId, app.AppId, StringComparison.OrdinalIgnoreCase)))
         {
             SavePublishing(s, () => s.Project.Publishing.History.Add(app));
         }
@@ -750,7 +752,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Adds a publish of the removal remediation, saved like <see cref="RecordPublication"/>.</summary>
     public void RecordRemediationPublication(ProjectSession s, PublishedRemediation remediation)
     {
-        if (Session == s && !s.Project.Publishing.Remediations.Any(r => RemediationLibrary.Same(r, remediation)))
+        if (IsActiveSession(s) && !s.Project.Publishing.Remediations.Any(r => RemediationLibrary.Same(r, remediation)))
         {
             SavePublishing(s, () => s.Project.Publishing.Remediations.Add(remediation));
             if (remediation.MatchesScope(s.Project.Intune.RemovalScope) && LibraryFolderFor(s) is { } folder)
@@ -791,7 +793,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool KeepRemediationCopy(ProjectSession s, string folder)
     {
-        if (Settings.RemediationsRoot is not { } root || Session != s
+        if (Settings.RemediationsRoot is not { } root || !IsActiveSession(s)
             || !IntunePublisher.CanReportResult(Path.Combine(folder, Core.Generation.RemovalRemediation.PublishFile)))
         {
             return true;
@@ -1221,14 +1223,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task<bool> VerifySourcesAsync(ProjectSession session, bool full = true)
     {
-        if (Session != session)
+        if (!IsActiveSession(session))
         {
             return false;
         }
 
         if (ProjectFingerprint.TracksSources(session.Project.Status.LastBuildFingerprint))
         {
-            if (!await session.CheckSourcesAsync(full) || Session != session)
+            if (!await session.CheckSourcesAsync(full) || !IsActiveSession(session))
             {
                 return false;
             }

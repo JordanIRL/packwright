@@ -91,7 +91,7 @@ public partial class Step : ObservableObject
     /// </summary>
     public Step WithLineFeeds()
     {
-        if (!Values.Values.Any(v => v.Contains('\r')))
+        if (!Values.Values.Any(v => v.Contains('\r')) && !Condition.Value.Contains('\r') && !Condition.Value2.Contains('\r'))
         {
             return this;
         }
@@ -103,6 +103,8 @@ public partial class Step : ObservableObject
             copy.Values[key] = value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         }
 
+        copy.Condition.Value = copy.Condition.Value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        copy.Condition.Value2 = copy.Condition.Value2.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         return copy;
     }
 

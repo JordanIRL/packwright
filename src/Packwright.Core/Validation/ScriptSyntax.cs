@@ -122,9 +122,9 @@ internal static partial class ScriptSyntax
         _ => configuration.CommandElements[^1] is ScriptBlockExpressionAst && configuration.CommandElements[1].Extent.Text is not ['=', ..],
     };
 
-    [GeneratedRegex(@"(?<!\w|\w-)(?:using|configuration)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w.$@:-])(?:using|configuration)(?![\w:-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Keyword();
 
-    [GeneratedRegex(@"(?<!\w|\w-)(?:usin\u011D|configuratio\u00F1)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w.$@:-])(?:usin\u011D|configuratio\u00F1)(?![\w:-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SwappedKeyword();
 }

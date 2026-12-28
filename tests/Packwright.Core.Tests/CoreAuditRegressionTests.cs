@@ -216,7 +216,7 @@ public class CoreAuditRegressionTests
         step.Set("Tasks", @"\Contoso\Updater\");
         var script = string.Join('\n', StepEmitter.Emit(step));
 
-        Assert.Contains("-TaskPath '\\Contoso\\' -TaskName 'Updater'", script);
+        Assert.Contains("-TaskPath ([System.Management.Automation.WildcardPattern]::Escape('\\Contoso\\')) -TaskName ([System.Management.Automation.WildcardPattern]::Escape('Updater'))", script);
         Parser.ParseInput(script, out _, out var errors);
         Assert.Empty(errors);
     }

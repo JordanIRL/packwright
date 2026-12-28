@@ -210,7 +210,7 @@ public static class IntuneArtifacts
     {
         var i = project.Intune;
         var sb = new StringBuilder();
-        void L(string text = "") => sb.Append(text).Append("\r\n");
+        void L(string text = "") => sb.Append(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Replace("\n", "\r\n")).Append("\r\n");
         void Raw(string block)
         {
             foreach (var line in block.Replace("\r\n", "\n").Split('\n'))

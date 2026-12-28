@@ -90,7 +90,7 @@ public static class ScriptGenerator
         if (!string.IsNullOrWhiteSpace(app.Description))
         {
             w.Line();
-            foreach (var line in app.Description.Replace("\r\n", "\n").Split('\n'))
+            foreach (var line in app.Description.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
             {
                 w.Line(HelpText(line));
             }
@@ -1063,7 +1063,7 @@ public static class ScriptGenerator
         private readonly StringBuilder _sb = new();
 
         /// <summary>Text with a string over several lines holds line breaks of its own.</summary>
-        public void Line(string text = "") => _sb.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n")).Append("\r\n");
+        public void Line(string text = "") => _sb.Append(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Replace("\n", "\r\n")).Append("\r\n");
 
         public void Mark(string name, int indent)
         {

@@ -1755,7 +1755,7 @@ public static class StepCatalog
 
         foreach (var task in tasks)
         {
-            var trimmed = task.Trim().TrimEnd('\\');
+            var trimmed = task.Trim().Replace('/', '\\').TrimEnd('\\');
             if (trimmed.Length == 0)
             {
                 continue;
@@ -1763,7 +1763,7 @@ public static class StepCatalog
 
             var full = trimmed.StartsWith('\\') ? trimmed : "\\" + trimmed;
             var cut = full.LastIndexOf('\\');
-            lines.Add($"Get-ScheduledTask -TaskPath {Ps.Quote(full[..(cut + 1)])} -TaskName {Ps.Quote(full[(cut + 1)..])} -ErrorAction Ignore | Unregister-ScheduledTask -Confirm:$false");
+            lines.Add($"Get-ScheduledTask -TaskPath ([System.Management.Automation.WildcardPattern]::Escape({Ps.Quote(full[..(cut + 1)])})) -TaskName ([System.Management.Automation.WildcardPattern]::Escape({Ps.Quote(full[(cut + 1)..])})) -ErrorAction Ignore | Unregister-ScheduledTask -Confirm:$false");
         }
 
         lines.AddRange(ForEachLeftover(folders, "if (Test-Path -LiteralPath $leftover -PathType Container) { Remove-ADTFolder -LiteralPath $leftover }"));

@@ -476,8 +476,8 @@ public class LeftoverTests
         Assert.Empty(ScriptAnalyzer.Analyze(script));
         Assert.Contains("Clean up leftovers: 2 folders, 1 file, 2 registry keys, 1 service, 2 scheduled tasks and 3 items in each user's profile", script);
         Assert.Contains("'HKLM:\\SOFTWARE\\WOW6432Node\\Contoso'", script);
-        Assert.Contains("Get-ScheduledTask -TaskPath '\\Contoso\\' -TaskName 'Update'", script);
-        Assert.Contains("Get-ScheduledTask -TaskPath '\\' -TaskName 'ContosoLogon'", script);
+        Assert.Contains("Get-ScheduledTask -TaskPath ([System.Management.Automation.WildcardPattern]::Escape('\\Contoso\\')) -TaskName ([System.Management.Automation.WildcardPattern]::Escape('Update'))", script);
+        Assert.Contains("Get-ScheduledTask -TaskPath ([System.Management.Automation.WildcardPattern]::Escape('\\')) -TaskName ([System.Management.Automation.WildcardPattern]::Escape('ContosoLogon'))", script);
         Assert.Contains("foreach ($userProfile in Get-ADTUserProfiles)", script);
         Assert.Contains("Remove-ADTRegistryKey -LiteralPath $leftover -SID $_.SID -Recurse", script);
         Assert.Contains("\"$envProgramFiles\\Contoso\\Agent\"", script);

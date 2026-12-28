@@ -753,6 +753,11 @@ internal sealed partial class Importer
             else
             {
                 FlushCustom();
+                if (outcome.UsesLiveProgress)
+                {
+                    _project.Experience.GetProgress(type).LiveProgress = true;
+                }
+
                 foreach (var step in outcome.Steps)
                 {
                     var summary = StepCatalog.Find(step.Type)?.GetSummary(step) ?? string.Empty;
@@ -808,11 +813,13 @@ internal sealed partial class Importer
         public List<Step> Steps { get; } = [];
 
         public int Consumed { get; set; } = 1;
+
+        public bool UsesLiveProgress { get; set; }
     }
 
-    private Outcome? TryImport(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
+    private Outcome? TryImport(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining, bool allowExperience = true)
     {
-        var outcome = TryImportStep(type, phase, statements, index, remaining);
+        var outcome = TryImportStep(type, phase, statements, index, remaining, allowExperience);
 
         // The loop that Packwright writes after an uninstall step to wait until the app is gone.
         if (outcome is { Steps: [{ Type: "uninstall-app", Condition.IsActive: false, ContinueOnError: false, RetryCount: 0 } uninstall] }
@@ -834,12 +841,12 @@ internal sealed partial class Importer
     private static bool SameLines(string left, string right) =>
         left.Split('\n').Select(l => l.Trim()).SequenceEqual(right.Split('\n').Select(l => l.Trim()), StringComparer.Ordinal);
 
-    private Outcome? TryImportStep(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining)
+    private Outcome? TryImportStep(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining, bool allowExperience = true)
     {
         var statement = statements[index];
 
         // Packwright's own upgrade rules. They hold patterns rather than what someone typed, so they're chosen again.
-        if (statement is AssignmentStatementAst { Left: var left } && AssignedVariable(left) is UpgradeScript.RulesVariable or UpgradeScript.AppsVariable)
+        if (allowExperience && statement is AssignmentStatementAst { Left: var left } && AssignedVariable(left) is UpgradeScript.RulesVariable or UpgradeScript.AppsVariable)
         {
             if (AssignedVariable(left) == UpgradeScript.RulesVariable)
             {
@@ -874,7 +881,7 @@ internal sealed partial class Importer
                 return null;
             }
 
-            var result = ImportCall(type, phase, splatCall, remaining.Skip(consumed - 1).ToList(), whenAppsToClose: false);
+            var result = ImportCall(type, phase, splatCall, remaining.Skip(consumed - 1).ToList(), whenAppsToClose: false, allowExperience);
             if (result is not null)
             {
                 result.Consumed = consumed;
@@ -886,7 +893,7 @@ internal sealed partial class Importer
         switch (statement)
         {
             case IfStatementAst ifStatement:
-                return ImportIf(type, phase, ifStatement, remaining);
+                return ImportIf(type, phase, ifStatement, remaining, allowExperience);
             case TryStatementAst tryStatement:
                 return ImportTry(type, phase, tryStatement);
             case AssignmentStatementAst assignment when AssignedVariable(assignment.Left) is { } variable
@@ -901,19 +908,19 @@ internal sealed partial class Importer
                             && call.Command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase)
                             && (call.Has("RequestInput") || call.Has("ListItems")))))
                 {
-                    return ImportCall(type, phase, call, remaining, whenAppsToClose: false);
+                    return ImportCall(type, phase, call, remaining, whenAppsToClose: false, allowExperience);
                 }
 
                 return null;
             case PipelineAst { PipelineElements.Count: 1 } pipeline when pipeline.PipelineElements[0] is CommandAst command && command.InvocationOperator == TokenKind.Unknown:
                 var parsed = ParseCommand(command);
-                return parsed is null ? null : ImportCall(type, phase, parsed, remaining, whenAppsToClose: false);
+                return parsed is null ? null : ImportCall(type, phase, parsed, remaining, whenAppsToClose: false, allowExperience);
             default:
                 return null;
         }
     }
 
-    private Outcome? ImportIf(DeploymentType type, Phase phase, IfStatementAst ifStatement, List<StatementAst> remaining)
+    private Outcome? ImportIf(DeploymentType type, Phase phase, IfStatementAst ifStatement, List<StatementAst> remaining, bool allowExperience = true)
     {
         if (ifStatement.Clauses.Count != 1 || ifStatement.ElseClause is not null)
         {
@@ -924,7 +931,7 @@ internal sealed partial class Importer
         var conditionText = Regex.Replace(condition.Extent.Text, @"\s+", " ").Trim();
 
         // Zero-config MSI handling from the template.
-        if (Regex.IsMatch(conditionText, @"^\$(adtSession\.)?useDefaultMsi$", RegexOptions.IgnoreCase))
+        if (allowExperience && Regex.IsMatch(conditionText, @"^\$(adtSession\.)?useDefaultMsi$", RegexOptions.IgnoreCase))
         {
             return ImportZeroConfigMsi(type);
         }
@@ -936,19 +943,19 @@ internal sealed partial class Importer
         }
 
         // Template: welcome only when there are processes to close.
-        if (Regex.IsMatch(conditionText, @"^\$adtSession\.AppProcessesToClose\.Count -gt 0$", RegexOptions.IgnoreCase)
+        if (allowExperience && Regex.IsMatch(conditionText, @"^\$adtSession\.AppProcessesToClose\.Count -gt 0$", RegexOptions.IgnoreCase)
             && SingleCall(inner) is { } welcome && IsWelcome(welcome.Command))
         {
-            return ImportCall(type, phase, welcome, remaining, whenAppsToClose: true);
+            return ImportCall(type, phase, welcome, remaining, whenAppsToClose: true, allowExperience: true);
         }
 
         // Template: completion prompt only when no zero-config MSI was used.
-        if (Regex.IsMatch(conditionText, @"^(!|-not )\s*\$(adtSession\.)?useDefaultMsi$", RegexOptions.IgnoreCase) && SingleCall(inner) is { } prompt)
+        if (allowExperience && Regex.IsMatch(conditionText, @"^(!|-not )\s*\$(adtSession\.)?useDefaultMsi$", RegexOptions.IgnoreCase) && SingleCall(inner) is { } prompt)
         {
-            return ImportCall(type, phase, prompt, remaining, whenAppsToClose: false);
+            return ImportCall(type, phase, prompt, remaining, whenAppsToClose: false, allowExperience: true);
         }
 
-        var innerOutcome = TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
+        var innerOutcome = TryImport(type, phase, inner, 0, [.. inner.Skip(1)], allowExperience: false);
         if (innerOutcome is null || innerOutcome.Consumed != inner.Count || innerOutcome.Steps.Count != 1 || innerOutcome.Steps[0].Condition.IsActive)
         {
             return null;
@@ -975,7 +982,7 @@ internal sealed partial class Importer
         }
 
         var inner = WithoutExitCode(tryStatement.Body.Statements);
-        var innerOutcome = inner.Count == 0 ? null : TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
+        var innerOutcome = inner.Count == 0 ? null : TryImport(type, phase, inner, 0, [.. inner.Skip(1)], allowExperience: false);
         if (innerOutcome is null || innerOutcome.Consumed != inner.Count || innerOutcome.Steps.Count != 1)
         {
             return null;
@@ -1073,11 +1080,13 @@ internal sealed partial class Importer
         }
 
         var inner = tryStatements.Take(tryStatements.Count - 1).ToList();
-        var innerOutcome = TryImport(type, phase, inner, 0, [.. inner.Skip(1)]);
+        var innerOutcome = TryImport(type, phase, inner, 0, [.. inner.Skip(1)], allowExperience: false);
         Step step;
+        var usesLiveProgress = false;
         if (innerOutcome is { Steps.Count: 1 } && innerOutcome.Consumed == inner.Count && innerOutcome.Steps[0].RetryCount == 0)
         {
             step = innerOutcome.Steps[0];
+            usesLiveProgress = innerOutcome.UsesLiveProgress;
         }
         else
         {
@@ -1086,7 +1095,7 @@ internal sealed partial class Importer
 
         step.RetryCount = maxRetries.Value;
         step.RetryDelaySeconds = delaySeconds;
-        var outcome = new Outcome { Consumed = 2 };
+        var outcome = new Outcome { Consumed = 2, UsesLiveProgress = usesLiveProgress };
         outcome.Steps.Add(step);
         return outcome;
     }
@@ -1616,7 +1625,7 @@ internal sealed partial class Importer
         }
     }
 
-    private Outcome? ImportCall(DeploymentType type, Phase phase, ParsedCall call, List<StatementAst> remaining, bool whenAppsToClose)
+    private Outcome? ImportCall(DeploymentType type, Phase phase, ParsedCall call, List<StatementAst> remaining, bool whenAppsToClose, bool allowExperience = true)
     {
         if (call.UnresolvedSplat)
         {
@@ -1635,25 +1644,25 @@ internal sealed partial class Importer
 
         if (command.Equals("Update-PackwrightProgress", StringComparison.OrdinalIgnoreCase))
         {
-            _project.Experience.GetProgress(type).LiveProgress = true;
-            return new Outcome();
+            return allowExperience ? new Outcome { UsesLiveProgress = true } : null;
         }
 
         if (command.Equals("Remove-PackwrightUpgradeApp", StringComparison.OrdinalIgnoreCase))
         {
-            return new Outcome();
+            return allowExperience ? new Outcome() : null;
         }
 
+        var usesLiveProgress = false;
         if (command.Equals("Invoke-PackwrightMsi", StringComparison.OrdinalIgnoreCase))
         {
-            _project.Experience.GetProgress(type).LiveProgress = true;
+            usesLiveProgress = true;
             StripWrapperParameters(call);
             command = "Start-ADTMsiProcess";
             call.Command = command;
         }
         else if (command.Equals("Invoke-PackwrightProcess", StringComparison.OrdinalIgnoreCase))
         {
-            _project.Experience.GetProgress(type).LiveProgress = true;
+            usesLiveProgress = true;
             StripWrapperParameters(call);
             command = "Start-ADTProcess";
             call.Command = command;
@@ -1662,7 +1671,7 @@ internal sealed partial class Importer
         var catalogCommand = _catalog.Get(command);
 
         // Built-in experience settings, recognised in their usual places.
-        if (command.Equals("Show-ADTInstallationWelcome", StringComparison.OrdinalIgnoreCase))
+        if (allowExperience && command.Equals("Show-ADTInstallationWelcome", StringComparison.OrdinalIgnoreCase))
         {
             var welcome = _project.Experience.GetWelcome(type);
             if (phase != Phase.Pre || welcome.Mode != WelcomeMode.Never || call.Positional.Count > 0)
@@ -1674,12 +1683,14 @@ internal sealed partial class Importer
             return new Outcome();
         }
 
-        if (command.Equals("Show-ADTInstallationProgress", StringComparison.OrdinalIgnoreCase) && phase == Phase.Pre && !_project.Experience.GetProgress(type).Enabled
+        if (allowExperience && command.Equals("Show-ADTInstallationProgress", StringComparison.OrdinalIgnoreCase) && phase == Phase.Pre && !_project.Experience.GetProgress(type).Enabled
             && call.Positional.Count == 0 && OnlyArgs(call, "StatusMessage", "StatusMessageDetail", "StatusBarPercentage", "WindowLocation", "NotTopMost", "AllowMove")
             && (call.Arg("StatusBarPercentage") is null || ArgInt(call, "StatusBarPercentage") == 0))
         {
             // What can't be read stays a script step.
-            if (new[] { "StatusMessage", "StatusMessageDetail", "WindowLocation" }.Any(n => call.Has(n) && ArgText(call, n) is null))
+            if (new[] { "StatusMessage", "StatusMessageDetail", "WindowLocation" }.Any(n => call.Has(n) && ArgText(call, n) is null)
+                || !TrySwitchOn(call, "NotTopMost", out var notTopMost)
+                || !TrySwitchOn(call, "AllowMove", out var allowMove))
             {
                 return null;
             }
@@ -1689,8 +1700,8 @@ internal sealed partial class Importer
             progress.StatusMessage = ArgText(call, "StatusMessage") ?? string.Empty;
             progress.StatusMessageDetail = ArgText(call, "StatusMessageDetail") ?? string.Empty;
             progress.WindowLocation = ArgText(call, "WindowLocation") ?? string.Empty;
-            progress.NotTopMost = SwitchOn(call, "NotTopMost");
-            progress.AllowMove = SwitchOn(call, "AllowMove");
+            progress.NotTopMost = notTopMost;
+            progress.AllowMove = allowMove;
             if (ArgInt(call, "StatusBarPercentage") == 0)
             {
                 progress.LiveProgress = true;
@@ -1699,18 +1710,21 @@ internal sealed partial class Importer
             return new Outcome();
         }
 
-        if (type == DeploymentType.Install && phase == Phase.Post)
+        if (allowExperience && type == DeploymentType.Install && phase == Phase.Post)
         {
             if (command.Equals("Show-ADTInstallationPrompt", StringComparison.OrdinalIgnoreCase) && !_project.Experience.CompletionPrompt.Enabled
                 && remaining.All(IsRestartPromptStatement)
                 && call.Positional.Count == 0 && OnlyArgs(call, "Message", "ButtonRightText", "NoWait", "Icon")
+                && (!call.Has("Icon") || string.Equals(ArgText(call, "Icon"), "Information", StringComparison.OrdinalIgnoreCase))
+                && (!call.Has("ButtonRightText") || (ArgText(call, "ButtonRightText") is { } buttonText && !Ps.ContainsVariable(buttonText)))
+                && TrySwitchOn(call, "NoWait", out var noWait)
                 && ArgText(call, "Message") is { Length: > 0 } message)
             {
                 var completion = _project.Experience.CompletionPrompt;
                 completion.Enabled = true;
                 completion.Message = message;
                 completion.ButtonText = Ps.UnescapeVariables(ArgText(call, "ButtonRightText") ?? "OK");
-                completion.NoWait = SwitchOn(call, "NoWait");
+                completion.NoWait = noWait;
                 return new Outcome();
             }
 
@@ -1722,21 +1736,29 @@ internal sealed partial class Importer
             {
                 if (!TryCountdownSeconds(call, out var countdown, "CountdownSeconds", "InteractiveCountdown", "Countdown")
                     || !TryCountdownSeconds(call, out var noHide, "CountdownNoHideSeconds", "InteractiveCountdownNoHide", "CountdownNoHide")
-                    || !TryCountdownSeconds(call, out var silentCountdown, "SilentCountdownSeconds", "SilentCountdown"))
+                    || !TryCountdownSeconds(call, out var silentCountdown, "SilentCountdownSeconds", "SilentCountdown")
+                    || (call.Has("ShutdownReasonText") && ArgText(call, "ShutdownReasonText") is null)
+                    || !TrySwitchOn(call, "NoCountdown", out var noCountdown)
+                    || !TrySwitchOn(call, "NoInteractiveCountdown", out var noInteractiveCountdown)
+                    || !TrySwitchOn(call, "SilentRestart", out var silentRestart)
+                    || !TrySwitchOn(call, "AllowSilentRestart", out var allowSilentRestart)
+                    || !TrySwitchOn(call, "AllowCancel", out var allowCancel)
+                    || !TrySwitchOn(call, "NoForceCloseApps", out var noForceCloseApps)
+                    || !TrySwitchOn(call, "PersistPrompt", out var persistPrompt))
                 {
                     return null;
                 }
 
                 var restart = _project.Experience.RestartPrompt;
                 restart.Enabled = true;
-                restart.NoCountdown = SwitchOn(call, "NoCountdown") || SwitchOn(call, "NoInteractiveCountdown");
-                restart.CountdownSeconds = countdown ?? (restart.NoCountdown ? null : 60);
-                restart.CountdownNoHideSeconds = noHide ?? (restart.NoCountdown ? null : 30);
-                restart.SilentRestart = SwitchOn(call, "SilentRestart") || SwitchOn(call, "AllowSilentRestart");
+                restart.NoCountdown = noCountdown || noInteractiveCountdown;
+                restart.CountdownSeconds = restart.NoCountdown ? null : countdown;
+                restart.CountdownNoHideSeconds = restart.NoCountdown ? null : noHide;
+                restart.SilentRestart = silentRestart || allowSilentRestart;
                 restart.SilentCountdownSeconds = silentCountdown;
-                restart.AllowCancel = SwitchOn(call, "AllowCancel");
-                restart.NoForceCloseApps = SwitchOn(call, "NoForceCloseApps");
-                restart.PersistPrompt = SwitchOn(call, "PersistPrompt");
+                restart.AllowCancel = allowCancel;
+                restart.NoForceCloseApps = noForceCloseApps;
+                restart.PersistPrompt = persistPrompt;
                 restart.ShutdownReasonText = ArgText(call, "ShutdownReasonText") ?? string.Empty;
                 return new Outcome();
             }
@@ -1806,7 +1828,7 @@ internal sealed partial class Importer
             }
 
             step.ContinueOnError = call.ContinueOnError;
-            var outcome = new Outcome();
+            var outcome = new Outcome { UsesLiveProgress = usesLiveProgress };
             outcome.Steps.Add(step);
             return outcome;
         }
@@ -2169,10 +2191,30 @@ internal sealed partial class Importer
 
         // Error handling: 3.x continued on error for many functions unless told otherwise.
         var continueArg = args.LastOrDefault(a => a.Name.Equals("ContinueOnError", StringComparison.OrdinalIgnoreCase));
-        call.ContinueOnError = continueArg is null ? map.ContinueOnErrorByDefault : BoolOf(continueArg) ?? map.ContinueOnErrorByDefault;
-        if (args.LastOrDefault(a => a.Name.Equals("ExitOnProcessFailure", StringComparison.OrdinalIgnoreCase)) is { } exitOnFailure && BoolOf(exitOnFailure) == false)
+        if (continueArg is null)
         {
-            call.ContinueOnError = true;
+            call.ContinueOnError = map.ContinueOnErrorByDefault;
+        }
+        else if (BoolOf(continueArg) is { } continueBool)
+        {
+            call.ContinueOnError = continueBool;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (args.LastOrDefault(a => a.Name.Equals("ExitOnProcessFailure", StringComparison.OrdinalIgnoreCase)) is { } exitOnFailure)
+        {
+            if (BoolOf(exitOnFailure) is not { } exitBool)
+            {
+                return false;
+            }
+
+            if (!exitBool)
+            {
+                call.ContinueOnError = true;
+            }
         }
 
         call.Command = map.V4Name;
@@ -2202,7 +2244,12 @@ internal sealed partial class Importer
 
                 if (call.Arg("RepairFromSource") is { } rfs)
                 {
-                    call.Set("RepairFromSource", BoolOf(rfs) == true ? "true" : "false");
+                    if (BoolOf(rfs) is not { } rfsBool)
+                    {
+                        return false;
+                    }
+
+                    call.Set("RepairFromSource", rfsBool ? "true" : "false");
                 }
 
                 if (call.Arg("IgnoreExitCodes") is { } ignore && TextOf(ignore) is { } codes)
@@ -2236,9 +2283,20 @@ internal sealed partial class Importer
                 break;
             case "execute-processasuser":
                 var waitArg = args.LastOrDefault(a => a.Name.Equals("Wait", StringComparison.OrdinalIgnoreCase));
-                if (waitArg is null || !SwitchOn(waitArg))
+                if (waitArg is null)
                 {
                     call.Set("NoWait", "true");
+                }
+                else if (BoolOf(waitArg) is { } waitBool)
+                {
+                    if (!waitBool)
+                    {
+                        call.Set("NoWait", "true");
+                    }
+                }
+                else
+                {
+                    return false;
                 }
 
                 if (args.LastOrDefault(a => a.Name.Equals("RunLevel", StringComparison.OrdinalIgnoreCase)) is { } runLevel)
@@ -2259,15 +2317,22 @@ internal sealed partial class Importer
                 var exact = args.LastOrDefault(a => a.Name.Equals("Exact", StringComparison.OrdinalIgnoreCase));
                 var wildcard = args.LastOrDefault(a => a.Name.Equals("WildCard", StringComparison.OrdinalIgnoreCase));
                 var regex = args.LastOrDefault(a => a.Name.Equals("RegEx", StringComparison.OrdinalIgnoreCase));
-                if (exact is not null && SwitchOn(exact))
+                if ((exact is not null && BoolOf(exact) is null)
+                    || (wildcard is not null && BoolOf(wildcard) is null)
+                    || (regex is not null && BoolOf(regex) is null))
+                {
+                    return false;
+                }
+
+                if (exact is not null && BoolOf(exact) == true)
                 {
                     call.Set("NameMatch", "Exact");
                 }
-                else if (wildcard is not null && SwitchOn(wildcard))
+                else if (wildcard is not null && BoolOf(wildcard) == true)
                 {
                     call.Set("NameMatch", "Wildcard");
                 }
-                else if (regex is not null && SwitchOn(regex))
+                else if (regex is not null && BoolOf(regex) == true)
                 {
                     call.Set("NameMatch", "Regex");
                 }
@@ -2282,22 +2347,50 @@ internal sealed partial class Importer
 
                 var minimize = call.Arg("MinimizeWindows");
                 call.Remove("MinimizeWindows");
-                if (minimize is null || BoolOf(minimize) != false)
+                if (minimize is null)
                 {
                     call.Set("MinimizeWindows", "true");
                 }
+                else if (BoolOf(minimize) is { } minimizeBool)
+                {
+                    if (minimizeBool)
+                    {
+                        call.Set("MinimizeWindows", "true");
+                    }
+                }
+                else
+                {
+                    return false;
+                }
 
-                ConvertTopMost(call);
+                if (!ConvertTopMost(call))
+                {
+                    return false;
+                }
+
                 break;
             case "show-installationprogress" or "show-dialogbox":
-                ConvertTopMost(call);
+                if (!ConvertTopMost(call))
+                {
+                    return false;
+                }
+
                 break;
             case "show-installationprompt":
-                ConvertTopMost(call);
+                if (!ConvertTopMost(call))
+                {
+                    return false;
+                }
+
                 if (call.Arg("ExitOnTimeout") is { } exitOnTimeout)
                 {
                     call.Remove("ExitOnTimeout");
-                    if (BoolOf(exitOnTimeout) == false)
+                    if (BoolOf(exitOnTimeout) is not { } exitTimeoutBool)
+                    {
+                        return false;
+                    }
+
+                    if (!exitTimeoutBool)
                     {
                         call.Set("NoExitOnTimeout", "true");
                     }
@@ -2306,7 +2399,12 @@ internal sealed partial class Importer
                 if (call.Arg("MinimizeWindows") is { } minimizePrompt)
                 {
                     call.Remove("MinimizeWindows");
-                    if (BoolOf(minimizePrompt) == true)
+                    if (BoolOf(minimizePrompt) is not { } minimizePromptBool)
+                    {
+                        return false;
+                    }
+
+                    if (minimizePromptBool)
                     {
                         call.Set("MinimizeWindows", "true");
                     }
@@ -2314,11 +2412,20 @@ internal sealed partial class Importer
 
                 break;
             case "show-installationrestartprompt":
-                ConvertTopMost(call);
+                if (!ConvertTopMost(call))
+                {
+                    return false;
+                }
+
                 if (call.Arg("NoSilentRestart") is { } noSilent)
                 {
                     call.Remove("NoSilentRestart");
-                    if (BoolOf(noSilent) == false)
+                    if (BoolOf(noSilent) is not { } noSilentBool)
+                    {
+                        return false;
+                    }
+
+                    if (!noSilentBool)
                     {
                         call.Set("SilentRestart", "true");
                     }
@@ -2329,22 +2436,40 @@ internal sealed partial class Importer
                 if (call.Arg("UseRobocopy") is { } robocopy)
                 {
                     call.Remove("UseRobocopy");
-                    call.Set("FileCopyMode", BoolOf(robocopy) == false ? "Native" : "Robocopy");
+                    if (BoolOf(robocopy) is not { } robocopyBool)
+                    {
+                        return false;
+                    }
+
+                    call.Set("FileCopyMode", robocopyBool ? "Robocopy" : "Native");
                 }
 
                 if (call.Arg("ContinueFileCopyOnError") is { } continueCopy)
                 {
                     call.Remove("ContinueFileCopyOnError");
-                    if (BoolOf(continueCopy) != false)
+                    if (BoolOf(continueCopy) is not { } continueCopyBool)
+                    {
+                        return false;
+                    }
+
+                    if (continueCopyBool)
                     {
                         call.Set("ContinueFileCopyOnError", "true");
                     }
                 }
 
-                ConvertExcludeProfiles(call);
+                if (!ConvertExcludeProfiles(call))
+                {
+                    return false;
+                }
+
                 break;
             case "remove-filefromuserprofiles":
-                ConvertExcludeProfiles(call);
+                if (!ConvertExcludeProfiles(call))
+                {
+                    return false;
+                }
+
                 break;
             case "stop-serviceanddependencies" or "start-serviceanddependencies":
                 if (call.Arg("PendingStatusWait") is { } pendingWait && SecondsOf(pendingWait, allowBareInteger: true) is { } waitSeconds)
@@ -2357,7 +2482,12 @@ internal sealed partial class Importer
                 if (call.Arg("ExecuteForCurrentUser") is { } forCurrentUser)
                 {
                     call.Remove("ExecuteForCurrentUser");
-                    if (BoolOf(forCurrentUser) == false)
+                    if (BoolOf(forCurrentUser) is not { } forCurrentUserBool)
+                    {
+                        return false;
+                    }
+
+                    if (!forCurrentUserBool)
                     {
                         call.Set("NoExecuteForCurrentUser", "true");
                     }
@@ -2380,10 +2510,16 @@ internal sealed partial class Importer
 
                 break;
             case "configure-edgeextension":
+                var add = call.Arg("Add");
                 var remove = call.Arg("Remove");
+                if ((add is not null && BoolOf(add) is null) || (remove is not null && BoolOf(remove) is null))
+                {
+                    return false;
+                }
+
                 call.Remove("Add");
                 call.Remove("Remove");
-                if (remove is not null && SwitchOn(remove))
+                if (remove is not null && BoolOf(remove) == true)
                 {
                     call.Command = "Remove-ADTEdgeExtension";
                 }
@@ -2394,31 +2530,45 @@ internal sealed partial class Importer
         return true;
     }
 
-    private void ConvertTopMost(ParsedCall call)
+    private bool ConvertTopMost(ParsedCall call)
     {
         if (call.Arg("TopMost") is { } topMost)
         {
             call.Remove("TopMost");
-            if (BoolOf(topMost) == false)
+            if (BoolOf(topMost) is not { } topMostBool)
+            {
+                return false;
+            }
+
+            if (!topMostBool)
             {
                 call.Set("NotTopMost", "true");
             }
         }
+
+        return true;
     }
 
-    private void ConvertExcludeProfiles(ParsedCall call)
+    private bool ConvertExcludeProfiles(ParsedCall call)
     {
         foreach (var kind in new[] { "System", "Service" })
         {
             if (call.Arg($"Exclude{kind}Profiles") is { } exclude)
             {
                 call.Remove($"Exclude{kind}Profiles");
-                if (BoolOf(exclude) == false)
+                if (BoolOf(exclude) is not { } excludeBool)
+                {
+                    return false;
+                }
+
+                if (!excludeBool)
                 {
                     call.Set($"Include{kind}Profiles", "true");
                 }
             }
         }
+
+        return true;
     }
 
     // ================================================================== conditions
@@ -3154,6 +3304,24 @@ internal sealed partial class Importer
 
     private bool SwitchOn(ParsedCall call, string name) => call.Arg(name) is { } a && SwitchOn(a);
 
+    private bool TrySwitchOn(ParsedCall call, string name, out bool value)
+    {
+        if (call.Arg(name) is not { } arg)
+        {
+            value = false;
+            return true;
+        }
+
+        if (BoolOf(arg) is { } parsed)
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = false;
+        return false;
+    }
+
     private bool SwitchOn(ParsedArg arg) => arg.Raw is not null ? arg.Raw.Equals("true", StringComparison.OrdinalIgnoreCase) : arg.Value is null || BoolValue(arg.Value) == true;
 
     private bool? BoolOf(ParsedArg arg) => arg.Raw is not null ? bool.TryParse(arg.Raw, out var b) ? b : null : arg.Value is null ? true : BoolValue(arg.Value);
@@ -3186,6 +3354,11 @@ internal sealed partial class Importer
 
     private int? SecondsOf(ParsedArg arg, bool allowBareInteger = false)
     {
+        static int? WholeSeconds(double totalSeconds) =>
+            double.IsFinite(totalSeconds) && totalSeconds >= 0 && totalSeconds <= int.MaxValue && totalSeconds == Math.Truncate(totalSeconds)
+                ? (int)totalSeconds
+                : null;
+
         if (arg.Raw is not null)
         {
             if (int.TryParse(arg.Raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r))
@@ -3195,7 +3368,7 @@ internal sealed partial class Importer
 
             if (arg.Raw.Contains(':') && TimeSpan.TryParse(arg.Raw, CultureInfo.InvariantCulture, out var rawTs))
             {
-                return (int)rawTs.TotalSeconds;
+                return WholeSeconds(rawTs.TotalSeconds);
             }
 
             return null;
@@ -3217,15 +3390,16 @@ internal sealed partial class Importer
             && invoke.Arguments[0] is ConstantExpressionAst { Value: int or long or double } constant)
         {
             var n = Convert.ToDouble(constant.Value, CultureInfo.InvariantCulture);
-            return member.Value.ToLowerInvariant() switch
+            double? total = member.Value.ToLowerInvariant() switch
             {
-                "fromseconds" => (int)n,
-                "fromminutes" => (int)(n * 60),
-                "fromhours" => (int)(n * 3600),
-                "fromdays" => (int)(n * 86400),
-                "frommilliseconds" => (int)(n / 1000),
+                "fromseconds" => n,
+                "fromminutes" => n * 60,
+                "fromhours" => n * 3600,
+                "fromdays" => n * 86400,
+                "frommilliseconds" => n / 1000,
                 _ => null,
             };
+            return total is { } seconds ? WholeSeconds(seconds) : null;
         }
 
         if (arg.Value is ParenExpressionAst { Pipeline: PipelineAst { PipelineElements: [CommandAst tsCmd] } }
@@ -3251,14 +3425,14 @@ internal sealed partial class Importer
                 }
             }
 
-            return (int)total;
+            return WholeSeconds(total);
         }
 
         if (unwrapped is StringConstantExpressionAst { Value: var tsText }
             && tsText.Contains(':')
             && TimeSpan.TryParse(tsText, CultureInfo.InvariantCulture, out var parsedTs))
         {
-            return (int)parsedTs.TotalSeconds;
+            return WholeSeconds(parsedTs.TotalSeconds);
         }
 
         return null;

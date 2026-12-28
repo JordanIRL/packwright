@@ -70,7 +70,7 @@ public static class ProjectSerializer
         // Older projects cached uncertain option guesses. Keep the actual step arguments intact.
         foreach (var file in project.Files)
         {
-            file.Analysis?.Options?.Options.RemoveAll(o => o.IsUnconfirmedCodeOption);
+            file.Analysis?.Options?.Options?.RemoveAll(o => o is null || o.IsUnconfirmedCodeOption);
         }
 
         // Early Sandbox suggestions prefixed a complete uninstall path a second time.
@@ -271,6 +271,7 @@ public static class ProjectSerializer
             lastUpgrade.Target ??= string.Empty;
         }
         project.Publishing ??= new PublishingSettings();
+        project.Publishing.History ??= [];
         RemoveNulls(project.Publishing.History);
         foreach (var app in project.Publishing.History)
         {
@@ -284,6 +285,7 @@ public static class ProjectSerializer
             app.SupersededTypeFix();
         }
 
+        project.Publishing.Remediations ??= [];
         RemoveNulls(project.Publishing.Remediations);
         foreach (var rem in project.Publishing.Remediations)
         {

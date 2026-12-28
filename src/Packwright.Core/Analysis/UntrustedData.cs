@@ -57,9 +57,10 @@ internal static class UntrustedData
 }
 
 /// <summary>Stops after a number of bytes, for data whose real size only shows while it's unpacked.</summary>
-internal sealed class LimitedStream(Stream source, long limit) : Stream
+internal sealed class LimitedStream(Stream source, long limit, bool leaveOpen = false) : Stream
 {
     private long _read;
+    private bool _disposed;
 
     public override bool CanRead => true;
 
@@ -98,4 +99,18 @@ internal sealed class LimitedStream(Stream source, long limit) : Stream
     public override void SetLength(long value) => throw new NotSupportedException();
 
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            if (disposing && !leaveOpen)
+            {
+                source.Dispose();
+            }
+        }
+
+        base.Dispose(disposing);
+    }
 }

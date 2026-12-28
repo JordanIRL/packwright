@@ -110,25 +110,20 @@ public static partial class Psd1Patcher
         }
 
         notFound = [.. remaining.Keys];
+        if (!changed)
+        {
+            return content;
+        }
+
         if (signatureStart >= 0)
         {
-            if (changed)
+            // The Authenticode signature no longer matches; drop it so the file can be re-signed cleanly.
+            while (output.Count > 0 && output[^1].Trim().Length == 0)
             {
-                // The Authenticode signature no longer matches; drop it so the file can be re-signed cleanly.
-                while (output.Count > 0 && output[^1].Trim().Length == 0)
-                {
-                    output.RemoveAt(output.Count - 1);
-                }
+                output.RemoveAt(output.Count - 1);
+            }
 
-                output.Add(string.Empty);
-            }
-            else
-            {
-                for (var i = signatureStart; i < lines.Length; i++)
-                {
-                    output.Add(lines[i]);
-                }
-            }
+            output.Add(string.Empty);
         }
 
         return string.Join("\r\n", output);
@@ -727,6 +722,18 @@ public static partial class Psd1Patcher
         return p;
     }
 
+    /// <summary>True when at least one key in <paramref name="patches"/> exists in <paramref name="content"/>.</summary>
+    internal static bool HasMatchingPatch(string content, IReadOnlyDictionary<string, string> patches)
+    {
+        if (patches.Count == 0)
+        {
+            return false;
+        }
+
+        _ = Apply(content, patches, out var notFound);
+        return notFound.Count < patches.Count;
+    }
+
     /// <summary>Reads a file, applies patches and writes it back as UTF-8 with BOM (Windows PowerShell 5.1 friendly).</summary>
     public static List<string> PatchFile(string path, IReadOnlyDictionary<string, string> patches)
     {
@@ -737,6 +744,11 @@ public static partial class Psd1Patcher
 
         var text = File.ReadAllText(path);
         var patched = Apply(text, patches, out var notFound);
+        if (notFound.Count == patches.Count)
+        {
+            return notFound;
+        }
+
         File.WriteAllText(path, patched, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         return notFound;
     }

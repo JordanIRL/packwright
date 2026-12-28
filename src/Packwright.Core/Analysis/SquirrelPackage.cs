@@ -43,7 +43,8 @@ internal static partial class SquirrelPackage
                 if (reader.Entry.Key?.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase) == true && reader.Entry.Size <= MaxManifestBytes)
                 {
                     using var manifest = reader.OpenEntryStream();
-                    return Parse(XDocument.Load(new LimitedStream(manifest, MaxManifestBytes)));
+                    using var limited = new LimitedStream(manifest, MaxManifestBytes, leaveOpen: true);
+                    return Parse(XDocument.Load(limited));
                 }
 
                 // Going on to the next file unpacks this one. A few kilobytes can unpack to gigabytes.

@@ -275,6 +275,7 @@ public sealed partial class LeftoverAnalysis
                 }
 
                 entry.Children.RemoveAll(own.Contains);
+                entry.Inside = Math.Max(0, entry.Inside - own.Sum(c => c.SubtreeCount));
                 owned.TryAdd(app, []);
                 owned[app].AddRange(own);
                 if (entry.Children.Count == 0)
@@ -575,7 +576,7 @@ public sealed partial class LeftoverAnalysis
     {
         var folders = Generation.Ps.SplitList(cleanup.Get("Folders")).Select(f => ToolkitFolder(f.Trim().TrimEnd('\\'))).ToList();
         var files = Generation.Ps.SplitList(cleanup.Get("Files")).Select(f => ToolkitFolder(f.Trim())).ToList();
-        return app.Folders.Append(app.InstallLocation).Where(p => p.Length > 3).Select(p => ToolkitFolder(Generation.Ps.EscapeVariables(p)))
+        return app.Folders.Append(app.InstallLocation).Select(p => p.Trim().TrimEnd('\\')).Where(p => p.Length > 3).Select(p => ToolkitFolder(Generation.Ps.EscapeVariables(p)))
                 .Any(p => folders.Any(f => IsInside(p, f)) || files.Any(f => f.LastIndexOf('\\') is > 0 and var cut && f[..cut].Equals(p, StringComparison.OrdinalIgnoreCase)))
             || (PlugIn().IsMatch(app.Name) && folders.Any(f => f.StartsWith("$envProgramFiles", StringComparison.OrdinalIgnoreCase)));
     }
@@ -1258,6 +1259,8 @@ public sealed partial class LeftoverAnalysis
 
         public List<Entry> Children { get; } = [];
         public int Inside { get; set; }
+
+        public int SubtreeCount => 1 + Children.Sum(c => c.SubtreeCount);
 
         public string Name => Kind is LeftoverItemKind.Service ? Path : Path[(Path.LastIndexOf('\\') + 1)..];
 

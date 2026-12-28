@@ -82,10 +82,17 @@ public static partial class SigningPlan
             }
         }
 
-        // Editing a settings file drops the signature it came with. The other languages only change when they hold the usual subtitles.
-        bool LosesSignature(string file) =>
-            !string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), "Strings", StringComparison.OrdinalIgnoreCase)
-            || Psd1Patcher.LocalizedStringsPatches(File.ReadAllText(file), project).Count > 0;
+        // Editing a settings file drops the signature it came with. The other languages only change when a patch matches a key in the file.
+        bool LosesSignature(string file)
+        {
+            if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), "Strings", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var text = File.ReadAllText(file);
+            return Psd1Patcher.HasMatchingPatch(text, Psd1Patcher.LocalizedStringsPatches(text, project));
+        }
 
         return [.. All(toolkitPath, folders, LosesSignature, DetectionScriptGenerator.ForProject(project) is not null)];
     }

@@ -1016,7 +1016,7 @@ public static partial class InstallerOptions
 
                     var endedWithSep = i > start && arguments[i - 1] is '=' or ':';
                     var nextIsSep = peek < n && arguments[peek] is '=' or ':';
-                    if (endedWithSep && peek < n)
+                    if (endedWithSep && peek < n && !StartsSwitch(arguments, peek))
                     {
                         i = peek;
                         continue;
@@ -1024,13 +1024,20 @@ public static partial class InstallerOptions
 
                     if (nextIsSep)
                     {
-                        i = peek + 1;
-                        while (i < n && (arguments[i] is ' ' or '\t'))
+                        var valStart = peek + 1;
+                        while (valStart < n && (arguments[valStart] is ' ' or '\t'))
                         {
-                            i++;
+                            valStart++;
                         }
 
-                        continue;
+                        if (valStart < n && !StartsSwitch(arguments, valStart))
+                        {
+                            i = valStart;
+                            continue;
+                        }
+
+                        i = peek + 1;
+                        break;
                     }
 
                     break;
@@ -1043,6 +1050,9 @@ public static partial class InstallerOptions
         }
 
         return tokens;
+
+        static bool StartsSwitch(string s, int index) =>
+            s[index] == '/' || (s[index] == '-' && index + 1 < s.Length && !char.IsAsciiDigit(s[index + 1]));
     }
 
     private static bool TryMatchOptionToken(string token, InstallerOption option, out string value)

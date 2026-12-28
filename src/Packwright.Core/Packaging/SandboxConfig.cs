@@ -413,31 +413,50 @@ public static class SandboxConfig
             }
             if ($packed.Count -eq 0) { return $folders }
 
+            $machine = $null
+            $users = $null
             try
             {
                 $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
                 $users = $machine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData')
+                if (-not $users) { return $folders }
                 foreach ($user in $users.GetSubKeyNames())
                 {
-                    $components = $users.OpenSubKey("$user\Components")
-                    if (-not $components) { continue }
-                    foreach ($name in $components.GetSubKeyNames())
+                    $components = $null
+                    try
                     {
-                        $component = $components.OpenSubKey($name)
-                        foreach ($code in $packed.Keys)
+                        $components = $users.OpenSubKey("$user\Components")
+                        if (-not $components) { continue }
+                        foreach ($name in $components.GetSubKeyNames())
                         {
-                            # A shared file has a question mark for the colon. Registry keys start with a number.
-                            $file = [System.String]$component.GetValue($packed[$code]) -replace '^([A-Za-z])\?', '$1:'
-                            if ($file -match '^[A-Za-z]:\\.*\\') { $null = $folders[$code].Add($file.Substring(0, $file.LastIndexOf('\'))) }
+                            $component = $null
+                            try
+                            {
+                                $component = $components.OpenSubKey($name)
+                                if (-not $component) { continue }
+                                foreach ($code in $packed.Keys)
+                                {
+                                    # A shared file has a question mark for the colon. Registry keys start with a number.
+                                    $file = [System.String]$component.GetValue($packed[$code]) -replace '^([A-Za-z])\?', '$1:'
+                                    if ($file -match '^[A-Za-z]:\\.*\\') { $null = $folders[$code].Add($file.Substring(0, $file.LastIndexOf('\'))) }
+                                }
+                            }
+                            catch { }
+                            finally { if ($component) { $component.Dispose() } }
                         }
-                        $component.Dispose()
                     }
-                    $components.Dispose()
+                    catch { }
+                    finally { if ($components) { $components.Dispose() } }
                 }
             }
             catch
             {
                 Write-Host "Windows Installer's records couldn't be read: $($_.Exception.Message)"
+            }
+            finally
+            {
+                if ($users) { $users.Dispose() }
+                if ($machine) { $machine.Dispose() }
             }
             return $folders
         }

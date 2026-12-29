@@ -318,6 +318,7 @@ public static class DetectionTestGenerator
                 { $_ -in 'HKEY_CURRENT_USER', 'HKCU' } { [Microsoft.Win32.RegistryHive]::CurrentUser }
                 { $_ -in 'HKEY_CLASSES_ROOT', 'HKCR' } { [Microsoft.Win32.RegistryHive]::ClassesRoot }
                 { $_ -in 'HKEY_USERS', 'HKU' } { [Microsoft.Win32.RegistryHive]::Users }
+                { $_ -in 'HKEY_CURRENT_CONFIG', 'HKCC' } { [Microsoft.Win32.RegistryHive]::CurrentConfig }
                 default { return $null }
             }
             $view = if ($Use32Bit) { [Microsoft.Win32.RegistryView]::Registry32 } else { [Microsoft.Win32.RegistryView]::Registry64 }

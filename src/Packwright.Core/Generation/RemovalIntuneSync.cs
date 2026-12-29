@@ -628,7 +628,19 @@ internal static class RemovalIntuneSync
                     if ($item -and $item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
                     {
                         $scriptPath = Join-Path $stagePath 'Remediate.ps1'
-                        if ([System.IO.File]::Exists($scriptPath)) { [System.IO.File]::Delete($scriptPath) }
+                        if ([System.IO.File]::Exists($scriptPath))
+                        {
+                            $scriptAttrs = [System.IO.File]::GetAttributes($scriptPath)
+                            if ($scriptAttrs -band [IO.FileAttributes]::ReadOnly)
+                            {
+                                [System.IO.File]::SetAttributes($scriptPath, ($scriptAttrs -band (-bnot [IO.FileAttributes]::ReadOnly)))
+                            }
+                            [System.IO.File]::Delete($scriptPath)
+                        }
+                        if ($item.Attributes -band [IO.FileAttributes]::ReadOnly)
+                        {
+                            $item.Attributes = $item.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly)
+                        }
                         [System.IO.Directory]::Delete($stagePath)
                     }
                     break

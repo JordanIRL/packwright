@@ -693,8 +693,8 @@ internal sealed partial class Importer
 
     private static string? AssignedVariable(ExpressionAst left) => left switch
     {
-        VariableExpressionAst v => v.VariablePath.UserPath,
-        ConvertExpressionAst { Child: VariableExpressionAst v } => v.VariablePath.UserPath,
+        VariableExpressionAst v => ScriptSyntax.Restore(v.VariablePath.UserPath),
+        ConvertExpressionAst { Child: VariableExpressionAst v } => ScriptSyntax.Restore(v.VariablePath.UserPath),
         _ => null,
     };
 
@@ -839,7 +839,7 @@ internal sealed partial class Importer
     }
 
     private static bool SameLines(string left, string right) =>
-        left.Split('\n').Select(l => l.Trim()).SequenceEqual(right.Split('\n').Select(l => l.Trim()), StringComparer.Ordinal);
+        left.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.Trim()).SequenceEqual(right.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.Trim()), StringComparer.Ordinal);
 
     private Outcome? TryImportStep(DeploymentType type, Phase phase, IReadOnlyList<StatementAst> statements, int index, List<StatementAst> remaining, bool allowExperience = true)
     {
@@ -1350,13 +1350,17 @@ internal sealed partial class Importer
 
     private ParsedCall? ParseCommand(CommandAst command)
     {
-        var name = command.GetCommandName();
-        if (name is null)
+        var rawName = command.GetCommandName();
+        if (rawName is null)
         {
             return null;
         }
 
-        var call = new ParsedCall { Command = name };
+        var restoredName = ScriptSyntax.Restore(rawName);
+        var normalizedName = restoredName.Contains('\\')
+            ? ScriptAnalyzer.NormalizeCommandName(restoredName, out var hasForeignModule) is var norm && !hasForeignModule ? norm : restoredName
+            : restoredName;
+        var call = new ParsedCall { Command = normalizedName };
         var elements = command.CommandElements;
         for (var i = 1; i < elements.Count; i++)
         {
@@ -1366,7 +1370,7 @@ internal sealed partial class Importer
                     call.Args.Add(new ParsedArg(ScriptSyntax.Restore(p.ParameterName), p.Argument));
                     break;
                 case CommandParameterAst p:
-                    if (i + 1 < elements.Count && elements[i + 1] is ExpressionAst next && !IsSwitch(name, p.ParameterName))
+                    if (i + 1 < elements.Count && elements[i + 1] is ExpressionAst next && !IsSwitch(normalizedName, ScriptSyntax.Restore(p.ParameterName)))
                     {
                         call.Args.Add(new ParsedArg(ScriptSyntax.Restore(p.ParameterName), next));
                         i++;
@@ -1488,11 +1492,15 @@ internal sealed partial class Importer
 
             if (splatTarget is not null
                 && splatTarget.CommandElements.OfType<VariableExpressionAst>().Count(v => v.Splatted) == 1
-                && splatTarget.CommandElements.OfType<VariableExpressionAst>().First(v => v.Splatted).VariablePath.UserPath.Equals(variable, StringComparison.OrdinalIgnoreCase))
+                && ScriptSyntax.Restore(splatTarget.CommandElements.OfType<VariableExpressionAst>().First(v => v.Splatted).VariablePath.UserPath).Equals(variable, StringComparison.OrdinalIgnoreCase))
             {
                 consumed = j - index + 1;
+                var usedInsideCall = st.Find(
+                    a => a is VariableExpressionAst { Splatted: false } v
+                        && ScriptSyntax.Restore(v.VariablePath.UserPath).Equals(variable, StringComparison.OrdinalIgnoreCase),
+                    searchNestedScriptBlocks: true) is not null;
                 var parsed = ParseCommand(splatTarget);
-                if (parsed is null || !representable || IsVariableUsedBeforeReassignment(st, variable))
+                if (parsed is null || !representable || usedInsideCall || IsVariableUsedBeforeReassignment(st, variable))
                 {
                     return true;
                 }
@@ -1813,7 +1821,11 @@ internal sealed partial class Importer
         }
 
         // Start-ADTMsiProcess accepts a product code in -FilePath in v3 scripts; keep the dedicated field.
-        if (command.Equals("Start-ADTMsiProcess", StringComparison.OrdinalIgnoreCase) && ArgText(call, "FilePath") is { } msiPath && Guid.TryParse(msiPath, out _))
+        if ((command.Equals("Start-ADTMsiProcess", StringComparison.OrdinalIgnoreCase)
+                || command.Equals("Start-ADTMsiProcessAsUser", StringComparison.OrdinalIgnoreCase))
+            && !call.Has("ProductCode")
+            && ArgText(call, "FilePath") is { } msiPath
+            && Guid.TryParse(msiPath, out _))
         {
             call.Set("ProductCode", msiPath);
             call.Remove("FilePath");
@@ -1959,7 +1971,7 @@ internal sealed partial class Importer
             || block.ScriptBlock.EndBlock?.Statements is not { Count: 1 } inner
             || inner[0] is not PipelineAst { PipelineElements.Count: 1 } pipeline
             || pipeline.PipelineElements[0] is not CommandAst command
-            || ParseCommand(command) is not { } innerCall)
+            || ParseCommand(command) is not { Positional.Count: 0, UnresolvedSplat: false } innerCall)
         {
             return null;
         }
@@ -2036,6 +2048,11 @@ internal sealed partial class Importer
             }
 
             step.Set(field.Name, textList is not null && field.Name is "LiteralPath" or "Name" ? Ps.UnescapeVariables(raw) : raw);
+        }
+
+        if (!step.Has("LiteralPath"))
+        {
+            return null;
         }
 
         if (textList is not null)
@@ -2774,7 +2791,8 @@ internal sealed partial class Importer
                 }
 
                 var isEdgeActionSwitch = isEdge && (parameter.ParameterName.Equals("Add", StringComparison.OrdinalIgnoreCase) || parameter.ParameterName.Equals("Remove", StringComparison.OrdinalIgnoreCase));
-                var isCopyContinueParam = isCopyFile && parameter.ParameterName.Equals("ContinueFileCopyOnError", StringComparison.OrdinalIgnoreCase);
+                var isCopyContinueParam = isCopyFile && parameter.ParameterName.Equals("ContinueFileCopyOnError", StringComparison.OrdinalIgnoreCase)
+                    && (value is null || BoolValue(value) is not null);
                 string? to;
                 if (isEdgeActionSwitch || isCopyContinueParam)
                 {
@@ -2928,7 +2946,7 @@ internal sealed partial class Importer
                 .. setsExitCode ? [StepEmitter.RestoreExitCode] : Array.Empty<string>(),
                 $"Write-ADTLogEntry -Message \"{v4Name} failed and was skipped: $($_.Exception.Message)\" -Severity 2",
             ];
-            var indent = _text[(_text.LastIndexOf('\n', Math.Max(0, statement.Extent.StartOffset - 1)) + 1)..statement.Extent.StartOffset];
+            var indent = _text[(_text.LastIndexOfAny(['\r', '\n'], Math.Max(0, statement.Extent.StartOffset - 1)) + 1)..statement.Extent.StartOffset];
             if (string.IsNullOrWhiteSpace(indent))
             {
                 var line = "\n" + indent;
@@ -3075,7 +3093,7 @@ internal sealed partial class Importer
 
     private static string Dedent(string text, int firstLineIndent)
     {
-        var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
         lines[0] = new string(' ', Math.Max(0, firstLineIndent)) + lines[0];
         var indent = lines.Where(l => l.Trim().Length > 0).Select(l => l.Length - l.TrimStart(' ', '\t').Length).DefaultIfEmpty(0).Min();
         return string.Join('\n', lines.Select(l => l.Length >= indent && l[..indent].Trim().Length == 0 ? l[indent..] : l.TrimStart())).TrimEnd();
@@ -3094,7 +3112,7 @@ internal sealed partial class Importer
                 continue;
             }
 
-            foreach (var raw in ScriptSyntax.Restore(token.Text).Replace("\r\n", "\n").Split('\n'))
+            foreach (var raw in ScriptSyntax.Restore(token.Text).Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
                 var line = raw.Trim();
                 if (line.StartsWith("<#", StringComparison.Ordinal) || line.StartsWith("#>", StringComparison.Ordinal) || line.StartsWith("#region", StringComparison.OrdinalIgnoreCase) || line.StartsWith("#endregion", StringComparison.OrdinalIgnoreCase))
@@ -3552,7 +3570,7 @@ internal sealed partial class Importer
             inner = inner[1..^1];
         }
 
-        var lines = inner.Replace("\r\n", "\n").Split('\n').ToList();
+        var lines = inner.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
         while (lines.Count > 0 && lines[0].Trim().Length == 0)
         {
             lines.RemoveAt(0);

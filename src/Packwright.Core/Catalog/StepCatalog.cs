@@ -99,7 +99,7 @@ public static class StepCatalog
 
     private static string Name(Step s, string key) => System.IO.Path.GetFileName(s.Get(key).Replace('\\', '/'));
 
-    private static string FirstLine(string value) => value.Split('\n').FirstOrDefault()?.Trim() ?? string.Empty;
+    private static string FirstLine(string value) => value.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').FirstOrDefault()?.Trim() ?? string.Empty;
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..(max - 1)] + "…";
 
@@ -1676,7 +1676,7 @@ public static class StepCatalog
     {
         var pairs = new List<(string Key, string Value)>();
         var indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var rawLine in raw.Replace("\r\n", "\n").Split('\n'))
+        foreach (var rawLine in raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
         {
             var line = rawLine.Trim();
             if (line.Length == 0 || line.StartsWith('#'))
@@ -1862,7 +1862,7 @@ public static class StepCatalog
             return "''";
         }
 
-        if (Ps.ContainsVariable(trimmed) || System.IO.Path.IsPathRooted(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal)
+        if (Ps.ContainsVariable(trimmed) || System.IO.Path.IsPathFullyQualified(trimmed) || trimmed.StartsWith("\\\\", StringComparison.Ordinal)
             || (trimmed.Length > 1 && trimmed[1] == ':'))
         {
             return Ps.Quote(trimmed);
@@ -1883,13 +1883,15 @@ public static class StepCatalog
 
         if (s.Has("Name") || s.Has("Value"))
         {
-            var type = s.Get("Type");
+            var rawType = s.Get("Type").Trim();
+            var canonicalType = RegistryTypes.FirstOrDefault(t => t.Length > 0 && t.Equals(rawType, StringComparison.OrdinalIgnoreCase));
+            var type = canonicalType ?? rawType;
             var value = s.Get("Value");
             yield return ("Value", FormatRegistryValue(type, value, s.GetBool("LiteralData"), IsBare(s, "Value")));
             if (!string.IsNullOrEmpty(type))
             {
                 // Known types are written bare. Imported scripts can use a variable instead, which still works in quotes.
-                yield return ("Type", RegistryTypes.Contains(type, StringComparer.OrdinalIgnoreCase) ? type : quote(type.Trim()));
+                yield return ("Type", canonicalType is not null ? canonicalType : quote(type));
             }
         }
 
@@ -1915,23 +1917,25 @@ public static class StepCatalog
 
     private static string FormatRegistryValue(string type, string value, bool literal, bool bare)
     {
-        if (literal && type == "MultiString")
-            return value.Length == 0 ? "([string[]]@())" : $"([string[]]@({string.Join(", ", value.ReplaceLineEndings("\n").Split('\n').Select(Ps.Literal))}))";
+        var normalizedType = RegistryTypes.FirstOrDefault(t => t.Length > 0 && t.Equals(type.Trim(), StringComparison.OrdinalIgnoreCase)) ?? type.Trim();
+        if (literal && normalizedType == "MultiString")
+            return value.Length == 0 ? "([string[]]@())" : $"([string[]]@({string.Join(", ", value.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(Ps.Literal))}))";
         Func<string, string> quote = literal ? Ps.Literal : Ps.Quote;
-        switch (type)
+        switch (normalizedType)
         {
             case "DWord" or "QWord":
                 var trimmed = value.Trim();
-                if ((trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && trimmed.Length > 2
-                        && ulong.TryParse(trimmed[2..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out _))
-                    || long.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _))
+                if (!trimmed.StartsWith('+')
+                    && ((trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && trimmed.Length > 2
+                            && ulong.TryParse(trimmed[2..], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out _))
+                        || long.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _)))
                 {
                     return trimmed;
                 }
 
                 return quote(value);
             case "MultiString":
-                var parts = value.Split(['\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                var parts = value.Split(['\r', '\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 return $"@({string.Join(", ", parts.Select(p => Ps.ListItem(p, bare)))})";
             case "Binary" or "None" when !literal && Ps.IsOnlyVariable(value):
                 // In quotes, bytes become a text that can't be turned into bytes again.
@@ -2029,10 +2033,14 @@ public static class StepCatalog
             case FieldKind.Guid:
                 return Ps.Guid(raw);
             case FieldKind.Code:
-                var body = raw.Replace("\r\n", "\n").Trim();
-                return body.Contains('\n') ? $"{{\n{string.Join('\n', ScriptLines.Split(body).Select(l => "    " + l))}\n}}" : $"{{ {body} }}";
+                var body = raw.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+                var multilineCode = body.Contains('\n')
+                    || Validation.ScriptSyntax.Parse(body, remember: false).Tokens.Any(t => t.Kind == System.Management.Automation.Language.TokenKind.Comment);
+                return multilineCode
+                    ? $"{{\n{string.Join('\n', ScriptLines.Split(body).Select(l => l.Length == 0 ? string.Empty : "    " + l))}\n}}"
+                    : $"{{ {body} }}";
             case FieldKind.MultiLine:
-                return Ps.QuoteMessage(raw.Replace("\r\n", "\n"));
+                return Ps.QuoteMessage(raw);
             case FieldKind.Choice:
                 return Ps.Quote(raw.Trim());
             case FieldKind.PackageFile:

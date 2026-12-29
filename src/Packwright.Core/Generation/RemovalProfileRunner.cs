@@ -245,8 +245,24 @@ internal static class RemovalProfileRunner
                         try
                         {
                             $stagedFile = Join-Path $stage.FullName 'Remediate.ps1'
-                            if ([System.IO.File]::Exists($stagedFile)) { [System.IO.File]::Delete($stagedFile) }
-                            if ([System.IO.Directory]::Exists($stage.FullName)) { [System.IO.Directory]::Delete($stage.FullName) }
+                            if ([System.IO.File]::Exists($stagedFile))
+                            {
+                                $stagedAttrs = [System.IO.File]::GetAttributes($stagedFile)
+                                if ($stagedAttrs -band [IO.FileAttributes]::ReadOnly)
+                                {
+                                    [System.IO.File]::SetAttributes($stagedFile, ($stagedAttrs -band (-bnot [IO.FileAttributes]::ReadOnly)))
+                                }
+                                [System.IO.File]::Delete($stagedFile)
+                            }
+                            if ([System.IO.Directory]::Exists($stage.FullName))
+                            {
+                                $dirAttrs = [System.IO.File]::GetAttributes($stage.FullName)
+                                if ($dirAttrs -band [IO.FileAttributes]::ReadOnly)
+                                {
+                                    [System.IO.File]::SetAttributes($stage.FullName, ($dirAttrs -band (-bnot [IO.FileAttributes]::ReadOnly)))
+                                }
+                                [System.IO.Directory]::Delete($stage.FullName)
+                            }
                             break
                         }
                         catch

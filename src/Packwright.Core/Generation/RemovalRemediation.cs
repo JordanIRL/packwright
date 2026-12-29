@@ -625,8 +625,8 @@ public static class RemovalRemediation
                     while ($next)
                     {
                         $page = Invoke-MgGraphRequest -Method GET -Uri $next
-                        $scopeTags += @($page.value)
-                        $next = $page['@odata.nextLink']
+                        if ($null -ne $page -and $page.value) { $scopeTags += @($page.value) }
+                        $next = if ($null -eq $page) { $null } elseif ($page -is [System.Collections.IDictionary]) { $page['@odata.nextLink'] } elseif ($page.PSObject.Properties['@odata.nextLink']) { $page.'@odata.nextLink' } else { $null }
                     }
                 """);
             s.Line($"    $scriptPackage.roleScopeTagIds = @(foreach ($name in @({string.Join(", ", scopeTags.Select(t => Lit(t)))}))");
@@ -644,7 +644,7 @@ public static class RemovalRemediation
         s.Raw("""
             if ($existing)
             {
-                $null = Invoke-MgGraphRequest -Method PATCH -Uri "$scripts/$($existing.id)" -Body ($scriptPackage | ConvertTo-Json) -ContentType 'application/json; charset=utf-8'
+                $null = Invoke-MgGraphRequest -Method PATCH -Uri "$scripts/$($existing.id)" -Body (ConvertTo-Json -InputObject $scriptPackage -Depth 5 -Compress) -ContentType 'application/json; charset=utf-8'
                 $result.scriptId = $existing.id
                 $result.updated = $true
                 Write-PublishResult
@@ -652,7 +652,7 @@ public static class RemovalRemediation
             }
             else
             {
-                $created = Invoke-MgGraphRequest -Method POST -Uri $scripts -Body ($scriptPackage | ConvertTo-Json) -ContentType 'application/json; charset=utf-8'
+                $created = Invoke-MgGraphRequest -Method POST -Uri $scripts -Body (ConvertTo-Json -InputObject $scriptPackage -Depth 5 -Compress) -ContentType 'application/json; charset=utf-8'
                 $result.scriptId = $created.id
                 Write-PublishResult
                 Write-Host "Created '$($created.displayName)' with ID $($created.id). Assign it under Devices > Scripts and remediations."
@@ -2331,7 +2331,7 @@ public static class RemovalRemediation
         {
             try
             {
-                if ($Path -notmatch '^(Registry::HKEY_(LOCAL_MACHINE|CURRENT_USER|USERS|CLASSES_ROOT)|HKLM:|HKCU:)\\')
+                if ($Path -notmatch '^(Registry::HKEY_(LOCAL_MACHINE|CURRENT_USER|USERS|CLASSES_ROOT|CURRENT_CONFIG)|HKLM:|HKCU:)\\')
                 {
                     if ($Path -match '%[A-Za-z_][A-Za-z0-9_()\-\.]*%')
                     {
@@ -2343,7 +2343,7 @@ public static class RemovalRemediation
                 }
                 else
                 {
-                    if ($Path -match '^(?i)(?:Registry::HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS\\[^\\]+)|HKLM:|HKCU:)\\(?:SOFTWARE|SYSTEM|SAM|SECURITY|HARDWARE)(?:\\(?:Classes|Clients|Microsoft(?:\\Windows(?:\\CurrentVersion)?)?|Policies|RegisteredApplications|WOW6432Node(?:\\Microsoft(?:\\Windows(?:\\CurrentVersion)?)?)?))?\\?$')
+                    if ($Path -match '^(?i)(?:Registry::HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|CURRENT_CONFIG|USERS\\[^\\]+)|HKLM:|HKCU:)\\(?:SOFTWARE|SYSTEM|SAM|SECURITY|HARDWARE)(?:\\(?:Classes|Clients|Microsoft(?:\\Windows(?:\\CurrentVersion)?)?|Policies|RegisteredApplications|WOW6432Node(?:\\Microsoft(?:\\Windows(?:\\CurrentVersion)?)?)?))?\\?$')
                     {
                         throw 'Refusing to remove a protected registry key.'
                     }

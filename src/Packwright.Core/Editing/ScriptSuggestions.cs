@@ -13,7 +13,8 @@ public static class ScriptSuggestions
     /// <summary>True when what was just typed could be the start of something to suggest. It saves reading the script after every key.</summary>
     public static bool MayStartHere(string script, int caret)
     {
-        var start = WordStart(script, Math.Clamp(caret, 0, script.Length));
+        caret = Math.Clamp(caret, 0, script.Length);
+        var start = WordStart(script, caret);
         return caret - start >= 3 || (caret > start && script[start] == '-');
     }
 
@@ -28,6 +29,19 @@ public static class ScriptSuggestions
     {
         start = Math.Clamp(start, 0, script.Length);
         length = Math.Clamp(length, 0, script.Length - start);
+        if (start > 0 && start < script.Length && script[start - 1] == '\r' && script[start] == '\n')
+        {
+            start--;
+            if (length > 0)
+            {
+                length++;
+            }
+        }
+
+        if (length > 0 && start + length < script.Length && script[start + length - 1] == '\r' && script[start + length] == '\n')
+        {
+            length--;
+        }
 
         // A selected word is one to complete. Of whole lines, the break after them stays.
         if (script.AsSpan(start, length).ToArray().All(IsWordCharacter))
@@ -97,6 +111,12 @@ public static class ScriptSuggestions
             {
                 return i;
             }
+
+            if (call.CommandElements[i] is CommandParameterAst { Argument: StringConstantExpressionAst { Value: Placeholder } arg }
+                && arg.Extent.StartOffset == offset)
+            {
+                return i;
+            }
         }
 
         return -1;
@@ -108,10 +128,21 @@ public static class ScriptSuggestions
     private static List<Suggestion> ForCall(Ast script, CommandAst call, int index, string typed, PsadtCommandCatalog catalog)
     {
         if (call.GetCommandName() is not { } written
-            || catalog.Get(ScriptAnalyzer.NormalizeCommandName(ScriptSyntax.Restore(written), out _)) is not { } command
+            || catalog.Get(ScriptAnalyzer.NormalizeCommandName(ScriptSyntax.Restore(written), out var hasForeignModule)) is not { } command
+            || hasForeignModule
             || call.CommandElements.Take(index).Any(ScriptAnalyzer.IsEndOfParameters))
         {
             return [];
+        }
+
+        if (call.CommandElements[index] is CommandParameterAst { Argument: StringConstantExpressionAst { Value: Placeholder } } colonParam)
+        {
+            return !typed.StartsWith('-')
+                && ScriptAnalyzer.ResolveParameterOrCommon(command, ScriptSyntax.Restore(colonParam.ParameterName), out var isCommonColon, out _) is { } colonTarget
+                && !isCommonColon
+                && command.Find(colonTarget) is { IsSwitch: false } colonInfo
+                ? [.. colonInfo.ValidValues.Select(Suggestion.ForValue)]
+                : [];
         }
 
         if (!typed.StartsWith('-') && call.CommandElements[index - 1] is CommandParameterAst { Argument: null } before

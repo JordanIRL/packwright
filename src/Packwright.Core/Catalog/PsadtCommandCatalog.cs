@@ -366,13 +366,16 @@ public sealed class PsadtCommandCatalog
                     }
                 }
             }
-            else if (IsAttributeName(a.TypeName.Name, "ValidateSet"))
+            else if (IsAttributeName(attrName, "ValidateSet"))
             {
                 foreach (var arg in a.PositionalArguments)
                 {
-                    if (ReadStringConstant(arg) is { Length: > 0 } val)
+                    foreach (var val in ReadStringConstants(arg))
                     {
-                        validValues.Add(val);
+                        if (!validValues.Contains(val, StringComparer.OrdinalIgnoreCase))
+                        {
+                            validValues.Add(val);
+                        }
                     }
                 }
             }
@@ -444,7 +447,7 @@ public sealed class PsadtCommandCatalog
         {
             foreach (var v in node.FindAll(a => a is VariableExpressionAst, searchNestedScriptBlocks: true).Cast<VariableExpressionAst>())
             {
-                var varName = v.VariablePath.UserPath;
+                var varName = ScriptSyntax.Restore(v.VariablePath.UserPath);
                 if (varName.Length > 0 && visitedVars.Add(varName))
                 {
                     queue.Enqueue(varName);
@@ -469,7 +472,7 @@ public sealed class PsadtCommandCatalog
             foreach (var stmt in priorStatements)
             {
                 if (stmt is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst lhs }
-                    && lhs.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase))
+                    && ScriptSyntax.Restore(lhs.VariablePath.UserPath).Equals(varName, StringComparison.OrdinalIgnoreCase))
                 {
                     lastAssignOffset = stmt.Extent.StartOffset;
                 }
@@ -484,13 +487,13 @@ public sealed class PsadtCommandCatalog
 
                 if (stmt is AssignmentStatementAst assign)
                 {
-                    if (assign.Left is VariableExpressionAst lhs && lhs.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase))
+                    if (assign.Left is VariableExpressionAst lhs && ScriptSyntax.Restore(lhs.VariablePath.UserPath).Equals(varName, StringComparison.OrdinalIgnoreCase))
                     {
                         sources.Add(assign.Right);
                         EnqueueVars(assign.Right);
                     }
                     else if (assign.Left is MemberExpressionAst { Expression: VariableExpressionAst target, Member: StringConstantExpressionAst prop }
-                        && target.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase)
+                        && ScriptSyntax.Restore(target.VariablePath.UserPath).Equals(varName, StringComparison.OrdinalIgnoreCase)
                         && (prop.Value.Equals("ParameterSetName", StringComparison.OrdinalIgnoreCase)
                             || prop.Value.Equals("Mandatory", StringComparison.OrdinalIgnoreCase)))
                     {
@@ -498,7 +501,7 @@ public sealed class PsadtCommandCatalog
                     }
                 }
                 else if (ScriptImporter.PureExpression(stmt) is InvokeMemberExpressionAst { Static: false, Expression: VariableExpressionAst target, Member: StringConstantExpressionAst { Value: var method }, Arguments: { Count: > 0 } args }
-                    && target.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase)
+                    && ScriptSyntax.Restore(target.VariablePath.UserPath).Equals(varName, StringComparison.OrdinalIgnoreCase)
                     && (method.Equals("Add", StringComparison.OrdinalIgnoreCase) || method.Equals("AddRange", StringComparison.OrdinalIgnoreCase)))
                 {
                     foreach (var arg in args)

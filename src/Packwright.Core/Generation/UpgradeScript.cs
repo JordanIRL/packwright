@@ -242,11 +242,14 @@ internal static class UpgradeScript
                 try
                 {
                     # A 32-bit installer that ran as System wrote System32 in its entry, but Windows put its files in SysWOW64.
-                    $registered = [System.String]$item.App.UninstallStringFilePath
+                    $registered = if (-not [System.String]::IsNullOrWhiteSpace($item.App.QuietUninstallStringFilePath)) { [System.String]$item.App.QuietUninstallStringFilePath } else { [System.String]$item.App.UninstallStringFilePath }
                     $redirected = $registered -replace '\\system32\\(?=config\\systemprofile\\)', '\SysWOW64\'
                     if ($uninstallParams.ArgumentList -and $redirected -ne $registered -and -not (Test-Path -LiteralPath $registered) -and (Test-Path -LiteralPath $redirected))
                     {
-                        Start-ADTProcess -FilePath $redirected -ArgumentList $uninstallParams.ArgumentList -ErrorAction Stop
+                        $redirectedArgs = if ($uninstallParams.AdditionalArgumentList) { "$($uninstallParams.ArgumentList) $($uninstallParams.AdditionalArgumentList)" } else { $uninstallParams.ArgumentList }
+                        $redirectedParams = @{ FilePath = $redirected; ArgumentList = $redirectedArgs; ErrorAction = 'Stop' }
+                        if ($uninstallParams.WaitForChildProcesses) { $redirectedParams.WaitForChildProcesses = $true }
+                        Start-ADTProcess @redirectedParams
                     }
                     else { $item.App | Uninstall-ADTApplication @uninstallParams }
                 }

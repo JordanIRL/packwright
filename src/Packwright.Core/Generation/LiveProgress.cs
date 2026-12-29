@@ -387,6 +387,10 @@ public static class LiveProgress
             Write-ADTLogEntry -Message $failureMessage -Severity 3
             if ($ThrowOnFailure)
             {
+                if ($null -ne $adtSession -and $adtSession.PSObject.Methods['SetExitCode'])
+                {
+                    $adtSession.SetExitCode($ExitCode)
+                }
                 throw $failureMessage
             }
 
@@ -1130,6 +1134,10 @@ public static class LiveProgress
             $hasCustomDetail = ![string]::IsNullOrWhiteSpace($ProgressDetail)
 
             $handle = Start-ADTProcess @launchParams -NoWait -PassThru
+            if ($UseShellExecute -and $null -eq $handle)
+            {
+                return
+            }
             $taskProp = if ($null -ne $handle) { $handle.PSObject.Properties['Task'] } else { $null }
             $task = if ($null -ne $taskProp) { $taskProp.Value } else { $null }
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -1167,23 +1175,32 @@ public static class LiveProgress
                 }
             }
 
-            $result = if ($null -ne $task) { $task.GetAwaiter().GetResult() } elseif ($null -ne $handle -and $null -ne $handle.PSObject.Properties['ExitCode']) { $handle } else { $null }
-            if ($null -ne $result)
+            $result = $null
+            $exitCode = 0
+            try
             {
-                foreach ($streamName in @('StdOut', 'StdErr'))
+                $result = if ($null -ne $task) { $task.GetAwaiter().GetResult() } elseif ($null -ne $handle -and $null -ne $handle.PSObject.Properties['ExitCode']) { $handle } else { $null }
+                if ($null -ne $result)
                 {
-                    $prop = $result.PSObject.Properties[$streamName]
-                    if ($null -ne $prop -and $null -ne $prop.Value)
+                    foreach ($streamName in @('StdOut', 'StdErr'))
                     {
-                        $lines = @($prop.Value | Where-Object { ![string]::IsNullOrWhiteSpace([string]$_) })
-                        if ($lines.Count -gt 0)
+                        $prop = $result.PSObject.Properties[$streamName]
+                        if ($null -ne $prop -and $null -ne $prop.Value)
                         {
-                            Write-ADTLogEntry -Message "$streamName Output from Execution:`n$($lines -join "`n")"
+                            $lines = @($prop.Value | Where-Object { ![string]::IsNullOrWhiteSpace([string]$_) })
+                            if ($lines.Count -gt 0)
+                            {
+                                Write-ADTLogEntry -Message "$streamName Output from Execution:`n$($lines -join "`n")"
+                            }
                         }
                     }
+                    $exitCode = [int]$result.ExitCode
                 }
             }
-            $exitCode = if ($null -ne $result) { [int]$result.ExitCode } else { 0 }
+            finally
+            {
+                if ($result -is [System.IDisposable]) { try { $result.Dispose() } catch { } }
+            }
             Complete-PackwrightExitCode -ExitCode $exitCode -SuccessExitCodes $SuccessExitCodes -RebootExitCodes $RebootExitCodes -IgnoreExitCodes $IgnoreExitCodes -ThrowOnFailure:$ThrowOnFailure
         }
         """;
@@ -1239,6 +1256,10 @@ public static class LiveProgress
             $hasCustomDetail = ![string]::IsNullOrWhiteSpace($ProgressDetail)
 
             $handle = Start-ADTProcess @launchParams -NoWait -PassThru
+            if ($UseShellExecute -and $null -eq $handle)
+            {
+                return
+            }
             $taskProp = if ($null -ne $handle) { $handle.PSObject.Properties['Task'] } else { $null }
             $task = if ($null -ne $taskProp) { $taskProp.Value } else { $null }
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -1265,23 +1286,32 @@ public static class LiveProgress
                 }
             }
 
-            $result = if ($null -ne $task) { $task.GetAwaiter().GetResult() } elseif ($null -ne $handle -and $null -ne $handle.PSObject.Properties['ExitCode']) { $handle } else { $null }
-            if ($null -ne $result)
+            $result = $null
+            $exitCode = 0
+            try
             {
-                foreach ($streamName in @('StdOut', 'StdErr'))
+                $result = if ($null -ne $task) { $task.GetAwaiter().GetResult() } elseif ($null -ne $handle -and $null -ne $handle.PSObject.Properties['ExitCode']) { $handle } else { $null }
+                if ($null -ne $result)
                 {
-                    $prop = $result.PSObject.Properties[$streamName]
-                    if ($null -ne $prop -and $null -ne $prop.Value)
+                    foreach ($streamName in @('StdOut', 'StdErr'))
                     {
-                        $lines = @($prop.Value | Where-Object { ![string]::IsNullOrWhiteSpace([string]$_) })
-                        if ($lines.Count -gt 0)
+                        $prop = $result.PSObject.Properties[$streamName]
+                        if ($null -ne $prop -and $null -ne $prop.Value)
                         {
-                            Write-ADTLogEntry -Message "$streamName Output from Execution:`n$($lines -join "`n")"
+                            $lines = @($prop.Value | Where-Object { ![string]::IsNullOrWhiteSpace([string]$_) })
+                            if ($lines.Count -gt 0)
+                            {
+                                Write-ADTLogEntry -Message "$streamName Output from Execution:`n$($lines -join "`n")"
+                            }
                         }
                     }
+                    $exitCode = [int]$result.ExitCode
                 }
             }
-            $exitCode = if ($null -ne $result) { [int]$result.ExitCode } else { 0 }
+            finally
+            {
+                if ($result -is [System.IDisposable]) { try { $result.Dispose() } catch { } }
+            }
             Complete-PackwrightExitCode -ExitCode $exitCode -SuccessExitCodes $SuccessExitCodes -RebootExitCodes $RebootExitCodes -IgnoreExitCodes $IgnoreExitCodes -ThrowOnFailure:$ThrowOnFailure
         }
         """;

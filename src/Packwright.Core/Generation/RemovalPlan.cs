@@ -903,7 +903,7 @@ public sealed partial class RemovalPlan
             }
         }
 
-        foreach (var otherHive in new[] { "HKEY_LOCAL_MACHINE\\", "HKLM:\\", "HKLM\\", "HKEY_CLASSES_ROOT\\", "HKCR:\\", "HKCR\\", "HKEY_USERS\\", "HKU:\\", "HKU\\" })
+        foreach (var otherHive in new[] { "HKEY_LOCAL_MACHINE\\", "HKLM:\\", "HKLM\\", "HKEY_CLASSES_ROOT\\", "HKCR:\\", "HKCR\\", "HKEY_USERS\\", "HKU:\\", "HKU\\", "HKEY_CURRENT_CONFIG\\", "HKCC:\\", "HKCC\\" })
         {
             if (trimmed.StartsWith(otherHive, StringComparison.OrdinalIgnoreCase))
             {

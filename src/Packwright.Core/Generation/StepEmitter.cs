@@ -114,7 +114,7 @@ public static partial class StepEmitter
             var expression = ConditionExpression(step.Condition);
             body =
             [
-                $"if ({expression})",
+                .. ScriptLines.Split($"if ({expression})"),
                 "{",
                 .. Ps.Indent(body),
                 "}",
@@ -264,11 +264,24 @@ public static partial class StepEmitter
             ConditionKind.MicrophoneInUse => "Test-ADTMicrophoneInUse",
             ConditionKind.UserInFocusMode => "Test-ADTUserInFocusMode",
             ConditionKind.CallerIsAdmin => "Test-ADTCallerIsAdmin",
-            ConditionKind.Expression => string.IsNullOrWhiteSpace(c.Value) ? "$true" : c.Value.Trim(),
+            ConditionKind.Expression => FormatExpressionCondition(c.Value),
             _ => "$true",
         };
 
         return c.Negate ? $"!({expr})" : expr;
+    }
+
+    private static string FormatExpressionCondition(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "$true";
+        }
+
+        var trimmed = raw.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        var endsWithComment = ScriptSyntax.Parse(trimmed, remember: false).Tokens
+            .LastOrDefault(t => t.Kind != TokenKind.EndOfInput)?.Kind == TokenKind.Comment;
+        return endsWithComment ? trimmed + "\n" : trimmed;
     }
 
     /// <summary>Converts HKLM\... style paths into PowerShell provider paths (HKLM:\...).</summary>
@@ -286,7 +299,7 @@ public static partial class StepEmitter
         if (p.StartsWith("Registry::", StringComparison.OrdinalIgnoreCase))
         {
             var afterRegistry = p["Registry::".Length..];
-            foreach (var shortHive in new[] { "HKEY_LOCAL_MACHINE:", "HKEY_CURRENT_USER:", "HKEY_CLASSES_ROOT:", "HKEY_USERS:", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU" })
+            foreach (var shortHive in new[] { "HKEY_LOCAL_MACHINE:", "HKEY_CURRENT_USER:", "HKEY_CLASSES_ROOT:", "HKEY_USERS:", "HKEY_CURRENT_CONFIG:", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKCC:", "HKLM", "HKCU", "HKCR", "HKU", "HKCC" })
             {
                 if (afterRegistry.StartsWith(shortHive + "\\", StringComparison.OrdinalIgnoreCase))
                 {
@@ -296,7 +309,7 @@ public static partial class StepEmitter
             }
         }
 
-        string[] hives = ["HKEY_LOCAL_MACHINE:", "HKEY_CURRENT_USER:", "HKEY_CLASSES_ROOT:", "HKEY_USERS:", "HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKLM", "HKCU", "HKCR", "HKU"];
+        string[] hives = ["HKEY_LOCAL_MACHINE:", "HKEY_CURRENT_USER:", "HKEY_CLASSES_ROOT:", "HKEY_USERS:", "HKEY_CURRENT_CONFIG:", "HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER", "HKEY_CLASSES_ROOT", "HKEY_USERS", "HKEY_CURRENT_CONFIG", "HKLM:", "HKCU:", "HKCR:", "HKU:", "HKCC:", "HKLM", "HKCU", "HKCR", "HKU", "HKCC"];
         foreach (var hive in hives)
         {
             if (p.StartsWith(hive + "\\", StringComparison.OrdinalIgnoreCase))
@@ -309,6 +322,7 @@ public static partial class StepEmitter
                     "HKEY_CURRENT_USER" or "HKCU" => $"HKCU:\\{rest}",
                     "HKEY_CLASSES_ROOT" or "HKCR" => $"Registry::HKEY_CLASSES_ROOT\\{rest}",
                     "HKEY_USERS" or "HKU" => $"Registry::HKEY_USERS\\{rest}",
+                    "HKEY_CURRENT_CONFIG" or "HKCC" => $"Registry::HKEY_CURRENT_CONFIG\\{rest}",
                     _ => p,
                 };
             }

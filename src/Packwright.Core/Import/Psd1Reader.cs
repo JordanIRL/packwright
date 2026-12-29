@@ -106,15 +106,23 @@ public static class Psd1Reader
         }
         else if (x.StringConstantType == StringConstantType.DoubleQuotedHereString)
         {
-            var firstNewline = raw.IndexOf('\n');
-            var lastNewline = raw.LastIndexOf('\n');
-            if (firstNewline < 0 || lastNewline <= firstNewline)
+            var firstBreak = raw.IndexOfAny(['\r', '\n']);
+            var lastBreak = raw.LastIndexOfAny(['\r', '\n']);
+            if (firstBreak < 0 || lastBreak <= firstBreak)
             {
                 return value;
             }
 
-            innerStart = firstNewline + 1;
-            innerEnd = lastNewline > 0 && raw[lastNewline - 1] == '\r' ? lastNewline - 1 : lastNewline;
+            innerStart = raw[firstBreak] == '\r' && firstBreak + 1 < raw.Length && raw[firstBreak + 1] == '\n'
+                ? firstBreak + 2
+                : firstBreak + 1;
+            innerEnd = lastBreak > 0 && raw[lastBreak] == '\n' && raw[lastBreak - 1] == '\r'
+                ? lastBreak - 1
+                : lastBreak;
+            if (innerEnd < innerStart)
+            {
+                return value;
+            }
         }
         else
         {

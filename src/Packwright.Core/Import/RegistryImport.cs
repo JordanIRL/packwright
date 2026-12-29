@@ -59,7 +59,9 @@ public static class RegistryImport
                 {
                     if (line.StartsWith("[-")) throw new FormatException("Key deletion is not imported.");
                     var pieces = line[1..^1].Split('\\', 2);
-                    if (pieces.Length != 2 || string.IsNullOrWhiteSpace(pieces[1]) || pieces[1].Contains('\0'))
+                    var subkey = pieces.Length == 2 ? pieces[1].TrimEnd('\\') : string.Empty;
+                    if (pieces.Length != 2 || string.IsNullOrWhiteSpace(subkey) || subkey.StartsWith('\\')
+                        || subkey.Contains("\\\\", StringComparison.Ordinal) || subkey.Contains('\0'))
                         throw new FormatException("Expected a registry subkey.");
                     key = (pieces[0].ToUpperInvariant() switch
                     {
@@ -69,7 +71,7 @@ public static class RegistryImport
                         "HKEY_USERS" or "HKU" => "HKU",
                         "HKEY_CURRENT_CONFIG" or "HKCC" => "HKCC",
                         _ => throw new FormatException("Unknown registry hive."),
-                    }) + "\\" + pieces[1];
+                    }) + "\\" + subkey;
                     continue;
                 }
 

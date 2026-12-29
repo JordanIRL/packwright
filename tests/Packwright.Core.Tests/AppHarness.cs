@@ -166,11 +166,23 @@ internal sealed class FakeDialogs : IDialogs
 
     public void Ignore() => _show = _ => false;
 
+    public int SaveCalls { get; private set; }
+
+    public int FolderCalls { get; private set; }
+
     public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult(OpenPath);
 
-    public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types) => Task.FromResult(SavePath);
+    public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types)
+    {
+        SaveCalls++;
+        return Task.FromResult(SavePath);
+    }
 
-    public Task<string?> PickFolderAsync(string title) => Task.FromResult(FolderPath);
+    public Task<string?> PickFolderAsync(string title)
+    {
+        FolderCalls++;
+        return Task.FromResult(FolderPath);
+    }
 
     public Task<int> AskAsync(string title, string message, params string[] buttons)
     {

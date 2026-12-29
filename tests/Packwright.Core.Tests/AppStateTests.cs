@@ -117,19 +117,34 @@ public class AppStateTests
     }
 
     [Fact]
-    public void TheAppKeepsRemediationsInDocumentsUntilSomeoneClearsTheFolder()
+    public void TheAppKeepsCentralFoldersInDocumentsUntilSomeoneClearsThem()
     {
         using var folder = TestPaths.Temp();
-        Assert.Equal(AppSettings.DefaultRemediationsFolder, AppSettings.LoadForApp(folder).RemediationsRoot);
+        var fresh = AppSettings.LoadForApp(folder);
+        Assert.Equal(AppSettings.DefaultProjectsFolder, fresh.ProjectsRoot);
+        Assert.Equal(AppSettings.DefaultOutputsFolder, fresh.OutputsRoot);
+        Assert.Equal(AppSettings.DefaultRemediationsFolder, fresh.RemediationsRoot);
 
         // Tests load settings too, and must never write to Documents.
-        Assert.Null(AppSettings.Load(folder).RemediationsRoot);
+        var forTests = AppSettings.Load(folder);
+        Assert.Null(forTests.ProjectsRoot);
+        Assert.Null(forTests.OutputsRoot);
+        Assert.Null(forTests.RemediationsRoot);
 
         File.WriteAllText(Path.Combine(folder, "settings.json"), "{}");
-        Assert.Equal(AppSettings.DefaultRemediationsFolder, AppSettings.LoadForApp(folder).RemediationsRoot);
-        var settings = AppSettings.LoadForApp(folder);
-        settings.RemediationsFolder = string.Empty;
-        settings.Save();
-        Assert.Null(AppSettings.LoadForApp(folder).RemediationsRoot);
+        var upgraded = AppSettings.LoadForApp(folder);
+        Assert.Equal(AppSettings.DefaultProjectsFolder, upgraded.ProjectsRoot);
+        Assert.Equal(AppSettings.DefaultOutputsFolder, upgraded.OutputsRoot);
+        Assert.Equal(AppSettings.DefaultRemediationsFolder, upgraded.RemediationsRoot);
+
+        upgraded.ProjectsFolder = string.Empty;
+        upgraded.OutputsFolder = string.Empty;
+        upgraded.RemediationsFolder = string.Empty;
+        upgraded.Save();
+
+        var cleared = AppSettings.LoadForApp(folder);
+        Assert.Null(cleared.ProjectsRoot);
+        Assert.Null(cleared.OutputsRoot);
+        Assert.Null(cleared.RemediationsRoot);
     }
 }

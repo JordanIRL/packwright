@@ -39,6 +39,7 @@ public class RemovalExecutionTests
             $cleaned = [System.Collections.Generic.List[string]]::new()
             function Stop-AppProcess { }
             function Test-MachineExecutable { $true }
+            function Test-WindowsInstallerBusy { $false }
             function Test-Path($LiteralPath, $PathType) {
                 if ($LiteralPath -eq $copy.Key) { return $state.Present }
                 return $PathType -eq 'Leaf'
@@ -74,12 +75,13 @@ public class RemovalExecutionTests
     }
 
     [Theory]
-    [InlineData(2, "True", "1")]
-    [InlineData(4, "False", "0")]
-    public void ABusyInstallerGetsTwoRetriesBeforeCleanupIsConsidered(int busy, string removed, string cleanups)
+    [InlineData(2, "True", "3", "2", "1")]
+    [InlineData(9, "True", "10", "9", "1")]
+    [InlineData(35, "False", "31", "30", "0")]
+    public void ABusyInstallerWaitsUpToTheMsiBusyBudgetBeforeGivingUp(int busy, string removed, string expectedCalls, string expectedWaits, string cleanups)
     {
         using var ps = Session();
-        Assert.Equal([removed, "3", "2", cleanups], Run(ps, $$"""
+        Assert.Equal([removed, expectedCalls, expectedWaits, cleanups], Run(ps, $$"""
             $state.Busy = {{busy}}
             Remove-Copy $copy
             $calls.Count
@@ -89,16 +91,95 @@ public class RemovalExecutionTests
     }
 
     [Fact]
-    public void CleanupWaitsForACopyOfTheUninstaller()
+    public void TestWindowsInstallerBusyDetectsActiveMsiMutexAndRemoveCopyPreWaitsBeforeRunningMsi()
+    {
+        var project = Project();
+        var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
+        Assert.Contains("function Test-WindowsInstallerBusy", script, StringComparison.Ordinal);
+        Assert.Contains("'Global\\_MSIExecute'", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("WaitOne(", script, StringComparison.Ordinal);
+
+        // 1. Test real mutex detection via isolated Local mutex.
+        var testMutexName = $"Local\\PackwrightTestBusyMsi_{Guid.NewGuid():N}";
+        using (var mutexPs = Shell(script.Replace("'Global\\_MSIExecute'", $"'{testMutexName}'", StringComparison.Ordinal)))
+        {
+            Assert.Equal(["False"], Run(mutexPs, "Test-WindowsInstallerBusy"));
+            using (new Mutex(initiallyOwned: false, name: testMutexName))
+            {
+                Assert.Equal(["True"], Run(mutexPs, "Test-WindowsInstallerBusy"));
+            }
+            Assert.Equal(["False"], Run(mutexPs, "Test-WindowsInstallerBusy"));
+        }
+
+        // 2. MSI copy pre-waits while Test-WindowsInstallerBusy is true, logs once, then runs cleanly once free.
+        using var ps = Session();
+        var results = Run(ps, """
+            $logs = [System.Collections.Generic.List[string]]::new()
+            function Write-Log([System.String]$Message) { $logs.Add($Message) }
+            $copy | Add-Member -NotePropertyName Msi -NotePropertyValue $true -Force
+            $script:mutexPolls = 0
+            function Test-WindowsInstallerBusy {
+                $script:mutexPolls++
+                return $script:mutexPolls -le 4
+            }
+            $ok = Remove-Copy $copy
+            $busyLogs = @($logs | Where-Object { $_ -like 'Windows Installer is busy.*' }).Count
+            "ok:$ok|calls:$($calls.Count)|waits:$($state.Waits)|busyLogs:$busyLogs"
+
+            # 3. Budget exhaustion logs an actionable failure reason mentioning 1618 and the wait minutes.
+            $calls.Clear(); $failureReasons.Clear(); $logs.Clear()
+            $state.Present = $true; $state.Waits = 0; $state.Busy = 100
+            function Test-WindowsInstallerBusy { $false }
+            $ok2 = Remove-Copy $copy
+            "exhausted:$ok2|reason:$($failureReasons -join '; ')"
+            """);
+
+        Assert.Equal("ok:True|calls:1|waits:4|busyLogs:1", results[0]);
+        Assert.StartsWith("exhausted:False|reason:", results[1]);
+        Assert.Contains("1618", results[1]);
+        Assert.Contains($"{RemovalRemediation.MsiBusyWaitMinutes} minutes", results[1]);
+    }
+
+    [Fact]
+    public void CleanupWaitsForACopyOfTheUninstallerIncludingInnoTempChildAndLogsWaitingOnce()
     {
         using var ps = Session();
-        Assert.Equal(["True", "3"], Run(ps, """
+        var results = Run(ps, """
+            $logs = [System.Collections.Generic.List[string]]::new()
+            function Write-Log([System.String]$Message) { $logs.Add($Message) }
             $script:slept = 0
             function Start-Sleep([int]$Seconds) { if ($Seconds -eq 5) { $script:slept++ } }
             function Get-Process { if ($script:slept -lt 3) { [pscustomobject]@{ Path = 'C:\Windows\TEMP\~nsu1.tmp\Un.exe' } } }
-            Remove-Copy $copy
-            $script:slept
-            """));
+            $ok1 = Remove-Copy $copy
+            "nsis:$ok1|$($script:slept)"
+
+            # Inno Setup spawns _iu14D2N.tmp inside is-*.tmp after the parent uninstaller exits.
+            $script:slept = 0; $state.Present = $true; $state.Disappears = $true
+            function Get-Process { if ($script:slept -lt 2) { [pscustomobject]@{ Path = 'C:\Windows\TEMP\is-AB12C.tmp\_iu14D2N.tmp' } } }
+            $ok2 = Remove-Copy $copy
+            "inno:$ok2|$($script:slept)"
+
+            # When the Uninstall key is still present after exit 0, log a single waiting message before polling.
+            $logs.Clear(); $script:slept = 0; $state.Present = $true; $state.Disappears = $false
+            function Start-Sleep([int]$Seconds) {
+                if ($Seconds -eq 5) {
+                    $script:slept++
+                    if ($script:slept -ge 2) { $state.Present = $false }
+                }
+            }
+            function Get-Process { }
+            $ok3 = Remove-Copy $copy
+            $waitLogs = @($logs | Where-Object { $_ -like 'Waiting for * to finish removing...' }).Count
+            "delayed:$ok3|$($script:slept)|waitLogs:$waitLogs"
+            """);
+
+        Assert.Equal(
+            [
+                "nsis:True|3",
+                "inno:True|2",
+                "delayed:True|2|waitLogs:1",
+            ],
+            results);
     }
 
     [Fact]
@@ -106,8 +187,9 @@ public class RemovalExecutionTests
     {
         var project = Project();
         var script = RemovalRemediation.RemediationScript(project, RemovalPlan.For(project));
-        Assert.Contains("(($uninstallMinutes + $removalWaitMinutes) * $copiesForBudget) + 3", script);
+        Assert.Contains("(($uninstallMinutes + $removalWaitMinutes + $msiBusyWaitMinutes) * $copiesForBudget) + 3", script);
         Assert.Contains($"$removalWaitMinutes = {RemovalRemediation.RemovalWaitMinutes}", script);
+        Assert.Contains($"$msiBusyWaitMinutes = {RemovalRemediation.MsiBusyWaitMinutes}", script);
     }
 
     [Fact]
@@ -407,6 +489,110 @@ public class RemovalExecutionTests
     }
 
     [Fact]
+    public void MergeAndInvokeUninstallHandleLogiOptionsSumatraAnyDeskReplaceGuardAndBurnNoRestart()
+    {
+        using var ps = Session();
+        var results = Run(ps, """
+            # 1. Merge-UninstallArguments preserves --full, --shadow, --shadowed, -uninstall, avoids duplicates and conflicting verbs.
+            "logiQuiet:$((Merge-UninstallArguments '--uninstall --full --shadow' '--quiet').Merged)"
+            "logiFull:$((Merge-UninstallArguments '--uninstall --full --shadow' '--uninstall --full --shadow --quiet').Merged)"
+            "logiCase:$((Merge-UninstallArguments '--UNINSTALL --Full --Shadowed' '--uninstall --full --shadowed --quiet').Merged)"
+            "sumatra:$((Merge-UninstallArguments '-uninstall' '-silent').Merged)"
+            "anydesk:$((Merge-UninstallArguments '--uninstall' '--silent --remove').Merged)"
+            "anydeskCtx:$((Merge-UninstallArguments '/currentuser --uninstall' '--silent --remove').Merged)"
+
+            # 2. Invoke-Uninstall must NOT fall back to Mode='Replace' when UninstallString has an uninstall verb and Rule.Arguments does not.
+            $calls.Clear()
+            $state.Exit = 15
+            $state.Disappears = $false
+            $logiWrongRule = [pscustomobject]@{
+                Key = 'Registry::Logi'; Code = 'Logi'; Name = 'Logi Options+'; Version = '3.10'; Msi = $false; Hive = $null
+                QuietUninstallString = ''
+                UninstallString = '"C:\Program Files\LogiOptionsPlus\logioptionsplus_updater.exe" --uninstall --full --shadow'
+                BundleCachePath = ''; Rule = @{ Type = 'EXE'; Arguments = '/S'; AdditionalArguments = '' }
+            }
+            $logiExit = Invoke-Uninstall $logiWrongRule
+            "logiCalls:$($calls.Count)|$($calls[0])|exit:$logiExit"
+
+            $calls.Clear()
+            $sumatraFail = [pscustomobject]@{
+                Key = 'Registry::Sumatra'; Code = 'SumatraPDF'; Name = 'SumatraPDF'; Version = '3.6'; Msi = $false; Hive = $null
+                QuietUninstallString = ''
+                UninstallString = '"C:\Program Files\SumatraPDF\SumatraPDF.exe" -uninstall'
+                BundleCachePath = ''; Rule = @{ Type = 'EXE'; Arguments = '-silent'; AdditionalArguments = '' }
+            }
+            $null = Invoke-Uninstall $sumatraFail
+            "sumatraCalls:$($calls.Count)|$($calls[0])"
+
+            # 3. WiX Burn QuietUninstallString appends /norestart when missing, and avoids duplicates or overriding /noreboot / /promptrestart / REBOOT=.
+            $state.Exit = 0
+            $state.Disappears = $true
+            $calls.Clear()
+            $burn1 = [pscustomobject]@{
+                Key = 'Registry::Burn1'; Code = 'Burn1'; Name = 'GSA'; Version = '2.35'; Msi = $false; Hive = $null
+                QuietUninstallString = '"C:\ProgramData\Package Cache\{11111111-2222-3333-4444-555555555555}\GlobalSecureAccessInstaller.exe" /uninstall /quiet'
+                UninstallString = ''; BundleCachePath = ''; Rule = @{ Type = 'EXE'; Arguments = $null; AdditionalArguments = '' }
+            }
+            $null = Invoke-Uninstall $burn1
+            "burn1:$($calls[0])"
+
+            $calls.Clear()
+            $burn2 = [pscustomobject]@{
+                Key = 'Registry::Burn2'; Code = 'Burn2'; Name = 'Jabra'; Version = '6.0'; Msi = $false; Hive = $null
+                QuietUninstallString = '"C:\ProgramData\Package Cache\{22222222-2222-3333-4444-555555555555}\JabraDirectSetup.exe" /uninstall /q'
+                UninstallString = ''; BundleCachePath = ''; Rule = @{ Type = 'EXE'; Arguments = $null; AdditionalArguments = '' }
+            }
+            $null = Invoke-Uninstall $burn2
+            "burn2:$($calls[0])"
+
+            $calls.Clear()
+            $burnAlready = [pscustomobject]@{
+                Key = 'Registry::Burn3'; Code = 'Burn3'; Name = 'Already'; Version = '1.0'; Msi = $false; Hive = $null
+                QuietUninstallString = '"C:\ProgramData\Package Cache\{33333333-2222-3333-4444-555555555555}\setup.exe" /uninstall /quiet /norestart'
+                UninstallString = ''; BundleCachePath = ''; Rule = @{ Type = 'EXE'; Arguments = '/uninstall /quiet /norestart'; AdditionalArguments = '' }
+            }
+            $null = Invoke-Uninstall $burnAlready
+            "burnAlready:$($calls[0])"
+
+            $calls.Clear()
+            $burnPrompt = [pscustomobject]@{
+                Key = 'Registry::Burn4'; Code = 'Burn4'; Name = 'Prompt'; Version = '1.0'; Msi = $false; Hive = $null
+                QuietUninstallString = '"C:\ProgramData\Package Cache\{44444444-2222-3333-4444-555555555555}\setup.exe" /uninstall /quiet /promptrestart'
+                UninstallString = ''; BundleCachePath = ''; Rule = @{ Type = 'EXE'; Arguments = '/uninstall /quiet /norestart'; AdditionalArguments = '' }
+            }
+            $null = Invoke-Uninstall $burnPrompt
+            "burnPrompt:$($calls[0])"
+
+            $calls.Clear()
+            $ruleNoRestart = [pscustomobject]@{
+                Key = 'Registry::Inno'; Code = 'Inno'; Name = 'InnoApp'; Version = '1.0'; Msi = $false; Hive = $null
+                QuietUninstallString = '"C:\Program Files\InnoApp\unins000.exe" /SILENT'
+                UninstallString = ''; BundleCachePath = ''; Rule = @{ Type = 'EXE'; Arguments = '/VERYSILENT /NORESTART'; AdditionalArguments = '' }
+            }
+            $null = Invoke-Uninstall $ruleNoRestart
+            "ruleNoRestart:$($calls[0])"
+            """);
+
+        Assert.Equal(
+            [
+                "logiQuiet:--uninstall --full --shadow --quiet",
+                "logiFull:--uninstall --full --shadow --quiet",
+                "logiCase:--UNINSTALL --Full --Shadowed --quiet",
+                "sumatra:-uninstall -silent",
+                "anydesk:--silent --remove",
+                "anydeskCtx:/currentuser --silent --remove",
+                @"logiCalls:1|C:\Program Files\LogiOptionsPlus\logioptionsplus_updater.exe|--uninstall --full --shadow /S|exit:15",
+                @"sumatraCalls:1|C:\Program Files\SumatraPDF\SumatraPDF.exe|-uninstall -silent",
+                @"burn1:C:\ProgramData\Package Cache\{11111111-2222-3333-4444-555555555555}\GlobalSecureAccessInstaller.exe|/uninstall /quiet /norestart",
+                @"burn2:C:\ProgramData\Package Cache\{22222222-2222-3333-4444-555555555555}\JabraDirectSetup.exe|/uninstall /q /norestart",
+                @"burnAlready:C:\ProgramData\Package Cache\{33333333-2222-3333-4444-555555555555}\setup.exe|/uninstall /quiet /norestart",
+                @"burnPrompt:C:\ProgramData\Package Cache\{44444444-2222-3333-4444-555555555555}\setup.exe|/uninstall /quiet /promptrestart",
+                @"ruleNoRestart:C:\Program Files\InnoApp\unins000.exe|/SILENT /norestart",
+            ],
+            results);
+    }
+
+    [Fact]
     public void SplitCommandAndExpandCopyPathHandleMachineVarsLiteralPercentAndGluedSwitches()
     {
         var project = Project();
@@ -590,10 +776,180 @@ public class RemovalExecutionTests
 
         Assert.Equal(
             [
-                "Appx|Contoso.SampleApp|1.2.3.0",
                 "Provisioned|Contoso.SampleApp|1.2.3.0",
+                "Appx|Contoso.SampleApp|1.2.3.0",
             ],
             found);
+    }
+
+    [Fact]
+    public void PreamblesRelaunchNonDesktopAndWow64Into64BitWindowsPowerShell()
+    {
+        var project = Project();
+        var plan = RemovalPlan.For(project);
+        var detect = RemovalRemediation.DetectionScript(project, plan);
+        var remediate = RemovalRemediation.RemediationScript(project, plan);
+
+        foreach (var script in new[] { detect, remediate })
+        {
+            Assert.Contains("$PSCommandPath -and", script, StringComparison.Ordinal);
+            Assert.Contains("$PSVersionTable.PSEdition -ne 'Desktop'", script, StringComparison.Ordinal);
+            Assert.Contains(@"SysNative\WindowsPowerShell\v1.0\powershell.exe", script, StringComparison.Ordinal);
+            Assert.Contains(@"System32\WindowsPowerShell\v1.0\powershell.exe", script, StringComparison.Ordinal);
+            Assert.Empty(Packwright.Core.Validation.ScriptAnalyzer.SyntaxErrors(script));
+            Assert.All(script, c => Assert.True(c < 128));
+            var bytes = System.Text.Encoding.UTF8.GetBytes(script);
+            Assert.True(bytes.Length < RemovalRemediation.WarnScriptBytes, $"Script {bytes.Length} B exceeds warn threshold {RemovalRemediation.WarnScriptBytes} B.");
+            Assert.True(bytes.Length <= RemovalRemediation.MaxScriptBytes, $"Script {bytes.Length} B exceeds max threshold {RemovalRemediation.MaxScriptBytes} B.");
+        }
+    }
+
+    [Fact]
+    public void MsixDetectionAndRemovalHandleOrderingEmptyPuiFailClosedUserScopeFamilyMatchProcessStopAndCleanMachine()
+    {
+        var project = ProjectFactory.CreateForRemoval();
+        project.App.Name = "Teams";
+        project.Uninstall.Main.Add(Catalog.StepCatalog.Create("msix-remove", new Dictionary<string, string>
+        {
+            ["PackageName"] = "MSTeams_8wekyb3d8bbwe",
+        }));
+        var plan = RemovalPlan.For(project);
+        var script = RemovalRemediation.RemediationScript(project, plan);
+        var tryBody = Parser.ParseInput(script, out _, out _).EndBlock.Statements.OfType<TryStatementAst>().Single().Extent.Text;
+
+        using var ps = Shell(script);
+        var results = Run(ps, """
+            $winApps = Join-Path $env:ProgramFiles 'WindowsApps'
+            $teamsDir = Join-Path $winApps 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'
+
+            # 1. Test-MsixInstallLocation accepts specific WindowsApps subfolders and rejects roots/special dirs.
+            "locValid:$(Test-MsixInstallLocation $teamsDir)"
+            "locRoot:$(Test-MsixInstallLocation $winApps)"
+            "locDeleted:$(Test-MsixInstallLocation (Join-Path $winApps 'Deleted'))"
+            "locOther:$(Test-MsixInstallLocation (Join-Path $env:ProgramFiles 'Common Files'))"
+            "locTraversal:$(Test-MsixInstallLocation (Join-Path $winApps '..\Common Files'))"
+
+            # 2. Get-InstalledMsix: Provisioned before Appx, family-name pattern match, Staged kept, pending removal skipped, InstallLocation populated.
+            $msixPackages = @('MSTeams_8wekyb3d8bbwe')
+            $scope = 'All'
+            $scanProblems.Clear()
+            function Get-AppxProvisionedPackage([switch]$Online, $ErrorAction) {
+                [pscustomobject]@{ DisplayName = 'MSTeams'; PackageName = 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'; Version = '26334.1708.5530.6563' }
+            }
+            function Get-AppxPackage([switch]$AllUsers, $ErrorAction) {
+                @(
+                    [pscustomobject]@{ Name = 'MSTeams'; PackageFamilyName = 'MSTeams_8wekyb3d8bbwe'; Version = '26334.1708.5530.6563'; PackageFullName = 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'; InstallLocation = $teamsDir; PackageUserInformation = @([pscustomobject]@{ InstallState = 'Staged'; UserSecurityId = [pscustomobject]@{ Sid = 'S-1-5-18' } }) },
+                    [pscustomobject]@{ Name = 'MSTeams'; PackageFamilyName = 'MSTeams_8wekyb3d8bbwe'; Version = '25000.0.0.0'; PackageFullName = 'MSTeams_25000.0.0.0_x64__8wekyb3d8bbwe'; InstallLocation = $teamsDir; PackageUserInformation = @([pscustomobject]@{ InstallState = 'Installed (pending removal)'; UserSecurityId = [pscustomobject]@{ Sid = 'S-1-5-21-1-2-3-1001' } }) }
+                )
+            }
+            $allItems = @(Get-InstalledMsix)
+            "allOrder:$(($allItems | ForEach-Object { "$($_.Kind)|$($_.PackageFullName)|$($_.InstallLocation -eq $teamsDir)" }) -join ';')"
+
+            # 3. User scope fails closed when Get-AppxProvisionedPackage throws (never touches provisioned Appx).
+            $scope = 'User'
+            $scanProblems.Clear()
+            $script:appxCalled = $false
+            function Get-AppxProvisionedPackage([switch]$Online, $ErrorAction) { throw 'DISM failed' }
+            function Get-AppxPackage([switch]$AllUsers, $ErrorAction) {
+                $script:appxCalled = $true
+                [pscustomobject]@{ Name = 'MSTeams'; PackageFamilyName = 'MSTeams_8wekyb3d8bbwe'; Version = '26334.1708.5530.6563'; PackageFullName = 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'; InstallLocation = $teamsDir; PackageUserInformation = @([pscustomobject]@{ InstallState = 'Installed'; UserSecurityId = [pscustomobject]@{ Sid = 'S-1-5-21-1-2-3-1001' } }) }
+            }
+            $userFailClosed = @(Get-InstalledMsix)
+            "userFailClosed:count=$($userFailClosed.Count)|appxCalled=$($script:appxCalled)|problems=$($scanProblems.Count)"
+
+            # 4. Remove-InstalledMsix passes -AllUsers to Remove-AppxProvisionedPackage when supported, and tolerates Appx already removed by deprovisioning.
+            $script:provAllUsers = $false
+            function Remove-AppxProvisionedPackage([switch]$Online, [string]$PackageName, [switch]$AllUsers, $ErrorAction) {
+                $script:provAllUsers = [bool]$AllUsers
+            }
+            function Remove-AppxPackage([string]$Package, [switch]$AllUsers, [string]$User, $ErrorAction) {
+                throw 'Package was already removed'
+            }
+            function Get-AppxPackage([switch]$AllUsers, $ErrorAction) { @() }
+            $provOk = Remove-InstalledMsix -Package $allItems[0]
+            $appxAlreadyGoneOk = Remove-InstalledMsix -Package $allItems[1]
+            "removeOk:prov=$provOk|allUsers=$($script:provAllUsers)|appxGone=$appxAlreadyGoneOk"
+
+            # 5. If Remove-AppxPackage throws while package is STILL actively staged/installed (no UserSids fallback), it must fail.
+            function Get-AppxPackage([switch]$AllUsers, $ErrorAction) {
+                [pscustomobject]@{ PackageFullName = 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'; PackageUserInformation = @([pscustomobject]@{ InstallState = 'Staged'; UserSecurityId = [pscustomobject]@{ Sid = 'S-1-5-18' } }) }
+            }
+            $stillThereFail = Remove-InstalledMsix -Package $allItems[1]
+            "stillThereFail:$stillThereFail"
+            """);
+
+        Assert.Equal(
+            [
+                "locValid:True",
+                "locRoot:False",
+                "locDeleted:False",
+                "locOther:False",
+                "locTraversal:False",
+                "allOrder:Provisioned|MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe|False;Appx|MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe|True",
+                "userFailClosed:count=0|appxCalled=False|problems=1",
+                "removeOk:prov=True|allUsers=True|appxGone=True",
+                "stillThereFail:False",
+            ],
+            results);
+
+        // 6. Verify end-to-end remediation try-block logs MSIX count, stops InstallLocation processes, removes Provisioned before Appx, and checks MSIX in $cleanMachine.
+        using var ps2 = Shell(script);
+        var flowResults = Run(ps2, $$"""
+            $winApps = Join-Path $env:ProgramFiles 'WindowsApps'
+            $teamsDir = Join-Path $winApps 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'
+            $hives = @()
+            $removed = $failed = $machineRemoved = $machineFailed = 0
+            $remaining = @()
+            $ProfileOwner = $null; $CleanupOnly = $false; $elevated = $true
+            $logs = [System.Collections.Generic.List[string]]::new()
+            $stoppedFolders = [System.Collections.Generic.List[string]]::new()
+            $removeOrder = [System.Collections.Generic.List[string]]::new()
+            $script:msixRemaining = $true
+            $script:machineCleaned = $false
+            function Write-Log([System.String]$Message) { $logs.Add($Message) }
+            function Get-InstalledCopy($Hives) { @() }
+            function Dismount-UserHive($Hives) { }
+            function Stop-AppProcess([string]$Within, [string]$Folder) { $stoppedFolders.Add([string]$Folder) }
+            function Remove-MachineLeftover { $script:machineCleaned = $true }
+            function Remove-EmptyLeftover { }
+            function Get-InstalledMsix {
+                if (!$script:msixRemaining) { return @() }
+                @(
+                    [pscustomobject]@{ Name = 'MSTeams'; Version = '26334.1708.5530.6563'; PackageFullName = 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'; Kind = 'Provisioned'; Scope = 'Machine'; UserSid = $null },
+                    [pscustomobject]@{ Name = 'MSTeams'; Version = '26334.1708.5530.6563'; PackageFullName = 'MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe'; InstallLocation = $teamsDir; Kind = 'Appx'; Scope = 'AllUsers'; UserSid = $null; UserSids = @() }
+                )
+            }
+            function Remove-InstalledMsix($Package) {
+                $removeOrder.Add($Package.Kind)
+                if ($Package.Kind -eq 'Appx') { $script:msixRemaining = $false }
+                return $true
+            }
+            {{tryBody}}
+            $msixLog = ($logs | Where-Object { $_ -like 'Found * MSIX package(s)*' }) -join '|'
+            "msixLog:$msixLog"
+            "stopped:$($stoppedFolders -join '|')"
+            "order:$($removeOrder -join '>')"
+            "cleanMachine:$($script:machineCleaned)|remaining:$($remaining.Count)"
+
+            # Also verify $cleanMachine stays false when a non-User MSIX entry still remains after removal.
+            $script:msixRemaining = $true
+            $script:machineCleaned = $false
+            $removed = $failed = $machineRemoved = $machineFailed = 0
+            $remaining = @()
+            function Remove-InstalledMsix($Package) { return $true }
+            {{tryBody}}
+            "stillRemainingCleanMachine:$($script:machineCleaned)|remaining:$($remaining.Count)"
+            """);
+
+        Assert.Equal(
+            [
+                "msixLog:Found 2 MSIX package(s) of Teams.",
+                @"stopped:|" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps", "MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe"),
+                "order:Provisioned>Appx",
+                "cleanMachine:True|remaining:0",
+                "stillRemainingCleanMachine:False|remaining:2",
+            ],
+            flowResults);
     }
 
     /// <summary>Only System may start the task, so the check for that, the task service and the folder for the script are played here.</summary>

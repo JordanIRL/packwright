@@ -585,13 +585,27 @@ public static partial class WingetCatalog
 
     private static string Norm(string text) => new(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
-    /// <summary>Space-separated words, each reduced to letters and digits: "7-Zip 24.08 (x64)" gives 7zip.</summary>
-    private static List<string> Tokens(string text) =>
-        WebAddress().Replace(text ?? string.Empty, " ")
-            .Split([' ', ',', '|', '(', ')', '/', '\\', '_'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(Norm)
-            .Where(w => w.Length > 0 && !w.All(char.IsDigit) && !Regex.IsMatch(w, @"^v?\d+(\d|\.)*$"))
-            .ToList();
+    /// <summary>Space-separated words, each reduced to letters and digits: "7-Zip 24.08 (x64)" gives 7zip, "Options+" gives options, plus.</summary>
+    private static List<string> Tokens(string text)
+    {
+        var result = new List<string>();
+        foreach (var raw in WebAddress().Replace(text ?? string.Empty, " ")
+            .Split([' ', ',', '|', '(', ')', '/', '\\', '_'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trailingPlus = raw.Length >= 2 && raw[^1] == '+' && raw[^2] != '+';
+            var w = Norm(raw);
+            if (w.Length > 0 && !w.All(char.IsDigit) && !Regex.IsMatch(w, @"^v?\d+(\d|\.)*$"))
+            {
+                result.Add(w);
+                if (trailingPlus)
+                {
+                    result.Add("plus");
+                }
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>The words of a company name without legal endings: "Citrix Systems, Inc." gives citrix, systems.</summary>
     internal static List<string> CompanyWords(string company) => Tokens(company).Where(w => !LegalWords.Contains(w)).ToList();
@@ -1080,11 +1094,17 @@ public static partial class WingetCatalog
     private static partial Regex ProcessorNote();
 
     /// <summary>
-    /// The first words of an app's name, without versions. Kinds of processor go too, as the catalogue lists Zoom Workplace
-    /// and not Zoom Workplace (64-bit).
+    /// The first words of an app's name, without versions or installer noise. Kinds of processor go too, as the catalogue
+    /// lists Zoom Workplace and not Zoom Workplace (64-bit), and Logi Options+ rather than Logi Options+ Installer.
     /// </summary>
-    internal static string SearchWords(string? name) => string.Join(' ', ProcessorNote().Replace(name ?? string.Empty, " ").Split(' ', StringSplitOptions.RemoveEmptyEntries)
-        .Where(w => (!w.Any(char.IsDigit) || w.Any(char.IsLetter)) && Norm(w) is not ("x64" or "x86" or "64bit" or "32bit" or "amd64" or "arm64")).Take(4));
+    internal static string SearchWords(string? name)
+    {
+        var words = ProcessorNote().Replace(name ?? string.Empty, " ").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(w => (!w.Any(char.IsDigit) || w.Any(char.IsLetter)) && Norm(w) is not ("x64" or "x86" or "64bit" or "32bit" or "amd64" or "arm64"))
+            .ToList();
+        var filtered = words.Where(w => !NoiseWords.Contains(Norm(w))).ToList();
+        return string.Join(' ', (filtered.Count > 0 ? filtered : words).Take(4));
+    }
 
     /// <summary>Asks the winget command on this computer which packages match the app. Empty when winget isn't there.</summary>
     public static async Task<List<string>> SearchWithWingetAsync(InstallerAnalysis a, CancellationToken ct)

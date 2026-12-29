@@ -377,6 +377,19 @@ public static class InstallerAnalyzer
             : Text((string?)doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "VisualElements")?.Attribute("Description"));
         result.Details = new AppDetails(string.Equals(description.Trim(), result.ProductName, StringComparison.OrdinalIgnoreCase) ? null : description);
         result.Manufacturer = Text(publisherName) is { } publisher && !string.IsNullOrWhiteSpace(publisher) ? publisher.Trim() : PublisherDisplay(result.PackagePublisher);
+
+        var executables = doc.Descendants()
+            .Where(e => e.Name.LocalName == "Application")
+            .Select(e => ((string?)e.Attribute("Executable") ?? string.Empty).Trim())
+            .Where(exec => exec.Length > 0 && !exec.Contains('$', StringComparison.Ordinal) && exec.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            .Select(exec => Path.GetFileName(exec.Replace('/', '\\')))
+            .Where(file => file.Length > 4 && !ProcessSuggestions.Protected.Contains(Path.GetFileNameWithoutExtension(file), StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (executables.Count > 0)
+        {
+            result.ShortcutPrograms = executables;
+        }
     }
 
     /// <summary>A name to start from when the package has none: Contoso.FieldNotes gives Field Notes.</summary>
@@ -765,7 +778,9 @@ public static class InstallerAnalyzer
         if (Has(s, "InstallShield") || company.Contains("Flexera", StringComparison.OrdinalIgnoreCase) || company.Contains("InstallShield", StringComparison.OrdinalIgnoreCase))
         {
             var evidence = Has(s, "InstallShield") ? Found("InstallShield") : $"It's published by {company.Trim()}, who make InstallShield.";
-            var basicMsi = Has(s, "ISSetupPrerequisites") || Has(s, "Setup.ini") || Has(s, ".msi") || Has(s, "ISSetup.dll");
+            var installScript = description.Contains("InstallScript Setup Launcher", StringComparison.OrdinalIgnoreCase)
+                || Has(s, "InstallScript Setup Launcher");
+            var basicMsi = !installScript && (Has(s, "ISSetupPrerequisites") || Has(s, "Setup.ini") || Has(s, ".msi") || Has(s, "ISSetup.dll"));
             if (basicMsi)
             {
                 Set(InstallerFramework.InstallShieldMsi, Confidence.Medium, "/s /v\"/qn REBOOT=ReallySuppress\"", "/s /x /v\"/qn\"",

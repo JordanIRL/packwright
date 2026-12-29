@@ -123,10 +123,17 @@ public sealed partial class RemovalPlan
 
     private static readonly HashSet<string> GenericProductWords = new(StringComparer.OrdinalIgnoreCase)
     {
-        "app", "application", "client", "agent", "setup", "installer", "runtime", "tool", "helper", "service",
-        "driver", "update", "updater", "launcher", "manager", "plugin", "extension", "viewer", "console",
-        "server", "desktop", "studio", "player", "reader", "editor", "browser", "workspace",
+        "app", "apps", "application", "assistant", "backup", "browser", "client", "cloud", "command", "configure",
+        "connect", "console", "control", "desktop", "drive", "driver", "editor", "engine", "extension", "for",
+        "games", "helper", "installer", "launcher", "mail", "manager", "meetings", "monitor", "password", "player",
+        "plugin", "reader", "remote", "rooms", "runtime", "security", "server", "service", "setup", "studio",
+        "suite", "support", "sync", "system", "tool", "toolkit", "tools", "update", "updater", "viewer", "vpn",
+        "windows", "workplace", "workspace", "agent",
     };
+
+    private static bool IsGenericProductName(string text) =>
+        text.Split([' ', '|', '-', '(', ')'], StringSplitOptions.RemoveEmptyEntries)
+            .All(w => GenericProductWords.Contains(w) || w.All(c => char.IsDigit(c) || c == '.'));
 
     private static readonly HashSet<string> ProductNoiseWords = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -220,12 +227,23 @@ public sealed partial class RemovalPlan
             publishers.Add(vendorName);
         }
 
+        if (!string.IsNullOrWhiteSpace(installer?.BestPublisher)
+            && string.Equals(ProjectFactory.CleanVendor(installer.BestPublisher), ProjectFactory.CleanVendor(vendorName), StringComparison.OrdinalIgnoreCase))
+        {
+            publishers.Add(installer.BestPublisher);
+        }
+
         if (known is not null)
         {
             publishers.AddRange(known.Publishers);
         }
 
         var vendor = PublisherPattern(publishers);
+        var knownExeArgs = known is not null
+            && !string.Equals(known.UninstallType, "MSI", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(known.Uninstall)
+                ? known.Uninstall
+                : null;
 
         foreach (var published in project.Publishing.History)
         {
@@ -295,7 +313,7 @@ public sealed partial class RemovalPlan
             if (includeMsiMetadata)
             {
                 plan.AddProductCode(installer.ProductCode);
-                plan.AddMsi(installer.ProductName, installer.ProductVersion, installer.Manufacturer, installer.UpgradeCode, vendor);
+                plan.AddMsi(installer.ProductName, installer.ProductVersion, installer.Manufacturer, installer.UpgradeCode, vendor, knownExeArgs);
             }
         }
         else if (installer is { Kind: InstallerKind.Msix })
@@ -367,12 +385,13 @@ public sealed partial class RemovalPlan
                     plan.AddProductCode(formatted);
                 }
 
-                plan.AddMsi(msi.ProductName, msi.ProductVersion, msi.Manufacturer, msi.UpgradeCode, vendor);
+                plan.AddMsi(msi.ProductName, msi.ProductVersion, msi.Manufacturer, msi.UpgradeCode, vendor, knownExeArgs);
             }
         }
 
-        // Enrich with known alternate display names (for example after a product rename) when the app is identifiable.
-        if (known is { Names.Length: > 0 } && plan.Names.Count > 0)
+        // Enrich with known alternate display names (for example after a product rename, MSIX cross-format rules,
+        // or MSI-backed EXEs identified by ProductCode) when the app is identifiable.
+        if (known is { Names.Length: > 0 } && plan.CanFind)
         {
             var args = string.Equals(known.UninstallType, "MSI", StringComparison.OrdinalIgnoreCase)
                 ? ((string?)null, string.Empty)
@@ -389,6 +408,14 @@ public sealed partial class RemovalPlan
         foreach (var process in project.Experience.ProcessesToClose)
         {
             plan.AddProcess(process.Name);
+        }
+
+        if (installer is { Kind: InstallerKind.Msix, ShortcutPrograms.Count: > 0 } && plan.CanFind)
+        {
+            foreach (var program in installer.ShortcutPrograms)
+            {
+                plan.AddProcess(program);
+            }
         }
 
         if (known is { Processes.Length: > 0 } && plan.CanFind)
@@ -591,7 +618,7 @@ public sealed partial class RemovalPlan
         }
     }
 
-    private void AddMsi(string name, string version, string manufacturer, string upgradeCode, string vendor)
+    private void AddMsi(string name, string version, string manufacturer, string upgradeCode, string vendor, string? knownExeArgs = null)
     {
         if (Guid.TryParse(upgradeCode, out var upgrade))
         {
@@ -603,8 +630,14 @@ public sealed partial class RemovalPlan
         }
 
         var publisher = ResolveObservedPublisher(manufacturer, vendor);
+        var args = ArgumentsFor(name);
+        if (args.Arguments is null && args.Additional.Length == 0 && !string.IsNullOrWhiteSpace(knownExeArgs))
+        {
+            args = (knownExeArgs, string.Empty);
+        }
+
         // Match both MSI and EXE entries by name so MSI-based projects also remove user-installed EXE copies.
-        AddDisplayName(name, "Exact", publisher, string.Empty, (null, string.Empty), version);
+        AddDisplayName(name, "Exact", publisher, string.Empty, args, version);
     }
 
     private void AddMsixPackage(string? packageName)
@@ -955,7 +988,9 @@ public sealed partial class RemovalPlan
     private const string Release = @"(?:[\s_-]+\(?|\()(?:v(?:ersion)?\.?\s*)?(?<number>\d+(?:\.\d+)*)\)?";
     private const string ReleaseChannel = @"(?:[\s_-]+\(?(?:LTSR|LTS|ESR|CR|CU\d+|SP\d+|Update\s+\d+|Hotfix\s+\d+|R\d+)\)?)+";
     // Notepad++ writes it twice: (64-bit x64). Firefox adds its language, with or without a country: (x64 en-US), (x64 de).
-    private const string Architecture = @"\s*\(?(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit)(?:[\s,]+(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit))?(?:\s+(?:edition|[A-Za-z]{2,3}-[A-Za-z]{2,4}|[A-Za-z]{2}(?=\))))?\)?";
+    // PowerShell uses a hyphen: PowerShell 7-x64.
+    private const string Architecture = @"(?:\s*-\s*|\s*)\(?(?<![A-Za-z0-9])(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit)(?:[\s,]+(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit))?(?:\s+(?:edition|[A-Za-z]{2,3}-[A-Za-z]{2,4}|[A-Za-z]{2}(?=\))))?\)?";
+    private const string InstallScope = @"(?: +\((?:Current +user|Per[- ]?user|Per[- ]?machine|User|Machine|System|All +Users)(?:,?\s*(?:x86|x64|amd64|arm64|(?:32|64)[ -]?bit))?\))";
     private const string Trademark = @"(?:\s*(?:\u00AE|\u2122|\(R\)|\(TM\)))?";
 
     [GeneratedRegex(Release + @"(?=$|[\s_(*?-]|\.[*?])", RegexOptions.IgnoreCase)]
@@ -963,6 +998,9 @@ public sealed partial class RemovalPlan
 
     [GeneratedRegex(Architecture + "$", RegexOptions.IgnoreCase)]
     private static partial Regex TrailingArchitecture();
+
+    [GeneratedRegex(InstallScope + "$", RegexOptions.IgnoreCase)]
+    private static partial Regex TrailingInstallScope();
 
     [GeneratedRegex(ReleaseChannel + "$", RegexOptions.IgnoreCase)]
     private static partial Regex TrailingReleaseChannel();
@@ -1073,7 +1111,8 @@ public sealed partial class RemovalPlan
         }
 
         var rawStem = release is null ? name : name[..release.Index];
-        var stem = TrailingArchitecture().Replace(rawStem, string.Empty);
+        var stem = TrailingInstallScope().Replace(rawStem, string.Empty);
+        stem = TrailingArchitecture().Replace(stem, string.Empty);
         stem = TrailingReleaseChannel().Replace(stem, string.Empty);
         stem = TrailingArchitecture().Replace(stem, string.Empty).TrimEnd();
         if (!Meaningful(stem))
@@ -1085,10 +1124,11 @@ public sealed partial class RemovalPlan
         // Keep edition text such as "Pro" if it follows the version.
         var suffix = release is null ? "" : name[(release.Index + release.Length)..];
         var suffixWithoutChannel = LeadingReleaseChannel().Replace(suffix, string.Empty);
-        var arch = suffixWithoutChannel.Length == 0 || (wildcard && suffixWithoutChannel is "*" or ".*")
-            || TrailingArchitecture().Match(suffixWithoutChannel) is { Success: true, Index: 0 };
+        var suffixWithoutScope = TrailingInstallScope().Replace(suffixWithoutChannel, string.Empty);
+        var arch = suffixWithoutScope.Length == 0 || (wildcard && suffixWithoutScope is "*" or ".*")
+            || TrailingArchitecture().Match(suffixWithoutScope) is { Success: true, Index: 0 };
         string Part(string text) => wildcard ? WildcardPart(text) : EscapeProduct(text);
-        var end = arch ? $"(?:{Architecture})?" : Part(suffixWithoutChannel);
+        var end = arch ? $"(?:{Architecture})?" : Part(suffixWithoutScope);
         var start = contains ? "" : "^";
         var effectiveStem = stem;
         if (match is "" or "Detection" && Vendor.Length > 0)
@@ -1096,7 +1136,7 @@ public sealed partial class RemovalPlan
             if (stem.StartsWith(Vendor + " ", StringComparison.OrdinalIgnoreCase))
             {
                 var remainder = stem[(Vendor.Length + 1)..].Trim();
-                if (Meaningful(remainder) && !GenericProductWords.Contains(remainder))
+                if (Meaningful(remainder) && !IsGenericProductName(remainder))
                 {
                     start += $"(?:{Escape(Vendor)} +)?";
                     effectiveStem = remainder;
@@ -1111,7 +1151,7 @@ public sealed partial class RemovalPlan
         // Some installers display the architecture first, include channel/CU tags, or mark per-user installations explicitly.
         var version = $"(?:{Release}|{Architecture}{Release})?(?:{ReleaseChannel})?";
         var trademark = wildcard && (effectiveStem.Contains('*') || effectiveStem.Contains('?')) ? string.Empty : Trademark;
-        return ($"{start}{Part(effectiveStem)}{trademark}{version}{end}(?: +\\((?:User|Machine|System|All Users)\\))?$", $"named {stem}" + (arch ? "" : suffixWithoutChannel));
+        return ($"{start}{Part(effectiveStem)}{trademark}{version}{end}{InstallScope}?$", $"named {stem}" + (arch ? "" : suffixWithoutScope));
     }
 
     /// <summary>How <see cref="ProductPattern"/> reads a name Packwright filled in with a wildcard for the version, as in "Contoso * Tools*".</summary>
@@ -1202,18 +1242,42 @@ public sealed partial class RemovalPlan
     /// <summary>Allow legal forms of any of <paramref name="companies"/>, such as vendor rebrand aliases.</summary>
     public static string PublisherPattern(IEnumerable<string?> companies)
     {
-        var names = companies
-            .Where(c => !string.IsNullOrWhiteSpace(c))
-            .Select(c => ProjectFactory.CleanVendor(c!))
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        const string legalForm = @"(?:[\s,]+(?:Inc(?:orporated)?|Corp(?:oration)?|L(?:td|imited)|LLC|GmbH|AG|AB|Co|Company|S\.?A\.?|B\.?V\.?|N\.?V\.?|UAB|Pte\.?|Pty\.?|PLC|SE|Oy|S\.?r\.?l\.?|A/S)\.?){0,3}";
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddName(string value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && seen.Add(value))
+            {
+                names.Add(value);
+            }
+        }
+
+        foreach (var company in companies)
+        {
+            if (string.IsNullOrWhiteSpace(company))
+            {
+                continue;
+            }
+
+            var raw = company.Trim();
+            var cleaned = ProjectFactory.CleanVendor(raw);
+            AddName(cleaned);
+
+            // Preserve explicit publisher aliases or real ARP publishers whose non-legal details (such as "(MSI installer)"
+            // or a trailing URL) were stripped by CleanVendor so the pattern still matches the real ARP Publisher value.
+            if (!string.IsNullOrWhiteSpace(cleaned) && !Matches($@"^\s*{Escape(cleaned)}{legalForm}\s*$", raw))
+            {
+                AddName(raw);
+            }
+        }
+
         if (names.Count == 0)
         {
             return string.Empty;
         }
 
-        const string legalForm = @"(?:[\s,]+(?:Inc(?:orporated)?|Corp(?:oration)?|L(?:td|imited)|LLC|GmbH|AG|AB|Co|Company|S\.?A\.?|B\.?V\.?|N\.?V\.?|UAB|Pte\.?|Pty\.?|PLC|SE|Oy|S\.?r\.?l\.?|A/S)\.?){0,3}";
         var core = names.Count == 1 ? Escape(names[0]) : "(?:" + string.Join("|", names.Select(Escape)) + ")";
         return $@"^\s*{core}{legalForm}\s*$";
     }

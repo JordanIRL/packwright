@@ -515,7 +515,10 @@ public static partial class ProjectFactory
     [GeneratedRegex(@"[\s,]+(?:Inc(?:orporated)?|Corp(?:oration)?|L(?:td|imited)|LLC|GmbH|AG|AB|Co|Company|S\.?A\.?|B\.?V\.?|N\.?V\.?|UAB|Pte\.?|Pty\.?|PLC|SE|Oy|S\.?r\.?l\.?|A/S)\.?$", RegexOptions.IgnoreCase)]
     private static partial Regex CompanySuffix();
 
-    [GeneratedRegex(@"[\s_\-]*\(?(?<![a-zA-Z0-9])(x64|x86|64-bit|32-bit|amd64|arm64)(?![a-zA-Z0-9])(?:\s+edition(?=\s*(?:\)|$)))?\)?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\s*\((?:(?:current\s+user|all\s+users|per[- ]?user|per[- ]?machine|user|machine|system|x64|x86|64-?bit|32-?bit|amd64|arm64|edition)(?:[\s,/]+|(?=\))))+\)", RegexOptions.IgnoreCase)]
+    private static partial Regex ScopeOrArchitectureNote();
+
+    [GeneratedRegex(@"[\s_\-,]*(?<![a-zA-Z0-9])(x64|x86|64-bit|32-bit|amd64|arm64)(?![a-zA-Z0-9])(?:\s+edition(?=\s*(?:\)|$)))?", RegexOptions.IgnoreCase)]
     private static partial Regex ArchitectureSuffix();
 
     [GeneratedRegex(@"(?:[\s_\-]+(?:Full|Offline|Web|Online))?[\s_\-]+(Setup|Installer|Install)$", RegexOptions.IgnoreCase)]
@@ -575,7 +578,10 @@ public static partial class ProjectFactory
 
         // The series of a .NET runtime is part of its name, as 8.0 and 9.0 are installed side by side.
         n = WithoutVersion(n, version, reader >= 2 ? InstalledAppNames.DotNetSeries(n, version) : string.Empty);
+        n = ScopeOrArchitectureNote().Replace(n, " ");
         n = ArchitectureSuffix().Replace(n, " ");
+        n = Regex.Replace(n, @"\([\s,]+", "(");
+        n = Regex.Replace(n, @"[\s,]+\)", ")");
         n = TrimEdges(n);
         n = InstallerSuffix().Replace(n, string.Empty);
         n = Regex.Replace(n, @"\s+(?:v\.?|version)$", string.Empty, RegexOptions.IgnoreCase);

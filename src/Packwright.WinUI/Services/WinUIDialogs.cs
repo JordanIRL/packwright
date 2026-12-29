@@ -43,7 +43,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             var result = await picker.PickSingleFileAsync();
             return result?.Path;
         }
-        catch (COMException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
             return null;
         }
@@ -88,7 +88,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             var result = await picker.PickSaveFileAsync();
             return result?.Path;
         }
-        catch (COMException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
             return null;
         }
@@ -111,7 +111,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             var result = await new FolderPicker(owner.AppWindow.Id) { Title = title }.PickSingleFolderAsync();
             return result?.Path;
         }
-        catch (COMException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
             return null;
         }
@@ -286,6 +286,8 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         {
             dialog.PrimaryButtonText = model.ConfirmLabel;
             dialog.IsPrimaryButtonEnabled = model.CanConfirm;
+            dialog.CloseButtonText = model.CloseLabel;
+            dialog.DefaultButton = model.ConfirmLabel.Length == 0 ? ContentDialogButton.Close : ContentDialogButton.Primary;
         }
 
         void OnModelChanged(object? sender, PropertyChangedEventArgs e) => Sync();
@@ -293,8 +295,6 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         void OnCloseRequested() => dialog.Hide();
 
         dialog.Resources["ContentDialogMaxWidth"] = model is SnippetPickerViewModel ? 900.0 : 760.0;
-        dialog.CloseButtonText = model.CloseLabel;
-        dialog.DefaultButton = model.ConfirmLabel.Length == 0 ? ContentDialogButton.Close : ContentDialogButton.Primary;
         Sync();
         model.PropertyChanged += OnModelChanged;
         model.CloseRequested += OnCloseRequested;
@@ -313,14 +313,14 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
     public Task CopyTextAsync(string text)
     {
         var package = new DataPackage();
-        package.SetText(text);
+        package.SetText(text ?? string.Empty);
         try
         {
             Clipboard.SetContent(package);
         }
-        catch (COMException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            // Another process briefly held the Windows clipboard lock.
+            // Another process briefly held the Windows clipboard lock or no UI window was ready.
         }
 
         return Task.CompletedTask;
@@ -360,7 +360,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         {
             return await dialog.ShowAsync();
         }
-        catch (COMException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
             return null;
         }
@@ -388,8 +388,8 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
     /// <summary>Picker choices, each a list of extensions. Patterns that name a whole file, such as Deploy-Application.ps1, become their extension.</summary>
     private static IEnumerable<(string Name, List<string> Extensions)> Choices(FileType[] types) =>
         types.Select(t => (t.Name, Extensions: t.Patterns
-            .Select(p => p == "*" ? "*" : Path.GetExtension(p).ToLowerInvariant())
-            .Where(e => e.Length > 0)
+            .Select(p => p is "*" or "*.*" ? "*" : Path.GetExtension(p).ToLowerInvariant())
+            .Where(e => e == "*" || e.Length > 1)
             .Distinct()
             .ToList()))
             .Where(c => c.Extensions.Count > 0);

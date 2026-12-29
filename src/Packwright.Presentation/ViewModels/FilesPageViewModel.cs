@@ -50,6 +50,11 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
     private void Reload()
     {
+        foreach (var existing in Files)
+        {
+            existing.Detach();
+        }
+
         Files.Clear();
         foreach (var file in Session.Project.Files)
         {
@@ -58,6 +63,14 @@ public sealed partial class FilesPageViewModel : PageViewModel
 
         SelectedFile ??= Files.FirstOrDefault();
         RaiseCountProperties();
+    }
+
+    public override void Dispose()
+    {
+        foreach (var existing in Files)
+        {
+            existing.Detach();
+        }
     }
 
     private void RaiseCountProperties()
@@ -81,6 +94,12 @@ public sealed partial class FilesPageViewModel : PageViewModel
             foreach (var existing in Files)
             {
                 existingByModel[existing.File] = existing;
+            }
+
+            var kept = new HashSet<PackageFile>(Session.Project.Files);
+            foreach (var stale in Files.Where(f => !kept.Contains(f.File)).ToList())
+            {
+                stale.Detach();
             }
 
             Files.Clear();
@@ -286,6 +305,7 @@ public sealed partial class FilesPageViewModel : PageViewModel
         var wasSelected = file == SelectedFile;
         Session.Project.Files.Remove(file.File);
         Files.RemoveAt(index);
+        file.Detach();
         if (wasSelected)
         {
             SelectedFile = Files.Count == 0 ? null : Files[Math.Clamp(index, 0, Files.Count - 1)];
@@ -339,7 +359,42 @@ public sealed partial class PackageFileViewModel : ObservableObject
     {
         File = file;
         Session = session;
+        File.PropertyChanged += OnFilePropertyChanged;
         RefreshExists();
+    }
+
+    internal void Detach() => File.PropertyChanged -= OnFilePropertyChanged;
+
+    private void OnFilePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(PackageFile.SourcePath):
+                OnPropertyChanged(nameof(SourcePath));
+                OnPropertyChanged(nameof(Name));
+                OnPropertyChanged(nameof(Destination));
+                OnPropertyChanged(nameof(HasValidTarget));
+                break;
+            case nameof(PackageFile.Folder):
+                OnPropertyChanged(nameof(Folder));
+                OnPropertyChanged(nameof(FolderBadge));
+                OnPropertyChanged(nameof(Destination));
+                OnPropertyChanged(nameof(HasValidTarget));
+                OnPropertyChanged(nameof(Description));
+                break;
+            case nameof(PackageFile.SubFolder):
+                OnPropertyChanged(nameof(SubFolder));
+                OnPropertyChanged(nameof(Destination));
+                OnPropertyChanged(nameof(HasValidTarget));
+                break;
+            case nameof(PackageFile.IsDirectory):
+                OnPropertyChanged(nameof(Icon));
+                OnPropertyChanged(nameof(LocateLabel));
+                OnPropertyChanged(nameof(Kind));
+                OnPropertyChanged(nameof(Description));
+                OnPropertyChanged(nameof(Size));
+                break;
+        }
     }
 
     public PackageFile File { get; }

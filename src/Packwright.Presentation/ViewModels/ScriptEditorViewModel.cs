@@ -37,15 +37,17 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
         _field = field;
     }
 
-    [ObservableProperty] public partial IReadOnlyList<SuggestionViewModel> Suggestions { get; private set; } = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Announcement))]
+    public partial IReadOnlyList<SuggestionViewModel> Suggestions { get; private set; } = [];
 
     /// <summary>The suggestion that Enter or Tab puts in, or null.</summary>
-    [ObservableProperty] public partial SuggestionViewModel? Selected { get; private set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Announcement))]
+    public partial SuggestionViewModel? Selected { get; private set; }
 
     [ObservableProperty] public partial bool IsOpen { get; private set; }
 
     /// <summary>Why the list someone asked for is empty.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMessage))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasMessage), nameof(Announcement))]
     public partial string Message { get; private set; } = string.Empty;
 
     public bool HasMessage => Message.Length > 0;
@@ -79,6 +81,7 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     /// <summary>The editor is on screen with this text.</summary>
     public void Start(string script)
     {
+        script ??= string.Empty;
         _isActive = true;
         _script = script;
         StartCheck(script, TimeSpan.Zero, reload: true);
@@ -95,6 +98,9 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     /// <summary>Lists everything that can go in at the caret or in place of the selection.</summary>
     public Task SuggestAsync(string script, int start, int length)
     {
+        script ??= string.Empty;
+        start = Math.Clamp(start, 0, script.Length);
+        length = Math.Clamp(length, 0, script.Length - start);
         _page.Main.Snippets.Refresh();
         return SuggestAsync(script, start, length, wasAsked: true);
     }
@@ -102,6 +108,8 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     /// <summary>Follows what's typed. An open list gets narrower, and one opens for the start of a toolkit command, parameter or snippet prefix.</summary>
     public Task FollowAsync(string script, int caret)
     {
+        script ??= string.Empty;
+        caret = Math.Clamp(caret, 0, script.Length);
         var before = _script;
         if (script == before)
         {
@@ -127,6 +135,9 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     /// <summary>Closes the list when the caret moves away. A caret that moves because of typing is followed instead.</summary>
     public void MoveCaret(string script, int start, int length)
     {
+        script ??= string.Empty;
+        start = Math.Clamp(start, 0, script.Length);
+        length = Math.Clamp(length, 0, script.Length - start);
         if ((IsOpen || _suggesting is not null) && script == _script && (start, length) != _selection)
         {
             Close();
@@ -149,6 +160,10 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     /// </summary>
     public SnippetEdit? Accept(string script, int start, int length, SuggestionViewModel? suggestion = null)
     {
+        script ??= string.Empty;
+        start = Math.Clamp(start, 0, script.Length);
+        length = Math.Clamp(length, 0, script.Length - start);
+
         // Something typed just before Enter may not have been followed yet.
         if (_list is not null && (script != _script || (start, length) != _selection))
         {
@@ -172,23 +187,34 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
 
     public void Close()
     {
+        var previousAnchor = Anchor;
         Cancel(ref _suggesting);
         _list = null;
         IsOpen = false;
         Selected = null;
         Suggestions = [];
         Message = string.Empty;
+        if (Anchor != previousAnchor)
+        {
+            OnPropertyChanged(nameof(Anchor));
+        }
     }
 
     /// <summary>Lets someone choose from all snippets. Returns the change to make, or null when cancelled.</summary>
     public Task<SnippetEdit?> PickSnippetAsync(string script, int start, int length)
     {
+        script ??= string.Empty;
+        start = Math.Clamp(start, 0, script.Length);
+        length = Math.Clamp(length, 0, script.Length - start);
         Close();
         return _page.PickSnippetAsync(script, start, length);
     }
 
     public Task SaveSnippetAsync(string script, int start, int length)
     {
+        script ??= string.Empty;
+        start = Math.Clamp(start, 0, script.Length);
+        length = Math.Clamp(length, 0, script.Length - start);
         Close();
         return _page.SaveSnippetAsync(script, start, length);
     }
@@ -215,10 +241,16 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     private async Task SuggestAsync(string script, int start, int length, bool wasAsked)
     {
         Close();
+        var previousAnchor = Anchor;
         var stop = _suggesting = new CancellationTokenSource();
         _wasAsked = wasAsked;
         _script = script;
         _selection = (start, length);
+        if (Anchor != previousAnchor)
+        {
+            OnPropertyChanged(nameof(Anchor));
+        }
+
         var snippets = _page.Main.Snippets.ToSuggestions();
         var commands = LoadCommands(reload: false);
         try
@@ -260,8 +292,14 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
 
     private void Show(SuggestionList list, (int Start, int Length) selection)
     {
+        var previousAnchor = Anchor;
         _list = list;
         _selection = selection;
+        if (Anchor != previousAnchor)
+        {
+            OnPropertyChanged(nameof(Anchor));
+        }
+
         Suggestions = [.. list.Matches.Select(s => new SuggestionViewModel(s))];
         Selected = list.Best is { } best ? Suggestions.First(s => s.Suggestion == best) : null;
         IsOpen = true;
@@ -360,8 +398,14 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
     /// <summary>True when the script only grew by the character or two before the caret, unlike after Undo or a paste.</summary>
     private static bool WasTyped(string before, string after, int caret, out string typed)
     {
+        // WinUI multiline TextBox converts \r\n and \n to \r, while a freshly loaded or converted script may still hold \n.
+        if (before.Contains('\n') && !after.Contains('\n') && after.Contains('\r'))
+        {
+            before = before.Replace("\r\n", "\r", StringComparison.Ordinal).Replace('\n', '\r');
+        }
+
         var added = after.Length - before.Length;
-        typed = added > 0 && caret >= added ? after[(caret - added)..caret] : string.Empty;
+        typed = added > 0 && caret >= added && caret <= after.Length ? after[(caret - added)..caret] : string.Empty;
         return typed.Length is 1 or 2
             && after.AsSpan(0, caret - added).SequenceEqual(before.AsSpan(0, caret - added))
             && after.AsSpan(caret).SequenceEqual(before.AsSpan(caret - added));
@@ -369,8 +413,18 @@ public sealed partial class ScriptEditorViewModel : ObservableObject
 
     private static void Cancel(ref CancellationTokenSource? running)
     {
-        running?.Cancel();
+        var cts = running;
         running = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
     }
 }
 

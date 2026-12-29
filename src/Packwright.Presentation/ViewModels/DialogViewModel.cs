@@ -8,7 +8,8 @@ public abstract partial class DialogViewModel : ObservableObject
     public abstract string Title { get; }
 
     /// <summary>The button that accepts the dialog. Empty when there is nothing to accept.</summary>
-    [ObservableProperty] public partial string ConfirmLabel { get; protected set; } = string.Empty;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CloseLabel))]
+    public partial string ConfirmLabel { get; protected set; } = string.Empty;
 
     [ObservableProperty] public partial bool CanConfirm { get; protected set; } = true;
 

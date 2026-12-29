@@ -29,6 +29,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private int _errorCount;
     private int _warningCount;
     private string _savedSnapshot;
+    private (string Raw, string Normalized)? _cachedSavedNormalized;
     private string _lastSnapshot;
     private string _sourceHash = string.Empty;
     private string? _sourceMetadata;
@@ -446,7 +447,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         }
 
         _lastSnapshot = snapshot;
-        IsDirty = snapshot != _savedSnapshot;
+        IsDirty = !MatchesSavedSnapshot(snapshot);
         var issues = Validate(Project);
         CheckTime = Stopwatch.GetElapsedTime(started);
         var ordered = issues.OrderByDescending(i => i.Severity).ToList();
@@ -530,7 +531,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
             _modelDirty = false;
             _lastSnapshot = snapshot;
-            IsDirty = snapshot != _savedSnapshot;
+            IsDirty = !MatchesSavedSnapshot(snapshot);
             CheckTime = elapsed;
             Volatile.Write(ref _errorCount, remapped.Count(i => i.Severity == IssueSeverity.Error));
             Volatile.Write(ref _warningCount, remapped.Count(i => i.Severity == IssueSeverity.Warning));
@@ -689,13 +690,95 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         _getExtensionLibraryRoot?.Invoke());
 
     /// <summary>True when the project file holds every change, so status updates can be saved without asking.</summary>
-    public bool IsSavedAndClean => FilePath is not null && ProjectSerializer.Serialize(Project) == _savedSnapshot;
+    public bool IsSavedAndClean => FilePath is not null && MatchesSavedSnapshot(ProjectSerializer.Serialize(Project));
 
     /// <summary>
     /// True when the only unsaved changes are publishing choices, so a publish can save them with its record.
     /// </summary>
     public bool IsSavedApartFromPublishing => FilePath is not null
-        && WithoutPublishing(ProjectSerializer.Serialize(Project)) == WithoutPublishing(_savedSnapshot);
+        && SnapshotsMatch(WithoutPublishing(ProjectSerializer.Serialize(Project)), WithoutPublishing(_savedSnapshot));
+
+    private bool MatchesSavedSnapshot(string snapshot) =>
+        snapshot == _savedSnapshot
+        || (snapshot.Length > 0 && _savedSnapshot.Length > 0
+            && (snapshot.Contains("\\r", StringComparison.Ordinal) || _savedSnapshot.Contains("\\r", StringComparison.Ordinal))
+            && NormalizeSnapshotLineEndings(snapshot) == NormalizedSavedSnapshot());
+
+    private string NormalizedSavedSnapshot()
+    {
+        var raw = _savedSnapshot;
+        if (_cachedSavedNormalized is { } cached && ReferenceEquals(cached.Raw, raw))
+        {
+            return cached.Normalized;
+        }
+
+        var normalized = NormalizeSnapshotLineEndings(raw);
+        _cachedSavedNormalized = (raw, normalized);
+        return normalized;
+    }
+
+    private static bool SnapshotsMatch(string a, string b)
+    {
+        if (a == b)
+        {
+            return true;
+        }
+
+        if (a.Length == 0 || b.Length == 0)
+        {
+            return false;
+        }
+
+        if (!a.Contains("\\r", StringComparison.Ordinal) && !b.Contains("\\r", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return NormalizeSnapshotLineEndings(a) == NormalizeSnapshotLineEndings(b);
+    }
+
+    private static string NormalizeSnapshotLineEndings(string json)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(json);
+        NormalizeNodeLineEndings(node);
+        return node?.ToJsonString() ?? string.Empty;
+    }
+
+    private static string NormalizeCrLf(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+    private static void NormalizeNodeLineEndings(System.Text.Json.Nodes.JsonNode? node)
+    {
+        switch (node)
+        {
+            case System.Text.Json.Nodes.JsonObject obj:
+                foreach (var key in obj.Select(kv => kv.Key).ToList())
+                {
+                    if (obj[key] is System.Text.Json.Nodes.JsonValue val && val.TryGetValue<string>(out var text) && text.Contains('\r'))
+                    {
+                        obj[key] = NormalizeCrLf(text);
+                    }
+                    else
+                    {
+                        NormalizeNodeLineEndings(obj[key]);
+                    }
+                }
+                break;
+            case System.Text.Json.Nodes.JsonArray arr:
+                for (var i = 0; i < arr.Count; i++)
+                {
+                    if (arr[i] is System.Text.Json.Nodes.JsonValue val && val.TryGetValue<string>(out var text) && text.Contains('\r'))
+                    {
+                        arr[i] = NormalizeCrLf(text);
+                    }
+                    else
+                    {
+                        NormalizeNodeLineEndings(arr[i]);
+                    }
+                }
+                break;
+        }
+    }
 
     private static string WithoutPublishing(string json)
     {

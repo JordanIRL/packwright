@@ -285,7 +285,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
             foreach (var info in central)
             {
-                var enabled = Toolkit.Extensions.Any(e => string.Equals(e.Trim(), info.Name, StringComparison.OrdinalIgnoreCase));
+                var enabled = Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e) && string.Equals(e.Trim(), info.Name, StringComparison.OrdinalIgnoreCase));
                 CentralExtensions.Add(new PackageExtensionOptionViewModel(info, enabled, ToggleCentralExtension));
             }
 
@@ -319,14 +319,16 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
             return;
         }
 
-        var existing = Toolkit.Extensions.FirstOrDefault(e => string.Equals(e.Trim(), name, StringComparison.OrdinalIgnoreCase));
+        var existing = Toolkit.Extensions.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e) && string.Equals(e.Trim(), name, StringComparison.OrdinalIgnoreCase));
         if (include && existing is null)
         {
             Toolkit.Extensions.Add(name);
+            _main.NotifyExtensionsChanged();
         }
         else if (!include && existing is not null)
         {
             Toolkit.Extensions.Remove(existing);
+            _main.NotifyExtensionsChanged();
         }
     }
 
@@ -334,7 +336,7 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
     private async Task AddExtensionFolder()
     {
         var folder = await _main.Dialogs.PickFolderAsync("Choose a PSAppDeployToolkit.<Name> extension folder");
-        if (string.IsNullOrWhiteSpace(folder))
+        if (string.IsNullOrWhiteSpace(folder) || _main.Session != Session)
         {
             return;
         }
@@ -347,22 +349,23 @@ public sealed partial class ApplicationPageViewModel : PageViewModel
 
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         var name = Path.GetFileName(full);
-        if (Toolkit.Extensions.Any(e => string.Equals(Path.GetFileName(e.TrimEnd('\\', '/')), name, StringComparison.OrdinalIgnoreCase)))
+        if (Toolkit.Extensions.Any(e => !string.IsNullOrWhiteSpace(e) && string.Equals(Path.GetFileName(e.Trim().TrimEnd('\\', '/')), name, StringComparison.OrdinalIgnoreCase)))
         {
             _main.ShowToast($"{name} is already included in this package.");
             return;
         }
 
         Toolkit.Extensions.Add(full);
+        _main.NotifyExtensionsChanged();
         _main.ShowToast($"Attached extension {name}.");
     }
 
     [RelayCommand]
     private void RemoveCustomExtension(PackageCustomExtensionViewModel? item)
     {
-        if (item is not null)
+        if (item is not null && Toolkit.Extensions.Remove(item.Entry))
         {
-            Toolkit.Extensions.Remove(item.Entry);
+            _main.NotifyExtensionsChanged();
         }
     }
 

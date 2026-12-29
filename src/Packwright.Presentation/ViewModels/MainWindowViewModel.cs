@@ -232,11 +232,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _appIcon?.Dispose();
         _appIcon = null;
 
-        foreach (var item in NavItems)
+        for (var i = NavItems.Count - 1; i >= 0; i--)
         {
-            if (!IsPersistentPage(item.Page))
+            var page = NavItems[i].Page;
+            if (!IsPersistentPage(page))
             {
-                item.Page.Dispose();
+                NavItems.RemoveAt(i);
+                page.Dispose();
             }
         }
 
@@ -1600,6 +1602,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Replaces the open project without asking.</summary>
     public void OpenSession(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
+        DisposeSessionPages();
         Session = new ProjectSession(
             project,
             path,
@@ -1644,9 +1647,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ShowToast("Applied Settings defaults to this package.");
     }
 
+    internal void NotifyExtensionsChanged()
+    {
+        if (Session is not { } s)
+        {
+            return;
+        }
+
+        RefreshSession(force: true);
+        _overviewPage?.Refresh();
+        _deploymentHub?.OnProjectChanged();
+        _buildPage?.Signing.Refresh();
+        CheckSourcesInBackground(s, full: true);
+    }
+
     public void ApplyInstallerUpdate(InstallerUpdate update)
     {
-        Session = Session!.WithChanges(update.Updated);
+        var nextSession = Session!.WithChanges(update.Updated);
+        DisposeSessionPages();
+        Session = nextSession;
         RebuildNavigation();
         Navigate<OverviewPageViewModel>();
         _installerHub?.Installer.StartChecks();
@@ -2296,6 +2315,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        DisposeSessionPages();
         Session = null;
         RebuildNavigation();
         SelectedNav = NavItems[0];

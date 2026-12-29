@@ -12,6 +12,7 @@ namespace Packwright.WinUI.Views;
 public sealed partial class FilesPage : UserControl, IStoppableView
 {
     private bool _syncingFolder;
+    private PackageFileViewModel? _watchedFile;
 
     public FilesPage(FilesPageViewModel vm)
     {
@@ -23,9 +24,14 @@ public sealed partial class FilesPage : UserControl, IStoppableView
         {
             Vm.PropertyChanged -= OnViewModelChanged;
             Vm.PropertyChanged += OnViewModelChanged;
+            WatchSelectedFile(Vm.SelectedFile);
             SyncFolderSelection();
         };
-        Unloaded += (_, _) => Vm.PropertyChanged -= OnViewModelChanged;
+        Unloaded += (_, _) =>
+        {
+            Vm.PropertyChanged -= OnViewModelChanged;
+            WatchSelectedFile(null);
+        };
     }
 
     public FilesPageViewModel Vm { get; }
@@ -33,12 +39,41 @@ public sealed partial class FilesPage : UserControl, IStoppableView
     public void StopTracking()
     {
         Vm.PropertyChanged -= OnViewModelChanged;
+        WatchSelectedFile(null);
         Bindings.StopTracking();
+    }
+
+    private void WatchSelectedFile(PackageFileViewModel? next)
+    {
+        if (ReferenceEquals(_watchedFile, next))
+        {
+            return;
+        }
+
+        if (_watchedFile is not null)
+        {
+            _watchedFile.PropertyChanged -= OnSelectedFileChanged;
+        }
+
+        _watchedFile = next;
+        if (_watchedFile is not null)
+        {
+            _watchedFile.PropertyChanged += OnSelectedFileChanged;
+        }
     }
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(FilesPageViewModel.SelectedFile))
+        {
+            WatchSelectedFile(Vm.SelectedFile);
+            SyncFolderSelection();
+        }
+    }
+
+    private void OnSelectedFileChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PackageFileViewModel.Folder))
         {
             SyncFolderSelection();
         }

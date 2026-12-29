@@ -192,13 +192,21 @@ public sealed partial class FlowPageViewModel : PageViewModel
     }
 
     /// <summary>Lists actions configured on User experience and Detection around the package steps.</summary>
-    private void RefreshToolkitActions()
+    internal void RefreshToolkitActions()
     {
         var project = _session.Project;
         if (project.RemediationOnly)
         {
-            Phases[0].ToolkitBefore = [];
-            Phases[2].ToolkitAfter = [];
+            if (Phases[0].ToolkitBefore.Count > 0)
+            {
+                Phases[0].ToolkitBefore = [];
+            }
+
+            if (Phases[2].ToolkitAfter.Count > 0)
+            {
+                Phases[2].ToolkitAfter = [];
+            }
+
             return;
         }
 
@@ -275,8 +283,15 @@ public sealed partial class FlowPageViewModel : PageViewModel
             after.Add(new ToolkitAction("Restart prompt", ux.RestartPrompt.NoCountdown ? "Asks the user to restart when they're ready." : $"Restarts after {seconds} seconds unless the user restarts sooner.", "rotate-ccw", ExperienceTab: ExperienceTab.Progress));
         }
 
-        Phases[0].ToolkitBefore = before;
-        Phases[2].ToolkitAfter = after;
+        if (!before.SequenceEqual(Phases[0].ToolkitBefore))
+        {
+            Phases[0].ToolkitBefore = before;
+        }
+
+        if (!after.SequenceEqual(Phases[2].ToolkitAfter))
+        {
+            Phases[2].ToolkitAfter = after;
+        }
     }
 
     private static IEnumerable<string> UpgradeSummary(UpgradePlan plan)
@@ -385,6 +400,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         SelectedStep = first;
         Palette.IsOpen = false;
         OnPropertyChanged(nameof(StepCount));
+        RefreshToolkitActions();
         RefreshEditors();
         if (addedCleanup)
         {
@@ -403,6 +419,10 @@ public sealed partial class FlowPageViewModel : PageViewModel
     /// </summary>
     public async Task<SnippetEdit?> PickSnippetAsync(string script, int start, int length)
     {
+        script ??= string.Empty;
+        start = Math.Clamp(start, 0, script.Length);
+        length = Math.Clamp(length, 0, script.Length - start);
+
         // A prefix typed before the caret starts the search, and whatever is chosen then takes its place.
         var typed = length == 0 ? SnippetText.WordBefore(script, start) : string.Empty;
         if (!_main.Snippets.IsPrefix(typed))
@@ -416,7 +436,13 @@ public sealed partial class FlowPageViewModel : PageViewModel
     }
 
     /// <summary>Saves the selected PowerShell, or all of it, as a snippet.</summary>
-    public Task SaveSnippetAsync(string script, int start, int length) => _main.Snippets.CreateAsync(SnippetText.FromSelection(script, start, length));
+    public Task SaveSnippetAsync(string script, int start, int length)
+    {
+        script ??= string.Empty;
+        start = Math.Clamp(start, 0, script.Length);
+        length = Math.Clamp(length, 0, script.Length - start);
+        return _main.Snippets.CreateAsync(SnippetText.FromSelection(script, start, length));
+    }
 
     /// <summary>
     /// Adds steps in order at the current position, with the files they need. When one can't be added, none of them are.
@@ -468,6 +494,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         SelectedStep = rows[^1];
         Palette.IsOpen = false;
         OnPropertyChanged(nameof(StepCount));
+        RefreshToolkitActions();
         RefreshEditors();
         _main.RefreshSession(force: true);
         if (files.Count > 0)
@@ -494,6 +521,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         SelectedStep = vm;
         Palette.IsOpen = false;
         OnPropertyChanged(nameof(StepCount));
+        RefreshToolkitActions();
         RefreshEditors();
     }
 
@@ -533,6 +561,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         }
 
         SelectedStep = step;
+        RefreshToolkitActions();
         RefreshEditors();
     }
 
@@ -548,6 +577,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         var copy = step.Step.Clone();
         SelectedStep = phase.Insert(copy, phase.Steps.IndexOf(step) + 1);
         OnPropertyChanged(nameof(StepCount));
+        RefreshToolkitActions();
         RefreshEditors();
     }
 
@@ -571,6 +601,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         }
 
         OnPropertyChanged(nameof(StepCount));
+        RefreshToolkitActions();
         RefreshEditors();
         _main.ShowToast($"Removed \"{step.Summary}\".");
     }
@@ -582,6 +613,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         if (step is not null)
         {
             step.Enabled = !step.Enabled;
+            RefreshToolkitActions();
             RefreshEditors();
         }
     }
@@ -623,6 +655,7 @@ public sealed partial class FlowPageViewModel : PageViewModel
         step.Detach();
         _session.StepsToReview.Remove(step.Step.Id);
         SelectedStep = phase.Insert(custom, index);
+        RefreshToolkitActions();
         RefreshEditors();
     }
 }

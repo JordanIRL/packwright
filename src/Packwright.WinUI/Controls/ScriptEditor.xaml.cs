@@ -21,6 +21,7 @@ public sealed partial class ScriptEditor : UserControl
 
     private ScriptEditorViewModel? _editor;
     private ScrollViewer? _scroller;
+    private int _editVersion;
 
     public ScriptEditor()
     {
@@ -52,6 +53,7 @@ public sealed partial class ScriptEditor : UserControl
             return;
         }
 
+        _editVersion++;
         _editor = editor;
         editor.PropertyChanged += OnEditorChanged;
         editor.Start(field.Value);
@@ -66,6 +68,7 @@ public sealed partial class ScriptEditor : UserControl
 
     private void Detach()
     {
+        _editVersion++;
         if (_scroller is not null)
         {
             _scroller.ViewChanged -= OnScriptScrolled;
@@ -95,6 +98,25 @@ public sealed partial class ScriptEditor : UserControl
             if (editor.IsOpen)
             {
                 Announce(editor.Announcement);
+            }
+        }
+        else if (e.PropertyName == nameof(ScriptEditorViewModel.Suggestions))
+        {
+            SuggestionRows.SelectedItem = editor.Selected;
+            if (editor.IsOpen)
+            {
+                Place();
+                if (editor.Selected is null)
+                {
+                    Announce(editor.Announcement);
+                }
+            }
+        }
+        else if (e.PropertyName == nameof(ScriptEditorViewModel.Anchor))
+        {
+            if (editor.IsOpen)
+            {
+                Place();
             }
         }
         else if (e.PropertyName == nameof(ScriptEditorViewModel.Selected))
@@ -140,10 +162,10 @@ public sealed partial class ScriptEditor : UserControl
             return;
         }
 
-        var (text, caret) = (Box.Text, Box.SelectionStart);
+        var (text, caret, version) = (Box.Text, Box.SelectionStart, _editVersion);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (ReferenceEquals(_editor, editor) && Box.FocusState != FocusState.Unfocused)
+            if (ReferenceEquals(_editor, editor) && _editVersion == version && Box.FocusState != FocusState.Unfocused)
             {
                 _ = editor.FollowAsync(text, caret);
             }
@@ -206,18 +228,36 @@ public sealed partial class ScriptEditor : UserControl
 
     private async void OnInsertSnippet(object sender, RoutedEventArgs e)
     {
-        var text = Box.Text;
-        if (_editor is { } editor && await editor.PickSnippetAsync(text, Box.SelectionStart, Box.SelectionLength) is { } edit && Box.IsLoaded && Box.Text == text)
+        try
         {
-            Apply(edit);
+            var text = Box.Text;
+            if (_editor is { } editor
+                && await editor.PickSnippetAsync(text, Box.SelectionStart, Box.SelectionLength) is { } edit
+                && ReferenceEquals(_editor, editor)
+                && Box.IsLoaded
+                && Box.Text == text)
+            {
+                Apply(edit);
+            }
+        }
+        catch (Exception)
+        {
+            // Guard async void against unexpected dialog failures.
         }
     }
 
     private async void OnSaveSnippet(object sender, RoutedEventArgs e)
     {
-        if (_editor is { } editor)
+        try
         {
-            await editor.SaveSnippetAsync(Box.Text, Box.SelectionStart, Box.SelectionLength);
+            if (_editor is { } editor)
+            {
+                await editor.SaveSnippetAsync(Box.Text, Box.SelectionStart, Box.SelectionLength);
+            }
+        }
+        catch (Exception)
+        {
+            // Guard async void against unexpected dialog failures.
         }
     }
 
@@ -226,19 +266,22 @@ public sealed partial class ScriptEditor : UserControl
         if (sender is FrameworkElement { Tag: ScriptMistakeViewModel mistake })
         {
             // The script may have become shorter since it was checked.
-            var start = Math.Min(mistake.Start, Box.Text.Length);
+            var start = Math.Clamp(mistake.Start, 0, Box.Text.Length);
             Box.Focus(FocusState.Programmatic);
-            Box.Select(start, Math.Min(mistake.Length, Box.Text.Length - start));
+            Box.Select(start, Math.Clamp(mistake.Length, 0, Box.Text.Length - start));
         }
     }
 
     /// <summary>Replaces only the part that changes, rather than the whole text, which keeps Undo.</summary>
     private void Apply(SnippetEdit edit)
     {
+        _editVersion++;
+        var start = Math.Clamp(edit.Start, 0, Box.Text.Length);
+        var length = Math.Clamp(edit.Length, 0, Box.Text.Length - start);
         Box.Focus(FocusState.Programmatic);
-        Box.Select(edit.Start, edit.Length);
+        Box.Select(start, length);
         Box.SelectedText = edit.Text;
-        Box.Select(edit.Caret, 0);
+        Box.Select(Math.Clamp(edit.Caret, 0, Box.Text.Length), 0);
     }
 
     private void OnScriptScrolled(object? sender, ScrollViewerViewChangedEventArgs e) => Place();
@@ -250,12 +293,21 @@ public sealed partial class ScriptEditor : UserControl
     /// <summary>Puts the list under the word at the caret, or above it when there's more room there.</summary>
     private void Place()
     {
-        if (_editor is not { IsOpen: true } editor || XamlRoot is not { } root)
+        if (!IsLoaded || !Box.IsLoaded || _editor is not { IsOpen: true } editor || XamlRoot is not { } root)
         {
             return;
         }
 
-        var origin = Box.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        Point origin;
+        try
+        {
+            origin = Box.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+
         if (origin.Y + Box.ActualHeight < 0 || origin.Y > root.Size.Height)
         {
             editor.Close();
@@ -271,8 +323,13 @@ public sealed partial class ScriptEditor : UserControl
         var height = SuggestionCard.ActualHeight > 0 ? SuggestionCard.ActualHeight : SuggestionCard.MaxHeight;
         var below = root.Size.Height - (origin.Y + word.Bottom + gap);
         var above = origin.Y + word.Top - gap;
-        SuggestionPopup.VerticalOffset = below >= height || below >= above ? word.Bottom + gap : word.Top - gap - height;
-        SuggestionPopup.HorizontalOffset = Math.Max(-origin.X, Math.Min(word.Left - 8, root.Size.Width - origin.X - SuggestionCard.Width - 8));
+        var vertical = below >= height || below >= above ? word.Bottom + gap : word.Top - gap - height;
+        var horizontal = Math.Max(-origin.X, Math.Min(word.Left - 8, root.Size.Width - origin.X - SuggestionCard.Width - 8));
+        if (double.IsFinite(vertical) && double.IsFinite(horizontal))
+        {
+            SuggestionPopup.VerticalOffset = vertical;
+            SuggestionPopup.HorizontalOffset = horizontal;
+        }
     }
 
     private Rect CharacterRect(int index)
@@ -280,10 +337,20 @@ public sealed partial class ScriptEditor : UserControl
         var text = Box.Text;
         index = Math.Clamp(index, 0, text.Length);
 
-        // There's no character at the very end to ask about, except after a line break, where the next line starts.
-        return index < text.Length || index == 0 || text[index - 1] is '\r' or '\n'
-            ? Box.GetRectFromCharacterIndex(index, false)
-            : Box.GetRectFromCharacterIndex(index - 1, true);
+        try
+        {
+            // There's no character at the very end to ask about, except after a line break, where the next line starts.
+            var rect = index < text.Length || index == 0 || text[index - 1] is '\r' or '\n'
+                ? Box.GetRectFromCharacterIndex(index, false)
+                : Box.GetRectFromCharacterIndex(index - 1, true);
+            return !rect.IsEmpty && double.IsFinite(rect.X) && double.IsFinite(rect.Y) && double.IsFinite(rect.Width) && double.IsFinite(rect.Height)
+                ? rect
+                : new Rect(0, 0, 0, 0);
+        }
+        catch (Exception)
+        {
+            return new Rect(0, 0, 0, 0);
+        }
     }
 
     /// <summary>The keyboard stays in the script, so a screen reader is told what the list shows.</summary>

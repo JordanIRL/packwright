@@ -222,8 +222,8 @@ public sealed partial class CodeView : UserControl
 
             foreach (var token in result.Tokens)
             {
-                var start = Math.Min(token.StartIndex, line.Length);
-                var end = Math.Min(token.EndIndex, line.Length);
+                var start = Math.Clamp(token.StartIndex, 0, line.Length);
+                var end = Math.Clamp(token.EndIndex, 0, line.Length);
                 if (end <= start)
                 {
                     continue;

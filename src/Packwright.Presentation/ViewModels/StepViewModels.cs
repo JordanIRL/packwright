@@ -316,6 +316,7 @@ public sealed partial class StepViewModel : ObservableObject
                 OnPropertyChanged(nameof(Enabled));
                 OnPropertyChanged(nameof(IsDisabled));
                 RaisePreview();
+                Page?.RefreshToolkitActions();
                 Page?.RefreshEditors();
                 break;
             case nameof(Step.Note):
@@ -651,6 +652,7 @@ public sealed partial class StepViewModel : ObservableObject
         }
 
         RefreshFields(source);
+        Page?.RefreshToolkitActions();
         OnPropertyChanged(nameof(ConditionOptions));
         OnPropertyChanged(nameof(SelectedCondition));
         OnPropertyChanged(nameof(HasAdvancedFields));

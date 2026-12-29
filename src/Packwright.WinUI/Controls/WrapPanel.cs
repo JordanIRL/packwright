@@ -33,11 +33,14 @@ public sealed partial class WrapPanel : Panel
         }
     }
 
+    private static double SafeSpacing(double spacing) => double.IsFinite(spacing) && spacing > 0 ? spacing : 0;
+
     protected override Size MeasureOverride(Size availableSize)
     {
-        var maxWidth = availableSize.Width;
-        var hSpacing = HorizontalSpacing;
-        var vSpacing = VerticalSpacing;
+        var maxWidth = Math.Max(0, availableSize.Width);
+        var maxHeight = Math.Max(0, availableSize.Height);
+        var hSpacing = SafeSpacing(HorizontalSpacing);
+        var vSpacing = SafeSpacing(VerticalSpacing);
 
         double lineWidth = 0;
         double lineHeight = 0;
@@ -46,13 +49,18 @@ public sealed partial class WrapPanel : Panel
 
         foreach (var child in Children)
         {
-            child.Measure(new Size(maxWidth, availableSize.Height));
+            child.Measure(new Size(maxWidth, maxHeight));
             if (child.Visibility == Visibility.Collapsed)
             {
                 continue;
             }
 
             var desired = child.DesiredSize;
+            if (desired.Width <= 0 && desired.Height <= 0)
+            {
+                continue;
+            }
+
             var step = lineWidth > 0 ? hSpacing + desired.Width : desired.Width;
             if (lineWidth > 0 && !double.IsInfinity(maxWidth) && lineWidth + step > maxWidth)
             {
@@ -70,14 +78,14 @@ public sealed partial class WrapPanel : Panel
 
         totalWidth = Math.Max(totalWidth, lineWidth);
         totalHeight += lineHeight;
-        return new Size(totalWidth, totalHeight);
+        return new Size(Math.Max(0, totalWidth), Math.Max(0, totalHeight));
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var maxWidth = finalSize.Width;
-        var hSpacing = HorizontalSpacing;
-        var vSpacing = VerticalSpacing;
+        var maxWidth = Math.Max(0, finalSize.Width);
+        var hSpacing = SafeSpacing(HorizontalSpacing);
+        var vSpacing = SafeSpacing(VerticalSpacing);
 
         double y = 0;
         var lineStart = 0;
@@ -96,6 +104,12 @@ public sealed partial class WrapPanel : Panel
                 }
 
                 var desired = child.DesiredSize;
+                if (desired.Width <= 0 && desired.Height <= 0)
+                {
+                    lineEnd++;
+                    continue;
+                }
+
                 var step = lineWidth > 0 ? hSpacing + desired.Width : desired.Width;
                 if (lineWidth > 0 && lineWidth + step > maxWidth)
                 {
@@ -117,13 +131,19 @@ public sealed partial class WrapPanel : Panel
                 }
 
                 var desired = child.DesiredSize;
+                if (desired.Width <= 0 && desired.Height <= 0)
+                {
+                    child.Arrange(new Rect(x, y, 0, Math.Max(0, lineHeight)));
+                    continue;
+                }
+
                 if (x > 0)
                 {
                     x += hSpacing;
                 }
 
                 var width = x == 0 && !double.IsInfinity(maxWidth) ? Math.Min(desired.Width, maxWidth) : desired.Width;
-                child.Arrange(new Rect(x, y, width, lineHeight));
+                child.Arrange(new Rect(x, y, Math.Max(0, width), Math.Max(0, lineHeight)));
                 x += width;
             }
 

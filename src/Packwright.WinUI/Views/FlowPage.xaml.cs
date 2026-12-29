@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Input;
 using Packwright.App.ViewModels;
 using Packwright.Core.Import;
 using Packwright.Core.Models;
+using Packwright.Core.Workflow;
 using Packwright.WinUI.Services;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -79,18 +80,34 @@ public sealed partial class FlowPage : UserControl, IStoppableView
     private async void OnRegistryDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        await ReviewRegistry(async () =>
+        try
         {
-            var files = await e.DataView.GetStorageItemsAsync();
-            return files.Count == 1 ? files[0].Path : throw new FormatException("Drop one .reg file here.");
-        });
+            await ReviewRegistry(async () =>
+            {
+                var files = await e.DataView.GetStorageItemsAsync();
+                return files.Count == 1 ? files[0].Path : throw new FormatException("Drop one .reg file here.");
+            });
+        }
+        catch (Exception)
+        {
+            // Guard async void against unexpected dialog failures.
+        }
     }
 
-    private async void OnImportRegistry(object sender, RoutedEventArgs e) => await ReviewRegistry(Vm.PickRegistryFileAsync);
+    private async void OnImportRegistry(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await ReviewRegistry(Vm.PickRegistryFileAsync);
+        }
+        catch (Exception)
+        {
+            // Guard async void against unexpected dialog failures.
+        }
+    }
 
     private async Task ReviewRegistry(Func<Task<string?>> pick)
     {
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = "Import registry values", CloseButtonText = "Cancel" };
         IReadOnlyList<RegistryEntry> entries;
         try
         {
@@ -100,17 +117,35 @@ public sealed partial class FlowPage : UserControl, IStoppableView
         }
         catch (Exception ex)
         {
-            dialog.Content = ex.Message;
-            dialog.CloseButtonText = "Close";
-            await WinUIDialogs.TryShowDialogAsync(dialog);
+            if (!IsLoaded || XamlRoot is not { } errorRoot) return;
+            var errorDialog = new ContentDialog
+            {
+                XamlRoot = errorRoot,
+                RequestedTheme = ActualTheme,
+                Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+                Title = "Import registry values",
+                Content = new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap },
+                CloseButtonText = "Close",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            await WinUIDialogs.TryShowDialogAsync(errorDialog);
             return;
         }
 
-        if (!IsLoaded || !Vm.Palette.IsOpen) return;
+        if (!IsLoaded || !Vm.Palette.IsOpen || XamlRoot is not { } root) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            RequestedTheme = ActualTheme,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = "Import registry values",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(new TextBlock
         {
-            Text = $"{entries.Count} values. Each becomes an editable step. Existing values will be overwritten. Empty keys are skipped.",
+            Text = $"{PackageWorkflow.Plural(entries.Count, "value")}. Each becomes an editable step. Existing values will be overwritten. Empty keys are skipped.",
             TextWrapping = TextWrapping.Wrap,
         });
         var preview = new TextBlock

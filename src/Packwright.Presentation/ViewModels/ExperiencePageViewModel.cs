@@ -1330,7 +1330,8 @@ public sealed partial class WelcomeEditorViewModel : ObservableObject
 /// <summary>An approximation of the toolkit's Fluent welcome dialog, built from the project and the toolkit's English strings.</summary>
 public sealed partial class WelcomePreviewViewModel : ObservableObject
 {
-    [ObservableProperty] public partial bool IsVisible { get; set; } = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowsAnything))]
+    public partial bool IsVisible { get; set; } = true;
 
     [ObservableProperty] public partial string AppTitle { get; set; } = string.Empty;
 
@@ -1357,7 +1358,8 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial string WelcomeHeading { get; set; } = "Welcome dialog";
 
-    [ObservableProperty] public partial bool ShowProgress { get; set; } = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowsAnything))]
+    public partial bool ShowProgress { get; set; } = true;
 
     [ObservableProperty] public partial string ProgressHeading { get; set; } = string.Empty;
 
@@ -1369,13 +1371,15 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial double ProgressPercent { get; set; }
 
-    [ObservableProperty] public partial bool ShowCompletion { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowsAnything))]
+    public partial bool ShowCompletion { get; set; }
 
     [ObservableProperty] public partial string CompletionMessage { get; set; } = string.Empty;
 
     [ObservableProperty] public partial string CompletionButton { get; set; } = "OK";
 
-    [ObservableProperty] public partial bool ShowRestart { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowsAnything))]
+    public partial bool ShowRestart { get; set; }
 
     [ObservableProperty] public partial string RestartHeading { get; set; } = string.Empty;
 
@@ -1464,7 +1468,7 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
             : welcome.CloseProcessesCountdown is > 0 && processes.Count > 0 ? welcome.CloseProcessesCountdown
             : canDefer && welcome.ForceCountdown is > 0 ? welcome.ForceCountdown
             : null;
-        CountdownText = countdown is { } seconds ? $"Automatic Start Countdown  {TimeSpan.FromSeconds(seconds):hh\\:mm\\:ss}" : string.Empty;
+        CountdownText = countdown is { } seconds ? $"Automatic Start Countdown  {FormatDuration(seconds)}" : string.Empty;
         var lightAccent = ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColor), ExperiencePageViewModel.DefaultAccent);
         Accent = darkMode
             ? ColorText.ToRgbHex(ExperiencePageViewModel.ToHex(project.Toolkit.FluentAccentColorDark), lightAccent)
@@ -1532,8 +1536,8 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
         }
         else
         {
-            var secs = restart.CountdownSeconds ?? 60;
-            RestartHeading = $"Restart prompt · {TimeSpan.FromSeconds(secs):hh\\:mm\\:ss} countdown";
+            var secs = restart.CountdownSeconds is > 0 ? restart.CountdownSeconds.Value : 60;
+            RestartHeading = $"Restart prompt · {FormatDuration(secs)} countdown";
             restartNotes.Add($"Restarts automatically after {secs} seconds.");
         }
 
@@ -1549,6 +1553,15 @@ public sealed partial class WelcomePreviewViewModel : ObservableObject
         }
 
         RestartDetail = string.Join(" ", restartNotes);
+    }
+
+    private static string FormatDuration(int seconds)
+    {
+        long total = Math.Max(0, seconds);
+        var hours = total / 3600;
+        var minutes = (total % 3600) / 60;
+        var secs = total % 60;
+        return $"{hours:00}:{minutes:00}:{secs:00}";
     }
 
     private static string FormatWindowLocation(string? location) => (location ?? string.Empty).Trim() switch

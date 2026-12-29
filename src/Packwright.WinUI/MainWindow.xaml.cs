@@ -360,8 +360,20 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        if (_closeConfirmed || _closed)
+        {
+            return;
+        }
+
+        // Do not close the window underneath an active modal dialog or picker, which can hold unsaved edits.
+        if (WinUIDialogs.IsModalActive)
+        {
+            args.Cancel = true;
+            return;
+        }
+
         // Settings can hold something just typed too, without a package open.
-        if (_closeConfirmed || _closed || (Vm.Session is null && !IsTyping))
+        if (Vm.Session is null && !IsTyping)
         {
             return;
         }
@@ -432,10 +444,11 @@ public sealed partial class MainWindow : Window
     /// <summary>Sizes the window in view pixels, centred on the screen it opens on.</summary>
     private void PlaceWindow(int width, int height, int minWidth, int minHeight)
     {
-        var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
-        if (DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) is { } display)
+        var dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary)?.WorkArea;
+        if (workArea is { } area)
         {
-            var area = display.WorkArea;
             var w = Math.Min((int)(width * scale), area.Width);
             var h = Math.Min((int)(height * scale), area.Height);
             AppWindow.MoveAndResize(new RectInt32(area.X + ((area.Width - w) / 2), area.Y + ((area.Height - h) / 2), w, h));
@@ -443,8 +456,10 @@ public sealed partial class MainWindow : Window
 
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = (int)(minWidth * scale);
-            presenter.PreferredMinimumHeight = (int)(minHeight * scale);
+            var minW = (int)(minWidth * scale);
+            var minH = (int)(minHeight * scale);
+            presenter.PreferredMinimumWidth = workArea is { } a ? Math.Min(minW, a.Width) : minW;
+            presenter.PreferredMinimumHeight = workArea is { } b ? Math.Min(minH, b.Height) : minH;
         }
     }
 

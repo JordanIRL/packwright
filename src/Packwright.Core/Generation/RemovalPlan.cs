@@ -12,7 +12,8 @@ namespace Packwright.Core.Generation;
 /// <param name="Type">MSI or EXE to match only that kind of entry. Empty for both.</param>
 /// <param name="Arguments">Arguments that replace or augment the EXE uninstaller's own, as the package's uninstall step uses them. Null keeps the uninstaller's.</param>
 /// <param name="AdditionalArguments">Arguments added after the uninstaller's.</param>
-public sealed record RemovalNameRule(string Pattern, string Label, string Publisher, string Type, string? Arguments, string AdditionalArguments);
+/// <param name="MsiAdditionalArguments">Arguments added to msiexec when uninstalling an MSI copy.</param>
+public sealed record RemovalNameRule(string Pattern, string Label, string Publisher, string Type, string? Arguments, string AdditionalArguments, string MsiAdditionalArguments = "");
 
 /// <summary>What the removal remediation deletes after the uninstall, as the cleanup step lists it.</summary>
 public sealed class RemovalCleanup
@@ -394,9 +395,9 @@ public sealed partial class RemovalPlan
         if (known is { Names.Length: > 0 } && plan.CanFind)
         {
             var args = string.Equals(known.UninstallType, "MSI", StringComparison.OrdinalIgnoreCase)
-                ? ((string?)null, string.Empty)
-                : plan.ArgumentsFor(known.App) is { Arguments: null, Additional.Length: 0 } && known.Uninstall.Length > 0
-                    ? (known.Uninstall, string.Empty)
+                ? ((string?)null, string.Empty, string.Empty)
+                : plan.ArgumentsFor(known.App) is { Arguments: null, Additional.Length: 0, MsiAdditional.Length: 0 } && known.Uninstall.Length > 0
+                    ? (known.Uninstall, string.Empty, string.Empty)
                     : plan.ArgumentsFor(known.App);
             foreach (var alias in known.Names)
             {
@@ -566,10 +567,12 @@ public sealed partial class RemovalPlan
 
                 var arguments = step.Has("ArgumentList") ? step.Get("ArgumentList").Trim() : null;
                 var additional = step.Get("AdditionalArgumentList").Trim();
+                var exeAdditional = rawType == "MSI" ? string.Empty : additional;
+                var msiAdditional = rawType == "EXE" ? string.Empty : additional;
                 var match = step.Get("NameMatch");
                 foreach (var name in Ps.SplitList(step.Get("Name")).Select(Ps.UnescapeVariables))
                 {
-                    AddDisplayName(name, match, vendor, type, (arguments, additional), version, installer?.BestVersion);
+                    AddDisplayName(name, match, vendor, type, (arguments, exeAdditional, msiAdditional), version, installer?.BestVersion);
 
                     // ProjectFactory strips "Installer" or "Setup" from a suggested step name. A bundle can
                     // register the original name. Keep both identities with the same silent switches.
@@ -577,7 +580,7 @@ public sealed partial class RemovalPlan
                         && (name.Equals(ProjectFactory.CleanProductName(installer.ProductName, string.Empty, installer.BestVersion), StringComparison.OrdinalIgnoreCase)
                             || installer.ProductName.Contains(name, StringComparison.OrdinalIgnoreCase)))
                     {
-                        AddDisplayName(installer.ProductName, match, vendor, type, (arguments, additional), installer.BestVersion);
+                        AddDisplayName(installer.ProductName, match, vendor, type, (arguments, exeAdditional, msiAdditional), installer.BestVersion);
                     }
                 }
 
@@ -633,7 +636,7 @@ public sealed partial class RemovalPlan
         var args = ArgumentsFor(name);
         if (args.Arguments is null && args.Additional.Length == 0 && !string.IsNullOrWhiteSpace(knownExeArgs))
         {
-            args = (knownExeArgs, string.Empty);
+            args = (knownExeArgs, string.Empty, args.MsiAdditional);
         }
 
         // Match both MSI and EXE entries by name so MSI-based projects also remove user-installed EXE copies.
@@ -710,18 +713,18 @@ public sealed partial class RemovalPlan
     }
 
     /// <summary>The switches the package's uninstall uses for an app with this name, so the remediation runs what the test checked.</summary>
-    private (string? Arguments, string Additional) ArgumentsFor(string name)
+    private (string? Arguments, string Additional, string MsiAdditional) ArgumentsFor(string name)
     {
         var sample = InstalledAppNames.Sample(name);
         foreach (var rule in Names)
         {
-            if (rule.Type != "MSI" && (rule.Arguments is not null || rule.AdditionalArguments.Length > 0) && Matches(rule.Pattern, sample))
+            if (rule.Type != "MSI" && (rule.Arguments is not null || rule.AdditionalArguments.Length > 0 || rule.MsiAdditionalArguments.Length > 0) && Matches(rule.Pattern, sample))
             {
-                return (rule.Arguments, rule.AdditionalArguments);
+                return (rule.Arguments, rule.AdditionalArguments, rule.MsiAdditionalArguments);
             }
         }
 
-        return (null, string.Empty);
+        return (null, string.Empty, string.Empty);
     }
 
     private void AddProductCode(string? code)
@@ -1027,7 +1030,7 @@ public sealed partial class RemovalPlan
             && (number == $"{version.Major}" || number == $"{version.Major}{version.Minor:D2}")));
 
     private void AddDisplayName(string displayName, string match, string publisher, string type,
-        (string? Arguments, string Additional) arguments, params string?[] versions)
+        (string? Arguments, string Additional, string MsiAdditional) arguments, params string?[] versions)
     {
         var name = displayName.Trim();
         if (!Meaningful(name))
@@ -1049,15 +1052,16 @@ public sealed partial class RemovalPlan
             var incomingArgs = type == "MSI" ? null : arguments.Arguments;
             var nextArgs = existing.Arguments ?? incomingArgs;
             var nextExtra = existing.AdditionalArguments.Length > 0 ? existing.AdditionalArguments : arguments.Additional;
-            if (nextType != existing.Type || nextArgs != existing.Arguments || nextExtra != existing.AdditionalArguments)
+            var nextMsiExtra = existing.MsiAdditionalArguments.Length > 0 ? existing.MsiAdditionalArguments : arguments.MsiAdditional;
+            if (nextType != existing.Type || nextArgs != existing.Arguments || nextExtra != existing.AdditionalArguments || nextMsiExtra != existing.MsiAdditionalArguments)
             {
-                Names[existingIndex] = existing with { Type = nextType, Arguments = nextArgs, AdditionalArguments = nextExtra };
+                Names[existingIndex] = existing with { Type = nextType, Arguments = nextArgs, AdditionalArguments = nextExtra, MsiAdditionalArguments = nextMsiExtra };
             }
 
             return;
         }
 
-        Names.Add(new RemovalNameRule(pattern, label, publisher, type, type == "MSI" ? null : arguments.Arguments, arguments.Additional));
+        Names.Add(new RemovalNameRule(pattern, label, publisher, type, type == "MSI" ? null : arguments.Arguments, arguments.Additional, arguments.MsiAdditional));
     }
 
     /// <summary>

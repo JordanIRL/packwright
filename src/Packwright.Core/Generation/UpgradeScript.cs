@@ -145,7 +145,7 @@ internal static class UpgradeScript
                 $from = ConvertTo-PackwrightVersion $entry.From
                 $codes = @(@($entry.ProductCodes) + @(if ($entry.UpgradeCodes) { Get-PackwrightRelatedProduct -UpgradeCode $entry.UpgradeCodes -CurrentUser:$CurrentUser }) | Where-Object { $_ })
                 $byCode = @(if ($codes.Count -gt 0) { Get-ADTApplication -ProductCode $codes })
-                $byName = @(if ($entry.Name) { Get-ADTApplication -Name $entry.Name -NameMatch Regex })
+                $byName = @(if ($entry.Name -and ($entry.Publisher -or $entry.Key)) { Get-ADTApplication -Name $entry.Name -NameMatch Regex })
                 $codePaths = @($byCode | ForEach-Object { [System.String]$_.PSPath })
                 $problem = ''
                 $newest = $null
@@ -170,7 +170,7 @@ internal static class UpgradeScript
                                 break
                             }
                         }
-                        elseif ($app.Publisher -notmatch $entry.Publisher)
+                        elseif (!$entry.Publisher -or $app.Publisher -notmatch $entry.Publisher)
                         {
                             Write-ADTLogEntry -Message "Leaving [$text] alone, as its publisher is [$($app.Publisher)]."
                             continue

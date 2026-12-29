@@ -92,24 +92,44 @@ public static class RegistryImport
                     var lead = raw.Length - raw.TrimStart().Length;
                     var eq = raw.IndexOf('=', lead + offset);
                     var quote = raw.IndexOf('"', eq + 1);
-                    data = raw[quote..];
-                    while (!IsClosed(data) && reader.ReadLine() is { } next)
+                    var first = raw[quote..];
+                    var joined = new StringBuilder(first);
+                    var escaped = false;
+                    var closed = ScanQuotedTail(first, 1, ref escaped);
+                    while (!closed && reader.ReadLine() is { } next)
                     {
                         number++;
-                        data += "\n" + next;
+                        if (joined.Length + 1 + next.Length > 65536)
+                        {
+                            throw new FormatException("This value is too large to edit as a step.");
+                        }
+
+                        joined.Append('\n').Append(next);
+                        closed = ScanQuotedTail(next, 0, ref escaped);
                     }
 
-                    data = data.TrimEnd();
+                    data = joined.ToString().TrimEnd();
                 }
                 else if (data.EndsWith('\\'))
                 {
                     var joined = new StringBuilder();
                     while (data.EndsWith('\\'))
                     {
+                        if (joined.Length + data.Length - 1 > 65536)
+                        {
+                            throw new FormatException("This value is too large to edit as a step.");
+                        }
+
                         joined.Append(data[..^1]);
                         number++;
                         data = reader.ReadLine()?.Trim() ?? throw new FormatException("Unfinished value.");
                     }
+
+                    if (joined.Length + data.Length > 65536)
+                    {
+                        throw new FormatException("This value is too large to edit as a step.");
+                    }
+
                     data = joined.Append(data).ToString();
                 }
                 if (data.Length > 65536) throw new FormatException("This value is too large to edit as a step.");
@@ -126,13 +146,26 @@ public static class RegistryImport
         return entries;
     }
 
-    private static bool IsClosed(string text)
+    private static bool ScanQuotedTail(string text, int startIndex, ref bool escaped)
     {
-        for (var i = 1; i < text.Length; i++)
+        for (var i = startIndex; i < text.Length; i++)
         {
+            if (escaped)
+            {
+                escaped = false;
+                continue;
+            }
+
             if (text[i] == '"') return true;
-            if (text[i] == '\\') i++;
+            if (text[i] == '\\') escaped = true;
         }
+
+        // A trailing backslash escapes the '\n' appended before the next line, matching IsClosed.
+        if (escaped)
+        {
+            escaped = false;
+        }
+
         return false;
     }
 

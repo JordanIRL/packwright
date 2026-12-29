@@ -411,6 +411,8 @@ public static class IntuneArtifacts
             # Sends part of the package to the storage Intune provides, trying again after a network error.
             function Send-Blob([System.String]$Uri, [System.Byte[]]$Body, [System.Collections.Hashtable]$Headers = @{})
             {
+                # Windows PowerShell 5.1 defaults to TLS 1.0 unless TLS 1.2 is enabled explicitly.
+                [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
                 # The progress bar of Invoke-WebRequest slows uploads down in Windows PowerShell.
                 $ProgressPreference = 'SilentlyContinue'
                 for ($attempt = 1; ; $attempt++)
@@ -476,7 +478,7 @@ public static class IntuneArtifacts
                     }
                     else
                     {
-                        Write-Warning "Intune has no app category named '$name', so the app won't have it."
+                        Add-PublishWarning "Intune has no app category named '$name', so the app won't have it."
                     }
                 })
                 """);
@@ -675,6 +677,13 @@ public static class IntuneArtifacts
                 {
                     $stream.Dispose()
                     Write-Progress -Activity "Uploading $packageFile" -Completed
+                }
+
+                if ($renewal.Elapsed.TotalMinutes -ge 7)
+                {
+                    $null = Invoke-Graph -Method POST -Path "$filePath/renewUpload" -Body @{}
+                    $storageUri = (Wait-Upload -Path $filePath -Stage 'azureStorageUriRenewal').azureStorageUri
+                    $renewal.Restart()
                 }
 
                 $blockList = '<?xml version="1.0" encoding="utf-8"?><BlockList>' + (-join ($blockIds | ForEach-Object { "<Latest>$_</Latest>" })) + '</BlockList>'

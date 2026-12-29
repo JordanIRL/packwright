@@ -2281,6 +2281,34 @@ internal sealed partial class Importer
                 }
 
                 break;
+            case "execute-msp":
+            {
+                var additionalArgs = call.Args.Where(a => a.Name.Equals("AdditionalArgumentList", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (additionalArgs.Count > 1)
+                {
+                    var parts = new List<string>();
+                    foreach (var extra in additionalArgs)
+                    {
+                        if (TextOf(extra) is not { } part)
+                        {
+                            return false;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(part))
+                        {
+                            parts.Add(part.Trim());
+                        }
+                    }
+
+                    call.Args.RemoveAll(a => a.Name.Equals("AdditionalArgumentList", StringComparison.OrdinalIgnoreCase));
+                    if (parts.Count > 0)
+                    {
+                        call.Set("AdditionalArgumentList", string.Join(' ', parts));
+                    }
+                }
+
+                break;
+            }
             case "execute-process":
                 if (call.Arg("MsiExecWaitTime") is { } wait && SecondsOf(wait, allowBareInteger: true) is { } seconds)
                 {
@@ -2737,6 +2765,8 @@ internal sealed partial class Importer
                 || nameAst.Value.Equals("Get-InstalledApplication", StringComparison.OrdinalIgnoreCase);
             var isCopyFile = nameAst.Value.Equals("Copy-File", StringComparison.OrdinalIgnoreCase)
                 || nameAst.Value.Equals("Copy-FileToUserProfiles", StringComparison.OrdinalIgnoreCase);
+            var isExecuteMsp = nameAst.Value.Equals("Execute-MSP", StringComparison.OrdinalIgnoreCase);
+            var mspAdditionalParams = new List<(CommandParameterAst Parameter, ExpressionAst Value)>();
             var sawWaitSwitch = false;
 
             // "true", or what the script says decides it.
@@ -2814,6 +2844,12 @@ internal sealed partial class Importer
                     continue;
                 }
 
+                if (isExecuteMsp && value is not null && to is not null && to.Equals("AdditionalArgumentList", StringComparison.OrdinalIgnoreCase))
+                {
+                    mspAdditionalParams.Add((parameter, value));
+                    continue;
+                }
+
                 if (to is null)
                 {
                     // Parameters that no longer exist are dropped with their value; some translate to v4 equivalents.
@@ -2881,6 +2917,37 @@ internal sealed partial class Importer
                 else if (!to.Equals(parameter.ParameterName, StringComparison.OrdinalIgnoreCase))
                 {
                     edits.Add((parameter.Extent.StartOffset + 1, parameter.ParameterName.Length, to));
+                }
+            }
+
+            if (mspAdditionalParams.Count == 1)
+            {
+                var (parameter, _) = mspAdditionalParams[0];
+                if (!parameter.ParameterName.Equals("AdditionalArgumentList", StringComparison.OrdinalIgnoreCase))
+                {
+                    edits.Add((parameter.Extent.StartOffset + 1, parameter.ParameterName.Length, "AdditionalArgumentList"));
+                }
+            }
+            else if (mspAdditionalParams.Count > 1)
+            {
+                var (firstParam, firstVal) = mspAdditionalParams[0];
+                var scalars = mspAdditionalParams.Select(p => Scalar(p.Value)).ToList();
+                string mergedExpr;
+                if (scalars.All(s => s is not null))
+                {
+                    mergedExpr = Ps.SingleQuote(string.Join(' ', scalars.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim())));
+                }
+                else
+                {
+                    var parts = mspAdditionalParams.Select(p => RewriteV3(p.Value.Extent));
+                    mergedExpr = $"(@({string.Join(", ", parts)}) -join ' ')";
+                }
+
+                Replace(firstParam.Extent.StartOffset, firstVal.Extent.EndOffset, $"-AdditionalArgumentList {mergedExpr}");
+                for (var m = 1; m < mspAdditionalParams.Count; m++)
+                {
+                    var (extraParam, extraVal) = mspAdditionalParams[m];
+                    Replace(extraParam.Extent.StartOffset, extraVal.Extent.EndOffset, string.Empty);
                 }
             }
 
@@ -3236,7 +3303,8 @@ internal sealed partial class Importer
         {
             var key = k is StringConstantExpressionAst ks ? ks.Value : k.Extent.Text;
             var val = ScriptImporter.PureExpression(v) is { } ve ? Scalar(ve) : null;
-            if (val is null || val.Contains('\n') || val != val.Trim() || key.Contains('=') || key.StartsWith('#') || key != key.Trim())
+            if (val is null || val.Contains('\n') || val.Contains('\r') || val != val.Trim()
+                || key.Length == 0 || key.Contains('\n') || key.Contains('\r') || key.Contains('=') || key.StartsWith('#') || key != key.Trim())
             {
                 return null;
             }

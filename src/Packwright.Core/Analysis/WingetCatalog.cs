@@ -71,7 +71,17 @@ public sealed class GitHubWingetRepository(HttpClient http) : IWingetRepository
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        JsonDocument doc;
+        try
+        {
+            doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        }
+        catch (JsonException)
+        {
+            throw new WingetUnavailableException("GitHub returned an unexpected response.");
+        }
+
+        using var _ = doc;
         var names = doc.RootElement.ValueKind == JsonValueKind.Array
             ? doc.RootElement.EnumerateArray().Select(e => e.TryGetProperty("name", out var n) ? n.GetString() : null).OfType<string>().ToList()
             : [];
@@ -1080,10 +1090,17 @@ public static partial class WingetCatalog
 
             // Names with wide characters shift the columns, so the identifier is the first dotted word from the Id column on.
             var rest = line[Math.Max(0, Math.Min(idStart, line.Length) - 2)..];
-            var match = Regex.Match(rest, @"(?<=^|\s)([A-Za-z0-9][\w\-+]*(?:\.[\w\-+]+)+)(?=\s|$)");
-            if (match.Success && !Regex.IsMatch(match.Value, @"^[\d.]+$") && !ids.Contains(match.Value, StringComparer.OrdinalIgnoreCase))
+            if (Regex.IsMatch(rest, @"^\s*\S+…(?:\s|$)"))
             {
-                ids.Add(match.Value);
+                continue;
+            }
+
+            var match = Regex.Match(rest, @"(?<=^|\s)([A-Za-z0-9][\w\-+]*(?:\.[\w\-+]+)+)(…)?(?=\s|$)");
+            if (match.Success && !match.Groups[2].Success
+                && !Regex.IsMatch(match.Groups[1].Value, @"^\d+(?:\.\d+)+(?:[-+][A-Za-z0-9.-]+|[A-Za-z])?$")
+                && !ids.Contains(match.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
+            {
+                ids.Add(match.Groups[1].Value);
             }
         }
 

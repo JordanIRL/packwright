@@ -152,12 +152,19 @@ public sealed record DialogPreviewRequest
             {
                 deferDeadline = explicitDeadline;
             }
-            else if (canDefer && welcome.DeferDays is > 0)
+            else if (canDefer && welcome.DeferDays is { } days && double.IsFinite(days) && days > 0)
             {
                 // Round to the current minute so cache keys stay stable while editing other fields.
                 var now = DateTime.Now;
                 var roundedNow = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0, now.Kind);
-                deferDeadline = roundedNow.AddDays(welcome.DeferDays.Value);
+                try
+                {
+                    deferDeadline = roundedNow.AddDays(days);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    deferDeadline = null;
+                }
             }
 
             var unlimitedDeferrals = canDefer && deferTimes is null && deferDeadline is null;

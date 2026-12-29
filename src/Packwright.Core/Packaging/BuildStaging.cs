@@ -155,8 +155,13 @@ internal sealed class BuildStaging(string output) : IDisposable
             {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
             }
-            catch (IOException) when (attempt < 40)
+            catch (IOException) when (attempt < 120)
             {
+                Thread.Sleep(25);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 120 && File.Exists(lockPath))
+            {
+                // Closing a DeleteOnClose handle briefly leaves the lock file in STATUS_DELETE_PENDING (ERROR_ACCESS_DENIED).
                 Thread.Sleep(25);
             }
         }

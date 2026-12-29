@@ -593,7 +593,9 @@ public sealed partial class InstallerUpdate
         }
 
         // The old installer says how Installed apps numbers the app, which the new one doesn't know yet.
-        var shown = old.Kind == InstallerKind.Exe ? DetectionSuggestions.ShownVersion(old) : string.Empty;
+        var shown = old.Kind == InstallerKind.Exe && DetectionSuggestions.ShownVersion(file.Analysis!).Length == 0
+            ? DetectionSuggestions.ShownVersion(old)
+            : string.Empty;
         var fresh = file.Analysis!.BestVersion;
         if (rule.Kind is DetectionKind.UninstallEntry or DetectionKind.Script && fresh.Length > 0 && (shown.Length > 0 || seen is not null))
         {

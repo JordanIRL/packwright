@@ -133,9 +133,36 @@ public static class InstallerHelp
             using (var job = Native.TryCreateKillOnCloseJob(process))
             {
                 var startedAt = DateTime.UtcNow;
+                const int maxOutputChars = 64 * 1024;
                 var output = new StringBuilder();
-                process.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
-                process.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (output) { output.AppendLine(e.Data); } } };
+                void AppendOutput(string? line)
+                {
+                    if (line is null)
+                    {
+                        return;
+                    }
+
+                    lock (output)
+                    {
+                        var remaining = maxOutputChars - output.Length;
+                        if (remaining <= 0)
+                        {
+                            return;
+                        }
+
+                        if (line.Length + Environment.NewLine.Length <= remaining)
+                        {
+                            output.AppendLine(line);
+                        }
+                        else
+                        {
+                            output.Append(line, 0, Math.Min(line.Length, remaining));
+                        }
+                    }
+                }
+
+                process.OutputDataReceived += (_, e) => AppendOutput(e.Data);
+                process.ErrorDataReceived += (_, e) => AppendOutput(e.Data);
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
 

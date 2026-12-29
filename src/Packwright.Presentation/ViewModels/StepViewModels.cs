@@ -522,12 +522,14 @@ public sealed partial class StepViewModel : ObservableObject
         {
             if (double.IsNaN(value))
             {
+                OnPropertyChanged();
                 return;
             }
 
             var clamped = Math.Clamp((int)Math.Round(value), 1, 20);
             if (Step.RetryCount == clamped)
             {
+                OnPropertyChanged();
                 return;
             }
 
@@ -547,12 +549,14 @@ public sealed partial class StepViewModel : ObservableObject
         {
             if (double.IsNaN(value))
             {
+                OnPropertyChanged();
                 return;
             }
 
             var clamped = Math.Clamp((int)Math.Round(value), 1, 3600);
             if (Step.RetryDelaySeconds == clamped)
             {
+                OnPropertyChanged();
                 return;
             }
 

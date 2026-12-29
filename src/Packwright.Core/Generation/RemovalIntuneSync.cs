@@ -858,140 +858,151 @@ internal static class RemovalIntuneSync
 
             try
             {
-                $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
-                $imeRunning = $ime -and $ime.Status -eq 'Running'
-                if ($ime -is [System.IDisposable]) { $ime.Dispose() }
-                if (!$imeRunning)
-                {
-                    Write-Log 'IntuneManagementExtension service is not running. Skipping restart.'
-                    return
-                }
-
-                $waitedForBusy = $false
-                $lastReason = ''
                 $timer = [System.Diagnostics.Stopwatch]::StartNew()
-                while ($true)
+                for ($syncPass = 0; $syncPass -lt 3; $syncPass++)
                 {
-                    $pendingItems = @(Read-IntuneSyncPendingItems)
-                    $busy = Get-MergedRemediationWaitReason -PolicyId $PolicyId -SinceParsed $sinceParsed -PendingItems $pendingItems
-                    if (!$busy) { $busy = Get-IntuneBusyReason }
-                    if (!$busy)
+                    $processedIds.Clear()
+                    $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
+                    $imeRunning = $ime -and $ime.Status -eq 'Running'
+                    if ($ime -is [System.IDisposable]) { $ime.Dispose() }
+                    if (!$imeRunning)
                     {
-                        if ($waitedForBusy -and $PollSeconds -gt 0)
-                        {
-                            # Allow IME a brief settle window after active work finishes to report its results.
-                            Start-Sleep -Seconds $PollSeconds
-                            $pendingItems = @(Read-IntuneSyncPendingItems)
-                            $busy = Get-MergedRemediationWaitReason -PolicyId $PolicyId -SinceParsed $sinceParsed -PendingItems $pendingItems
-                            if (!$busy) { $busy = Get-IntuneBusyReason }
-                            if (!$busy) { break }
-                        }
-                        else
-                        {
-                            break
-                        }
-                    }
-
-                    $waitedForBusy = $true
-                    if ($timer.Elapsed.TotalSeconds -ge $MaxWaitSeconds)
-                    {
-                        Write-Log "Skipped IntuneManagementExtension restart after $MaxWaitSeconds seconds because $busy."
+                        Write-Log 'IntuneManagementExtension service is not running. Skipping restart.'
                         return
                     }
 
-                    if ($busy -ne $lastReason)
+                    $waitedForBusy = $false
+                    $lastReason = ''
+                    while ($true)
                     {
-                        Write-Log "Waiting for Intune activity to finish before restarting IME ($busy)."
-                        $lastReason = $busy
+                        $pendingItems = @(Read-IntuneSyncPendingItems)
+                        $busy = Get-MergedRemediationWaitReason -PolicyId $PolicyId -SinceParsed $sinceParsed -PendingItems $pendingItems
+                        if (!$busy) { $busy = Get-IntuneBusyReason }
+                        if (!$busy)
+                        {
+                            if ($waitedForBusy -and $PollSeconds -gt 0)
+                            {
+                                # Allow IME a brief settle window after active work finishes to report its results.
+                                Start-Sleep -Seconds $PollSeconds
+                                $pendingItems = @(Read-IntuneSyncPendingItems)
+                                $busy = Get-MergedRemediationWaitReason -PolicyId $PolicyId -SinceParsed $sinceParsed -PendingItems $pendingItems
+                                if (!$busy) { $busy = Get-IntuneBusyReason }
+                                if (!$busy) { break }
+                            }
+                            else
+                            {
+                                break
+                            }
+                        }
+
+                        $waitedForBusy = $true
+                        if ($timer.Elapsed.TotalSeconds -ge $MaxWaitSeconds)
+                        {
+                            Write-Log "Skipped IntuneManagementExtension restart after $MaxWaitSeconds seconds because $busy."
+                            return
+                        }
+
+                        if ($busy -ne $lastReason)
+                        {
+                            Write-Log "Waiting for Intune activity to finish before restarting IME ($busy)."
+                            $lastReason = $busy
+                        }
+                        if ($PollSeconds -gt 0) { Start-Sleep -Seconds $PollSeconds }
+                        else { Start-Sleep -Milliseconds 50 }
                     }
-                    if ($PollSeconds -gt 0) { Start-Sleep -Seconds $PollSeconds }
-                    else { Start-Sleep -Milliseconds 50 }
-                }
 
-                $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
-                $imeRunning = $ime -and $ime.Status -eq 'Running'
-                if ($ime -is [System.IDisposable]) { $ime.Dispose() }
-                if (!$imeRunning)
-                {
-                    Write-Log 'IntuneManagementExtension service is no longer running. Skipping restart.'
-                    return
-                }
+                    $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
+                    $imeRunning = $ime -and $ime.Status -eq 'Running'
+                    if ($ime -is [System.IDisposable]) { $ime.Dispose() }
+                    if (!$imeRunning)
+                    {
+                        Write-Log 'IntuneManagementExtension service is no longer running. Skipping restart.'
+                        return
+                    }
 
-                $extraAppIds = [System.Collections.Generic.List[string]]::new()
-                $extraPatterns = [System.Collections.Generic.List[string]]::new()
-                $extraAppNames = [System.Collections.Generic.List[string]]::new()
-                foreach ($item in $pendingItems)
-                {
-                    if ($item.id) { $processedIds.Add([string]$item.id) }
-                    foreach ($idVal in @($item.appIds)) { if ($idVal) { $extraAppIds.Add([string]$idVal) } }
-                    foreach ($patVal in @($item.patterns)) { if ($patVal) { $extraPatterns.Add([string]$patVal) } }
-                    if ($item.appName) { $extraAppNames.Add([string]$item.appName) }
-                }
+                    $extraAppIds = [System.Collections.Generic.List[string]]::new()
+                    $extraPatterns = [System.Collections.Generic.List[string]]::new()
+                    $extraAppNames = [System.Collections.Generic.List[string]]::new()
+                    foreach ($item in $pendingItems)
+                    {
+                        if ($item.id) { $processedIds.Add([string]$item.id) }
+                        foreach ($idVal in @($item.appIds)) { if ($idVal) { $extraAppIds.Add([string]$idVal) } }
+                        foreach ($patVal in @($item.patterns)) { if ($patVal) { $extraPatterns.Add([string]$patVal) } }
+                        if ($item.appName) { $extraAppNames.Add([string]$item.appName) }
+                    }
 
-                Write-Log 'Restarting IntuneManagementExtension service to trigger an Intune check-in.'
-                try
-                {
-                    Stop-Service -Name 'IntuneManagementExtension' -Force -ErrorAction Stop
-                    $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
+                    Write-Log 'Restarting IntuneManagementExtension service to trigger an Intune check-in.'
                     try
                     {
-                        if ($ime.PSObject.Methods['WaitForStatus'])
-                        {
-                            $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(60))
-                        }
-                    }
-                    finally { if ($ime -is [System.IDisposable]) { $ime.Dispose() } }
-
-                    if ($extraAppIds.Count -or $extraPatterns.Count -or $extraAppNames.Count)
-                    {
-                        $null = Reset-IntuneWin32Reevaluation -ExtraAppIds @($extraAppIds) -ExtraPatterns @($extraPatterns) -ExtraAppNames @($extraAppNames)
-                    }
-                    else
-                    {
-                        $null = Reset-IntuneWin32Reevaluation
-                    }
-
-                    Start-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
-                    $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
-                    try
-                    {
-                        if ($ime.PSObject.Methods['WaitForStatus'])
-                        {
-                            $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(60))
-                        }
-                    }
-                    finally { if ($ime -is [System.IDisposable]) { $ime.Dispose() } }
-                    Write-Log 'IntuneManagementExtension service restarted and is running.'
-                    if ($processedIds.Count -gt 0) { Clear-IntuneSyncPendingItems -ProcessedIds @($processedIds) }
-                }
-                catch
-                {
-                    Write-Log "Could not restart IntuneManagementExtension cleanly: $($_.Exception.Message)"
-                    for ($recoverAttempt = 1; $recoverAttempt -le 3; $recoverAttempt++)
-                    {
+                        Stop-Service -Name 'IntuneManagementExtension' -Force -ErrorAction Stop
+                        $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
                         try
                         {
-                            $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
-                            $isRunning = $ime -and $ime.Status -eq 'Running'
-                            $hasService = $null -ne $ime
-                            if ($ime -is [System.IDisposable]) { $ime.Dispose() }
-                            if (!$hasService -or $isRunning) { break }
-                            Start-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
-                            Write-Log 'Recovered IntuneManagementExtension service back to Running.'
-                            break
+                            if ($ime.PSObject.Methods['WaitForStatus'])
+                            {
+                                $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(60))
+                            }
                         }
-                        catch
+                        finally { if ($ime -is [System.IDisposable]) { $ime.Dispose() } }
+
+                        if ($extraAppIds.Count -or $extraPatterns.Count -or $extraAppNames.Count)
                         {
-                            if ($recoverAttempt -eq 3)
+                            $null = Reset-IntuneWin32Reevaluation -ExtraAppIds @($extraAppIds) -ExtraPatterns @($extraPatterns) -ExtraAppNames @($extraAppNames)
+                        }
+                        else
+                        {
+                            $null = Reset-IntuneWin32Reevaluation
+                        }
+
+                        Start-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
+                        $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
+                        try
+                        {
+                            if ($ime.PSObject.Methods['WaitForStatus'])
                             {
-                                Write-Log "Could not recover IntuneManagementExtension service: $($_.Exception.Message)"
-                            }
-                            elseif ($PollSeconds -gt 0)
-                            {
-                                Start-Sleep -Seconds 5
+                                $ime.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(60))
                             }
                         }
+                        finally { if ($ime -is [System.IDisposable]) { $ime.Dispose() } }
+                        Write-Log 'IntuneManagementExtension service restarted and is running.'
+                        if ($processedIds.Count -gt 0) { Clear-IntuneSyncPendingItems -ProcessedIds @($processedIds) }
                     }
+                    catch
+                    {
+                        Write-Log "Could not restart IntuneManagementExtension cleanly: $($_.Exception.Message)"
+                        for ($recoverAttempt = 1; $recoverAttempt -le 3; $recoverAttempt++)
+                        {
+                            try
+                            {
+                                $ime = Get-Service -Name 'IntuneManagementExtension' -ErrorAction SilentlyContinue
+                                $isRunning = $ime -and $ime.Status -eq 'Running'
+                                $hasService = $null -ne $ime
+                                if ($ime -is [System.IDisposable]) { $ime.Dispose() }
+                                if (!$hasService -or $isRunning) { break }
+                                Start-Service -Name 'IntuneManagementExtension' -ErrorAction Stop
+                                Write-Log 'Recovered IntuneManagementExtension service back to Running.'
+                                break
+                            }
+                            catch
+                            {
+                                if ($recoverAttempt -eq 3)
+                                {
+                                    Write-Log "Could not recover IntuneManagementExtension service: $($_.Exception.Message)"
+                                }
+                                elseif ($PollSeconds -gt 0)
+                                {
+                                    Start-Sleep -Seconds 5
+                                }
+                            }
+                        }
+                        break
+                    }
+
+                    # If another remediation queued itself while IME was restarting, handle it before exiting.
+                    $remainingPending = @(Read-IntuneSyncPendingItems)
+                    if (!$remainingPending.Count) { break }
+                    $PolicyId = $null
+                    $sinceParsed = $null
                 }
             }
             catch

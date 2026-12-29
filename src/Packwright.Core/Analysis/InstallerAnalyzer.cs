@@ -448,6 +448,13 @@ public static class InstallerAnalyzer
         if (pe is not null && IsArchiverModule(pe))
         {
             result.ProductVersion = result.FileVersion = string.Empty;
+            if (IsStockSevenZipIdentity(result.ProductName, result.CompanyName, result.FileDescription))
+            {
+                result.ProductName = string.Empty;
+                result.FileDescription = string.Empty;
+                result.CompanyName = string.Empty;
+                result.Manufacturer = string.Empty;
+            }
         }
 
         result.Entry = facts?.Entry;
@@ -474,6 +481,13 @@ public static class InstallerAnalyzer
     /// <summary>True when the file's version is the one of the 7-Zip module in front of the archive.</summary>
     private static bool IsArchiverModule(PeInfo pe) =>
         Regex.IsMatch($"{pe.Get("OriginalFilename")} {pe.Get("InternalName")}", @"(?:^|\s)7z[A-Za-z]*\.sfx", RegexOptions.IgnoreCase);
+
+    /// <summary>True when a 7-Zip SFX stub still carries 7-Zip's own stock version resource instead of the packed app's.</summary>
+    private static bool IsStockSevenZipIdentity(string productName, string companyName, string fileDescription) =>
+        productName.StartsWith("7-Zip", StringComparison.OrdinalIgnoreCase)
+        || productName.Equals("7z", StringComparison.OrdinalIgnoreCase)
+        || companyName.Contains("Igor Pavlov", StringComparison.OrdinalIgnoreCase)
+        || Regex.IsMatch(fileDescription, @"\b7z[a-z]*\s+sfx\b", RegexOptions.IgnoreCase);
 
     private static string Clean(string value) => value.Replace("\0", string.Empty).Trim();
 

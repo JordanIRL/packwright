@@ -62,11 +62,13 @@ internal static partial class SelfExtractor
             long before = 0;
             foreach (var entry in archive.Entries)
             {
-                before += Math.Max(0, entry.Size);
-                if (before > MaxUnpackedBytes)
+                var size = Math.Max(0, entry.Size);
+                if (size > MaxUnpackedBytes - before)
                 {
                     return null;
                 }
+
+                before += size;
 
                 var name = entry.Key?.Replace('\\', '/') ?? string.Empty;
                 if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))

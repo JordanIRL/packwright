@@ -244,7 +244,9 @@ public static class ProjectLinks
     private static void SetVersion(DetectionRule rule, string version, bool shorten)
     {
         // The package writes a marker's value itself, so that one keeps the version exactly.
-        var next = shorten && rule.RegistryMarkerId is null ? DetectionRules.WithoutTrailingZeros(version) : version;
+        // String registry comparisons compare literal text, so they must not drop trailing zeros either.
+        var canShorten = rule.RegistryMarkerId is null && !DetectionRules.ComparesText(rule);
+        var next = shorten && canShorten ? DetectionRules.WithoutTrailingZeros(version) : version;
         switch (rule.Kind)
         {
             case DetectionKind.UninstallEntry:
@@ -254,7 +256,7 @@ public static class ProjectLinks
                 rule.ProductVersion = next;
                 break;
             default:
-                rule.Value = rule.Operator == ComparisonOperator.GreaterThanOrEqual && rule.RegistryMarkerId is null ? DetectionRules.WithoutTrailingZeros(version) : next;
+                rule.Value = rule.Operator == ComparisonOperator.GreaterThanOrEqual && canShorten ? DetectionRules.WithoutTrailingZeros(version) : next;
                 break;
         }
     }

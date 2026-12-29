@@ -77,13 +77,18 @@ public static partial class Psd1Patcher
 
                 var eqIndex = code.IndexOf('=', m.Groups["key"].Index + m.Groups["key"].Length);
                 var rawValue = eqIndex >= 0 ? line[(eqIndex + 1)..] : m.Groups["value"].Value;
-                var endLine = FindValueEndLine(lines, i, rawValue, limit, out var endInBlock);
+                var endLine = FindValueEndLine(lines, i, rawValue, limit, out var endInBlock, out var closingTail, out var closingBraces);
                 inBlockComment = endInBlock;
                 var path = string.Join('.', stack.Skip(1).Append(key));
                 if (remaining.Remove(path, out var replacement))
                 {
                     var prefix = line[..m.Groups["key"].Index];
                     var replacementLines = replacement.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+                    if (closingTail.Length > 0)
+                    {
+                        replacementLines[^1] += " " + closingTail;
+                    }
+
                     output.Add($"{prefix}{key} = {replacementLines[0]}");
                     for (var r = 1; r < replacementLines.Length; r++)
                     {
@@ -91,7 +96,7 @@ public static partial class Psd1Patcher
                     }
 
                     changed = true;
-                    inBlockComment = false;
+                    inBlockComment = closingTail.Length > 0 && endInBlock;
                 }
                 else
                 {
@@ -99,6 +104,11 @@ public static partial class Psd1Patcher
                     {
                         output.Add(lines[j]);
                     }
+                }
+
+                for (var pop = 0; pop < closingBraces && stack.Count > 0; pop++)
+                {
+                    stack.RemoveAt(stack.Count - 1);
                 }
 
                 i = endLine;
@@ -150,16 +160,20 @@ public static partial class Psd1Patcher
         return (hasBom ? "\uFEFF" : string.Empty) + string.Join(lineEnding, output);
     }
 
-    private static int FindValueEndLine(string[] lines, int startLine, string initialValue, int limit, out bool endInBlockComment)
+    private static int FindValueEndLine(string[] lines, int startLine, string initialValue, int limit,
+        out bool endInBlockComment, out string closingTail, out int closingBraces)
     {
         var inBlock = false;
         var inSingle = false;
         var inDouble = false;
         var started = false;
         var parenDepth = 0;
+        var braceDepth = 0;
         var lastTokenChar = '\0';
         var currentLine = startLine;
         var segment = initialValue;
+        closingTail = string.Empty;
+        closingBraces = 0;
 
         while (true)
         {
@@ -264,6 +278,28 @@ public static partial class Psd1Patcher
                     started = true;
                     lastTokenChar = ')';
                 }
+                else if (c == '{')
+                {
+                    braceDepth++;
+                    started = true;
+                    lastTokenChar = '{';
+                }
+                else if (c == '}')
+                {
+                    if (braceDepth > 0)
+                    {
+                        braceDepth--;
+                        started = true;
+                        lastTokenChar = '}';
+                    }
+                    else
+                    {
+                        closingTail = segment[i..].TrimEnd();
+                        closingBraces = CountClosingBraces(segment[i..], out inBlock);
+                        endInBlockComment = inBlock;
+                        return currentLine;
+                    }
+                }
                 else if (!char.IsWhiteSpace(c))
                 {
                     started = true;
@@ -271,7 +307,7 @@ public static partial class Psd1Patcher
                 }
             }
 
-            var continues = !started || inBlock || inSingle || inDouble || parenDepth > 0 || lastTokenChar is ',' or '`';
+            var continues = !started || inBlock || inSingle || inDouble || parenDepth > 0 || braceDepth > 0 || lastTokenChar is ',' or '`';
             if (!continues || currentLine + 1 >= limit)
             {
                 endInBlockComment = inBlock;
@@ -286,6 +322,40 @@ public static partial class Psd1Patcher
             currentLine++;
             segment = lines[currentLine];
         }
+    }
+
+    private static int CountClosingBraces(string tail, out bool endInBlockComment)
+    {
+        var count = 0;
+        var inBlock = false;
+        for (var i = 0; i < tail.Length; i++)
+        {
+            var c = tail[i];
+            if (inBlock)
+            {
+                if (c == '#' && i + 1 < tail.Length && tail[i + 1] == '>')
+                {
+                    inBlock = false;
+                    i++;
+                }
+            }
+            else if (c == '<' && i + 1 < tail.Length && tail[i + 1] == '#')
+            {
+                inBlock = true;
+                i++;
+            }
+            else if (c == '#')
+            {
+                break;
+            }
+            else if (c == '}')
+            {
+                count++;
+            }
+        }
+
+        endInBlockComment = inBlock;
+        return count;
     }
 
     private static bool IsSingleQuoteChar(char c) => c is '\'' or '‘' or '’' or '‚' or '‛';

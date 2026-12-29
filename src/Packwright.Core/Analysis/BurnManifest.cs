@@ -23,7 +23,7 @@ internal static class BurnManifest
             }
 
             DeclaredEntry? entry = null;
-            cabinet.Extract(f => f == file, _ => new MemoryStream((int)file.Size), (_, unpacked) =>
+            cabinet.Extract(f => ReferenceEquals(f, file), _ => new MemoryStream((int)Math.Min(Math.Max(0, file.Size), 64 << 10)), (_, unpacked) =>
             {
                 using (unpacked)
                 {

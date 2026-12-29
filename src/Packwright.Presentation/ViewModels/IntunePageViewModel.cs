@@ -900,11 +900,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
         var snapshot = ProjectSerializer.Snapshot(Project);
         var test = _latestTest;
+        string? exported = null;
         IsExportingRemediation = true;
         ExportError = string.Empty;
         try
         {
-            var exported = await Task.Run(() => RemovalRemediation.Export(folder, snapshot, test, _main.Signer));
+            exported = await Task.Run(() => RemovalRemediation.Export(folder, snapshot, test, _main.Signer));
             if (_disposed || !_main.IsActiveSession(_session))
             {
                 return;
@@ -915,15 +916,20 @@ public sealed partial class IntunePageViewModel : PageViewModel
             RefreshExportState();
             var folderLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(exported));
             _main.ShowToast($"Exported removal remediation to {(folderLabel.Length > 0 ? folderLabel : exported)}.");
-            await AfterRemediationWrittenAsync(exported);
         }
         catch (Exception ex)
         {
             ExportError = ex.Message;
+            return;
         }
         finally
         {
             IsExportingRemediation = false;
+        }
+
+        if (exported is not null && !_disposed && _main.IsActiveSession(_session))
+        {
+            await AfterRemediationWrittenAsync(exported);
         }
     }
 

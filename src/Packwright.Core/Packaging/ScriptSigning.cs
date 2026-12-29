@@ -20,7 +20,7 @@ public static partial class ScriptSigning
     private const int ShortestFile = 4;
 
     /// <summary>What Windows adds to a script: one block of comments at the very end.</summary>
-    [GeneratedRegex(@"\A(\r\n?|\n)?(?:# SIG # Begin signature block(\r\n?|\n)(# [A-Za-z0-9+/=]+(\r\n?|\n))+# SIG # End signature block|<!-- SIG # Begin signature block -->(\r\n?|\n)(<!-- [A-Za-z0-9+/=]+ -->(\r\n?|\n))+<!-- SIG # End signature block -->)\s*\z")]
+    [GeneratedRegex(@"\A(\r\n?|\n){0,2}(?:# SIG # Begin signature block(\r\n?|\n)(# [A-Za-z0-9+/=]+(\r\n?|\n))+# SIG # End signature block|<!-- SIG # Begin signature block -->(\r\n?|\n)(<!-- [A-Za-z0-9+/=]+ -->(\r\n?|\n))+<!-- SIG # End signature block -->)\s*\z")]
     private static partial Regex SignatureBlock();
 
     /// <summary>
@@ -194,6 +194,7 @@ public static partial class ScriptSigning
     private static byte[] Prepare(SigningFile file, string path)
     {
         var content = File.ReadAllBytes(path);
+        var hasUtf8Bom = content.AsSpan().StartsWith(Encoding.UTF8.Preamble);
         var encoding = EncodingOf(content);
         var text = encoding.GetString(content);
         var bare = WithoutSignature(text);
@@ -202,16 +203,35 @@ public static partial class ScriptSigning
             throw new SigningException($"{file.Path} already has a signature block with more text after it, so it can't be signed. Remove the lines from \"{BlockStart}\" to \"# SIG # End signature block\" in the step or script they came from.");
         }
 
+        if (bare.Length > 0 && bare[^1] is not ('\n' or '\r'))
+        {
+            // Set-AuthenticodeSignature separates the signature block with a blank line, and Windows SIP can
+            // truncate LF-only files that don't end in a line break.
+            bare += "\r\n";
+        }
+
         if (bare.Length < ShortestFile)
         {
             // An extension can have an empty module file. Line breaks don't change what it does.
             bare += "\r\n\r\n";
         }
 
-        // Windows PowerShell can't sign this kind of UTF-16, which hardly anything writes.
+        // Windows PowerShell can't sign big-endian UTF-16, and hashes BOM-less UTF-8 containing non-ASCII bytes
+        // using the local ANSI code page unless a UTF-8 BOM is present.
+        var needsUtf8Bom = !file.HasIntuneLimit
+            && !hasUtf8Bom
+            && encoding.CodePage == Encoding.UTF8.CodePage
+            && content.AsSpan().IndexOfAnyInRange((byte)0x80, (byte)0xFF) >= 0;
         if (encoding.CodePage == Encoding.BigEndianUnicode.CodePage)
         {
             encoding = new UTF8Encoding(false);
+        }
+        else if (needsUtf8Bom)
+        {
+            if (!bare.StartsWith('\uFEFF'))
+            {
+                bare = "\uFEFF" + bare;
+            }
         }
         else if (bare == text)
         {

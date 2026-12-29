@@ -280,7 +280,8 @@ public class CoreAuditRegressionTests
 
         Assert.Contains("$remaining = @()", script);
         Assert.Contains("if ($Copy.Rule -and $Copy.Rule.Arguments)", script);
-        Assert.Contains("try { $target = [System.String]$shell.CreateShortcut($link.FullName).TargetPath } catch { continue }", script);
+        Assert.Contains("$shortcut = $shell.CreateShortcut($link.FullName)", script);
+        Assert.Contains("FinalReleaseComObject($shortcut)", script);
         Assert.Contains("finally { $runKey.Close() }", script);
         Parser.ParseInput(script, out _, out var errors);
         Assert.Empty(errors);

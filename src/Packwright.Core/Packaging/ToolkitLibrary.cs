@@ -290,6 +290,11 @@ public sealed partial class ToolkitLibrary
             }
 
             var staged = System.IO.Path.Combine(Root, ".packwright-import-" + Guid.NewGuid().ToString("N"));
+            if (FileTree.IsInside(staged, root))
+            {
+                throw new InvalidOperationException("This toolkit folder contains Packwright's own toolkit library, so it can't be imported into itself.");
+            }
+
             string? backup = null;
             try
             {

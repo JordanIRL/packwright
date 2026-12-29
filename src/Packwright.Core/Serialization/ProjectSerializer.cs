@@ -125,6 +125,10 @@ public static class ProjectSerializer
         {
             file.SourcePath ??= string.Empty;
             file.SubFolder ??= string.Empty;
+            if (file.Analysis is not null)
+            {
+                SanitizeAnalysis(file.Analysis);
+            }
         }
 
         project.Experience ??= new UserExperience();
@@ -319,7 +323,7 @@ public static class ProjectSerializer
         }
     }
 
-    private static void RemoveNulls<T>(ObservableCollection<T> list)
+    private static void RemoveNulls<T>(IList<T> list)
         where T : class
     {
         for (var i = list.Count - 1; i >= 0; i--)
@@ -405,6 +409,150 @@ public static class ProjectSerializer
         && !string.IsNullOrWhiteSpace(value.GetString())
             ? value.GetString()
             : null;
+
+    private static void SanitizeAnalysis(InstallerAnalysis analysis)
+    {
+        analysis.FileName ??= string.Empty;
+        analysis.ProductName ??= string.Empty;
+        analysis.ProductVersion ??= string.Empty;
+        analysis.Manufacturer ??= string.Empty;
+        analysis.Architecture ??= string.Empty;
+        analysis.Language ??= string.Empty;
+        analysis.ProductCode ??= string.Empty;
+        analysis.UpgradeCode ??= string.Empty;
+        analysis.PackageCode ??= string.Empty;
+        analysis.AllUsers ??= string.Empty;
+        if (analysis.PatchTargets is not null)
+        {
+            RemoveNulls(analysis.PatchTargets);
+        }
+
+        analysis.FileDescription ??= string.Empty;
+        analysis.FileVersion ??= string.Empty;
+        analysis.CompanyName ??= string.Empty;
+        analysis.PackageIdentityName ??= string.Empty;
+        analysis.PackagePublisher ??= string.Empty;
+        analysis.SilentInstallArgs ??= string.Empty;
+        analysis.SilentUninstallArgs ??= string.Empty;
+        analysis.KnownApp ??= string.Empty;
+        analysis.KnownUninstallType ??= string.Empty;
+
+        analysis.Notes ??= [];
+        RemoveNulls(analysis.Notes);
+        analysis.Evidence ??= [];
+        RemoveNulls(analysis.Evidence);
+        analysis.MentionedSwitches ??= [];
+        RemoveNulls(analysis.MentionedSwitches);
+        if (analysis.ShortcutPrograms is not null)
+        {
+            RemoveNulls(analysis.ShortcutPrograms);
+        }
+
+        analysis.SwitchCandidates ??= [];
+        RemoveNulls(analysis.SwitchCandidates);
+        foreach (var candidate in analysis.SwitchCandidates)
+        {
+            candidate.Label ??= string.Empty;
+            candidate.Install ??= string.Empty;
+            candidate.Uninstall ??= string.Empty;
+            candidate.Reason ??= string.Empty;
+        }
+
+        analysis.Properties ??= new(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in analysis.Properties.Keys.ToList())
+        {
+            analysis.Properties[key] ??= string.Empty;
+        }
+
+        if (analysis.Winget is { } winget)
+        {
+            winget.Id ??= string.Empty;
+            winget.Version ??= string.Empty;
+            winget.InstallerType ??= string.Empty;
+            winget.Scope ??= string.Empty;
+            winget.Silent ??= string.Empty;
+            winget.ManifestUrl ??= string.Empty;
+            winget.Problem ??= string.Empty;
+            winget.ProductCode ??= string.Empty;
+            winget.EntryInstallerType ??= string.Empty;
+            winget.DisplayName ??= string.Empty;
+            winget.DisplayVersion ??= string.Empty;
+            winget.Publisher ??= string.Empty;
+        }
+
+        if (analysis.Help is { } help)
+        {
+            help.Argument ??= string.Empty;
+            help.Text ??= string.Empty;
+            help.Problem ??= string.Empty;
+            help.Switches ??= [];
+            RemoveNulls(help.Switches);
+        }
+
+        if (analysis.Options is { } options)
+        {
+            options.Problem ??= string.Empty;
+            options.SwitchesFrom ??= string.Empty;
+            options.FilesRead ??= [];
+            RemoveNulls(options.FilesRead);
+            options.Switches ??= [];
+            RemoveNulls(options.Switches);
+            options.Options ??= [];
+            RemoveNulls(options.Options);
+            foreach (var opt in options.Options)
+            {
+                opt.Name ??= string.Empty;
+                opt.Prefix ??= string.Empty;
+                opt.Label ??= string.Empty;
+                opt.Description ??= string.Empty;
+                opt.Default ??= string.Empty;
+                opt.Example ??= string.Empty;
+                opt.FoundIn ??= [];
+                RemoveNulls(opt.FoundIn);
+                opt.Choices ??= [];
+                RemoveNulls(opt.Choices);
+                foreach (var choice in opt.Choices)
+                {
+                    choice.Value ??= string.Empty;
+                    choice.Label ??= string.Empty;
+                }
+            }
+
+            options.Msis ??= [];
+            RemoveNulls(options.Msis);
+            foreach (var msi in options.Msis)
+            {
+                msi.File ??= string.Empty;
+                msi.ProductName ??= string.Empty;
+                msi.ProductVersion ??= string.Empty;
+                msi.Manufacturer ??= string.Empty;
+                msi.ProductCode ??= string.Empty;
+                msi.UpgradeCode ??= string.Empty;
+            }
+        }
+
+        if (analysis.InstalledApp is { } installed)
+        {
+            installed.Key ??= string.Empty;
+            installed.DisplayName ??= string.Empty;
+            installed.DisplayVersion ??= string.Empty;
+            installed.Publisher ??= string.Empty;
+            installed.InstallLocation ??= string.Empty;
+            installed.MainFile ??= string.Empty;
+            installed.MainFileVersion ??= string.Empty;
+            installed.ProductCode ??= string.Empty;
+        }
+
+        if (analysis.Entry is { } entry)
+        {
+            entry.Key ??= string.Empty;
+            entry.DisplayName ??= string.Empty;
+            entry.DisplayVersion ??= string.Empty;
+            entry.Publisher ??= string.Empty;
+            entry.Scope ??= string.Empty;
+            entry.Source ??= string.Empty;
+        }
+    }
 
     public static string MakeRelative(string baseDir, string path)
     {

@@ -1589,7 +1589,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task<bool> OpenSessionAsync(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
-        if (!await ConfirmCloseCurrentSessionAsync())
+        if (_disposed || !await ConfirmCloseCurrentSessionAsync() || _disposed)
         {
             return false;
         }
@@ -1602,6 +1602,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>Replaces the open project without asking.</summary>
     public void OpenSession(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         DisposeSessionPages();
         Session = new ProjectSession(
             project,
@@ -1925,7 +1930,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task CreateRemediationFromInstallerAsync(string path)
     {
-        if (_isOpeningProject)
+        if (_isOpeningProject || _disposed)
         {
             return;
         }
@@ -1935,14 +1940,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var project = await Task.Run(() => ProjectFactory.CreateForRemovalFromInstaller(path, Settings.Author, Settings.Company));
-            if (await OpenSessionAsync(project, null))
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (await OpenSessionAsync(project, null) && !_disposed)
             {
                 _remediationInstaller?.StartChecks();
             }
         }
         catch (Exception ex)
         {
-            await Dialogs.AskAsync("Couldn't read the installer", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+            if (!_disposed)
+            {
+                await Dialogs.AskAsync("Couldn't read the installer", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+            }
         }
         finally
         {
@@ -1953,7 +1966,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task NewRemediation()
     {
-        if (_isOpeningProject)
+        if (_isOpeningProject || _disposed)
         {
             return;
         }
@@ -2003,7 +2016,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task CreateFromInstallerAsync(string path)
     {
-        if (_isOpeningProject)
+        if (_isOpeningProject || _disposed)
         {
             return;
         }
@@ -2013,7 +2026,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var (proceed, template) = await Templates.ChosenAsync();
-            if (!proceed)
+            if (!proceed || _disposed)
             {
                 return;
             }
@@ -2021,10 +2034,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             // The installer's own details come first, then the defaults in Settings, then the template. The template is
             // only ever used here: opening, updating or rebuilding a project never applies one.
             var project = await Task.Run(() => ProjectFactory.CreateFromInstaller(path, Settings.Author, Settings.Company));
+            if (_disposed)
+            {
+                return;
+            }
+
             Settings.ApplyToNewPackage(project);
             project.Toolkit.Version = SettingsPage.DefaultToolkit?.Version ?? string.Empty;
             var leftOut = template?.ApplyTo(project, Templates.ToolkitVersion);
-            if (await OpenSessionAsync(project, null))
+            if (await OpenSessionAsync(project, null) && !_disposed)
             {
                 _installerHub?.Installer.StartChecks();
                 if (template is not null)
@@ -2037,7 +2055,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            await Dialogs.AskAsync("Couldn't read the installer", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+            if (!_disposed)
+            {
+                await Dialogs.AskAsync("Couldn't read the installer", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+            }
         }
         finally
         {
@@ -2057,7 +2078,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task OpenProjectAsync(string path)
     {
-        if (_isOpeningProject)
+        if (_isOpeningProject || _disposed)
         {
             return;
         }
@@ -2066,17 +2087,52 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         using var _ = Home.EnterBusy();
         try
         {
-            // Opening the current project from Recent may save it in this dialog.
-            if (await ConfirmCloseCurrentSessionAsync())
+            var sameAsCurrent = Session?.FilePath is { } current
+                && string.Equals(Path.GetFullPath(current), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+
+            // Opening the current project from Recent may save it in this dialog before reloading from disk.
+            if (sameAsCurrent && !await ConfirmCloseCurrentSessionAsync())
             {
-                var project = await Task.Run(() => ProjectSerializer.Load(path));
+                return;
+            }
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            var project = await Task.Run(() => ProjectSerializer.Load(path));
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (sameAsCurrent)
+            {
+                if (Session is not null && (HasActiveBuild || Session.IsDirty) && !await ConfirmCloseCurrentSessionAsync())
+                {
+                    return;
+                }
+
+                if (_disposed)
+                {
+                    return;
+                }
+
                 OpenSession(project, path);
                 ReturnToProject();
+            }
+            else
+            {
+                await OpenSessionAsync(project, path);
             }
         }
         catch (Exception ex)
         {
-            await Dialogs.AskAsync("Couldn't open the project", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+            if (!_disposed)
+            {
+                await Dialogs.AskAsync("Couldn't open the project", $"{Path.GetFileName(path)}: {ex.Message}", "OK");
+            }
         }
         finally
         {
@@ -2096,7 +2152,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task ImportPackageAsync(string path)
     {
-        if (_isOpeningProject)
+        if (_isOpeningProject || _disposed)
         {
             return;
         }
@@ -2106,6 +2162,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var result = await Task.Run(() => Directory.Exists(path) ? ScriptImporter.ImportFolder(path) : ScriptImporter.ImportFile(path));
+            if (_disposed)
+            {
+                return;
+            }
+
             if (!result.Success)
             {
                 var reason = result.Messages.FirstOrDefault()?.Message ?? "The script couldn't be read.";
@@ -2114,7 +2175,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             result.Project.App.ScriptAuthor = string.IsNullOrWhiteSpace(result.Project.App.ScriptAuthor) ? Settings.Author : result.Project.App.ScriptAuthor;
-            if (await OpenSessionAsync(result.Project, null, result.StepsToReview))
+            if (await OpenSessionAsync(result.Project, null, result.StepsToReview) && !_disposed)
             {
                 if (_deploymentHub is not null)
                 {
@@ -2130,7 +2191,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            await Dialogs.AskAsync("Couldn't import the package", ex.Message, "OK");
+            if (!_disposed)
+            {
+                await Dialogs.AskAsync("Couldn't import the package", ex.Message, "OK");
+            }
         }
         finally
         {
@@ -2310,7 +2374,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task CloseProject()
     {
-        if (!await ConfirmCloseCurrentSessionAsync())
+        if (_isOpeningProject || _disposed || !await ConfirmCloseCurrentSessionAsync() || _isOpeningProject || _disposed)
         {
             return;
         }

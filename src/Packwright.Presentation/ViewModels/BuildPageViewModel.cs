@@ -921,18 +921,28 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     private async Task SaveAndBuildCleanupAsync(int added)
     {
-        // Saving shows its own message, so what the test found comes after it.
-        if (!await _main.SaveAsync() || _disposed || !_main.IsActiveSession(_session))
+        try
         {
-            return;
-        }
+            // Saving shows its own message, so what the test found comes after it.
+            if (!await _main.SaveAsync() || _disposed || !_main.IsActiveSession(_session))
+            {
+                return;
+            }
 
-        var next = OutputPath is { } output && PackageInUseException.IsInUse(output)
-            ? ". Building again once Windows Sandbox has closed." : " and building again.";
-        _main.ShowToast((added == 1
-            ? "The test found 1 leftover. Added it to the uninstall's cleanup"
-            : $"The test found {added} leftovers. Added them to the uninstall's cleanup") + next);
-        await BuildCleanupAsync();
+            var prefix = added == 1
+                ? "The test found 1 leftover. Added it to the uninstall's cleanup"
+                : $"The test found {added} leftovers. Added them to the uninstall's cleanup";
+            _main.ShowToast(prefix + " and building again.");
+            await BuildCleanupAsync();
+            if (!_disposed && _main.IsActiveSession(_session) && IsWaitingForSandbox)
+            {
+                _main.ShowToast(prefix + ". Building again once Windows Sandbox has closed.");
+            }
+        }
+        catch (Exception)
+        {
+            // Fire-and-forget cleanup flow must not surface unobserved task exceptions.
+        }
     }
 
     private async Task BuildCleanupAsync()
@@ -970,6 +980,15 @@ public sealed partial class BuildPageViewModel : PageViewModel
                 return;
             }
         }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            IsWaitingForSandbox = false;
+            return;
+        }
+        catch (Exception)
+        {
+            return;
+        }
         finally
         {
             _checkingSandbox = false;
@@ -991,7 +1010,14 @@ public sealed partial class BuildPageViewModel : PageViewModel
         IsWaitingForSandbox = false;
         if (!over)
         {
-            await BuildCleanupAsync();
+            try
+            {
+                await BuildCleanupAsync();
+            }
+            catch (Exception)
+            {
+                // Timer callback must not leave an unobserved faulted task.
+            }
         }
     }
 

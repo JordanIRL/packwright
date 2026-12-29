@@ -265,7 +265,7 @@ public sealed class Cabinet
             var targets = group.OrderBy(f => f.Offset).ToList();
             var end = targets.Max(f => f.Offset + f.Size);
             var folderEnd = Files.Where(f => f.Folder == group.Key).Max(f => f.Offset + f.Size);
-            var open_ = new Dictionary<CabinetEntry, Stream>();
+            var open_ = new Dictionary<CabinetEntry, Stream>(ReferenceEqualityComparer.Instance);
             var next = 0;
             var position = 0L;
             var lastReport = 0L;
@@ -276,6 +276,11 @@ public sealed class Cabinet
                 var stop = position + data.Length;
                 while (next < targets.Count && targets[next].Offset < stop)
                 {
+                    if (open_.Count >= 64)
+                    {
+                        throw new CompressedDataException("The cabinet has too many overlapping files.");
+                    }
+
                     var t = targets[next];
                     open_[t] = open(t);
                     next++;

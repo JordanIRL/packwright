@@ -86,6 +86,11 @@ public static class PackageWorkflow
             TestStep(built, test),
         ];
 
+        if (errors.FirstOrDefault(e => e.Area == IssueArea.Signing) is { } signingError)
+        {
+            steps.Insert(steps.Count - 2, new GuideStep("signing", "Script signing", signingError.Message, GuideState.Attention, "Fix", signingError));
+        }
+
         var stage = errors.Count > 0 ? WorkflowStage.SettingUp
             : test is { Failed: 0 } ? WorkflowStage.Tested
             : built ? WorkflowStage.Built

@@ -94,12 +94,12 @@ public static partial class InstallerContents
                     continue;
                 }
 
-                var wanted = new HashSet<CabinetEntry>(picks);
+                var wanted = new HashSet<CabinetEntry>(picks, ReferenceEqualityComparer.Instance);
                 cab.Extract(
                     wanted.Contains,
                     entry => Kind(entry) == FileKind.Msi
                         ? CreateTempFile(tempFolder)
-                        : new MemoryStream((int)Math.Min(entry.Size, int.MaxValue)),
+                        : new MemoryStream((int)Math.Min(Math.Max(0, entry.Size), 64 << 10)),
                     (entry, s) =>
                     {
                         try

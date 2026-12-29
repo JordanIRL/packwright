@@ -530,6 +530,11 @@ public static class ProjectValidator
                 issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"{type} welcome dialog has deferral restricted to open apps while deferral is turned off."));
             }
 
+            if (o.DeferDays is { } deferDays && (!double.IsFinite(deferDays) || deferDays <= 0 || deferDays > 3650))
+            {
+                issues.Add(new(IssueSeverity.Error, IssueArea.Experience, $"{type} deferral days must be between 0 and 3650."));
+            }
+
             if (o.DeferDeadline is { } deadline && deadline < DateTime.Now)
             {
                 issues.Add(new(IssueSeverity.Warning, IssueArea.Experience, $"{type} deferral deadline {deadline:d} is in the past, so users can't defer."));

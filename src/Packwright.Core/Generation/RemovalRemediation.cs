@@ -398,6 +398,10 @@ public static class RemovalRemediation
                     {
                         $inProfile = @($copies | Where-Object { $_.Hive -and $_.Hive.Sid -eq $hive.Sid })
                         $onlyCleanup = !$inProfile.Count
+                        if ($hive.Root -and !$hive.Loaded -and $hive.HiveFile -and !(Test-Path -LiteralPath $hive.Root -ErrorAction SilentlyContinue))
+                        {
+                            $hive.Root = $null
+                        }
                         $hasProfileLeftover = if ($hive.Root)
                         {
                             Test-ProfileLeftover $hive
@@ -782,7 +786,7 @@ public static class RemovalRemediation
             foreach (var rule in plan.Names)
             {
                 var arguments = rule.Arguments is null ? "$null" : Lit(Ps.UnescapeVariables(rule.Arguments));
-                s.Line($"    @{{ Pattern = {Lit(rule.Pattern)}; Publisher = {Lit(rule.Publisher)}; Type = {Lit(rule.Type)}; Arguments = {arguments}; AdditionalArguments = {Lit(Ps.UnescapeVariables(rule.AdditionalArguments))} }}");
+                s.Line($"    @{{ Pattern = {Lit(rule.Pattern)}; Publisher = {Lit(rule.Publisher)}; Type = {Lit(rule.Type)}; Arguments = {arguments}; AdditionalArguments = {Lit(Ps.UnescapeVariables(rule.AdditionalArguments))}; MsiAdditionalArguments = {Lit(Ps.UnescapeVariables(rule.MsiAdditionalArguments))} }}");
             }
 
             s.Line(")");
@@ -1266,13 +1270,13 @@ public static class RemovalRemediation
                         if (!(Test-Path -LiteralPath $profilePath -PathType Container -ErrorAction Stop)) { continue }
 
                         $liveRoot = "Registry::HKEY_USERS\$sid"
+                        $hiveFile = Join-Path -Path $profilePath -ChildPath 'NTUSER.DAT'
                         if (Test-Path -LiteralPath $liveRoot -ErrorAction Stop)
                         {
-                            [pscustomobject]@{ Sid = $sid; ProfilePath = $profilePath; Root = $liveRoot; HiveFile = $null; Loaded = $false; MountName = $null; HasLeftovers = $false }
+                            [pscustomobject]@{ Sid = $sid; ProfilePath = $profilePath; Root = $liveRoot; HiveFile = $hiveFile; Loaded = $false; MountName = $null; HasLeftovers = $false }
                         }
                         else
                         {
-                            $hiveFile = Join-Path -Path $profilePath -ChildPath 'NTUSER.DAT'
                             if (!(Test-Path -LiteralPath $hiveFile -PathType Leaf -ErrorAction Stop))
                             {
                                 if ($canLog) { Write-Log "Skipped profile $sid because NTUSER.DAT is missing in $profilePath." }
@@ -1529,6 +1533,11 @@ public static class RemovalRemediation
                 $hive = $place.Hive
                 $root = $place.Root
                 $mountedHere = $false
+                if ($hive -and $root -and !$hive.Loaded -and $hive.HiveFile -and !(Test-Path -LiteralPath $root -ErrorAction SilentlyContinue))
+                {
+                    $hive.Root = $null
+                    $root = $null
+                }
                 if ($hive -and !$root)
                 {
                     if (!(Mount-UserHive -Hive $hive)) { continue }
@@ -2154,7 +2163,26 @@ public static class RemovalRemediation
             elseif ($ProfileOwner) { throw 'A profile task cannot uninstall a machine installation.' }
 
             $additional = if ($Copy.Rule) { [string]$Copy.Rule.AdditionalArguments } else { '' }
-            $msiAdditional = if ($Copy.Rule -and $Copy.Rule.Type -ne 'EXE') { [string]$Copy.Rule.AdditionalArguments } else { '' }
+            if ($Copy.Hive -and $additional)
+            {
+                $additional = (@(Split-ArgumentTokens $additional | Where-Object { $_ -notmatch '(?i)^(?:/allusers|--system-level)$' }) -join ' ').Trim()
+            }
+            $msiAdditional = if ($Copy.Rule -and ($Copy.Rule -is [System.Collections.IDictionary]) -and $Copy.Rule.Contains('MsiAdditionalArguments'))
+            {
+                [string]$Copy.Rule['MsiAdditionalArguments']
+            }
+            elseif ($Copy.Rule -and $Copy.Rule.PSObject.Properties['MsiAdditionalArguments'])
+            {
+                [string]$Copy.Rule.MsiAdditionalArguments
+            }
+            elseif ($Copy.Rule -and $Copy.Rule.Type -ne 'EXE')
+            {
+                [string]$Copy.Rule.AdditionalArguments
+            }
+            else
+            {
+                ''
+            }
             if ($Copy.Msi -and $Copy.Code -match '^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$')
             {
                 return Start-Uninstaller -FilePath "$env:WINDIR\System32\msiexec.exe" -Arguments ("/x $($Copy.Code) /qn /norestart REBOOT=ReallySuppress $msiAdditional").Trim()
@@ -2179,9 +2207,22 @@ public static class RemovalRemediation
             }
             if ($Copy.Rule -and $Copy.Rule.Arguments)
             {
-                if ($Copy.BundleCachePath) { $candidates.Add([pscustomobject]@{ CommandLine = '"' + $Copy.BundleCachePath.Trim('"') + '"'; Mode = 'Replace' }) }
+                $ruleHasVerb = Test-HasUninstallVerb ([string]$Copy.Rule.Arguments)
+                if ($Copy.BundleCachePath)
+                {
+                    $bundleLine = '"' + $Copy.BundleCachePath.Trim('"') + '"'
+                    if ($ruleHasVerb)
+                    {
+                        $candidates.Add([pscustomobject]@{ CommandLine = $bundleLine; Mode = 'Replace' })
+                    }
+                    else
+                    {
+                        # WiX Burn bundles treat silent switches without /uninstall as install/repair.
+                        $candidates.Add([pscustomobject]@{ CommandLine = "$bundleLine /uninstall"; Mode = 'Merge' })
+                    }
+                }
                 $cache = Get-BundleFolder $Copy
-                if ($cache -and $bundleFile -match '^[^\\/:]+\.exe$') { $candidates.Add([pscustomobject]@{ CommandLine = '"' + $cache + '\' + $bundleFile + '"'; Mode = 'Replace' }) }
+                if ($cache -and $bundleFile -match '^[^\\/:]+\.exe$' -and $ruleHasVerb) { $candidates.Add([pscustomobject]@{ CommandLine = '"' + $cache + '\' + $bundleFile + '"'; Mode = 'Replace' }) }
             }
             $attempted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             $last = $null
@@ -2567,9 +2608,22 @@ public static class RemovalRemediation
                     }
                     foreach ($link in $links)
                     {
-                        try { $target = [System.String]$shell.CreateShortcut($link.FullName).TargetPath } catch { continue }
-                        if (!$target.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
                         if ($link.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                        $shortcut = $null
+                        try
+                        {
+                            $shortcut = $shell.CreateShortcut($link.FullName)
+                            $target = [System.String]$shortcut.TargetPath
+                        }
+                        catch { continue }
+                        finally
+                        {
+                            if ($shortcut -and [System.Runtime.InteropServices.Marshal]::IsComObject($shortcut))
+                            {
+                                try { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($shortcut) } catch { }
+                            }
+                        }
+                        if (!$target.StartsWith($Folder + '\', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
                         try
                         {
                             if ($link.Attributes -band [IO.FileAttributes]::ReadOnly)

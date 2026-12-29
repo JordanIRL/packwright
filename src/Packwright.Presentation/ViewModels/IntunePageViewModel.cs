@@ -773,10 +773,26 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public bool HasExportSigningText => ExportSigningText.Length > 0;
 
-    public string ExportButtonLabel => HasExportedRemediation ? "Export scripts again…" : "Export scripts…";
+    public bool UsesRemediationsFolder => _main.Settings.RemediationsRoot is not null;
+
+    public string ExportHelpText => UsesRemediationsFolder
+        ? "Writes Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt to your Remediations folder without needing PSAppDeployToolkit or a package build."
+        : "Writes Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt without needing PSAppDeployToolkit or a package build.";
+
+    public string ExportButtonLabel => HasExportedRemediation
+        ? (UsesRemediationsFolder ? "Export scripts again" : "Export scripts again…")
+        : (UsesRemediationsFolder ? "Export scripts" : "Export scripts…");
 
     public bool CanExportRemediation => !IsExportingRemediation && !IsPublishingRemediation && !IsReadingInstaller && !IsCheckingInstaller && RemovalCanFind
         && (!IsRemediationOnly || (!string.IsNullOrWhiteSpace(Project.App.Name) && _session.ErrorCount == 0));
+
+    internal void NotifyRemediationsFolderChanged()
+    {
+        OnPropertyChanged(nameof(UsesRemediationsFolder));
+        OnPropertyChanged(nameof(ExportHelpText));
+        OnPropertyChanged(nameof(ExportButtonLabel));
+        ExportRemediationToFolderCommand.NotifyCanExecuteChanged();
+    }
 
     partial void OnExportedRemediationPathChanged(string value) => RefreshExportState();
 
@@ -793,11 +809,14 @@ public sealed partial class IntunePageViewModel : PageViewModel
         OnPropertyChanged(nameof(HasExportedRemediation));
         OnPropertyChanged(nameof(ExportedMatchesCurrent));
         OnPropertyChanged(nameof(ExportedOutOfDate));
+        OnPropertyChanged(nameof(UsesRemediationsFolder));
+        OnPropertyChanged(nameof(ExportHelpText));
         OnPropertyChanged(nameof(ExportButtonLabel));
         OnPropertyChanged(nameof(ExportSigningText));
         OnPropertyChanged(nameof(HasExportSigningText));
         OnPropertyChanged(nameof(CanExportRemediation));
         ExportRemediationCommand.NotifyCanExecuteChanged();
+        ExportRemediationToFolderCommand.NotifyCanExecuteChanged();
         OpenExportedRemediationCommand.NotifyCanExecuteChanged();
         CopyRemediationPublishCommand.NotifyCanExecuteChanged();
         if (raisePublishing)
@@ -807,7 +826,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
     }
 
     [RelayCommand(CanExecute = nameof(CanExportRemediation))]
-    private async Task ExportRemediation()
+    private Task ExportRemediation() => ExportRemediationAsync(askForFolder: _main.Settings.RemediationsRoot is null);
+
+    [RelayCommand(CanExecute = nameof(CanExportRemediation))]
+    private Task ExportRemediationToFolder() => ExportRemediationAsync(askForFolder: true);
+
+    private async Task ExportRemediationAsync(bool askForFolder)
     {
         _main.RefreshSession(force: true);
         RefreshRemoval(readTest: true);
@@ -818,13 +842,37 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
         // Exporting again replaces the scripts and the record of publishing them.
         ImportManualRemediationResult(HasExportedRemediation ? ExportedRemediationPath : null);
-        var folder = await _main.Dialogs.PickFolderAsync("Choose where to export the removal remediation");
-        if (string.IsNullOrWhiteSpace(folder) || _disposed || !_main.IsActiveSession(_session))
+        string? folder;
+        if (askForFolder)
         {
-            return;
+            folder = await _main.Dialogs.PickFolderAsync("Choose where to export the removal remediation");
+            if (string.IsNullOrWhiteSpace(folder) || _disposed || !_main.IsActiveSession(_session))
+            {
+                return;
+            }
+        }
+        else
+        {
+            var root = _main.Settings.RemediationsRoot!;
+            if (root.Contains('\0') || !Path.IsPathFullyQualified(root))
+            {
+                ExportError = "Enter a full path for the Remediations folder in Settings, or use Export to another folder…";
+                return;
+            }
+
+            try
+            {
+                folder = RemediationLibrary.FolderFor(Path.GetFullPath(root), RemovalPlan.For(Project, _latestTest));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                ExportError = ex.Message;
+                return;
+            }
         }
 
-        if (RemovalRemediation.HasExistingFiles(folder)
+        if (askForFolder
+            && RemovalRemediation.HasExistingFiles(folder)
             && !string.Equals(
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
                 Path.TrimEndingDirectorySeparator(ExportedRemediationPath),
@@ -837,6 +885,17 @@ public sealed partial class IntunePageViewModel : PageViewModel
             {
                 return;
             }
+        }
+
+        // Capture any manual publish result sitting in the target folder before replacing its scripts.
+        if (Directory.Exists(folder)
+            && (string.IsNullOrEmpty(ExportedRemediationPath)
+                || !string.Equals(
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
+                    Path.TrimEndingDirectorySeparator(ExportedRemediationPath),
+                    StringComparison.OrdinalIgnoreCase)))
+        {
+            ImportManualRemediationResult(folder);
         }
 
         var snapshot = ProjectSerializer.Snapshot(Project);

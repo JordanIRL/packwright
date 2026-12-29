@@ -1500,12 +1500,13 @@ public sealed partial class BuildPageViewModel : PageViewModel
         ? $"Fix {PackageWorkflow.Plural(Errors.Count, "problem")} before building"
         : $"Review {PackageWorkflow.Plural(Warnings.Count, "warning")}";
 
-    /// <summary>The resolved output folder, or null when the project hasn't been saved and the folder is relative.</summary>
+    /// <summary>The resolved output folder, or null when the project hasn't been saved and no central folder is set.</summary>
     public string? OutputPath
     {
         get
         {
-            var folder = Project.Intune.OutputFolder.Trim();
+            var raw = Project.Intune.OutputFolder;
+            var folder = raw.Trim();
             if (folder.Length == 0)
             {
                 folder = "Output";
@@ -1523,13 +1524,24 @@ public sealed partial class BuildPageViewModel : PageViewModel
                     return Path.GetFullPath(folder);
                 }
 
-                return Project.ProjectDirectory is { } dir ? Path.GetFullPath(Path.Combine(dir, folder)) : null;
+                if (Project.ProjectDirectory is { } dir)
+                {
+                    return Path.GetFullPath(Path.Combine(dir, folder));
+                }
+
+                return ProjectSession.IsDefaultOutputMarker(raw) ? _main.PlannedOutputPath(Project) : null;
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
                 return null;
             }
         }
+    }
+
+    internal void NotifyOutputDefaultsChanged()
+    {
+        OnPropertyChanged(nameof(OutputPath));
+        OnPropertyChanged(nameof(OutputDisplay));
     }
 
     public string OutputDisplay => OutputPath ?? "Output folder beside your project";

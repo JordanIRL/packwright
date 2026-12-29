@@ -897,7 +897,127 @@ public sealed partial class SettingsPageViewModel : PageViewModel
         OnPropertyChanged(nameof(UpdateIntuneAutomatically));
     }
 
-    // ------------------------------------------------------------------ remediations folder
+    // ------------------------------------------------------------------ central folders
+
+    /// <summary>Saves new projects here automatically without asking. Empty asks where to save each time.</summary>
+    public string ProjectsFolder
+    {
+        get => _main.Settings.ProjectsFolder ?? string.Empty;
+        set
+        {
+            var normalized = (value ?? string.Empty).Trim();
+            if ((_main.Settings.ProjectsFolder ?? string.Empty) == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.ProjectsFolder = normalized;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasProjectsFolder));
+            OpenProjectsFolderCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    public bool HasProjectsFolder => _main.Settings.ProjectsRoot is not null;
+
+    [RelayCommand]
+    private async Task BrowseProjectsFolder()
+    {
+        var folder = await _main.Dialogs.PickFolderAsync("Choose where to save Packwright projects");
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            ProjectsFolder = folder;
+        }
+    }
+
+    [RelayCommand]
+    private void UseDefaultProjectsFolder() => ProjectsFolder = AppSettings.DefaultProjectsFolder;
+
+    [RelayCommand(CanExecute = nameof(HasProjectsFolder))]
+    private void OpenProjectsFolder()
+    {
+        if (_main.Settings.ProjectsRoot is not { } root)
+        {
+            return;
+        }
+
+        if (!Path.IsPathFullyQualified(root))
+        {
+            _main.ShowToast("Enter a full path for the projects folder.");
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(root);
+            Shell.OpenFolder(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            _main.ShowToast($"Couldn't open the projects folder: {ex.Message}");
+        }
+    }
+
+    /// <summary>Default folder for package build outputs, one subfolder per project. Empty keeps outputs beside each project.</summary>
+    public string OutputsFolder
+    {
+        get => _main.Settings.OutputsFolder ?? string.Empty;
+        set
+        {
+            var normalized = (value ?? string.Empty).Trim();
+            if ((_main.Settings.OutputsFolder ?? string.Empty) == normalized)
+            {
+                return;
+            }
+
+            _main.Settings.OutputsFolder = normalized;
+            _main.Settings.Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasOutputsFolder));
+            OpenOutputsFolderCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    public bool HasOutputsFolder => _main.Settings.OutputsRoot is not null;
+
+    [RelayCommand]
+    private async Task BrowseOutputsFolder()
+    {
+        var folder = await _main.Dialogs.PickFolderAsync("Choose where to put package build outputs");
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            OutputsFolder = folder;
+        }
+    }
+
+    [RelayCommand]
+    private void UseDefaultOutputsFolder() => OutputsFolder = AppSettings.DefaultOutputsFolder;
+
+    [RelayCommand(CanExecute = nameof(HasOutputsFolder))]
+    private void OpenOutputsFolder()
+    {
+        if (_main.Settings.OutputsRoot is not { } root)
+        {
+            return;
+        }
+
+        if (!Path.IsPathFullyQualified(root))
+        {
+            _main.ShowToast("Enter a full path for the outputs folder.");
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(root);
+            Shell.OpenFolder(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            _main.ShowToast($"Couldn't open the outputs folder: {ex.Message}");
+        }
+    }
 
     /// <summary>Keeps the latest removal remediation of every app here, one folder per app. Empty keeps none.</summary>
     public string RemediationsFolder
@@ -939,6 +1059,12 @@ public sealed partial class SettingsPageViewModel : PageViewModel
     {
         if (_main.Settings.RemediationsRoot is not { } root)
         {
+            return;
+        }
+
+        if (!Path.IsPathFullyQualified(root))
+        {
+            _main.ShowToast("Enter a full path for the remediations folder.");
             return;
         }
 

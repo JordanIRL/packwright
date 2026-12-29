@@ -677,7 +677,7 @@
                                 <StackPanel Spacing="3">
                                     <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Export remediation scripts" />
                                     <TextBlock Style="{StaticResource HelpTextStyle}" Margin="0"
-                                               Text="Writes Detect.ps1, Remediate.ps1, Publish-Remediation.ps1 and README.txt without needing PSAppDeployToolkit or a package build." />
+                                               Text="{x:Bind Vm.ExportHelpText, Mode=OneWay}" />
                                 </StackPanel>
                                 <c:StatusBadge Grid.Column="1" Text="Exported" Tone="Success" VerticalAlignment="Top"
                                                Visibility="{x:Bind local:Bind.Visible(Vm.ExportedMatchesCurrent), Mode=OneWay}" />
@@ -692,6 +692,9 @@
                                         <TextBlock Text="{x:Bind Vm.ExportButtonLabel, Mode=OneWay}" />
                                     </StackPanel>
                                 </Button>
+                                <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.ExportRemediationToFolderCommand}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.UsesRemediationsFolder), Mode=OneWay}"
+                                        AutomationProperties.Name="Export to another folder…" Content="Export to another folder…" />
                                 <Button Command="{x:Bind Vm.OpenExportedRemediationCommand}"
                                         Visibility="{x:Bind local:Bind.Visible(Vm.HasExportedRemediation), Mode=OneWay}" AutomationProperties.Name="Open folder">
                                     <StackPanel Orientation="Horizontal" Spacing="7">

@@ -709,6 +709,10 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         return node.ToJsonString();
     }
 
+    /// <summary>True when <paramref name="folder"/> is the untouched default output marker of a new project.</summary>
+    public static bool IsDefaultOutputMarker(string? folder) =>
+        string.IsNullOrWhiteSpace(folder) || string.Equals(folder.Trim(), "Output", StringComparison.OrdinalIgnoreCase);
+
     // Two projects saved side by side must not replace each other's Package folders.
     // Keep a legacy "Output" destination on ordinary saves. A copy gets its own folder.
     public static string DefaultOutput(string projectPath)
@@ -717,13 +721,111 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         return Path.Combine("Output", name.Length == 0 ? "Package" : name);
     }
 
-    public void Save(string path)
+    /// <summary>
+    /// The default output destination for <paramref name="projectPath"/>: a subfolder inside
+    /// <paramref name="outputsRoot"/> when a central outputs folder is set, or <c>Output\&lt;Name&gt;</c> beside the
+    /// project otherwise.
+    /// </summary>
+    public static string DefaultOutput(string projectPath, string? outputsRoot)
+    {
+        var name = Path.GetFileNameWithoutExtension(projectPath).TrimEnd(' ', '.');
+        var stem = name.Length == 0 ? "Package" : name;
+        if (string.IsNullOrWhiteSpace(outputsRoot))
+        {
+            return Path.Combine("Output", stem);
+        }
+
+        var root = outputsRoot.Trim();
+        if (root.Contains('\0') || !Path.IsPathFullyQualified(root))
+        {
+            return Path.Combine("Output", stem);
+        }
+
+        try
+        {
+            var fullTarget = Path.GetFullPath(Path.Combine(root, stem));
+            var projectDir = Path.GetDirectoryName(Path.GetFullPath(projectPath));
+            return projectDir is not null ? ProjectSerializer.MakeRelative(projectDir, fullTarget) : fullTarget;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Path.Combine("Output", stem);
+        }
+    }
+
+    /// <summary>The full path where <see cref="DefaultOutput(string, string?)"/> puts the build.</summary>
+    public static string? DefaultOutputPath(string projectPath, string? outputsRoot)
+    {
+        var output = DefaultOutput(projectPath, outputsRoot);
+        try
+        {
+            if (Path.IsPathRooted(output))
+            {
+                return Path.GetFullPath(output);
+            }
+
+            var dir = Path.GetDirectoryName(Path.GetFullPath(projectPath));
+            return dir is not null ? Path.GetFullPath(Path.Combine(dir, output)) : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsDefaultOutput(string folder, string? currentFilePath, string? outputsRoot)
+    {
+        if (IsDefaultOutputMarker(folder))
+        {
+            return true;
+        }
+
+        if (currentFilePath is null)
+        {
+            return false;
+        }
+
+        if (SameOutput(folder, currentFilePath, DefaultOutput(currentFilePath)))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(outputsRoot)
+            && SameOutput(folder, currentFilePath, DefaultOutput(currentFilePath, outputsRoot));
+    }
+
+    private static bool SameOutput(string folder, string projectPath, string candidate)
+    {
+        if (string.Equals(folder.Trim(), candidate.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(projectPath));
+            if (dir is null)
+            {
+                return false;
+            }
+
+            var resolvedFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.IsPathRooted(folder) ? folder : Path.Combine(dir, folder)));
+            var resolvedCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.IsPathRooted(candidate) ? candidate : Path.Combine(dir, candidate)));
+            return string.Equals(resolvedFolder, resolvedCandidate, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    public void Save(string path, string? outputsRoot = null)
     {
         var folder = Project.Intune.OutputFolder;
         var newFile = FilePath is null || !string.Equals(FilePath, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
-        if (newFile && (folder == "Output" || (FilePath is not null && folder == DefaultOutput(FilePath))))
+        if (newFile && IsDefaultOutput(folder, FilePath, outputsRoot))
         {
-            Project.Intune.OutputFolder = DefaultOutput(path);
+            Project.Intune.OutputFolder = DefaultOutput(path, outputsRoot);
         }
 
         try

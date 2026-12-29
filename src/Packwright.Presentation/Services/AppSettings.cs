@@ -68,6 +68,32 @@ public sealed class AppSettings
     public string DefaultTemplateId { get; set; } = string.Empty;
 
     /// <summary>
+    /// Saves new projects here automatically without asking where to put them. Empty asks each time. The app's own
+    /// settings start with <see cref="DefaultProjectsFolder"/>.
+    /// </summary>
+    public string? ProjectsFolder { get; set; }
+
+    public static string DefaultProjectsFolder =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Packwright", "Projects");
+
+    /// <summary>The projects folder in use, or null when Packwright asks where to save each new project.</summary>
+    [JsonIgnore]
+    public string? ProjectsRoot => string.IsNullOrWhiteSpace(ProjectsFolder) ? null : ProjectsFolder.Trim();
+
+    /// <summary>
+    /// Default folder for package build outputs, one folder per project. Empty keeps outputs beside each project in
+    /// Output\&lt;Project&gt;. The app's own settings start with <see cref="DefaultOutputsFolder"/>.
+    /// </summary>
+    public string? OutputsFolder { get; set; }
+
+    public static string DefaultOutputsFolder =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Packwright", "Outputs");
+
+    /// <summary>The build outputs folder in use, or null when outputs stay beside each project.</summary>
+    [JsonIgnore]
+    public string? OutputsRoot => string.IsNullOrWhiteSpace(OutputsFolder) ? null : OutputsFolder.Trim();
+
+    /// <summary>
     /// Keeps the latest removal remediation of every app here, one folder per app. Empty keeps none. The app's own
     /// settings start with <see cref="DefaultRemediationsFolder"/>.
     /// </summary>
@@ -202,12 +228,14 @@ public sealed class AppSettings
     public static AppSettings Load(string? folder = null) => LoadFrom(string.IsNullOrWhiteSpace(folder) ? Folder : folder);
 
     /// <summary>
-    /// The settings the app starts with. Only these have a remediations folder until someone clears it, so tests never
-    /// write to Documents.
+    /// The settings the app starts with. Only these start with central folders in Documents until someone clears them,
+    /// so tests never write to Documents.
     /// </summary>
     public static AppSettings LoadForApp(string folder)
     {
         var settings = LoadFrom(folder);
+        settings.ProjectsFolder ??= DefaultProjectsFolder;
+        settings.OutputsFolder ??= DefaultOutputsFolder;
         settings.RemediationsFolder ??= DefaultRemediationsFolder;
         return settings;
     }

@@ -123,6 +123,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _intuneHub?.Intune.RaiseRemediationPublishing();
             _remediationPage?.RaiseRemediationPublishing();
         }
+        else if (e.PropertyName is nameof(SettingsPage.ProjectsFolder) or nameof(SettingsPage.OutputsFolder))
+        {
+            _buildPage?.NotifyOutputDefaultsChanged();
+            _overviewPage?.Refresh();
+        }
+        else if (e.PropertyName == nameof(SettingsPage.RemediationsFolder))
+        {
+            _intuneHub?.Intune.NotifyRemediationsFolderChanged();
+            _remediationPage?.NotifyRemediationsFolderChanged();
+            RefreshWorkspaceHeader();
+        }
         else if (e.PropertyName == nameof(SettingsPage.HasExtensions))
         {
             if (Session is not null)
@@ -811,7 +822,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
             }
 
-            RemediationLibrary.Save(root, folder, plan, s.FilePath, s.Project.Publishing.Remediations);
+            if (RemediationLibrary.Save(root, folder, plan, s.FilePath, s.Project.Publishing.Remediations) is null)
+            {
+                RemediationLibrary.UpdateRecord(root, folder, plan, s.FilePath, s.Project.Publishing.Remediations);
+            }
+
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -2104,6 +2119,98 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    internal static string SuggestedProjectStem(PackageProject project)
+    {
+        var fallback = project.RemediationOnly ? "RemovalRemediation" : "Package";
+        var raw = string.IsNullOrWhiteSpace(project.App.NameWithVersion) ? fallback : project.App.NameWithVersion;
+        var safe = PackageBuilder.SafeFileName(raw);
+        return safe.Length > 0 ? safe : fallback;
+    }
+
+    private static bool HasExistingBuildOutput(string folder) =>
+        Directory.Exists(Path.Combine(folder, "Package"))
+        || Directory.Exists(Path.Combine(folder, "Intune"))
+        || Directory.Exists(Path.Combine(folder, "Sandbox"))
+        || Directory.Exists(Path.Combine(folder, Core.Generation.RemovalRemediation.FolderName));
+
+    /// <summary>
+    /// Chooses a free .pwproj path inside <see cref="AppSettings.ProjectsRoot"/> so new projects save without
+    /// overwriting an earlier project or its build output.
+    /// </summary>
+    internal bool TryResolveAutomaticProjectPath(PackageProject project, out string path, out string? error)
+    {
+        path = string.Empty;
+        error = null;
+        if (Settings.ProjectsRoot is not { } rawRoot)
+        {
+            return false;
+        }
+
+        if (rawRoot.Contains('\0') || !Path.IsPathFullyQualified(rawRoot))
+        {
+            error = "Your changes are still open. Enter a full path for the Projects folder in Settings, or use Save As to choose another location.";
+            return false;
+        }
+
+        string fullRoot;
+        try
+        {
+            fullRoot = Path.GetFullPath(rawRoot);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            error = $"Your changes are still open. Check the Projects folder in Settings or use Save As to choose another location.\n\n{ex.Message}";
+            return false;
+        }
+
+        var stem = SuggestedProjectStem(project);
+        var usesDefaultOutput = !project.RemediationOnly && ProjectSession.IsDefaultOutputMarker(project.Intune.OutputFolder);
+        for (var index = 1; ; index++)
+        {
+            var candidateStem = index == 1 ? stem : $"{stem} ({index})";
+            var candidatePath = Path.Combine(fullRoot, candidateStem + ProjectSerializer.Extension);
+            if (File.Exists(candidatePath) || Directory.Exists(candidatePath))
+            {
+                continue;
+            }
+
+            if (usesDefaultOutput)
+            {
+                var candidateOutput = ProjectSession.DefaultOutputPath(candidatePath, Settings.OutputsRoot);
+                if (candidateOutput is not null && HasExistingBuildOutput(candidateOutput))
+                {
+                    continue;
+                }
+            }
+
+            path = candidatePath;
+            return true;
+        }
+    }
+
+    /// <summary>Where a new, unsaved project's build output will go when central folders are configured in Settings.</summary>
+    internal string? PlannedOutputPath(PackageProject project)
+    {
+        if (Settings.ProjectsRoot is not null && TryResolveAutomaticProjectPath(project, out var autoPath, out _))
+        {
+            return ProjectSession.DefaultOutputPath(autoPath, Settings.OutputsRoot);
+        }
+
+        if (Settings.OutputsRoot is { } rawOutputs && !rawOutputs.Contains('\0') && Path.IsPathFullyQualified(rawOutputs))
+        {
+            try
+            {
+                return Path.GetFullPath(Path.Combine(rawOutputs, SuggestedProjectStem(project)));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
     [RelayCommand]
     public async Task<bool> SaveAsync()
     {
@@ -2114,6 +2221,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (s.FilePath is null)
         {
+            if (Settings.ProjectsRoot is not null)
+            {
+                if (!TryResolveAutomaticProjectPath(s.Project, out var autoPath, out var pathError))
+                {
+                    await Dialogs.AskAsync("Couldn't save the project", pathError!, "OK");
+                    return false;
+                }
+
+                return await SaveToAsync(s, autoPath);
+            }
+
             return await SaveAsAsync();
         }
 
@@ -2128,8 +2246,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        var fallbackName = s.Project.RemediationOnly ? "RemovalRemediation" : "Package";
-        var suggested = PackageBuilder.SafeFileName(string.IsNullOrWhiteSpace(s.Project.App.NameWithVersion) ? fallbackName : s.Project.App.NameWithVersion) + ProjectSerializer.Extension;
+        var suggested = SuggestedProjectStem(s.Project) + ProjectSerializer.Extension;
         var path = await Dialogs.SaveFileAsync("Save project", suggested, ProjectSerializer.Extension.TrimStart('.'), FileTypes.Projects);
         if (path is null || Session != s)
         {
@@ -2158,7 +2275,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         try
         {
-            session.Save(path);
+            session.Save(path, Settings.OutputsRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

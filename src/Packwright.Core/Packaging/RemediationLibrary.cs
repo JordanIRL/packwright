@@ -375,6 +375,43 @@ public static class RemediationLibrary
         // A result from publishing the copy that was here before doesn't belong to these scripts.
         FileTree.DeleteFile(Path.Combine(target, IntunePublisher.ResultName));
 
+        SaveRecord(target, record, plan, projectPath, published);
+        return target;
+    }
+
+    /// <summary>
+    /// Writes or updates Remediation.json for scripts already written directly into <paramref name="folder"/> inside
+    /// <paramref name="root"/>.
+    /// </summary>
+    public static void UpdateRecord(string root, string folder, RemovalPlan plan, string? projectPath = null, IEnumerable<PublishedRemediation>? published = null)
+    {
+        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (!string.Equals(Path.GetDirectoryName(target), fullRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The remediation folder must be directly inside the remediations folder.");
+        }
+
+        if (Directory.Exists(target) && IsReparsePoint(new DirectoryInfo(target)))
+        {
+            throw new IOException($"'{target}' is a link. Choose another remediations folder in Settings.");
+        }
+
+        foreach (var name in RemovalRemediation.OutputFiles)
+        {
+            var file = Path.Combine(target, name);
+            if (!File.Exists(file))
+            {
+                throw new FileNotFoundException($"Missing remediation file '{name}'.", file);
+            }
+        }
+
+        var record = Directory.Exists(target) ? ReadRecord(target) : new RemediationRecord();
+        SaveRecord(target, record, plan, projectPath, published);
+    }
+
+    private static void SaveRecord(string target, RemediationRecord record, RemovalPlan plan, string? projectPath, IEnumerable<PublishedRemediation>? published)
+    {
         // The record keeps every publish for this scope, from the project and from the library.
         var scopeName = plan.Scope.ToString();
         record.Published = record.Published.Where(p => p.MatchesScope(plan.Scope)).ToList();
@@ -398,7 +435,6 @@ public static class RemediationLibrary
         record.ProjectPath = projectPath ?? record.ProjectPath;
         record.Saved = DateTimeOffset.UtcNow;
         WriteRecord(target, record);
-        return target;
     }
 
     /// <summary>

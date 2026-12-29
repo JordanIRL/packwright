@@ -430,6 +430,111 @@ public sealed partial class RemovalPlan
         return plan;
     }
 
+    /// <summary>
+    /// Combines several plans for the same app (such as x64 and x86 installers, multiple versions, or an MSI and EXE)
+    /// into one plan that removes every copy any of them recognises.
+    /// </summary>
+    public static RemovalPlan Merge(IReadOnlyList<RemovalPlan> plans)
+    {
+        ArgumentNullException.ThrowIfNull(plans);
+        if (plans.Count == 0)
+        {
+            throw new ArgumentException("At least one removal plan is required.", nameof(plans));
+        }
+
+        if (plans.Count == 1)
+        {
+            return plans[0];
+        }
+
+        var primary = plans[0];
+        var merged = new RemovalPlan
+        {
+            AppName = primary.AppName,
+            Vendor = primary.Vendor,
+            BundleFile = plans.Select(p => p.BundleFile).FirstOrDefault(b => !string.IsNullOrWhiteSpace(b)) ?? string.Empty,
+            EntryKey = plans.Select(p => p.EntryKey).FirstOrDefault(k => !string.IsNullOrWhiteSpace(k)) ?? string.Empty,
+            Scope = primary.Scope,
+            RestartIntuneAfterRemoval = plans.Any(p => p.RestartIntuneAfterRemoval),
+            Test = primary.Test,
+        };
+
+        static void AddDistinct(List<string> target, IEnumerable<string> source)
+        {
+            foreach (var item in source)
+            {
+                if (!string.IsNullOrWhiteSpace(item) && !target.Contains(item, StringComparer.OrdinalIgnoreCase))
+                {
+                    target.Add(item);
+                }
+            }
+        }
+
+        foreach (var plan in plans)
+        {
+            foreach (var rule in plan.Names)
+            {
+                merged.MergeNameRule(rule);
+            }
+
+            AddDistinct(merged.ProductCodes, plan.ProductCodes);
+            AddDistinct(merged.UpgradeCodes, plan.UpgradeCodes);
+            AddDistinct(merged.MsixPackages, plan.MsixPackages);
+            AddDistinct(merged.IntuneAppIds, plan.IntuneAppIds);
+            AddDistinct(merged.ExcludedProcesses, plan.ExcludedProcesses);
+            AddDistinct(merged.LeftOut, plan.LeftOut);
+
+            AddDistinct(merged.Cleanup.Folders, plan.Cleanup.Folders);
+            AddDistinct(merged.Cleanup.Files, plan.Cleanup.Files);
+            AddDistinct(merged.Cleanup.RegistryKeys, plan.Cleanup.RegistryKeys);
+            AddDistinct(merged.Cleanup.ProfilePaths, plan.Cleanup.ProfilePaths);
+            AddDistinct(merged.Cleanup.UserKeys, plan.Cleanup.UserKeys);
+            AddDistinct(merged.Cleanup.EmptyFolders, plan.Cleanup.EmptyFolders);
+            AddDistinct(merged.Cleanup.EmptyKeys, plan.Cleanup.EmptyKeys);
+            AddDistinct(merged.Cleanup.EmptyProfilePaths, plan.Cleanup.EmptyProfilePaths);
+            AddDistinct(merged.Cleanup.EmptyUserKeys, plan.Cleanup.EmptyUserKeys);
+            AddDistinct(merged.Cleanup.ChildlessKeys, plan.Cleanup.ChildlessKeys);
+            AddDistinct(merged.Cleanup.ChildlessUserKeys, plan.Cleanup.ChildlessUserKeys);
+            AddDistinct(merged.Cleanup.Services, plan.Cleanup.Services);
+            AddDistinct(merged.Cleanup.Tasks, plan.Cleanup.Tasks);
+        }
+
+        foreach (var plan in plans)
+        {
+            foreach (var process in plan.Processes)
+            {
+                merged.AddProcess(process);
+            }
+        }
+
+        return merged;
+    }
+
+    private void MergeNameRule(RemovalNameRule incoming)
+    {
+        var existingIndex = Names.FindIndex(n =>
+            n.Pattern.Equals(incoming.Pattern, StringComparison.OrdinalIgnoreCase)
+            && n.Publisher.Equals(incoming.Publisher, StringComparison.OrdinalIgnoreCase));
+        if (existingIndex < 0)
+        {
+            Names.Add(incoming);
+            return;
+        }
+
+        var existing = Names[existingIndex];
+        var nextType = (incoming.Type.Length == 0 && existing.Type.Length > 0)
+            || (existing.Type.Length > 0 && incoming.Type.Length > 0 && !existing.Type.Equals(incoming.Type, StringComparison.OrdinalIgnoreCase))
+                ? string.Empty
+                : existing.Type;
+        var nextArgs = existing.Arguments ?? incoming.Arguments;
+        var nextExtra = existing.AdditionalArguments.Length > 0 ? existing.AdditionalArguments : incoming.AdditionalArguments;
+        var nextMsiExtra = existing.MsiAdditionalArguments.Length > 0 ? existing.MsiAdditionalArguments : incoming.MsiAdditionalArguments;
+        if (nextType != existing.Type || nextArgs != existing.Arguments || nextExtra != existing.AdditionalArguments || nextMsiExtra != existing.MsiAdditionalArguments)
+        {
+            Names[existingIndex] = existing with { Type = nextType, Arguments = nextArgs, AdditionalArguments = nextExtra, MsiAdditionalArguments = nextMsiExtra };
+        }
+    }
+
     /// <summary>The newest finished full lifecycle test in <paramref name="sandboxDir"/> that uninstalled the package.</summary>
     public static TestReport? LatestTest(string? sandboxDir, PackageProject project)
     {

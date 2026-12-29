@@ -27,18 +27,22 @@ public static partial class ProjectFactory
     }
 
     /// <summary>Creates a removal remediation project from an installer file without preparing a full Intune package.</summary>
-    public static PackageProject CreateForRemovalFromInstaller(string installerPath, string author = "", string company = "")
+    public static PackageProject CreateForRemovalFromInstaller(string installerPath, string author = "", string company = "") =>
+        CreateForRemovalFromInstaller(installerPath, InstallerAnalyzer.Analyze(installerPath), author, company);
+
+    /// <summary>Creates a removal remediation project from an installer file and its existing analysis.</summary>
+    public static PackageProject CreateForRemovalFromInstaller(string installerPath, InstallerAnalysis analysis, string author = "", string company = "")
     {
-        var project = CreateFromInstaller(installerPath, author, company);
+        var project = CreateFromInstaller(installerPath, analysis, author, company);
         project.RemediationOnly = true;
 
         // Only a package shows these. It gets them when the project becomes one.
         project.App.Description = project.Intune.InformationUrl = project.Intune.PrivacyUrl = string.Empty;
         project.Detection.Rules.Clear();
         RemoveRepairs(project);
-        if (project.Files[0].Analysis is { } analysis && project.Uninstall.Main is [{ Type: "exe" }])
+        if (project.Files[0].Analysis is { } fileAnalysis && project.Uninstall.Main is [{ Type: "exe" }])
         {
-            project.Uninstall.Main[0] = UninstallByName(analysis, project.App.Name);
+            project.Uninstall.Main[0] = UninstallByName(fileAnalysis, project.App.Name);
         }
 
         return project;
@@ -99,10 +103,13 @@ public static partial class ProjectFactory
     }
 
     /// <summary>Creates a ready-to-build project from an installer file.</summary>
-    public static PackageProject CreateFromInstaller(string installerPath, string author = "", string company = "")
+    public static PackageProject CreateFromInstaller(string installerPath, string author = "", string company = "") =>
+        CreateFromInstaller(installerPath, InstallerAnalyzer.Analyze(installerPath), author, company);
+
+    /// <summary>Creates a ready-to-build project from an installer file and its existing analysis.</summary>
+    public static PackageProject CreateFromInstaller(string installerPath, InstallerAnalysis analysis, string author = "", string company = "")
     {
         var project = CreateEmpty(author, company);
-        var analysis = InstallerAnalyzer.Analyze(installerPath);
         // Only apply deployment preferences to a new package. Adding a file to an
         // existing or imported project must not change its prompts or run context.
         ApplyNewPackagePreferences(project);

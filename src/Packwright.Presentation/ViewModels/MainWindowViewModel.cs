@@ -132,6 +132,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             _intuneHub?.Intune.NotifyRemediationsFolderChanged();
             _remediationPage?.NotifyRemediationsFolderChanged();
+            if (CurrentPage == RemediationsPage)
+            {
+                RemediationsPage.Refresh();
+            }
+
             RefreshWorkspaceHeader();
         }
         else if (e.PropertyName == nameof(SettingsPage.HasExtensions))
@@ -318,6 +323,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsBusyWorking { get; private set; }
 
     public bool HasActiveBuild => _buildPage?.IsBuilding == true;
+
+    public bool HasActiveBulkRemediation => RemediationsPage.IsGenerating;
+
+    public void CancelActiveBulkRemediation()
+    {
+        if (RemediationsPage.IsGenerating && RemediationsPage.CancelBulkCommand.CanExecute(null))
+        {
+            RemediationsPage.CancelBulkCommand.Execute(null);
+        }
+    }
 
     public void CancelActiveBuild()
     {

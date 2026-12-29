@@ -5,6 +5,7 @@ using Packwright.App.Services;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
+using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
@@ -12,6 +13,10 @@ namespace Packwright.App.ViewModels;
 public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) : PageViewModel
 {
     private readonly MainWindowViewModel _main = main;
+    private readonly BulkRemediationPreferences _bulkPreferences = new();
+    private CancellationTokenSource? _bulkCts;
+    private int _bulkGeneration;
+    private bool _disposed;
 
     public override string Title => "Remediations";
 
@@ -21,7 +26,92 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 
     public ObservableCollection<RemediationEntryViewModel> Entries { get; } = [];
 
+    public ObservableCollection<BulkRemediationItemViewModel> BulkResults { get; } = [];
+
     [ObservableProperty] public partial string Filter { get; set; } = string.Empty;
+
+    [ObservableProperty] public partial bool IsDropTarget { get; set; }
+
+    [ObservableProperty] public partial bool IsGenerating { get; private set; }
+
+    [ObservableProperty] public partial bool IsBulkIndeterminate { get; private set; } = true;
+
+    [ObservableProperty] public partial double BulkProgressValue { get; private set; }
+
+    [ObservableProperty] public partial double BulkProgressMax { get; private set; } = 1;
+
+    [ObservableProperty] public partial string BulkStatusText { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string BulkLiveCountsText { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial bool HasBulkSummary { get; private set; }
+
+    [ObservableProperty] public partial string BulkSummaryTitle { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string BulkSummaryTone { get; private set; } = "Success";
+
+    [ObservableProperty] public partial string BulkSummaryDetails { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string BulkError { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string BulkWarningsText { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial bool IsBulkResultsExpanded { get; set; } = true;
+
+    public bool CanStartBulk => !IsGenerating;
+
+    public bool HasBulkLiveCounts => BulkLiveCountsText.Length > 0;
+
+    public bool ShowBulkSummary => !IsGenerating && HasBulkSummary;
+
+    public bool HasBulkSummaryDetails => BulkSummaryDetails.Length > 0;
+
+    public bool HasBulkError => BulkError.Length > 0;
+
+    public bool HasBulkWarnings => BulkWarningsText.Length > 0;
+
+    public bool HasBulkResults => BulkResults.Count > 0;
+
+    public bool ShowBulkResultsList => IsBulkResultsExpanded && HasBulkResults;
+
+    public string BulkResultsToggleLabel => IsBulkResultsExpanded ? "Hide details" : $"Show details ({BulkResults.Count})";
+
+    partial void OnIsGeneratingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanStartBulk));
+        OnPropertyChanged(nameof(ShowBulkSummary));
+        GenerateFromFolderCommand.NotifyCanExecuteChanged();
+        GenerateFromFilesCommand.NotifyCanExecuteChanged();
+        CancelBulkCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnBulkLiveCountsTextChanged(string value) => OnPropertyChanged(nameof(HasBulkLiveCounts));
+
+    partial void OnHasBulkSummaryChanged(bool value) => OnPropertyChanged(nameof(ShowBulkSummary));
+
+    partial void OnBulkSummaryDetailsChanged(string value) => OnPropertyChanged(nameof(HasBulkSummaryDetails));
+
+    partial void OnBulkErrorChanged(string value) => OnPropertyChanged(nameof(HasBulkError));
+
+    partial void OnBulkWarningsTextChanged(string value) => OnPropertyChanged(nameof(HasBulkWarnings));
+
+    partial void OnIsBulkResultsExpandedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowBulkResultsList));
+        OnPropertyChanged(nameof(BulkResultsToggleLabel));
+    }
+
+    public override void Dispose()
+    {
+        _disposed = true;
+        try
+        {
+            _bulkCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     public string? Root => _main.Settings.RemediationsRoot;
 
@@ -194,6 +284,352 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 
     [RelayCommand]
     private void ChooseFolder() => _main.GoToSection("settings-general");
+
+    [RelayCommand]
+    private void UseDefaultFolder()
+    {
+        _main.SettingsPage.RemediationsFolder = AppSettings.DefaultRemediationsFolder;
+        Refresh();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartBulk))]
+    private async Task GenerateFromFolder()
+    {
+        var folder = await _main.Dialogs.PickFolderAsync("Choose a folder of installers");
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            await StartBulkFromPathsAsync([folder]);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartBulk))]
+    private async Task GenerateFromFiles()
+    {
+        var files = await _main.Dialogs.OpenFilesAsync("Choose installers", FileTypes.BulkRemediationInstallers, FileTypes.AllFiles);
+        if (files.Count > 0)
+        {
+            await StartBulkFromPathsAsync(files);
+        }
+    }
+
+    /// <summary>Opens the bulk options dialog for <paramref name="paths"/> and runs bulk generation if confirmed.</summary>
+    public async Task StartBulkFromPathsAsync(IReadOnlyList<string> paths)
+    {
+        if (IsGenerating || _disposed)
+        {
+            return;
+        }
+
+        var clean = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (clean.Count == 0)
+        {
+            return;
+        }
+
+        var dialog = new BulkRemediationDialogViewModel(_main, clean, _bulkPreferences);
+        while (true)
+        {
+            var confirmed = await _main.Dialogs.ShowAsync(dialog);
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!confirmed && dialog.TakeWantsOutputFolder())
+            {
+                var picked = await _main.Dialogs.PickFolderAsync("Choose where to keep the removal remediations");
+                if (!string.IsNullOrWhiteSpace(picked))
+                {
+                    dialog.OutputFolder = picked;
+                }
+
+                continue;
+            }
+
+            if (!confirmed)
+            {
+                return;
+            }
+
+            break;
+        }
+
+        dialog.SavePreferences(_bulkPreferences);
+        var outputRoot = dialog.NormalizedOutputFolder;
+        if (dialog.NeedsOutputFolder || !string.Equals(Root, outputRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            _main.SettingsPage.RemediationsFolder = outputRoot;
+        }
+
+        await RunBulkAsync(clean, outputRoot, dialog.BuildOptions());
+    }
+
+    private async Task RunBulkAsync(IReadOnlyList<string> inputPaths, string outputRoot, BulkRemediationOptions options)
+    {
+        if (IsGenerating || _disposed)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _bulkCts = cts;
+        var generation = ++_bulkGeneration;
+
+        IsGenerating = true;
+        IsBulkIndeterminate = true;
+        BulkProgressValue = 0;
+        BulkProgressMax = 1;
+        BulkStatusText = "Scanning for installers…";
+        BulkLiveCountsText = string.Empty;
+        HasBulkSummary = false;
+        BulkSummaryTitle = string.Empty;
+        BulkSummaryDetails = string.Empty;
+        BulkError = string.Empty;
+        BulkWarningsText = string.Empty;
+        BulkResults.Clear();
+        NotifyBulkResultsChanged();
+
+        var liveCreated = 0;
+        var liveUpdated = 0;
+        var liveUnchanged = 0;
+        var liveSkipped = 0;
+        var liveFailed = 0;
+
+        var progress = new UiProgress<BulkRemediationProgress>(update =>
+        {
+            if (_disposed || generation != _bulkGeneration || !IsGenerating)
+            {
+                return;
+            }
+
+            IsBulkIndeterminate = update.Stage == BulkRemediationStage.Discovering || update.Total <= 0;
+            BulkProgressMax = Math.Max(1, update.Total);
+            BulkProgressValue = Math.Clamp(update.Completed, 0, Math.Max(1, update.Total));
+
+            if (cts.IsCancellationRequested)
+            {
+                BulkStatusText = "Stopping…";
+            }
+            else
+            {
+                var file = string.IsNullOrWhiteSpace(update.CurrentFile) ? string.Empty : Path.GetFileName(update.CurrentFile);
+                var current = update.Total > 0 ? Math.Min(update.Completed + 1, update.Total) : update.Completed;
+                BulkStatusText = update.Stage switch
+                {
+                    BulkRemediationStage.Discovering => "Scanning for installers…",
+                    BulkRemediationStage.Analysing when update.Total > 0 && file.Length > 0 => $"Reading installers ({current} of {update.Total}) — {file}",
+                    BulkRemediationStage.Analysing => "Reading installers…",
+                    BulkRemediationStage.Generating when update.Total > 0 && file.Length > 0 => $"Generating remediations ({current} of {update.Total}) — {file}",
+                    _ => "Generating remediations…",
+                };
+            }
+
+            if (update.LatestResult is { } latest)
+            {
+                switch (latest.Outcome)
+                {
+                    case BulkRemediationOutcome.Created:
+                        liveCreated++;
+                        break;
+                    case BulkRemediationOutcome.Updated:
+                        liveUpdated++;
+                        break;
+                    case BulkRemediationOutcome.Unchanged:
+                        liveUnchanged++;
+                        break;
+                    case BulkRemediationOutcome.Skipped:
+                        liveSkipped++;
+                        break;
+                    case BulkRemediationOutcome.Failed:
+                        liveFailed++;
+                        break;
+                }
+
+                BulkLiveCountsText = FormatCounts(liveCreated, liveUpdated, liveUnchanged, liveSkipped, liveFailed);
+            }
+        });
+
+        BulkRemediationResult? result = null;
+        string? fatalError = null;
+        var cancelledByException = false;
+        try
+        {
+            result = await Task.Run(() => BulkRemediation.GenerateAsync(inputPaths, outputRoot, options, progress, cts.Token));
+        }
+        catch (OperationCanceledException)
+        {
+            cancelledByException = true;
+        }
+        catch (Exception ex) when (ex is SigningException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            fatalError = ex.Message;
+        }
+        finally
+        {
+            if (ReferenceEquals(_bulkCts, cts))
+            {
+                _bulkCts = null;
+            }
+
+            cts.Dispose();
+            IsGenerating = false;
+        }
+
+        if (_disposed || generation != _bulkGeneration)
+        {
+            return;
+        }
+
+        if (fatalError is not null)
+        {
+            BulkError = fatalError;
+            BulkSummaryTitle = "Couldn't generate remediations";
+            BulkSummaryTone = "Error";
+            BulkSummaryDetails = string.Empty;
+            HasBulkSummary = true;
+            Refresh();
+            return;
+        }
+
+        if (cancelledByException && result is null)
+        {
+            BulkSummaryTitle = "Stopped before generating any remediations";
+            BulkSummaryTone = "Warning";
+            BulkSummaryDetails = string.Empty;
+            HasBulkSummary = true;
+            Refresh();
+            return;
+        }
+
+        if (result is not null)
+        {
+            ApplyBulkResult(result);
+            Refresh();
+        }
+    }
+
+    private void ApplyBulkResult(BulkRemediationResult result)
+    {
+        BulkResults.Clear();
+        foreach (var item in result.Items)
+        {
+            BulkResults.Add(new BulkRemediationItemViewModel(item, this));
+        }
+
+        NotifyBulkResultsChanged();
+
+        var countsText = FormatCounts(result.CreatedCount, result.UpdatedCount, result.UnchangedCount, result.SkippedCount, result.FailedCount);
+        if (result.Items.Count == 0)
+        {
+            BulkSummaryTitle = result.Cancelled ? "Stopped before generating any remediations" : "No supported installers found";
+            BulkSummaryTone = "Warning";
+            BulkSummaryDetails = result.IgnoredFileCount > 0
+                ? $"Ignored {PackageWorkflow.Plural(result.IgnoredFileCount, "other file")} in the selected folders."
+                : "Choose a folder or files with .msi, .exe, .msix or .appx installers.";
+        }
+        else
+        {
+            BulkSummaryTitle = result.Cancelled
+                ? $"Stopped — {countsText}"
+                : result.FailedCount > 0 && result.CreatedCount == 0 && result.UpdatedCount == 0 && result.UnchangedCount == 0
+                    ? $"Couldn't generate remediations ({countsText})"
+                    : countsText;
+            BulkSummaryTone = result.FailedCount > 0 && result.CreatedCount == 0 && result.UpdatedCount == 0 && result.UnchangedCount == 0
+                ? "Error"
+                : result.Cancelled || result.FailedCount > 0 || result.SkippedCount > 0
+                    ? "Warning"
+                    : "Success";
+            BulkSummaryDetails = result.IgnoredFileCount > 0
+                ? $"Ignored {PackageWorkflow.Plural(result.IgnoredFileCount, "other file")} in the selected folders."
+                : string.Empty;
+        }
+
+        BulkWarningsText = string.Join(Environment.NewLine, result.Warnings.Where(w => !string.IsNullOrWhiteSpace(w)));
+        IsBulkResultsExpanded = result.FailedCount > 0 || result.SkippedCount > 0 || result.Items.Count <= 10;
+        HasBulkSummary = true;
+
+        var touched = result.CreatedCount + result.UpdatedCount;
+        if (result.Cancelled)
+        {
+            _main.ShowToast(touched > 0 ? $"Stopped after updating {PackageWorkflow.Plural(touched, "remediation")}." : "Stopped bulk remediation generation.");
+        }
+        else if (touched > 0)
+        {
+            _main.ShowToast($"Bulk generation finished: {countsText}.");
+        }
+    }
+
+    private static string FormatCounts(int created, int updated, int unchanged, int skipped, int failed)
+    {
+        var parts = new List<string>(5);
+        if (created > 0)
+        {
+            parts.Add($"{created} created");
+        }
+
+        if (updated > 0)
+        {
+            parts.Add($"{updated} updated");
+        }
+
+        if (unchanged > 0)
+        {
+            parts.Add($"{unchanged} unchanged");
+        }
+
+        if (skipped > 0)
+        {
+            parts.Add($"{skipped} skipped");
+        }
+
+        if (failed > 0)
+        {
+            parts.Add($"{failed} failed");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private void NotifyBulkResultsChanged()
+    {
+        OnPropertyChanged(nameof(HasBulkResults));
+        OnPropertyChanged(nameof(ShowBulkResultsList));
+        OnPropertyChanged(nameof(BulkResultsToggleLabel));
+    }
+
+    [RelayCommand(CanExecute = nameof(IsGenerating))]
+    private void CancelBulk()
+    {
+        if (_bulkCts is { IsCancellationRequested: false } cts)
+        {
+            BulkStatusText = "Stopping…";
+            cts.Cancel();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleBulkResults() => IsBulkResultsExpanded = !IsBulkResultsExpanded;
+
+    [RelayCommand]
+    private void DismissBulkSummary()
+    {
+        HasBulkSummary = false;
+        BulkSummaryTitle = string.Empty;
+        BulkSummaryDetails = string.Empty;
+        BulkError = string.Empty;
+        BulkWarningsText = string.Empty;
+        BulkResults.Clear();
+        NotifyBulkResultsChanged();
+    }
+
+    [RelayCommand]
+    private void OpenBulkItemFolder(BulkRemediationItemViewModel? item)
+    {
+        if (item is { OutputFolder.Length: > 0 } && Directory.Exists(item.OutputFolder))
+        {
+            Shell.OpenFolder(item.OutputFolder);
+        }
+    }
 
     [RelayCommand]
     private void OpenFolder(RemediationEntryViewModel? entry)
@@ -410,4 +846,87 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
         OnPropertyChanged(nameof(ProjectPath));
         OnPropertyChanged(nameof(Details));
     }
+}
+
+/// <summary>One installer's outcome from a bulk removal remediation run.</summary>
+public sealed class BulkRemediationItemViewModel
+{
+    public BulkRemediationItemViewModel(BulkRemediationItemResult item, RemediationsPageViewModel page)
+    {
+        Item = item;
+        Page = page;
+        var paths = item.SourcePaths.Count > 0 ? item.SourcePaths : [item.SourcePath];
+        var primaryName = Path.GetFileName(item.SourcePath);
+        if (string.IsNullOrEmpty(primaryName))
+        {
+            primaryName = item.SourcePath;
+        }
+
+        FileName = paths.Count > 1 ? $"{primaryName} (+{paths.Count - 1} more)" : primaryName;
+        SourceTooltip = string.Join(Environment.NewLine, paths);
+        Title = !string.IsNullOrWhiteSpace(item.DisplayName)
+            ? item.DisplayName
+            : !string.IsNullOrWhiteSpace(item.AppName)
+                ? item.AppName
+                : FileName;
+        ShowFileNameSubtitle = !string.Equals(Title, FileName, StringComparison.OrdinalIgnoreCase);
+
+        var detailParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(item.Message))
+        {
+            detailParts.Add(item.Message.Trim());
+        }
+
+        foreach (var warning in item.Warnings)
+        {
+            if (!string.IsNullOrWhiteSpace(warning))
+            {
+                detailParts.Add(warning.Trim());
+            }
+        }
+
+        DetailText = string.Join(" ", detailParts);
+    }
+
+    public BulkRemediationItemResult Item { get; }
+
+    public RemediationsPageViewModel Page { get; }
+
+    public string Title { get; }
+
+    public string FileName { get; }
+
+    public bool ShowFileNameSubtitle { get; }
+
+    public string SourceTooltip { get; }
+
+    public string DetailText { get; }
+
+    public bool HasDetail => DetailText.Length > 0;
+
+    public string? OutputFolder => Item.OutputFolder;
+
+    public bool HasOutputFolder => !string.IsNullOrEmpty(OutputFolder) && Directory.Exists(OutputFolder);
+
+    public BulkRemediationOutcome Outcome => Item.Outcome;
+
+    public string OutcomeLabel => Outcome switch
+    {
+        BulkRemediationOutcome.Created => "Created",
+        BulkRemediationOutcome.Updated => "Updated",
+        BulkRemediationOutcome.Unchanged => "Unchanged",
+        BulkRemediationOutcome.Skipped => "Skipped",
+        _ => "Failed",
+    };
+
+    public string OutcomeTone => Outcome switch
+    {
+        BulkRemediationOutcome.Created => "Success",
+        BulkRemediationOutcome.Updated => "Accent",
+        BulkRemediationOutcome.Unchanged => "Default",
+        BulkRemediationOutcome.Skipped => "Warning",
+        _ => "Error",
+    };
+
+    public string OpenFolderAutomationName => $"Open folder for {Title}";
 }

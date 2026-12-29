@@ -9,6 +9,8 @@ public interface IDialogs
 {
     Task<string?> OpenFileAsync(string title, params FileType[] types);
 
+    Task<IReadOnlyList<string>> OpenFilesAsync(string title, params FileType[] types) => Task.FromResult<IReadOnlyList<string>>([]);
+
     Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types);
 
     Task<string?> PickFolderAsync(string title);
@@ -30,6 +32,7 @@ public sealed record FileType(string Name, params string[] Patterns);
 public static class FileTypes
 {
     public static readonly FileType Installers = new("Installers", "*.msi", "*.exe", "*.msix", "*.msixbundle", "*.appx", "*.appxbundle", "*.msp");
+    public static readonly FileType BulkRemediationInstallers = new("Installers", "*.msi", "*.exe", "*.msix", "*.msixbundle", "*.appx", "*.appxbundle");
     public static readonly FileType Projects = new("Packwright projects", "*.pwproj");
     public static readonly FileType Scripts = new("Deployment scripts", "Invoke-AppDeployToolkit.ps1", "Deploy-Application.ps1", "*.ps1");
     public static readonly FileType PowerShell = new("PowerShell script", "*.ps1");

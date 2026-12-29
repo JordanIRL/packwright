@@ -4,144 +4,315 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:Packwright.WinUI"
              xmlns:c="using:Packwright.WinUI.Controls"
-             xmlns:vm="using:Packwright.App.ViewModels">
-    <ScrollViewer>
-        <StackPanel Margin="28,20,28,40" MaxWidth="1000" HorizontalAlignment="Stretch" Spacing="16">
+             xmlns:vm="using:Packwright.App.ViewModels"
+             AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
+    <Grid>
+        <ScrollViewer>
+            <StackPanel Margin="28,20,28,40" MaxWidth="1000" HorizontalAlignment="Stretch" Spacing="16">
 
-            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
-                     Visibility="{x:Bind local:Bind.Collapsed(Vm.HasFolder), Mode=OneWay}"
-                     Title="No remediations folder"
-                     Message="Choose a folder in Settings to keep the removal remediation of every app you build or export in one place.">
-                <InfoBar.ActionButton>
-                    <Button Content="Choose a folder" Command="{x:Bind Vm.ChooseFolderCommand}" />
-                </InfoBar.ActionButton>
-            </InfoBar>
-
-            <Grid ColumnSpacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.HasFolder), Mode=OneWay}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Spacing="2" VerticalAlignment="Center">
-                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="{x:Bind Vm.CountText, Mode=OneWay}" />
-                    <TextBlock Style="{StaticResource CaptionStyle}" TextTrimming="CharacterEllipsis"
-                               Text="{x:Bind Vm.FolderText, Mode=OneWay}"
-                               ToolTipService.ToolTip="{x:Bind Vm.FolderText, Mode=OneWay}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.RefreshCommand}"
-                            ToolTipService.ToolTip="Read the folder again" AutomationProperties.Name="Refresh">
-                        <c:GlyphIcon IconKey="refresh" GlyphSize="14" />
-                    </Button>
-                    <Button Command="{x:Bind Vm.OpenLibraryCommand}" AutomationProperties.Name="Open folder">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <c:GlyphIcon IconKey="folder-open" />
-                            <TextBlock Text="Open folder" />
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Informational"
+                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasFolder), Mode=OneWay}"
+                         Title="No remediations folder"
+                         Message="Choose a folder to keep the removal remediation of every app you build, export or generate in one place.">
+                    <InfoBar.Content>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,14">
+                            <Button Style="{StaticResource AccentButtonStyle}" Content="Use default folder"
+                                    Command="{x:Bind Vm.UseDefaultFolderCommand}" />
+                            <Button Content="Choose a folder" Command="{x:Bind Vm.ChooseFolderCommand}" />
                         </StackPanel>
-                    </Button>
-                    <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.ChooseFolderCommand}" Content="Change folder…" />
-                </StackPanel>
-            </Grid>
+                    </InfoBar.Content>
+                </InfoBar>
 
-            <TextBox PlaceholderText="Search by app or remediation name"
-                     Text="{x:Bind Vm.Filter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     Visibility="{x:Bind local:Bind.Visible(Vm.HasFolder), Mode=OneWay}"
-                     AutomationProperties.Name="Search remediations" />
+                <!-- Bulk generate from installers or a folder -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,16">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Generate in bulk" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                       Text="Drop installers or a folder anywhere on this page. Existing remediations are updated automatically." />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Style="{StaticResource AccentButtonStyle}"
+                                    Command="{x:Bind Vm.GenerateFromFolderCommand}"
+                                    AutomationProperties.Name="Generate remediations from a folder">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="folder-plus" Tone="OnAccent" />
+                                    <TextBlock Text="From folder…" />
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{x:Bind Vm.GenerateFromFilesCommand}"
+                                    AutomationProperties.Name="Select installers to generate remediations">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <c:GlyphIcon IconKey="file-plus" />
+                                    <TextBlock Text="Select installers…" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
 
-            <Border Style="{StaticResource CardStyle}" Padding="22,18"
-                    Visibility="{x:Bind local:Bind.Visible(Vm.ShowEmpty), Mode=OneWay}">
-                <TextBlock TextWrapping="Wrap"
-                           Text="{x:Bind Vm.EmptyText, Mode=OneWay}" />
-            </Border>
-
-            <ItemsRepeater ItemsSource="{x:Bind Vm.Entries}">
-                <ItemsRepeater.Layout>
-                    <StackLayout Spacing="12" />
-                </ItemsRepeater.Layout>
-                <ItemsRepeater.ItemTemplate>
-                    <DataTemplate x:DataType="vm:RemediationEntryViewModel">
-                        <Border Style="{StaticResource CardStyle}" Padding="20,16">
-                            <StackPanel Spacing="10">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <c:ToneBorder Width="36" Height="36" CornerRadius="8" VerticalAlignment="Center">
-                                        <c:GlyphIcon IconKey="shield-check" GlyphSize="16" Tone="Accent" />
-                                    </c:ToneBorder>
-                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{x:Bind Details, Mode=OneWay}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" />
-                                        <TextBlock Text="{x:Bind PublishedText, Mode=OneWay}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" />
-                                        <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                                   Visibility="{x:Bind local:Bind.Visible(HasUnpublishedChanges), Mode=OneWay}"
-                                                   Text="Its scripts changed since then. Update it to send the new ones to Intune." />
-                                    </StackPanel>
-                                </Grid>
-
-                                <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                                    <Button Style="{StaticResource AccentButtonStyle}"
-                                            Command="{x:Bind Page.PublishCommand}" CommandParameter="{x:Bind}"
-                                            IsEnabled="{x:Bind local:Bind.Not(IsPublishing), Mode=OneWay}"
-                                            AutomationProperties.Name="{x:Bind PublishAutomationName, Mode=OneWay}">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <c:GlyphIcon IconKey="cloud-upload" />
-                                            <TextBlock Text="{x:Bind PublishLabel, Mode=OneWay}" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Command="{x:Bind Page.OpenFolderCommand}" CommandParameter="{x:Bind}"
-                                            AutomationProperties.Name="{x:Bind OpenFolderAutomationName, Mode=OneWay}">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <c:GlyphIcon IconKey="folder-open" />
-                                            <TextBlock Text="Open folder" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Command="{x:Bind Page.OpenProjectCommand}" CommandParameter="{x:Bind}"
-                                            Visibility="{x:Bind local:Bind.Visible(HasProject), Mode=OneWay}"
-                                            AutomationProperties.Name="{x:Bind OpenProjectAutomationName, Mode=OneWay}">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <c:GlyphIcon IconKey="package" />
-                                            <TextBlock Text="Open project" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Page.CopyCommand}" CommandParameter="{x:Bind}"
-                                            AutomationProperties.Name="{x:Bind CopyAutomationName, Mode=OneWay}">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <c:GlyphIcon IconKey="copy" GlyphSize="14" />
-                                            <TextBlock Text="Copy command" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Page.DeleteCommand}" CommandParameter="{x:Bind}"
-                                            IsEnabled="{x:Bind local:Bind.Not(IsPublishing), Mode=OneWay}"
-                                            AutomationProperties.Name="{x:Bind DeleteAutomationName, Mode=OneWay}">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <c:GlyphIcon IconKey="trash" GlyphSize="14" />
-                                            <TextBlock Text="Delete" />
-                                        </StackPanel>
-                                    </Button>
-                                    <ProgressRing Width="18" Height="18" VerticalAlignment="Center"
-                                                  IsActive="{x:Bind IsPublishing, Mode=OneWay}"
-                                                  Visibility="{x:Bind local:Bind.Visible(IsPublishing), Mode=OneWay}" />
-                                </c:WrapPanel>
-
-                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                           Visibility="{x:Bind local:Bind.Visible(IsPublishing), Mode=OneWay}"
-                                           Text="Sign in as an Intune administrator in the PowerShell window." />
-
-                                <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
-                                         Visibility="{x:Bind local:Bind.Visible(HasWarnings), Mode=OneWay}"
-                                         Message="{x:Bind Warnings, Mode=OneWay}" />
-
-                                <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
-                                         Visibility="{x:Bind local:Bind.Visible(HasError), Mode=OneWay}"
-                                         Message="{x:Bind Error, Mode=OneWay}" />
+                <!-- Active bulk generation progress -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,16"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.IsGenerating), Mode=OneWay}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           Text="{x:Bind Vm.BulkStatusText, Mode=OneWay}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                           Text="{x:Bind Vm.BulkLiveCountsText, Mode=OneWay}"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasBulkLiveCounts), Mode=OneWay}" />
                             </StackPanel>
+                            <Button Grid.Column="1" Command="{x:Bind Vm.CancelBulkCommand}" Content="Stop" VerticalAlignment="Center" />
+                        </Grid>
+                        <ProgressBar IsIndeterminate="{x:Bind Vm.IsBulkIndeterminate, Mode=OneWay}"
+                                     Minimum="0"
+                                     Maximum="{x:Bind Vm.BulkProgressMax, Mode=OneWay}"
+                                     Value="{x:Bind Vm.BulkProgressValue, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Completed bulk generation summary -->
+                <Border Style="{StaticResource CardStyle}" Padding="20,16"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowBulkSummary), Mode=OneWay}">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <c:ToneBorder Width="34" Height="34" CornerRadius="8" VerticalAlignment="Center"
+                                          Tone="{x:Bind local:Bind.SoftTone(Vm.BulkSummaryTone), Mode=OneWay}">
+                                <c:GlyphIcon IconKey="{x:Bind local:Bind.StatusIcon(Vm.BulkSummaryTone), Mode=OneWay}"
+                                             GlyphSize="16"
+                                             Tone="{x:Bind Vm.BulkSummaryTone, Mode=OneWay}" />
+                            </c:ToneBorder>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           Text="{x:Bind Vm.BulkSummaryTitle, Mode=OneWay}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                           Text="{x:Bind Vm.BulkSummaryDetails, Mode=OneWay}"
+                                           Visibility="{x:Bind local:Bind.Visible(Vm.HasBulkSummaryDetails), Mode=OneWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SubtleButtonStyle}"
+                                        Command="{x:Bind Vm.ToggleBulkResultsCommand}"
+                                        Content="{x:Bind Vm.BulkResultsToggleLabel, Mode=OneWay}"
+                                        Visibility="{x:Bind local:Bind.Visible(Vm.HasBulkResults), Mode=OneWay}" />
+                                <Button Style="{StaticResource IconButtonStyle}"
+                                        Command="{x:Bind Vm.DismissBulkSummaryCommand}"
+                                        ToolTipService.ToolTip="Dismiss summary"
+                                        AutomationProperties.Name="Dismiss bulk generation summary">
+                                    <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasBulkError), Mode=OneWay}"
+                                 Message="{x:Bind Vm.BulkError, Mode=OneWay}" />
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasBulkWarnings), Mode=OneWay}"
+                                 Message="{x:Bind Vm.BulkWarningsText, Mode=OneWay}" />
+
+                        <Border Style="{StaticResource SunkenCardStyle}" Padding="10,8"
+                                Visibility="{x:Bind local:Bind.Visible(Vm.ShowBulkResultsList), Mode=OneWay}">
+                            <ScrollViewer MaxHeight="280">
+                                <ItemsRepeater ItemsSource="{x:Bind Vm.BulkResults}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Spacing="6" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:BulkRemediationItemViewModel">
+                                            <Grid ColumnSpacing="10" Padding="4,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTipService.ToolTip="{x:Bind SourceTooltip}" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}"
+                                                               Text="{x:Bind FileName}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Visibility="{x:Bind local:Bind.Visible(ShowFileNameSubtitle)}" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                               Text="{x:Bind DetailText}"
+                                                               Visibility="{x:Bind local:Bind.Visible(HasDetail)}" />
+                                                </StackPanel>
+                                                <c:StatusBadge Grid.Column="1" Text="{x:Bind OutcomeLabel}" Tone="{x:Bind OutcomeTone}"
+                                                               VerticalAlignment="Center" />
+                                                <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
+                                                        Command="{x:Bind Page.OpenBulkItemFolderCommand}" CommandParameter="{x:Bind}"
+                                                        Visibility="{x:Bind local:Bind.Visible(HasOutputFolder)}"
+                                                        ToolTipService.ToolTip="Open folder"
+                                                        AutomationProperties.Name="{x:Bind OpenFolderAutomationName}">
+                                                    <c:GlyphIcon IconKey="folder-open" GlyphSize="14" />
+                                                </Button>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </ScrollViewer>
                         </Border>
-                    </DataTemplate>
-                </ItemsRepeater.ItemTemplate>
-            </ItemsRepeater>
-        </StackPanel>
-    </ScrollViewer>
+                    </StackPanel>
+                </Border>
+
+                <Grid ColumnSpacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.HasFolder), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="{x:Bind Vm.CountText, Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource CaptionStyle}" TextTrimming="CharacterEllipsis"
+                                   Text="{x:Bind Vm.FolderText, Mode=OneWay}"
+                                   ToolTipService.ToolTip="{x:Bind Vm.FolderText, Mode=OneWay}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Style="{StaticResource IconButtonStyle}" Command="{x:Bind Vm.RefreshCommand}"
+                                ToolTipService.ToolTip="Read the folder again" AutomationProperties.Name="Refresh">
+                            <c:GlyphIcon IconKey="refresh" GlyphSize="14" />
+                        </Button>
+                        <Button Command="{x:Bind Vm.OpenLibraryCommand}" AutomationProperties.Name="Open folder">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="folder-open" />
+                                <TextBlock Text="Open folder" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.ChooseFolderCommand}" Content="Change folder…" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBox PlaceholderText="Search by app or remediation name"
+                         Text="{x:Bind Vm.Filter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         Visibility="{x:Bind local:Bind.Visible(Vm.HasFolder), Mode=OneWay}"
+                         AutomationProperties.Name="Search remediations" />
+
+                <Border Style="{StaticResource CardStyle}" Padding="22,18"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.ShowEmpty), Mode=OneWay}">
+                    <TextBlock TextWrapping="Wrap"
+                               Text="{x:Bind Vm.EmptyText, Mode=OneWay}" />
+                </Border>
+
+                <ItemsRepeater ItemsSource="{x:Bind Vm.Entries}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Spacing="12" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RemediationEntryViewModel">
+                            <Border Style="{StaticResource CardStyle}" Padding="20,16">
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <c:ToneBorder Width="36" Height="36" CornerRadius="8" VerticalAlignment="Center">
+                                            <c:GlyphIcon IconKey="shield-check" GlyphSize="16" Tone="Accent" />
+                                        </c:ToneBorder>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Details, Mode=OneWay}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" />
+                                            <TextBlock Text="{x:Bind PublishedText, Mode=OneWay}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                                       Visibility="{x:Bind local:Bind.Visible(HasUnpublishedChanges), Mode=OneWay}"
+                                                       Text="Its scripts changed since then. Update it to send the new ones to Intune." />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                        <Button Style="{StaticResource AccentButtonStyle}"
+                                                Command="{x:Bind Page.PublishCommand}" CommandParameter="{x:Bind}"
+                                                IsEnabled="{x:Bind local:Bind.Not(IsPublishing), Mode=OneWay}"
+                                                AutomationProperties.Name="{x:Bind PublishAutomationName, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <c:GlyphIcon IconKey="cloud-upload" />
+                                                <TextBlock Text="{x:Bind PublishLabel, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Command="{x:Bind Page.OpenFolderCommand}" CommandParameter="{x:Bind}"
+                                                AutomationProperties.Name="{x:Bind OpenFolderAutomationName, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <c:GlyphIcon IconKey="folder-open" />
+                                                <TextBlock Text="Open folder" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Command="{x:Bind Page.OpenProjectCommand}" CommandParameter="{x:Bind}"
+                                                Visibility="{x:Bind local:Bind.Visible(HasProject), Mode=OneWay}"
+                                                AutomationProperties.Name="{x:Bind OpenProjectAutomationName, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <c:GlyphIcon IconKey="package" />
+                                                <TextBlock Text="Open project" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Page.CopyCommand}" CommandParameter="{x:Bind}"
+                                                AutomationProperties.Name="{x:Bind CopyAutomationName, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <c:GlyphIcon IconKey="copy" GlyphSize="14" />
+                                                <TextBlock Text="Copy command" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Page.DeleteCommand}" CommandParameter="{x:Bind}"
+                                                IsEnabled="{x:Bind local:Bind.Not(IsPublishing), Mode=OneWay}"
+                                                AutomationProperties.Name="{x:Bind DeleteAutomationName, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <c:GlyphIcon IconKey="trash" GlyphSize="14" />
+                                                <TextBlock Text="Delete" />
+                                            </StackPanel>
+                                        </Button>
+                                        <ProgressRing Width="18" Height="18" VerticalAlignment="Center"
+                                                      IsActive="{x:Bind IsPublishing, Mode=OneWay}"
+                                                      Visibility="{x:Bind local:Bind.Visible(IsPublishing), Mode=OneWay}" />
+                                    </c:WrapPanel>
+
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                               Visibility="{x:Bind local:Bind.Visible(IsPublishing), Mode=OneWay}"
+                                               Text="Sign in as an Intune administrator in the PowerShell window." />
+
+                                    <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                                             Visibility="{x:Bind local:Bind.Visible(HasWarnings), Mode=OneWay}"
+                                             Message="{x:Bind Warnings, Mode=OneWay}" />
+
+                                    <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                             Visibility="{x:Bind local:Bind.Visible(HasError), Mode=OneWay}"
+                                             Message="{x:Bind Error, Mode=OneWay}" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Drag-and-drop overlay -->
+        <Border Margin="16" Background="{ThemeResource DropTargetBrush}" Opacity="0.92"
+                BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
+                CornerRadius="{StaticResource OverlayCornerRadius}"
+                IsHitTestVisible="False"
+                Visibility="{x:Bind local:Bind.Visible(Vm.IsDropTarget), Mode=OneWay}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
+                <c:GlyphIcon IconKey="shield-check" GlyphSize="36" Tone="Accent" HorizontalAlignment="Center" />
+                <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="Drop installers or folders here"
+                           HorizontalAlignment="Center" />
+                <TextBlock Style="{StaticResource CaptionStyle}" Text="Generate or update removal remediations in one batch."
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </UserControl>

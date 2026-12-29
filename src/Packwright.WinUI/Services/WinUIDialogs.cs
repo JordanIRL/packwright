@@ -53,6 +53,37 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         }
     }
 
+    public async Task<IReadOnlyList<string>> OpenFilesAsync(string title, params FileType[] types)
+    {
+        if (IsModalActive || window() is not { } owner || HasOpenContentDialog(owner))
+        {
+            return [];
+        }
+
+        s_pickerOpen = true;
+        try
+        {
+            var picker = new FileOpenPicker(owner.AppWindow.Id) { Title = title };
+            foreach (var (name, extensions) in Choices(types))
+            {
+                picker.FileTypeChoices.Add(name, extensions);
+            }
+
+            var results = await picker.PickMultipleFilesAsync();
+            return results is null
+                ? []
+                : results.Select(r => r.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            return [];
+        }
+        finally
+        {
+            s_pickerOpen = false;
+        }
+    }
+
     public async Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types)
     {
         if (IsModalActive || window() is not { } owner || HasOpenContentDialog(owner))
@@ -275,6 +306,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             DetailsDialogViewModel details => new DetailsDialogView(details),
             SnippetPickerViewModel picker => new SnippetPickerView(picker),
             SnippetEditorViewModel editor => new SnippetEditorView(editor),
+            BulkRemediationDialogViewModel bulk => new BulkRemediationDialogView(bulk),
             _ => throw new ArgumentException($"There's no dialog for {model.GetType().Name}.", nameof(model)),
         };
         if (CreateDialog(model.Title, view) is not { } dialog)

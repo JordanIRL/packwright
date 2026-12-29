@@ -7,6 +7,7 @@ A removal remediation looks for **all matching versions** in the selected scope.
 ## Create the scripts
 
 - **Without a package**, use **Start → Removal remediation** and choose or drop an installer. You can also select **Or create a remediation without an installer** and enter the matching details yourself. No toolkit is required.
+- **In bulk from installers or a folder**, open **Remediations** (from **Start** or the sidebar) and select **From folder…**, **Select installers…**, or drop installer files or a folder onto the page (or onto **Start → Removal remediation**). Choose the removal scope, whether to include subfolders, and optional script signing. Packwright creates new remediations and updates existing ones in your Remediations folder while keeping their Intune publish history.
 - **In a package**, open **Intune & detection → Removal remediation**. Every build writes the files to `Remediation`. Choose **Export scripts** to write them straight to your Remediations folder, or **Export to another folder…** to pick a destination.
 
 ## Check what will be removed
@@ -50,4 +51,4 @@ To update published remediations without selecting the button each time, turn on
 
 A per-user uninstaller needs the profile owner signed in. If the script reports it is waiting, run it again while that user is signed in. Windows can accept MSIX removal immediately and finish it at the next sign-in.
 
-Open **Remediations** in the sidebar for the latest scripts and publication status. Packwright keeps a copy per app and scope in `Documents\Packwright\Remediations` by default. Change the folder under **Settings → General**.
+Open **Remediations** from **Start** or the sidebar for the latest scripts, bulk generation and publication status. Packwright keeps a copy per app and scope in `Documents\Packwright\Remediations` by default. Change the folder under **Settings → General**.

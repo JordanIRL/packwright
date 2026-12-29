@@ -96,7 +96,7 @@ public static class RemediationLibrary
         return record;
     }
 
-    private static RemediationRecord? ReadSavedRecord(string folder)
+    internal static RemediationRecord? ReadSavedRecord(string folder)
     {
         try
         {
@@ -274,13 +274,13 @@ public static class RemediationLibrary
         FileTree.Delete(fullFolder);
     }
 
-    private static bool IsReparsePoint(DirectoryInfo info) =>
+    internal static bool IsReparsePoint(DirectoryInfo info) =>
         info.LinkTarget is not null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0);
 
-    private static string EffectiveAppName(RemovalPlan plan) =>
+    internal static string EffectiveAppName(RemovalPlan plan) =>
         string.IsNullOrWhiteSpace(plan.AppName) ? "Remediation" : plan.AppName.Trim();
 
-    private static void ClearReadOnlyIfPresent(string path)
+    internal static void ClearReadOnlyIfPresent(string path)
     {
         var file = new FileInfo(path);
         if (file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0 && (file.Attributes & FileAttributes.ReadOnly) != 0)
@@ -290,7 +290,9 @@ public static class RemediationLibrary
     }
 
     /// <summary>The app's folder in the library, separated by scope so user-only and PC-wide scripts stay distinct.</summary>
-    public static string FolderFor(string root, RemovalPlan plan)
+    public static string FolderFor(string root, RemovalPlan plan) => FolderFor(root, plan, batchFolders: null);
+
+    internal static string FolderFor(string root, RemovalPlan plan, IReadOnlyDictionary<string, string>? batchFolders)
     {
         var baseName = PackageBuilder.SafeFileName(plan.AppName) is { Length: > 0 } name ? name : "Remediation";
         var targetApp = EffectiveAppName(plan);
@@ -299,6 +301,16 @@ public static class RemediationLibrary
             var stem = index == 1 ? baseName : $"{baseName} ({index})";
             var folderName = plan.Scope == RemovalScope.InstalledByUsers ? $"{stem} (User profiles)" : stem;
             var candidate = Path.Combine(root, folderName);
+            if (batchFolders is not null)
+            {
+                var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+                if (batchFolders.TryGetValue(normalized, out var claimedApp)
+                    && !string.Equals(claimedApp, targetApp, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
             if (ReadSavedRecord(candidate) is not { AppName.Length: > 0 } existing
                 || string.Equals(existing.AppName.Trim(), targetApp, StringComparison.OrdinalIgnoreCase))
             {
@@ -410,7 +422,10 @@ public static class RemediationLibrary
         SaveRecord(target, record, plan, projectPath, published);
     }
 
-    private static void SaveRecord(string target, RemediationRecord record, RemovalPlan plan, string? projectPath, IEnumerable<PublishedRemediation>? published)
+    internal static string ScopeLabel(RemovalScope scope) =>
+        scope == RemovalScope.Everywhere ? "Removes every copy" : "Removes copies installed in user profiles";
+
+    internal static void SaveRecord(string target, RemediationRecord record, RemovalPlan plan, string? projectPath, IEnumerable<PublishedRemediation>? published)
     {
         // The record keeps every publish for this scope, from the project and from the library.
         var scopeName = plan.Scope.ToString();
@@ -431,7 +446,7 @@ public static class RemediationLibrary
         record.Published = record.Published.OrderBy(p => p.PublishedAt).ToList();
         record.AppName = EffectiveAppName(plan);
         record.DisplayName = plan.DisplayName;
-        record.Scope = plan.Scope == RemovalScope.Everywhere ? "Removes every copy" : "Removes copies installed in user profiles";
+        record.Scope = ScopeLabel(plan.Scope);
         record.ProjectPath = projectPath ?? record.ProjectPath;
         record.Saved = DateTimeOffset.UtcNow;
         WriteRecord(target, record);

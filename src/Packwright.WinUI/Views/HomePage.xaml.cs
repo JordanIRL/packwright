@@ -65,10 +65,10 @@ public sealed partial class HomePage : UserControl, IStoppableView
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
-            var path = items.Select(i => i.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p));
-            if (path is not null)
+            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+            if (paths.Count > 0)
             {
-                await Vm.OpenDroppedForRemediationAsync(path);
+                await Vm.OpenDroppedForRemediationAsync(paths);
             }
         }
         catch (Exception)

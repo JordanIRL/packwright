@@ -145,6 +145,8 @@ internal sealed class FakeDialogs : IDialogs
 
     public string? OpenPath { get; set; }
 
+    public IReadOnlyList<string> OpenPaths { get; set; } = [];
+
     public string? SavePath { get; set; }
 
     public string? FolderPath { get; set; }
@@ -166,11 +168,19 @@ internal sealed class FakeDialogs : IDialogs
 
     public void Ignore() => _show = _ => false;
 
+    public int OpenFilesCalls { get; private set; }
+
     public int SaveCalls { get; private set; }
 
     public int FolderCalls { get; private set; }
 
     public Task<string?> OpenFileAsync(string title, params FileType[] types) => Task.FromResult(OpenPath);
+
+    public Task<IReadOnlyList<string>> OpenFilesAsync(string title, params FileType[] types)
+    {
+        OpenFilesCalls++;
+        return Task.FromResult(OpenPaths);
+    }
 
     public Task<string?> SaveFileAsync(string title, string suggestedName, string extension, params FileType[] types)
     {

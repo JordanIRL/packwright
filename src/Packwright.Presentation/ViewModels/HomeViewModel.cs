@@ -137,6 +137,9 @@ public sealed partial class HomeViewModel : PageViewModel
     private void Settings() => _main.Navigate<SettingsPageViewModel>();
 
     [RelayCommand]
+    private void Remediations() => _main.GoToSection("remediations");
+
+    [RelayCommand]
     private void ToolkitSettings() => _main.GoToSection("toolkit");
 
     [RelayCommand]
@@ -310,6 +313,30 @@ public sealed partial class HomeViewModel : PageViewModel
         {
             await _main.CreateFromInstallerAsync(path);
         }
+    }
+
+    /// <summary>Handles one or more installers or folders dropped onto the Removal remediation tile.</summary>
+    public async Task OpenDroppedForRemediationAsync(IReadOnlyList<string> paths)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        var clean = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (clean.Count == 0)
+        {
+            return;
+        }
+
+        if (clean.Count == 1 && !Directory.Exists(clean[0]))
+        {
+            await OpenDroppedForRemediationAsync(clean[0]);
+            return;
+        }
+
+        _main.GoToSection("remediations");
+        await _main.RemediationsPage.StartBulkFromPathsAsync(clean);
     }
 
     /// <summary>Handles an installer dropped directly onto the Removal remediation tile.</summary>

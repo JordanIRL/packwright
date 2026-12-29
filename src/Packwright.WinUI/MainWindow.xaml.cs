@@ -373,7 +373,7 @@ public sealed partial class MainWindow : Window
         }
 
         // Settings can hold something just typed too, without a package open.
-        if (Vm.Session is null && !IsTyping)
+        if (Vm.Session is null && !IsTyping && !Vm.HasActiveBulkRemediation)
         {
             return;
         }
@@ -397,6 +397,17 @@ public sealed partial class MainWindow : Window
                 }
 
                 Vm.CancelActiveBuild();
+            }
+
+            if (Vm.HasActiveBulkRemediation)
+            {
+                var answer = await Vm.Dialogs.AskAsync("Stop generating remediations?", "Bulk removal remediation generation is still running. Stop it and exit Packwright?", "Stop and exit", "Keep running");
+                if (answer != 0)
+                {
+                    return;
+                }
+
+                Vm.CancelActiveBulkRemediation();
             }
 
             if (await Vm.ConfirmDiscardAsync())

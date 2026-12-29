@@ -70,7 +70,7 @@ gh attestation verify Packwright-win-x64.zip -R JordanIRL/packwright
 | --- | --- |
 | [Configure a package](docs/packaging.md) | Import toolkit 3 or 4 scripts, add files and steps, set prompts, choose detection and reuse templates. |
 | [Update, test and publish](docs/deployment.md) | Replace an installer, test upgrades, sign scripts and publish a Win32 app to Intune. |
-| [Remove an app](docs/removal.md) | Create standalone removal scripts, choose which copies to remove and interpret the results. |
+| [Remove an app](docs/removal.md) | Create standalone or bulk removal scripts from installers, choose which copies to remove and interpret the results. |
 
 ## Build from source
 

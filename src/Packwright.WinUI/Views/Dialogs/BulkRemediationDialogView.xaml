@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="Packwright.WinUI.Views.Dialogs.BulkRemediationDialogView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Packwright.WinUI"
+             xmlns:c="using:Packwright.WinUI.Controls"
+             xmlns:vm="using:Packwright.App.ViewModels">
+    <ScrollViewer MaxHeight="520" Padding="0,0,14,0">
+        <StackPanel Width="560" Spacing="14">
+
+            <!-- Selected source -->
+            <Border Style="{StaticResource SunkenCardStyle}" Padding="14,10">
+                <StackPanel Spacing="3">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}"
+                               Text="{x:Bind Vm.SourceSummary}"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTipService.ToolTip="{x:Bind Vm.SourceSummary}" />
+                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                               Text="{x:Bind Vm.SourceDetail}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Output folder (shown when RemediationsFolder is unset or invalid) -->
+            <StackPanel Spacing="8" Visibility="{x:Bind local:Bind.Visible(Vm.NeedsOutputFolder)}">
+                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Remediations folder" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Text="{x:Bind Vm.OutputFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="Choose where to save removal remediations"
+                             AutomationProperties.Name="Remediations folder" />
+                    <Button Grid.Column="1" Command="{x:Bind Vm.BrowseOutputFolderCommand}" Content="Choose folder…" />
+                </Grid>
+                <HyperlinkButton Padding="0,2" FontSize="12.5"
+                                 Content="Use Documents\Packwright\Remediations"
+                                 Command="{x:Bind Vm.UseDefaultOutputFolderCommand}" />
+                <TextBlock Style="{StaticResource ErrorTextStyle}" Margin="0"
+                           Text="{x:Bind Vm.OutputFolderProblem, Mode=OneWay}"
+                           Visibility="{x:Bind local:Bind.Visible(Vm.HasOutputFolderProblem), Mode=OneWay}" />
+            </StackPanel>
+
+            <!-- Folder scan option -->
+            <CheckBox Content="Include subfolders"
+                      IsChecked="{x:Bind Vm.IncludeSubfolders, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                      Visibility="{x:Bind local:Bind.Visible(Vm.HasFolders)}" />
+
+            <!-- Scope -->
+            <StackPanel Spacing="8">
+                <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Which copies to remove" />
+                <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesEveryCopy), Mode=OneWay}"
+                              BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,10">
+                    <RadioButton GroupName="{x:Bind ScopeGroup}" HorizontalAlignment="Stretch"
+                                 IsChecked="{x:Bind Vm.RemovesEveryCopy, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Every copy" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                       Text="Removes user and PC-wide installs, including copies installed by Intune." />
+                        </StackPanel>
+                    </RadioButton>
+                </c:ToneBorder>
+                <c:ToneBorder Tone="{x:Bind local:Bind.StepTone(Vm.RemovesUserCopies), Mode=OneWay}"
+                              BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,10">
+                    <RadioButton GroupName="{x:Bind ScopeGroup}" HorizontalAlignment="Stretch"
+                                 IsChecked="{x:Bind Vm.RemovesUserCopies, Mode=TwoWay, Converter={StaticResource NullableBool}}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="User profiles only" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                       Text="Keeps copies installed for the whole PC." />
+                        </StackPanel>
+                    </RadioButton>
+                </c:ToneBorder>
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                         Visibility="{x:Bind local:Bind.Visible(Vm.ShowEveryCopyWarning), Mode=OneWay}"
+                         Message="{x:Bind Vm.EveryCopyWarningText}" />
+            </StackPanel>
+
+            <!-- Additional options -->
+            <StackPanel Spacing="6">
+                <CheckBox Content="Trigger Intune check-in after verified removal"
+                          IsChecked="{x:Bind Vm.RestartIntuneAfterRemoval, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
+                         Visibility="{x:Bind local:Bind.Visible(Vm.ShowImeRestartConflictWarning), Mode=OneWay}"
+                         Message="{x:Bind Vm.ImeRestartConflictWarningText}" />
+                <CheckBox Content="Look up unrecognised installers in winget"
+                          IsChecked="{x:Bind Vm.UseWingetLookup, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
+                <TextBlock Style="{StaticResource CaptionStyle}" Margin="28,-4,0,0" TextWrapping="Wrap"
+                           Text="Uses the online winget catalogue for EXE installers Packwright can't identify locally. Slower on large folders." />
+            </StackPanel>
+
+            <!-- Optional script signing -->
+            <Expander Header="{x:Bind Vm.SigningSummary, Mode=OneWay}"
+                      IsExpanded="{x:Bind Vm.IsSigningExpanded, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="12">
+                    <CheckBox Content="Sign generated Detect.ps1 and Remediate.ps1 scripts"
+                              IsChecked="{x:Bind Vm.SignScripts, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
+
+                    <StackPanel Spacing="10" Visibility="{x:Bind local:Bind.Visible(Vm.SignScripts), Mode=OneWay}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Certificate" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Bind Vm.Certificates, Mode=OneWay}"
+                                          SelectedItem="{x:Bind Vm.SelectedCertificate, Mode=TwoWay}"
+                                          IsEnabled="{x:Bind Vm.HasCertificates, Mode=OneWay}"
+                                          PlaceholderText="Choose a certificate"
+                                          AutomationProperties.Name="Signing certificate">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SigningCertificateOption">
+                                            <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <Button Grid.Column="1" Command="{x:Bind Vm.LookForCertificatesAgainCommand}" Content="Look again" />
+                            </Grid>
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                       Text="{x:Bind Vm.CertificateText, Mode=OneWay}"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasCertificateText), Mode=OneWay}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                                       Text="No code-signing certificate with a private key was found in your personal certificates."
+                                       Visibility="{x:Bind local:Bind.Collapsed(Vm.HasCertificates), Mode=OneWay}" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Style="{StaticResource FieldLabelStyle}" Margin="0" Text="Timestamp service (optional)" />
+                            <TextBox Text="{x:Bind Vm.TimestampServer, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     PlaceholderText="Such as http://timestamp.digicert.com"
+                                     AutomationProperties.Name="Timestamp service" />
+                        </StackPanel>
+
+                        <CheckBox Content="Also sign Publish-Remediation.ps1"
+                                  IsChecked="{x:Bind Vm.SignPublishScript, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
+
+                        <InfoBar IsOpen="True" IsClosable="False" Severity="Error"
+                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasSigningProblem), Mode=OneWay}"
+                                 Message="{x:Bind Vm.SigningProblem, Mode=OneWay}" />
+                    </StackPanel>
+                </StackPanel>
+            </Expander>
+
+            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
+                       Text="{x:Bind Vm.DestinationCaption, Mode=OneWay}"
+                       Visibility="{x:Bind local:Bind.Collapsed(Vm.NeedsOutputFolder)}" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -56,6 +56,15 @@
                                    Tone="{x:Bind Vm.ToolkitStatusTone, Mode=OneWay}" />
                 </Button>
                 <Button Style="{StaticResource SubtleButtonStyle}"
+                        Command="{x:Bind Vm.RemediationsCommand}"
+                        AutomationProperties.Name="Remediations"
+                        Visibility="{x:Bind local:Bind.Collapsed(Vm.HasOpenProject), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <c:GlyphIcon IconKey="shield-check" GlyphSize="15" />
+                        <TextBlock Text="Remediations" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource SubtleButtonStyle}"
                         Command="{x:Bind Vm.SettingsCommand}"
                         AutomationProperties.Name="Settings"
                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasOpenProject), Mode=OneWay}">
@@ -178,7 +187,7 @@
                                 <Button Style="{StaticResource TileButtonStyle}"
                                         Command="{x:Bind Vm.Main.NewRemediationFromInstallerCommand}"
                                         AutomationProperties.Name="Create a removal remediation from an installer"
-                                        ToolTipService.ToolTip="Choose or drop an installer to create Detect.ps1 and Remediate.ps1 without building an app package">
+                                        ToolTipService.ToolTip="Choose or drop installers or a folder to create Detect.ps1 and Remediate.ps1 without building an app package">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -190,7 +199,7 @@
                                         </c:ToneBorder>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                             <TextBlock Text="Removal remediation" FontWeight="SemiBold" FontSize="13.5" />
-                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Choose or drop an installer to create removal scripts without building a package." TextWrapping="Wrap" />
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="Choose or drop installers or a folder to create removal scripts without building a package." TextWrapping="Wrap" />
                                         </StackPanel>
                                         <c:GlyphIcon Grid.Column="2" IconKey="chevron-right" GlyphSize="14" Tone="Muted" VerticalAlignment="Center" />
                                     </Grid>

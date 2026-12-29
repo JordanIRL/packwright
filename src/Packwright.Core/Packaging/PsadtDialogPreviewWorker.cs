@@ -99,8 +99,11 @@ public static class PackwrightPreviewWorker
             catch { return null; }
             if (string.IsNullOrEmpty(simpleName) || simpleName.EndsWith(".resources", StringComparison.OrdinalIgnoreCase))
                 return null;
-            if (!resolving.Add(simpleName))
-                return null;
+            lock (resolving)
+            {
+                if (!resolving.Add(simpleName))
+                    return null;
+            }
             try
             {
                 string candidate = Path.Combine(libDir, simpleName + ".dll");
@@ -112,7 +115,10 @@ public static class PackwrightPreviewWorker
             }
             finally
             {
-                resolving.Remove(simpleName);
+                lock (resolving)
+                {
+                    resolving.Remove(simpleName);
+                }
             }
         };
 

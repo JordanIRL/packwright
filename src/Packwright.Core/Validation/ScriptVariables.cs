@@ -137,7 +137,7 @@ internal static class ScriptVariables
                 if (value is StringConstantExpressionAst text
                     && (name.EndsWith("variable", StringComparison.Ordinal) || name is "ov" or "ev" or "wv" or "iv" or "pv" || (setsVariable && name == "name")))
                 {
-                    yield return text.Value.TrimStart('+');
+                    yield return PlainName(text.Value.TrimStart('+'));
                 }
 
                 takesValue = parameter.Argument is null
@@ -148,7 +148,7 @@ internal static class ScriptVariables
                 // The name can also come without -Name, before or after the other parameters.
                 if (setsVariable && !takesValue && command.CommandElements[i] is StringConstantExpressionAst first)
                 {
-                    yield return first.Value;
+                    yield return PlainName(first.Value);
                     setsVariable = false;
                 }
 
@@ -162,5 +162,7 @@ internal static class ScriptVariables
         script.Contains('.') && ScriptSyntax.Parse(script).Tree.Find(a => a is CommandAst { InvocationOperator: TokenKind.Dot }, searchNestedScriptBlocks: true) is not null;
 
     /// <summary>The name of a variable without its scope.</summary>
-    public static string Name(VariablePath path) => path.UserPath[(path.UserPath.LastIndexOf(':') + 1)..];
+    public static string Name(VariablePath path) => PlainName(path.UserPath);
+
+    private static string PlainName(string userPath) => ScriptSyntax.Restore(userPath[(userPath.LastIndexOf(':') + 1)..]);
 }

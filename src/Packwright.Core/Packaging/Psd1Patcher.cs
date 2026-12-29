@@ -19,8 +19,19 @@ public static partial class Psd1Patcher
     /// <summary>Applies the patches. Values must already be PowerShell literals.</summary>
     public static string Apply(string content, IReadOnlyDictionary<string, string> patches, out List<string> notFound)
     {
+        var original = content;
+        var hasBom = content.StartsWith('\uFEFF');
+        if (hasBom)
+        {
+            content = content[1..];
+        }
+
+        var lineEnding = content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n"
+            : content.Contains('\n') ? "\n"
+            : content.Contains('\r') ? "\r"
+            : "\r\n";
         var remaining = new Dictionary<string, string>(patches, StringComparer.OrdinalIgnoreCase);
-        var lines = content.Replace("\r\n", "\n").Split('\n');
+        var lines = content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         var stack = new List<string>();
         var signatureStart = Array.FindIndex(lines, l => l.TrimStart().StartsWith("# SIG # Begin signature block", StringComparison.Ordinal));
         var limit = signatureStart >= 0 ? signatureStart : lines.Length;
@@ -72,7 +83,7 @@ public static partial class Psd1Patcher
                 if (remaining.Remove(path, out var replacement))
                 {
                     var prefix = line[..m.Groups["key"].Index];
-                    var replacementLines = replacement.Replace("\r\n", "\n").Split('\n');
+                    var replacementLines = replacement.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
                     output.Add($"{prefix}{key} = {replacementLines[0]}");
                     for (var r = 1; r < replacementLines.Length; r++)
                     {
@@ -103,7 +114,17 @@ public static partial class Psd1Patcher
 
             if (trimmed.StartsWith('}') && stack.Count > 0)
             {
-                stack.RemoveAt(stack.Count - 1);
+                foreach (var ch in trimmed)
+                {
+                    if (ch == '}' && stack.Count > 0)
+                    {
+                        stack.RemoveAt(stack.Count - 1);
+                    }
+                    else if (!char.IsWhiteSpace(ch) && ch != ';')
+                    {
+                        break;
+                    }
+                }
             }
 
             output.Add(line);
@@ -112,7 +133,7 @@ public static partial class Psd1Patcher
         notFound = [.. remaining.Keys];
         if (!changed)
         {
-            return content;
+            return original;
         }
 
         if (signatureStart >= 0)
@@ -126,7 +147,7 @@ public static partial class Psd1Patcher
             output.Add(string.Empty);
         }
 
-        return string.Join("\r\n", output);
+        return (hasBom ? "\uFEFF" : string.Empty) + string.Join(lineEnding, output);
     }
 
     private static int FindValueEndLine(string[] lines, int startLine, string initialValue, int limit, out bool endInBlockComment)
@@ -747,6 +768,12 @@ public static partial class Psd1Patcher
         if (notFound.Count == patches.Count)
         {
             return notFound;
+        }
+
+        var existing = new FileInfo(path);
+        if (existing.Exists && (existing.Attributes & FileAttributes.ReparsePoint) == 0 && (existing.Attributes & FileAttributes.ReadOnly) != 0)
+        {
+            existing.Attributes &= ~FileAttributes.ReadOnly;
         }
 
         File.WriteAllText(path, patched, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));

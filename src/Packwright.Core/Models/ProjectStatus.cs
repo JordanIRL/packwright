@@ -105,7 +105,7 @@ public static class ProjectFingerprint
                 {
                     var raw = project.Toolkit.Extensions[i].Trim();
                     exts[i] = raw.Contains('\\') || raw.Contains('/')
-                        ? Resolve(raw)
+                        ? Resolve(Path.TrimEndingDirectorySeparator(raw))
                         : raw;
                 }
             }

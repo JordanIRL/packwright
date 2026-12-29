@@ -85,7 +85,14 @@ public static partial class SigningPlan
         // Editing a settings file drops the signature it came with. The other languages only change when a patch matches a key in the file.
         bool LosesSignature(string file)
         {
-            if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file))), "Strings", StringComparison.OrdinalIgnoreCase))
+            if (toolkitPath is null)
+            {
+                return true;
+            }
+
+            var relative = Path.GetRelativePath(toolkitPath, file);
+            var segments = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (segments.Length < 3 || !string.Equals(segments[0], "Strings", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

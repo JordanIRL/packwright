@@ -188,7 +188,7 @@ public static class SavedNames
 /// <summary>Replaces a file in one step, so a failed write leaves the previous contents in place.</summary>
 public static class AtomicFile
 {
-    public static void WriteAllText(string path, string text)
+    public static void WriteAllText(string path, string text, bool overwriteReadOnly = false)
     {
         var full = Path.GetFullPath(path);
         var folder = Path.GetDirectoryName(full)!;
@@ -200,6 +200,15 @@ public static class AtomicFile
             {
                 stream.Write(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(text));
                 stream.Flush(flushToDisk: true);
+            }
+
+            if (overwriteReadOnly)
+            {
+                var existing = new FileInfo(full);
+                if (existing.Exists && (existing.Attributes & FileAttributes.ReparsePoint) == 0 && (existing.Attributes & FileAttributes.ReadOnly) != 0)
+                {
+                    existing.Attributes &= ~FileAttributes.ReadOnly;
+                }
             }
 
             File.Move(temporary, full, overwrite: true);

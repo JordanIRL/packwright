@@ -59,7 +59,7 @@ public sealed class PackageTemplate : SavedItem
         var copy = new PackageTemplate { Id = Id, Name = Name, Description = Description };
         foreach (var (i, value) in _values.Where(v => wanted.Contains(TemplateSetting.All[v.Key].Section)))
         {
-            copy._values[i] = value;
+            copy._values[i] = value is string[] array ? array.ToArray() : value;
         }
 
         return copy;

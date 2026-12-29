@@ -357,7 +357,12 @@ public abstract partial class TemplateSetting
             throw new FormatException($"The template's \"{Key}\" setting isn't valid.");
         }
 
-        internal override string Fingerprint(PackageProject project) => ToJson(get(project))?.ToJsonString() ?? string.Empty;
+        internal override string Fingerprint(PackageProject project)
+        {
+            var current = get(project);
+            var (ok, tidy) = Accept(current);
+            return ToJson(ok ? tidy : current)?.ToJsonString() ?? string.Empty;
+        }
 
         private (bool Ok, T Value) Accept(T value) => accept?.Invoke(value) ?? (true, value);
     }

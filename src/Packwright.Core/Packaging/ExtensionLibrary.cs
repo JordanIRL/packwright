@@ -221,12 +221,14 @@ public sealed partial class ExtensionLibrary
             {
                 try
                 {
-                    var ast = ScriptSyntax.Parse(File.ReadAllText(file.FullName)).Tree;
+                    var ast = ScriptSyntax.Parse(File.ReadAllText(file.FullName), remember: false).Tree;
                     foreach (var fn in ast.FindAll(a => a is FunctionDefinitionAst, searchNestedScriptBlocks: true).Cast<FunctionDefinitionAst>())
                     {
                         if (!string.IsNullOrWhiteSpace(fn.Name))
                         {
-                            names.Add(fn.Name);
+                            var restored = ScriptSyntax.Restore(fn.Name);
+                            names.Add(restored);
+                            names.Add(StripScopePrefix(restored));
                         }
                     }
                 }
@@ -236,6 +238,19 @@ public sealed partial class ExtensionLibrary
                 }
             }
         }
+    }
+
+    private static string StripScopePrefix(string name)
+    {
+        foreach (var prefix in new[] { "global:", "script:", "local:", "private:" })
+        {
+            if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return name[prefix.Length..];
+            }
+        }
+
+        return name;
     }
 
     public IReadOnlyList<ExtensionInfo> List()

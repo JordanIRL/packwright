@@ -385,6 +385,15 @@ public sealed partial class ToolkitLibrary
             return (attrib & winReparsePoint) != 0 || ((attrib >> 16) & posixTypeMask) == posixSymlink;
         }
 
+        static void ClearReadOnlyIfExists(string path)
+        {
+            var existing = new FileInfo(path);
+            if (existing.Exists && (existing.Attributes & FileAttributes.ReparsePoint) == 0 && (existing.Attributes & FileAttributes.ReadOnly) != 0)
+            {
+                existing.Attributes &= ~FileAttributes.ReadOnly;
+            }
+        }
+
         if (source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
             using var zip = ZipFile.OpenRead(source);
@@ -405,6 +414,7 @@ public sealed partial class ToolkitLibrary
                 }
 
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
+                ClearReadOnlyIfExists(full);
                 entry.ExtractToFile(full, overwrite: true);
             }
 
@@ -444,6 +454,7 @@ public sealed partial class ToolkitLibrary
                     }
 
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
+                    ClearReadOnlyIfExists(full);
                     using var output = File.Create(full);
                     reader.WriteEntryTo(output);
                 }

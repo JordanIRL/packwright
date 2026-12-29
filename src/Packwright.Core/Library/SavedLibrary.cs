@@ -79,7 +79,7 @@ public sealed class SavedLibrary<T>(string root, SavedFormat<T> format)
         var text = Format.Serialize(item);
         _ = Format.Deserialize(text);
         CheckSize(Encoding.UTF8.GetByteCount(text));
-        AtomicFile.WriteAllText(PathOf(item.Id), text);
+        AtomicFile.WriteAllText(PathOf(item.Id), text, overwriteReadOnly: true);
     }
 
     public T Rename(Guid id, string name, string? description = null)
@@ -101,13 +101,7 @@ public sealed class SavedLibrary<T>(string root, SavedFormat<T> format)
         return copy;
     }
 
-    public void Delete(Guid id)
-    {
-        if (File.Exists(PathOf(id)))
-        {
-            File.Delete(PathOf(id));
-        }
-    }
+    public void Delete(Guid id) => Packaging.FileTree.DeleteFile(PathOf(id));
 
     public string UniqueName(string name) => SavedNames.Unique(name, List().Items.Select(i => i.Name));
 

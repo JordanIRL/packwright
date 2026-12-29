@@ -574,8 +574,8 @@ public sealed partial class LeftoverAnalysis
     /// </summary>
     private static bool LosesFilesTo(Step cleanup, AppInfoRecord app)
     {
-        var folders = Generation.Ps.SplitList(cleanup.Get("Folders")).Select(f => ToolkitFolder(f.Trim().TrimEnd('\\'))).ToList();
-        var files = Generation.Ps.SplitList(cleanup.Get("Files")).Select(f => ToolkitFolder(f.Trim())).ToList();
+        var folders = Generation.Ps.SplitList(cleanup.Get("Folders")).Select(f => ToolkitFolder(f.Trim().Replace('/', '\\').TrimEnd('\\'))).ToList();
+        var files = Generation.Ps.SplitList(cleanup.Get("Files")).Select(f => ToolkitFolder(f.Trim().Replace('/', '\\'))).ToList();
         return app.Folders.Append(app.InstallLocation).Select(p => p.Trim().TrimEnd('\\')).Where(p => p.Length > 3).Select(p => ToolkitFolder(Generation.Ps.EscapeVariables(p)))
                 .Any(p => folders.Any(f => IsInside(p, f)) || files.Any(f => f.LastIndexOf('\\') is > 0 and var cut && f[..cut].Equals(p, StringComparison.OrdinalIgnoreCase)))
             || (PlugIn().IsMatch(app.Name) && folders.Any(f => f.StartsWith("$envProgramFiles", StringComparison.OrdinalIgnoreCase)));
@@ -588,7 +588,7 @@ public sealed partial class LeftoverAnalysis
     public static IReadOnlyList<KnownPlugIn> MissingPlugIns(Step cleanup, PackageProject project)
     {
         if (cleanup.Type != CleanupType
-            || !Generation.Ps.SplitList(cleanup.Get("Folders")).Any(f => ToolkitFolder(f.Trim()).StartsWith("$envProgramFiles", StringComparison.OrdinalIgnoreCase)))
+            || !Generation.Ps.SplitList(cleanup.Get("Folders")).Any(f => ToolkitFolder(f.Trim().Replace('/', '\\')).StartsWith("$envProgramFiles", StringComparison.OrdinalIgnoreCase)))
         {
             return [];
         }
@@ -820,10 +820,52 @@ public sealed partial class LeftoverAnalysis
     /// </summary>
     public static bool IsVendorFolder(string path, PackageProject project)
     {
-        var name = path.Trim().Replace('/', '\\').TrimEnd('\\');
-        name = name[(name.LastIndexOf('\\') + 1)..];
-        return new VendorNames([project.App.Vendor], string.Empty).IsNameOf(name) && !IsSameName(name, project.App.Name);
+        var clean = path.Trim().Replace('/', '\\').TrimEnd('\\');
+        if (clean.Contains(@"\CurrentVersion\Uninstall\", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var segments = clean.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return false;
+        }
+
+        var name = segments[^1];
+        var vendors = new VendorNames([project.App.Vendor], string.Empty, project.App.Name);
+        if (!vendors.IsNameOf(name) || vendors.IsOnlyTheApps(name) || IsSameName(name, project.App.Name) && string.Concat(CompanyWords(project.App.Vendor)).Length == 0)
+        {
+            return false;
+        }
+
+        // A subfolder inside the app's own folder (such as Contoso Agent\Contoso) isn't shared with other apps.
+        var appWords = CompanyWords(project.App.Name);
+        return !(appWords.Count > 0 && segments.SkipLast(1).Any(s => !IsWellKnownSegment(s) && !vendors.IsNameOf(s)
+            && appWords.All(w => Words(s).Contains(w, StringComparer.OrdinalIgnoreCase))));
     }
+
+    private static bool IsWellKnownSegment(string segment) =>
+        segment.StartsWith('$') || segment.EndsWith(':')
+        || segment.Equals("Program Files", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Program Files (x86)", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Common Files", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("ProgramData", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("SOFTWARE", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("WOW6432Node", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("HKEY_CURRENT_USER", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("HKLM", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("HKCU", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("AppData", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Local", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("LocalLow", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Roaming", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Users", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Windows", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Microsoft", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Start Menu", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("Programs", StringComparison.OrdinalIgnoreCase);
 
 
     /// <summary>
@@ -1575,7 +1617,7 @@ public sealed partial class LeftoverAnalysis
     [GeneratedRegex(@"^HKEY_(LOCAL_MACHINE|CURRENT_USER)\\SOFTWARE\\(WOW6432Node\\)?(Microsoft|Classes|Policies|RegisteredApplications|AppDataLow)(\\|$)", RegexOptions.IgnoreCase)]
     private static partial Regex WindowsKey();
 
-    [GeneratedRegex(@"^[A-Z]:\\(Packwright|Package)(\\|$)|Packwright-Sandbox-Check", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^[A-Z]:\\(Packwright|Package|PreviousPackage|Windows\\IMECache)(\\|$)|Packwright-Sandbox-Check", RegexOptions.IgnoreCase)]
     private static partial Regex TestFiles();
 
     [GeneratedRegex(@"^[A-Z]:\\(ProgramData\\Logs|ProgramData\\Microsoft\\IntuneManagementExtension\\Logs|Windows\\Logs\\Software)(\\|$)|\\PSAppDeployToolkit(\\|$)", RegexOptions.IgnoreCase)]

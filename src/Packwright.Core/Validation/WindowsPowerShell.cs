@@ -20,7 +20,7 @@ internal static partial class WindowsPowerShell
     {
         var problems = new List<ScriptProblem>();
         AddTokens(tokens, problems);
-        foreach (var ast in tree.FindAll(a => a is TernaryExpressionAst or PipelineBaseAst or NamedBlockAst { BlockKind: TokenKind.Clean } or CommandAst or ConstantExpressionAst, searchNestedScriptBlocks: true))
+        foreach (var ast in tree.FindAll(a => a is TernaryExpressionAst or PipelineBaseAst or NamedBlockAst { BlockKind: TokenKind.Clean } or CommandAst or ConstantExpressionAst or InvokeMemberExpressionAst { GenericTypeArguments.Count: > 0 }, searchNestedScriptBlocks: true))
         {
             switch (ast)
             {
@@ -35,6 +35,9 @@ internal static partial class WindowsPowerShell
                     break;
                 case NamedBlockAst block:
                     problems.Add(Newer(block.Extent, "clean blocks", "Use try and finally instead."));
+                    break;
+                case InvokeMemberExpressionAst genericCall:
+                    problems.Add(Newer(genericCall.Extent, "type arguments on a method call", "Use MakeGenericMethod or another overload instead."));
                     break;
                 case CommandAst command when command.GetCommandName() is { } name
                     && (name.Equals("ForEach-Object", StringComparison.OrdinalIgnoreCase) || name.Equals("foreach", StringComparison.OrdinalIgnoreCase) || name is "%")

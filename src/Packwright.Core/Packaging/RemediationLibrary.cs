@@ -275,7 +275,7 @@ public static class RemediationLibrary
     }
 
     private static bool IsReparsePoint(DirectoryInfo info) =>
-        info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
+        info.LinkTarget is not null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0);
 
     private static string EffectiveAppName(RemovalPlan plan) =>
         string.IsNullOrWhiteSpace(plan.AppName) ? "Remediation" : plan.AppName.Trim();
@@ -325,7 +325,7 @@ public static class RemediationLibrary
             return null;
         }
 
-        if (Directory.Exists(target) && IsReparsePoint(new DirectoryInfo(target)))
+        if (IsReparsePoint(new DirectoryInfo(target)))
         {
             throw new IOException($"'{target}' is a link. Choose another remediations folder in Settings.");
         }
@@ -392,7 +392,7 @@ public static class RemediationLibrary
             throw new InvalidOperationException("The remediation folder must be directly inside the remediations folder.");
         }
 
-        if (Directory.Exists(target) && IsReparsePoint(new DirectoryInfo(target)))
+        if (IsReparsePoint(new DirectoryInfo(target)))
         {
             throw new IOException($"'{target}' is a link. Choose another remediations folder in Settings.");
         }

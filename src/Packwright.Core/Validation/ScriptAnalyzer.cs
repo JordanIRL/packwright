@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Management.Automation.Language;
+using System.Text.RegularExpressions;
 using Packwright.Core.Catalog;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
@@ -31,7 +33,7 @@ public sealed record ScriptProblem(int Line, string Message)
 /// Parses PowerShell with the real PowerShell parser, reports syntax errors, and checks every call to a
 /// toolkit (ADT) command against the command catalog.
 /// </summary>
-public static class ScriptAnalyzer
+public static partial class ScriptAnalyzer
 {
     private static readonly RecentResults<(string Script, PsadtCommandCatalog Catalog, string Commands), IReadOnlyList<ScriptProblem>> RecentSteps = new(capacity: 40, maxLength: 2_000_000);
 
@@ -117,7 +119,8 @@ public static class ScriptAnalyzer
             tree.ParamBlock is { } param ? ScriptProblem.At(param.Extent, "A param block only works at the start of a script or function, so it can't go in a step. Set the values as variables instead.") : null,
             blocks.FirstOrDefault(b => b is not null) is { } block ? ScriptProblem.At(block.Extent, $"A {block.BlockKind.ToString().ToLowerInvariant()} block only works in a script or function of its own, so it can't go in a step.") : null,
             tree.ScriptRequirements is { } needs && (needs.RequiredPSVersion > new Version(5, 1) || needs.RequiredPSEditions is { Count: > 0 } editions && !editions.Contains("Desktop", StringComparer.OrdinalIgnoreCase))
-                ? AtComment(c => c.StartsWith("#requires", StringComparison.OrdinalIgnoreCase), "This stops the whole package, because it runs in Windows PowerShell 5.1 and this asks for a newer PowerShell.") : null,
+                ? (AtComment(IsNewerRequiresComment, "This stops the whole package, because it runs in Windows PowerShell 5.1 and this asks for a newer PowerShell.")
+                    ?? AtComment(c => c.StartsWith("#requires", StringComparison.OrdinalIgnoreCase), "This stops the whole package, because it runs in Windows PowerShell 5.1 and this asks for a newer PowerShell.")) : null,
             AtComment(ScriptSigning.HasSignature, "PowerShell refuses to run anything after a signature block. Take the block out of the step."),
         }.OfType<ScriptProblem>();
     }
@@ -316,6 +319,43 @@ public static class ScriptAnalyzer
         return problems;
     }
 
+    internal static bool IsNewerRequiresComment(string comment)
+    {
+        if (!comment.StartsWith("#requires", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (RequiresVersion().Match(comment) is { Success: true } verMatch)
+        {
+            var raw = verMatch.Groups["v"].Value;
+            var parsed = Version.TryParse(raw, out var v) ? v
+                : int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var major) ? new Version(major, 0)
+                : null;
+            if (parsed is not null && parsed > new Version(5, 1))
+            {
+                return true;
+            }
+        }
+
+        if (RequiresEdition().Match(comment) is { Success: true } edMatch)
+        {
+            var editions = edMatch.Groups["e"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (editions.Length > 0 && !editions.Any(e => e.Trim('\'', '"').Equals("Desktop", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"(?:^|\s)-version(?:\s+|:)['""]?(?<v>\d+(?:\.\d+)*)['""]?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RequiresVersion();
+
+    [GeneratedRegex(@"(?:^|\s)-psedition(?:\s+|:)(?<e>[^\r\n-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RequiresEdition();
+
     private static string StripScopePrefix(string name)
     {
         foreach (var prefix in new[] { "global:", "script:", "local:", "private:" })
@@ -404,7 +444,7 @@ public static class ScriptAnalyzer
     /// <summary>Where each variable is used, in the order of the script.</summary>
     internal static IReadOnlyDictionary<string, VariableExpressionAst[]> VariablesByName(Ast tree) =>
         tree.FindAll(a => a is VariableExpressionAst, searchNestedScriptBlocks: true).Cast<VariableExpressionAst>()
-            .GroupBy(v => v.VariablePath.UserPath, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(v => ScriptSyntax.Restore(v.VariablePath.UserPath), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.OrderBy(v => v.Extent.StartOffset).ToArray(), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The index of the first item that starts at a position or after it. A long script can have thousands, one for every call.</summary>
@@ -424,7 +464,7 @@ public static class ScriptAnalyzer
     /// <param name="variables">All variables in the script, from <see cref="VariablesByName"/>.</param>
     internal static List<StringConstantExpressionAst>? TryResolveStaticSplatKeys(CommandAst command, VariableExpressionAst splatAst, IReadOnlyDictionary<string, VariableExpressionAst[]> variables)
     {
-        var varName = splatAst.VariablePath.UserPath;
+        var varName = ScriptSyntax.Restore(splatAst.VariablePath.UserPath);
         if (string.IsNullOrWhiteSpace(varName))
         {
             return null;
@@ -464,7 +504,7 @@ public static class ScriptAnalyzer
         for (var i = FirstFrom(enclosingStatements, commandStatement.Extent.StartOffset) - 1; i >= 0 && lastAssign is null; i--)
         {
             if (enclosingStatements[i] is AssignmentStatementAst { Operator: TokenKind.Equals, Left: VariableExpressionAst lhs } assign
-                && lhs.VariablePath.UserPath.Equals(varName, StringComparison.OrdinalIgnoreCase))
+                && ScriptSyntax.Restore(lhs.VariablePath.UserPath).Equals(varName, StringComparison.OrdinalIgnoreCase))
             {
                 lastAssign = assign;
             }

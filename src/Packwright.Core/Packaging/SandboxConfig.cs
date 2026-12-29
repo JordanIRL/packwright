@@ -725,7 +725,7 @@ public static class SandboxConfig
                     $archive = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
                     $entries = @($archive.Entries | Where-Object { $_.Name -like '*.log' })
                     $match = $entries | Where-Object {
-                        if ($CustomLog) { $_.Name -eq $CustomLog -or ($CustomBase -and $_.Name -like "$CustomBase*") -or $_.Name -match 'PSAppDeployToolkit' }
+                        if ($CustomLog) { $_.Name -eq $CustomLog -or ($CustomBase -and $_.Name.StartsWith($CustomBase, [System.StringComparison]::OrdinalIgnoreCase)) -or $_.Name -match 'PSAppDeployToolkit' }
                         else { $_.Name -match 'PSAppDeployToolkit' }
                     } | Select-Object -First 1
                     if (-not $match) { $match = $entries | Select-Object -First 1 }
@@ -753,9 +753,9 @@ public static class SandboxConfig
             $log = @(Get-ToolkitFiles -Filter '*.log' |
                 Where-Object {
                     $_.LastWriteTime -ge $Since.AddSeconds(-5) -and
-                    $(if ($customLog) { $_.Name -eq $customLog -or ($customBase -and $_.Name -like "$customBase*") -or $_.Name -match 'PSAppDeployToolkit' } else { $_.Name -match 'PSAppDeployToolkit' })
+                    $(if ($customLog) { $_.Name -eq $customLog -or ($customBase -and $_.Name.StartsWith($customBase, [System.StringComparison]::OrdinalIgnoreCase)) -or $_.Name -match 'PSAppDeployToolkit' } else { $_.Name -match 'PSAppDeployToolkit' })
                 } |
-                Sort-Object -Property @{ Expression = { if ($customLog -and ($_.Name -eq $customLog -or ($customBase -and $_.Name -like "$customBase*"))) { 0 } else { 1 } }; Ascending = $true }, @{ Expression = { $_.LastWriteTime }; Descending = $true }) |
+                Sort-Object -Property @{ Expression = { if ($customLog -and ($_.Name -eq $customLog -or ($customBase -and $_.Name.StartsWith($customBase, [System.StringComparison]::OrdinalIgnoreCase)))) { 0 } else { 1 } }; Ascending = $true }, @{ Expression = { $_.LastWriteTime }; Descending = $true }) |
                 Select-Object -First 1
 
             $text = $null

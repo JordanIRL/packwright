@@ -812,7 +812,7 @@ public static class ProjectValidator
 
                     var subPath = normalized[(target.Length + 1)..];
                     var candidate = Path.Combine(source, subPath);
-                    if (File.Exists(candidate) || Directory.Exists(candidate))
+                    if (FileTree.IsInside(candidate, source) && (File.Exists(candidate) || Directory.Exists(candidate)))
                     {
                         return true;
                     }
@@ -1222,7 +1222,8 @@ public static class ProjectValidator
                         && (reqs.RequiredPSVersion > new Version(5, 1)
                             || (reqs.RequiredPSEditions is { Count: > 0 } eds && !eds.Contains("Desktop", StringComparer.OrdinalIgnoreCase))))
                     {
-                        var reqLine = parsedDetection.Tokens.FirstOrDefault(t => t.Kind == System.Management.Automation.Language.TokenKind.Comment && t.Text.StartsWith("#requires", StringComparison.OrdinalIgnoreCase))?.Extent.StartLineNumber ?? 1;
+                        var reqLine = (parsedDetection.Tokens.FirstOrDefault(t => t.Kind == System.Management.Automation.Language.TokenKind.Comment && ScriptAnalyzer.IsNewerRequiresComment(t.Text))
+                            ?? parsedDetection.Tokens.FirstOrDefault(t => t.Kind == System.Management.Automation.Language.TokenKind.Comment && t.Text.StartsWith("#requires", StringComparison.OrdinalIgnoreCase)))?.Extent.StartLineNumber ?? 1;
                         issues.Add(new(IssueSeverity.Error, IssueArea.Detection,
                             $"Detection script line {reqLine}: Intune runs detection scripts in Windows PowerShell 5.1, and this #Requires statement asks for a newer PowerShell.", Target: r));
                     }

@@ -2,6 +2,7 @@ using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Unicode;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
@@ -223,14 +224,14 @@ public static partial class ScriptSigning
     }
 
     /// <summary>
-    /// UTF-16 for a file that starts with its byte order mark, as New-ModuleManifest in Windows PowerShell writes, and
-    /// otherwise UTF-8. The mark stays part of the text, so writing it back gives the same bytes.
+    /// UTF-16 for a file that starts with its byte order mark, as New-ModuleManifest in Windows PowerShell writes, UTF-8
+    /// when the bytes are valid UTF-8, and Latin-1 otherwise so single-byte ANSI scripts keep every byte unchanged.
     /// </summary>
     internal static Encoding EncodingOf(ReadOnlySpan<byte> content) => content switch
     {
         [0xFF, 0xFE, ..] => new UnicodeEncoding(bigEndian: false, byteOrderMark: false),
         [0xFE, 0xFF, ..] => new UnicodeEncoding(bigEndian: true, byteOrderMark: false),
-        _ => new UTF8Encoding(false),
+        _ => Utf8.IsValid(content) ? new UTF8Encoding(false) : Encoding.Latin1,
     };
 
     private static void CheckContent(SigningFile file, byte[] original, byte[] signed)

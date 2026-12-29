@@ -74,7 +74,7 @@ internal static class UpgradeRunner
 
         function Get-EntryText($Entries)
         {
-            (@($Entries) | ForEach-Object { if ($_.version -and $_.name -notlike "*$($_.version)*") { "$($_.name) $($_.version)" } else { $_.name } }) -join ', '
+            (@($Entries) | ForEach-Object { if ($_.version -and $_.name.IndexOf($_.version, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { "$($_.name) $($_.version)" } else { $_.name } }) -join ', '
         }
 
         # The entries that belong to the app the test installs first: by its MSI codes, or by its name and publisher.

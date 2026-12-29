@@ -38,7 +38,7 @@ internal static partial class ScriptSyntax
         var hidden = new List<IScriptExtent>();
         foreach (var command in text.AsSpan().SequenceEqual(script) ? [] : tree.FindAll(a => a is CommandAst { InvocationOperator: TokenKind.Unknown }, searchNestedScriptBlocks: true).Cast<CommandAst>())
         {
-            if (IsWord(command, 0, Configuration) && !HasNameAndBlock(command, script))
+            if (IsWord(command, 0, Configuration) && !HasNameAndBlock(command, tokens))
             {
                 problems.Add(ScriptProblem.At(command.Extent, "A configuration needs a name and then a block in braces."));
             }
@@ -113,18 +113,20 @@ internal static partial class ScriptSyntax
     /// <summary>In quotes or with a backtick in it, a word isn't a keyword.</summary>
     private static bool IsWord(CommandAst command, int index, string word) => command.CommandElements[index].Extent.Text.Equals(word, StringComparison.OrdinalIgnoreCase);
 
-    private static bool HasNameAndBlock(CommandAst configuration, string script) => configuration.CommandElements.Count switch
+    private static bool HasNameAndBlock(CommandAst configuration, Token[] tokens) => configuration.CommandElements.Count switch
     {
         1 => false,
 
-        // The block can start on the next line.
-        2 => script.AsSpan(configuration.Extent.EndOffset).TrimStart() is ['{', ..],
+        // The block can start on the next line, also after a comment.
+        2 => configuration.CommandElements[1].Extent.Text is not ['=', ..]
+            && tokens.FirstOrDefault(t => t.Extent.StartOffset >= configuration.Extent.EndOffset
+                && t.Kind is not (TokenKind.NewLine or TokenKind.Comment or TokenKind.LineContinuation))?.Kind == TokenKind.LCurly,
         _ => configuration.CommandElements[^1] is ScriptBlockExpressionAst && configuration.CommandElements[1].Extent.Text is not ['=', ..],
     };
 
     [GeneratedRegex(@"(?<![\w.$@:-])(?:using|configuration)(?![\w:-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Keyword();
 
-    [GeneratedRegex(@"(?<![\w.$@:-])(?:usin\u011D|configuratio\u00F1)(?![\w:-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:usin\u011D|configuratio\u00F1)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SwappedKeyword();
 }

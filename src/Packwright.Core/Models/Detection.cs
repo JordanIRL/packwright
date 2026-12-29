@@ -273,6 +273,11 @@ public static class DetectionRules
         {
             var path = Regex.Replace(rule.Path, "%(ProgramFiles|CommonProgramFiles)%", "%$1(x86)%", RegexOptions.IgnoreCase);
             rule.Path = Regex.Replace(path, @"\\System32(?=\\|$)", @"\SysWOW64", RegexOptions.IgnoreCase);
+            if (Regex.IsMatch(rule.Path.Trim().TrimEnd('\\'), @"^(?:%(?:WinDir|SystemRoot)%|[A-Za-z]:\\Windows)$", RegexOptions.IgnoreCase))
+            {
+                rule.Item = Regex.Replace(rule.Item, @"^System32(?=\\|$)", "SysWOW64", RegexOptions.IgnoreCase);
+            }
+
             rule.Check32BitOn64System = false;
         }
         else if (rule.Kind == DetectionKind.Registry && RegistryTarget.For(rule) is var target && target.EditorPath != target.Path)

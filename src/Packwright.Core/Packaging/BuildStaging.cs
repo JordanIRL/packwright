@@ -83,13 +83,10 @@ internal sealed class BuildStaging(string output) : IDisposable
         var remediation = Path.Combine(output, Generation.RemovalRemediation.FolderName);
         foreach (var folder in new[] { package, intune, sandbox, results, remediation })
         {
-            if (Directory.Exists(folder))
+            var info = new DirectoryInfo(folder);
+            if (info.LinkTarget is not null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0))
             {
-                var info = new DirectoryInfo(folder);
-                if (info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    throw new IOException($"The output folder '{folder}' is a link. Choose a separate folder for the build.");
-                }
+                throw new IOException($"The output folder '{folder}' is a link. Choose a separate folder for the build.");
             }
         }
 

@@ -22,7 +22,7 @@ public partial class Step : ObservableObject
         {
             foreach (var kv in values)
             {
-                Values[kv.Key] = kv.Value;
+                Values[kv.Key] = kv.Value ?? string.Empty;
             }
         }
     }
@@ -52,10 +52,22 @@ public partial class Step : ObservableObject
     public Dictionary<string, string> Values
     {
         get => _values;
-        set => _values = new Dictionary<string, string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+        set
+        {
+            var next = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (value is not null)
+            {
+                foreach (var (k, v) in value)
+                {
+                    next[k] = v ?? string.Empty;
+                }
+            }
+
+            _values = next;
+        }
     }
 
-    public string Get(string key) => Values.TryGetValue(key, out var v) ? v : string.Empty;
+    public string Get(string key) => Values.TryGetValue(key, out var v) && v is not null ? v : string.Empty;
 
     public bool GetBool(string key) => bool.TryParse(Get(key), out var b) && b;
 

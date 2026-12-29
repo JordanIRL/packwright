@@ -19,7 +19,7 @@ Use **Uninstall older versions first** only when needed. A failed install can le
 
 - On **Intune & detection → [Company Portal & runtime](images/company-portal.png)**, review the listing, install account, time limit, restart behaviour, return codes and scope tags.
 - For optional signing, open **Build & test → Script signing**, enable **Sign the scripts** and select a code-signing certificate with its private key. Review the file list and timestamp service. The project saves the thumbprint. Sandbox does not verify publisher trust on your devices.
-- Select **Save and build**. For a saved project the button can say **Build package** or **Rebuild package**. Rebuild after changing source files or signing settings.
+- Select **Save and build**. New projects save to `Documents\Packwright\Projects` and build into `Documents\Packwright\Outputs\<Project>` by default; change or clear those folders under **Settings → General** to choose a location each time or keep `Output\<Project>` beside each `.pwproj`. For a saved project the button can say **Build package** or **Rebuild package**. Rebuild after changing source files or signing settings.
 
 | Output folder | What to use |
 | --- | --- |

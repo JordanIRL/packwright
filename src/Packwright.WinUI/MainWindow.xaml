@@ -124,59 +124,64 @@
                     </Border>
 
                     <!-- Compact icon button with package actions flyout when rail is collapsed -->
-                    <Button x:Name="CompactProjectPill" Visibility="Collapsed"
-                            Width="36" Height="36" Padding="0" CornerRadius="8" Margin="0,6,0,8"
-                            HorizontalAlignment="Center" BorderThickness="0"
-                            Background="{ThemeResource AccentSoftBrush}"
-                            ToolTipService.ToolTip="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue='Package actions'}"
-                            AutomationProperties.Name="Package menu">
-                        <Grid>
-                            <c:AppIconImage SourcePath="{x:Bind Vm.AppIcon.PreviewPath, Mode=OneWay, FallbackValue=''}"
-                                            Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay, FallbackValue=0}"
-                                            Margin="4"
-                                            Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Collapsed}" />
-                            <c:GlyphIcon IconKey="{x:Bind Vm.ProjectIconKey, Mode=OneWay}" GlyphSize="16" Tone="Accent"
-                                         Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Visible}" />
-                        </Grid>
-                        <Button.Flyout>
-                            <MenuFlyout Placement="RightEdgeAlignedTop">
-                                <MenuFlyoutItem Text="Save" Command="{x:Bind Vm.SaveCommand}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE74E;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Save as…" Command="{x:Bind Vm.SaveAsCommand}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE792;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Save as template…" Command="{x:Bind Vm.SaveAsTemplateCommand}"
-                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.IsRemediationOnly), Mode=OneWay}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE8A4;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Update installer…" Command="{x:Bind Vm.UpdateInstallerCommand}"
-                                                Visibility="{x:Bind local:Bind.Collapsed(Vm.IsRemediationOnly), Mode=OneWay}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE72C;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="Convert to full package" Command="{x:Bind Vm.ConvertToPackageCommand}"
-                                                Visibility="{x:Bind local:Bind.Visible(Vm.IsRemediationOnly), Mode=OneWay}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE7B8;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem Text="{x:Bind Vm.CloseProjectLabel, Mode=OneWay}" Command="{x:Bind Vm.CloseProjectCommand}">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon Glyph="&#xE711;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
+                    <!-- NavigationView's ListSizeCompact visual state sets PaneCustomContentBorder.HorizontalAlignment="Left",
+                         so give the compact host the full CompactPaneLength to keep the icon centred over the nav items below it. -->
+                    <Grid x:Name="CompactProjectPill" Visibility="Collapsed"
+                          Width="{x:Bind Nav.CompactPaneLength, Mode=OneWay}"
+                          HorizontalAlignment="Left">
+                        <Button Width="36" Height="36" Padding="0" CornerRadius="8" Margin="0,6,0,8"
+                                HorizontalAlignment="Center" BorderThickness="0"
+                                Background="{ThemeResource AccentSoftBrush}"
+                                ToolTipService.ToolTip="{x:Bind Vm.Session.DisplayName, Mode=OneWay, FallbackValue='Package actions'}"
+                                AutomationProperties.Name="Package menu">
+                            <Grid>
+                                <c:AppIconImage SourcePath="{x:Bind Vm.AppIcon.PreviewPath, Mode=OneWay, FallbackValue=''}"
+                                                Revision="{x:Bind Vm.AppIcon.PreviewStamp, Mode=OneWay, FallbackValue=0}"
+                                                Margin="4"
+                                                Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Collapsed}" />
+                                <c:GlyphIcon IconKey="{x:Bind Vm.ProjectIconKey, Mode=OneWay}" GlyphSize="16" Tone="Accent"
+                                             Visibility="{x:Bind local:Bind.Collapsed(Vm.AppIcon.HasPreview), Mode=OneWay, FallbackValue=Visible}" />
+                            </Grid>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="RightEdgeAlignedTop">
+                                    <MenuFlyoutItem Text="Save" Command="{x:Bind Vm.SaveCommand}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE74E;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="Save as…" Command="{x:Bind Vm.SaveAsCommand}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE792;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="Save as template…" Command="{x:Bind Vm.SaveAsTemplateCommand}"
+                                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.IsRemediationOnly), Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE8A4;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="Update installer…" Command="{x:Bind Vm.UpdateInstallerCommand}"
+                                                    Visibility="{x:Bind local:Bind.Collapsed(Vm.IsRemediationOnly), Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE72C;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="Convert to full package" Command="{x:Bind Vm.ConvertToPackageCommand}"
+                                                    Visibility="{x:Bind local:Bind.Visible(Vm.IsRemediationOnly), Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE7B8;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="{x:Bind Vm.CloseProjectLabel, Mode=OneWay}" Command="{x:Bind Vm.CloseProjectCommand}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE711;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
                 </Grid>
             </NavigationView.PaneCustomContent>
 

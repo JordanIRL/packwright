@@ -185,9 +185,33 @@
                             <Grid Margin="0,12,0,0" AllowDrop="True"
                                   DragOver="OnRemediationDragOver" DragLeave="OnRemediationDragLeave" Drop="OnRemediationDrop">
                                 <Button Style="{StaticResource TileButtonStyle}"
-                                        Command="{x:Bind Vm.Main.NewRemediationFromInstallerCommand}"
-                                        AutomationProperties.Name="Create a removal remediation from an installer"
+                                        AutomationProperties.Name="Create a removal remediation"
                                         ToolTipService.ToolTip="Choose or drop installers or a folder to create Detect.ps1 and Remediate.ps1 without building an app package">
+                                    <Button.Flyout>
+                                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                                            <MenuFlyoutItem Text="Choose installers…" Command="{x:Bind Vm.NewRemediationFromInstallersCommand}">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xE8E5;" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                            <MenuFlyoutItem Text="Choose a folder…" Command="{x:Bind Vm.NewRemediationFromFolderCommand}">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xE8F4;" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                            <MenuFlyoutSeparator />
+                                            <MenuFlyoutItem Text="Create without an installer" Command="{x:Bind Vm.Main.NewRemediationCommand}">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xE710;" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                            <MenuFlyoutItem Text="Open remediations" Command="{x:Bind Vm.RemediationsCommand}">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xEA18;" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                        </MenuFlyout>
+                                    </Button.Flyout>
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -201,7 +225,7 @@
                                             <TextBlock Text="Removal remediation" FontWeight="SemiBold" FontSize="13.5" />
                                             <TextBlock Style="{StaticResource CaptionStyle}" Text="Choose or drop installers or a folder to create removal scripts without building a package." TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <c:GlyphIcon Grid.Column="2" IconKey="chevron-right" GlyphSize="14" Tone="Muted" VerticalAlignment="Center" />
+                                        <c:GlyphIcon Grid.Column="2" IconKey="chevron-down" GlyphSize="14" Tone="Muted" VerticalAlignment="Center" />
                                     </Grid>
                                 </Button>
                                 <Border Background="{ThemeResource DropTargetBrush}"

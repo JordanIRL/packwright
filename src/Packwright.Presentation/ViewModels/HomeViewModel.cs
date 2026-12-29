@@ -15,6 +15,7 @@ public sealed partial class HomeViewModel : PageViewModel
     private int _busyDepth;
     private int _recentVersion;
     private bool _disposed;
+    private bool _isPickingRemediation;
     private Task _recentTask = Task.CompletedTask;
 
     public HomeViewModel(MainWindowViewModel main)
@@ -138,6 +139,70 @@ public sealed partial class HomeViewModel : PageViewModel
 
     [RelayCommand]
     private void Remediations() => _main.GoToSection("remediations");
+
+    [RelayCommand]
+    private async Task NewRemediationFromInstallers()
+    {
+        if (IsBusy || _isPickingRemediation || _disposed)
+        {
+            return;
+        }
+
+        _isPickingRemediation = true;
+        try
+        {
+            var files = await _main.Dialogs.OpenFilesAsync("Choose installers for the removal remediation", FileTypes.Installers, FileTypes.AllFiles);
+            if (_disposed)
+            {
+                return;
+            }
+
+            var clean = files.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+            if (clean.Count == 0)
+            {
+                return;
+            }
+
+            if (clean.Count == 1)
+            {
+                await _main.CreateRemediationFromInstallerAsync(clean[0]);
+                return;
+            }
+
+            _main.GoToSection("remediations");
+            await _main.RemediationsPage.StartBulkFromPathsAsync(clean);
+        }
+        finally
+        {
+            _isPickingRemediation = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task NewRemediationFromFolder()
+    {
+        if (IsBusy || _isPickingRemediation || _disposed)
+        {
+            return;
+        }
+
+        _isPickingRemediation = true;
+        try
+        {
+            var folder = await _main.Dialogs.PickFolderAsync("Choose a folder of installers");
+            if (_disposed || string.IsNullOrWhiteSpace(folder))
+            {
+                return;
+            }
+
+            _main.GoToSection("remediations");
+            await _main.RemediationsPage.StartBulkFromPathsAsync([folder]);
+        }
+        finally
+        {
+            _isPickingRemediation = false;
+        }
+    }
 
     [RelayCommand]
     private void ToolkitSettings() => _main.GoToSection("toolkit");

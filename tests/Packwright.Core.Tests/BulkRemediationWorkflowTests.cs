@@ -268,4 +268,104 @@ public sealed class BulkRemediationWorkflowTests
 
         await app.Vm.RemediationsPage.StartBulkFromPathsAsync([TestPaths.Msi]);
     }
+
+    [Fact]
+    public async Task ChoosingAFolderFromStartRemediationMenuNavigatesAndRunsBulkGeneration()
+    {
+        using var app = new AppHarness();
+        var remediationsRoot = Path.Combine(app.Work, "StartFolderRemediations");
+        app.Vm.SettingsPage.RemediationsFolder = remediationsRoot;
+
+        var installersDir = Directory.CreateDirectory(Path.Combine(app.Work, "FolderInstallers")).FullName;
+        File.Copy(TestPaths.Msi, Path.Combine(installersDir, "ContosoAgent.msi"));
+
+        // Cancelling the folder picker stays on Start without starting bulk generation.
+        app.Dialogs.FolderPath = null;
+        await app.Vm.Home.NewRemediationFromFolderCommand.ExecuteAsync(null);
+        Assert.Equal(1, app.Dialogs.FolderCalls);
+        Assert.Same(app.Vm.Home, app.Vm.CurrentPage);
+        Assert.False(app.Vm.RemediationsPage.ShowBulkSummary);
+        Assert.Empty(app.Vm.RemediationsPage.Entries);
+
+        // Busy guard ignores invocation while Start is busy.
+        using (app.Vm.Home.EnterBusy())
+        {
+            await app.Vm.Home.NewRemediationFromFolderCommand.ExecuteAsync(null);
+        }
+
+        Assert.Equal(1, app.Dialogs.FolderCalls);
+
+        // Picking a folder navigates to Remediations and runs bulk generation.
+        app.Dialogs.FolderPath = installersDir;
+        app.Dialogs.On<BulkRemediationDialogViewModel>(dialog =>
+        {
+            Assert.True(dialog.HasFolders);
+            return true;
+        });
+
+        await app.Vm.Home.NewRemediationFromFolderCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, app.Dialogs.FolderCalls);
+        Assert.Same(app.Vm.RemediationsPage, app.Vm.CurrentPage);
+        Assert.True(app.Vm.RemediationsPage.ShowBulkSummary);
+        Assert.Equal(BulkRemediationOutcome.Created, Assert.Single(app.Vm.RemediationsPage.BulkResults).Outcome);
+        var entry = Assert.Single(app.Vm.RemediationsPage.Entries);
+        Assert.Contains("Agent", entry.AppName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ChoosingInstallersFromStartRemediationMenuHandlesCancelledSingleAndMultipleSelections()
+    {
+        using var app = new AppHarness();
+        var remediationsRoot = Path.Combine(app.Work, "StartInstallersRemediations");
+        app.Vm.SettingsPage.RemediationsFolder = remediationsRoot;
+
+        var msi = Path.Combine(app.Work, "ContosoAgent.msi");
+        var exe = Path.Combine(app.Work, "FabrikamNotes.exe");
+        File.Copy(TestPaths.Msi, msi);
+        File.Copy(TestPaths.NsisExe, exe);
+
+        // Cancelling the file picker stays on Start without opening a project or running bulk.
+        app.Dialogs.OpenPaths = [];
+        await app.Vm.Home.NewRemediationFromInstallersCommand.ExecuteAsync(null);
+        Assert.Equal(1, app.Dialogs.OpenFilesCalls);
+        Assert.Same(app.Vm.Home, app.Vm.CurrentPage);
+        Assert.Null(app.Vm.Session);
+        Assert.Empty(app.Vm.RemediationsPage.Entries);
+
+        // Busy guard ignores invocation while Start is busy.
+        using (app.Vm.Home.EnterBusy())
+        {
+            await app.Vm.Home.NewRemediationFromInstallersCommand.ExecuteAsync(null);
+        }
+
+        Assert.Equal(1, app.Dialogs.OpenFilesCalls);
+
+        // Picking a single installer preserves the single-installer remediation editor workflow.
+        app.Dialogs.OpenPaths = [msi];
+        await app.Vm.Home.NewRemediationFromInstallersCommand.ExecuteAsync(null);
+        Assert.Equal(2, app.Dialogs.OpenFilesCalls);
+        Assert.True(app.Vm.IsRemediationOnly);
+        var remediation = Assert.IsType<IntunePageViewModel>(app.Vm.CurrentPage);
+        Assert.True(remediation.HasReadInstaller);
+        Assert.Equal("ContosoAgent.msi", remediation.ReadInstallerName);
+        remediation.SkipInstallerChecksCommand.Execute(null);
+
+        // Picking multiple installers navigates to Remediations and runs bulk generation.
+        app.Vm.Navigate<HomeViewModel>();
+        Assert.Same(app.Vm.Home, app.Vm.CurrentPage);
+        app.Dialogs.OpenPaths = [msi, exe];
+        app.Dialogs.On<BulkRemediationDialogViewModel>(dialog =>
+        {
+            Assert.False(dialog.HasFolders);
+            return true;
+        });
+
+        await app.Vm.Home.NewRemediationFromInstallersCommand.ExecuteAsync(null);
+
+        Assert.Equal(3, app.Dialogs.OpenFilesCalls);
+        Assert.Same(app.Vm.RemediationsPage, app.Vm.CurrentPage);
+        Assert.True(app.Vm.RemediationsPage.ShowBulkSummary);
+        Assert.Equal(2, app.Vm.RemediationsPage.Entries.Count);
+    }
 }

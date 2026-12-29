@@ -6,8 +6,8 @@ A removal remediation looks for **all matching versions** in the selected scope.
 
 ## Create the scripts
 
-- **Without a package**, use **Start → Removal remediation** and choose or drop an installer. You can also select **Or create a remediation without an installer** and enter the matching details yourself. No toolkit is required.
-- **In bulk from installers or a folder**, open **Remediations** (from **Start** or the sidebar) and select **From folder…**, **Select installers…**, or drop installer files or a folder onto the page (or onto **Start → Removal remediation**). Choose the removal scope, whether to include subfolders, and optional script signing. Packwright creates new remediations and updates existing ones in your Remediations folder while keeping their Intune publish history.
+- **Without a package**, select **Start → Removal remediation** and choose **Choose installers…** (or drop an installer onto the tile). You can also choose **Create without an installer** and enter the matching details yourself. No toolkit is required.
+- **In bulk from installers or a folder**, select **Start → Removal remediation** and choose **Choose a folder…** or **Choose installers…** (picking two or more), or open **Remediations** (from **Start** or the sidebar) and use **From folder…**, **Select installers…**, or drag and drop onto either page. Choose the removal scope, whether to include subfolders, and optional script signing. Packwright creates new remediations and updates existing ones in your Remediations folder while keeping their Intune publish history.
 - **In a package**, open **Intune & detection → Removal remediation**. Every build writes the files to `Remediation`. Choose **Export scripts** to write them straight to your Remediations folder, or **Export to another folder…** to pick a destination.
 
 ## Check what will be removed

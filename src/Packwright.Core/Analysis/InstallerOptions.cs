@@ -389,14 +389,15 @@ public static partial class InstallerOptions
 
     private static void AddValue(InstallerOption option, string value)
     {
-        if (value.Length == 0 || option.Choices.Any(c => string.Equals(c.Value, value, StringComparison.OrdinalIgnoreCase)))
+        var escaped = Generation.Ps.EscapeVariables(value);
+        if (value.Length == 0 || option.Choices.Any(c => string.Equals(Generation.Ps.UnescapeVariables(c.Value), value, StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }
 
         if (IsBoolean(value) || option.Choices.Count > 0)
         {
-            option.Choices.Add(new OptionChoice { Value = value });
+            option.Choices.Add(new OptionChoice { Value = escaped });
         }
         else if (option.Example.Length == 0)
         {
@@ -763,7 +764,7 @@ public static partial class InstallerOptions
 
         foreach (var choice in option.Choices.Where(c => c.Label.Length == 0))
         {
-            choice.Label = choice.Value;
+            choice.Label = Generation.Ps.UnescapeVariables(choice.Value);
         }
     }
 

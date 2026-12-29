@@ -45,7 +45,7 @@ internal sealed partial class NsisScript
         var (entries, entryCount) = Block(2);
         (_strings, _) = Block(3);
         var (languages, languageCount) = Block(4);
-        _stringsEnd = languages > _strings ? languages : header.Length;
+        _stringsEnd = languages > _strings && languages <= header.Length ? languages : header.Length;
         if (entries <= 0 || _strings <= entries || _strings + 2 > header.Length || entryCount < 0 || entries + ((long)entryCount * EntryBytes) > header.Length)
         {
             throw new InvalidDataException("The NSIS header isn't laid out as expected.");
@@ -175,10 +175,16 @@ internal sealed partial class NsisScript
 
     private static byte[] Lzma(Stream stream, long at, long packedSize, int size, int skip)
     {
+        if (packedSize < 5 || at < 0 || at > stream.Length - 5)
+        {
+            throw new InvalidDataException("The NSIS LZMA stream is truncated.");
+        }
+
+        var available = Math.Min(packedSize, stream.Length - at) - 5;
         var properties = new byte[5];
         stream.Position = at;
         stream.ReadExactly(properties);
-        using var lzma = UntrustedData.OpenLzma(properties, new SubStream(stream, at + 5, packedSize - 5), packedSize - 5, size + skip);
+        using var lzma = UntrustedData.OpenLzma(properties, new SubStream(stream, at + 5, available), available, size + skip);
         return Take(lzma, size, skip);
     }
 

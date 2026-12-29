@@ -228,12 +228,15 @@ public sealed partial class InstallerUpdate
             };
             var linked = file.Folder == PackageFolder.Files
                 && step.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install" or "msp" or "msp-user" or "new-mst"
-                && Same(step.Get(field).Trim().Replace('/', '\\'), previousTarget);
-            linkedInstall |= linked && step.Type != "new-mst" && type == DeploymentType.Install && step.Enabled;
+                && InstallerSwitches.IsSameTarget(step.Get(field), previousTarget);
+            linkedInstall |= file.Folder == PackageFolder.Files
+                && step.Type is "msi" or "msi-user" or "exe" or "exe-user" or "msix-install" or "msp" or "msp-user"
+                && type == DeploymentType.Install && step.Enabled
+                && (linked || InstallerSwitches.IsSameFile(step.Get(field), file));
             var changed = false;
             if (linked && previousTarget != file.RelativeTarget)
             {
-                step.Set(field, file.RelativeTarget);
+                step.Set(field, Ps.EscapeVariables(file.RelativeTarget));
                 changed = true;
             }
 
@@ -314,6 +317,49 @@ public sealed partial class InstallerUpdate
             var changed = false;
             if (rule.Kind == DetectionKind.Msi)
             {
+                if (old.Kind == InstallerKind.Msp)
+                {
+                    var oldTargets = old.PatchTargets is { Count: > 0 } ot ? ot : [old.ProductCode];
+                    if (!oldTargets.Any(t => SameCode(rule.ProductCode, t)))
+                    {
+                        Warnings.Add("Check the custom MSI product code against the new patch.");
+                        continue;
+                    }
+
+                    var freshTargets = fresh.PatchTargets is { Count: > 0 } ft ? ft : [fresh.ProductCode];
+                    if (!freshTargets.Any(t => SameCode(rule.ProductCode, t)))
+                    {
+                        if (freshTargets is [var singleTarget] && DetectionSuggestions.IsProductCode(singleTarget))
+                        {
+                            rule.ProductCode = Guid.Parse(singleTarget.Trim()).ToString("B").ToUpperInvariant();
+                            changed = true;
+                        }
+                        else
+                        {
+                            Warnings.Add("The new patch targets different MSI product codes. Check the detection rule before building.");
+                        }
+                    }
+
+                    if (old.ProductVersion.Length > 0 && old.ProductVersion != fresh.ProductVersion)
+                    {
+                        if (DetectionRules.IsVersion(fresh.ProductVersion))
+                        {
+                            changed |= ProjectLinks.UpdateVersion(rule, old.ProductVersion, fresh.ProductVersion);
+                        }
+                        else if (ProjectLinks.HoldsVersion(rule, old.ProductVersion))
+                        {
+                            Warnings.Add($"Check the version in this detection rule, which stayed the same: {rule.Summary}.");
+                        }
+                    }
+
+                    if (changed)
+                    {
+                        RulesChanged++;
+                    }
+
+                    continue;
+                }
+
                 if (old.Kind != InstallerKind.Msi || !SameCode(rule.ProductCode, old.ProductCode))
                 {
                     if (old.Kind == InstallerKind.Exe)

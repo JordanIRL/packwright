@@ -98,7 +98,7 @@ internal static partial class InnoSetupHeader
                 var stored = sizeBytes == 4 ? BitConverter.ToUInt32(head, 4) : BitConverter.ToInt64(head, 4);
                 if (stored <= 0)
                 {
-                    return null;
+                    continue;
                 }
 
                 var position = at + skip + head.Length;
@@ -118,10 +118,21 @@ internal static partial class InnoSetupHeader
                     return packed.ToArray();
                 }
 
+                if (packed.Length < 5)
+                {
+                    continue;
+                }
+
                 var properties = new byte[5];
                 packed.ReadExactly(properties);
-                using var lzma = UntrustedData.OpenLzma(properties, packed, packed.Length - 5, HeaderBytes);
-                return ReadUpTo(lzma, HeaderBytes);
+                try
+                {
+                    using var lzma = UntrustedData.OpenLzma(properties, packed, packed.Length - 5, HeaderBytes);
+                    return ReadUpTo(lzma, HeaderBytes);
+                }
+                catch (InvalidDataException)
+                {
+                }
             }
         }
 

@@ -698,7 +698,7 @@ public static partial class DetectionSuggestions
     {
         var app = project.App;
         var a = installer?.Analysis;
-        if (a?.InstalledApp is { MainFile.Length: > 0 } program && SplitFolder(program.MainFile) is var (programFolder, programFile) && programFolder.Length > 0)
+        if (a?.InstalledApp is { MainFile.Length: > 0 } program && SplitFolder(program.MainFile) is var (programFolder, programFile) && programFolder.Length > 0 && programFile.Length > 0)
         {
             var fileVersion = DetectionRules.WithoutTrailingZeros(program.MainFileVersion);
             var compares = DetectionRules.IsVersion(fileVersion) && fileVersion != "0.0";

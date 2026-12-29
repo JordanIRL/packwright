@@ -16,7 +16,7 @@ public static partial class InstalledAppNames
     private static partial Regex PrerequisiteRegex();
 
     /// <summary>True for a shared runtime an installer adds, such as Visual C++ or .NET, rather than the app itself.</summary>
-    public static bool IsPrerequisite(string displayName) => PrerequisiteRegex().IsMatch(displayName);
+    public static bool IsPrerequisite(string? displayName) => !string.IsNullOrWhiteSpace(displayName) && PrerequisiteRegex().IsMatch(displayName);
 
     /// <summary>.NET installs each series, such as 8.0 and 9.0, beside the others. Apps that need one don't run with another.</summary>
     [GeneratedRegex(@"^Microsoft (?:\.NET|ASP\.NET Core|Windows Desktop Runtime)\b", RegexOptions.IgnoreCase)]
@@ -28,16 +28,17 @@ public static partial class InstalledAppNames
     [GeneratedRegex(@"(?<![\d.])(?<series>\d+\.\d+)(?:\.\d+)*(?!\d)")]
     private static partial Regex FirstVersion();
 
-    public static bool IsDotNet(string displayName) => DotNet().IsMatch(displayName.Trim());
+    public static bool IsDotNet(string? displayName) => !string.IsNullOrWhiteSpace(displayName) && DotNet().IsMatch(displayName.Trim());
 
     /// <summary>
     /// True for a shared runtime that stays beside its other copies: the x86 one beside the x64 one, and each .NET series.
     /// Other apps use those copies, so a name for one of them has to say which it is.
     /// </summary>
-    public static bool StaysBesideOthers(string displayName) => IsDotNet(displayName) || VisualC().IsMatch(displayName.Trim());
+    public static bool StaysBesideOthers(string? displayName) =>
+        !string.IsNullOrWhiteSpace(displayName) && (IsDotNet(displayName) || VisualC().IsMatch(displayName.Trim()));
 
     /// <summary>The series of a .NET runtime, such as 8.0. Empty for any other app, and when nothing says which it is.</summary>
-    internal static string DotNetSeries(string displayName, string version)
+    internal static string DotNetSeries(string? displayName, string? version)
     {
         if (!IsDotNet(displayName))
         {
@@ -45,7 +46,7 @@ public static partial class InstalledAppNames
         }
 
         // The SDK's own version is numbered differently from the one in its name, so the name goes first.
-        var named = FirstVersion().Match(displayName) is { Success: true } inName ? inName : FirstVersion().Match(version ?? string.Empty);
+        var named = FirstVersion().Match(displayName!) is { Success: true } inName ? inName : FirstVersion().Match(version ?? string.Empty);
         return named.Groups["series"].Value;
     }
 
@@ -53,12 +54,12 @@ public static partial class InstalledAppNames
     private static partial Regex TrailingVersionPrefix();
 
     /// <summary>Display name with the version replaced by a wildcard, so detection keeps working after updates.</summary>
-    public static string DetectionName(string displayName, string displayVersion) => DetectionName(displayName, displayVersion, InstallerAnalysis.CurrentReader);
+    public static string DetectionName(string? displayName, string? displayVersion) => DetectionName(displayName, displayVersion, InstallerAnalysis.CurrentReader);
 
     /// <param name="reader">The <see cref="InstallerAnalysis.Reader"/> of the release whose name this is, to recognise what an earlier one filled in.</param>
-    internal static string DetectionName(string displayName, string displayVersion, int reader)
+    internal static string DetectionName(string? displayName, string? displayVersion, int reader)
     {
-        var name = displayName.Trim();
+        var name = (displayName ?? string.Empty).Trim();
         if (reader >= 2 && DotNetSeries(name, displayVersion) is { Length: > 0 } dotNet)
         {
             // Microsoft Windows Desktop Runtime - 8.0* (x64)*. An SDK isn't replaced by the next one of its series either.

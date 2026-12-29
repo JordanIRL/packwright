@@ -157,7 +157,7 @@ internal sealed class IconImage
                 }
             }
 
-            return seen < (long)Width * Height * 95 / 100 && white >= seen * 95 / 100;
+            return seen > 0 && seen < (long)Width * Height * 95 / 100 && white >= seen * 95 / 100;
         }
     }
 

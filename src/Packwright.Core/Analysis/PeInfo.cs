@@ -244,7 +244,8 @@ public sealed class PeInfo
                     ? Children(stream, headers, baseRva, found.Target & 0x7FFFFFFFu).ToList()
                     : [];
 
-            if (OfType(groupType) is not [var group, ..] || Data(group.Target) is not { Length: >= 6 } list)
+            var groups = OfType(groupType);
+            if (groups.Count == 0)
             {
                 return null;
             }
@@ -256,35 +257,54 @@ public sealed class PeInfo
                 icons.TryAdd(label, target);
             }
 
-            var pictures = new List<(byte[] Entry, byte[] Data)>();
-            var total = 0;
-            var count = Math.Min(Math.Min((int)BitConverter.ToUInt16(list, 4), MaxResourceLeaves), (list.Length - 6) / 14);
-            for (var i = 0; i < count; i++)
+            foreach (var group in groups)
             {
-                var entry = list.AsSpan(6 + (i * 14), 14);
-                if (icons.TryGetValue("#" + BitConverter.ToUInt16(entry[12..]).ToString(CultureInfo.InvariantCulture), out var target) && Data(target) is { } data
-                    && (total += data.Length) <= MaxIconBytes)
+                if (Data(group.Target) is not { Length: >= 6 } list
+                    || BitConverter.ToUInt16(list, 0) != 0
+                    || BitConverter.ToUInt16(list, 2) != 1)
                 {
-                    pictures.Add((entry[..8].ToArray(), data));
+                    continue;
                 }
+
+                var pictures = new List<(byte[] Entry, byte[] Data)>();
+                var total = 0;
+                var count = Math.Min(Math.Min((int)BitConverter.ToUInt16(list, 4), MaxResourceLeaves), (list.Length - 6) / 14);
+                for (var i = 0; i < count; i++)
+                {
+                    var entry = list.AsSpan(6 + (i * 14), 14);
+                    if (icons.TryGetValue("#" + BitConverter.ToUInt16(entry[12..]).ToString(CultureInfo.InvariantCulture), out var target)
+                        && Data(target) is { } data
+                        && total + data.Length <= MaxIconBytes)
+                    {
+                        total += data.Length;
+                        pictures.Add((entry[..8].ToArray(), data));
+                    }
+                }
+
+                if (pictures.Count == 0)
+                {
+                    continue;
+                }
+
+                using var ico = new MemoryStream();
+                using var writer = new BinaryWriter(ico);
+                writer.Write((ushort)0);
+                writer.Write((ushort)1);
+                writer.Write((ushort)pictures.Count);
+                var offset = 6 + (pictures.Count * 16);
+                foreach (var (entry, data) in pictures)
+                {
+                    writer.Write(entry);
+                    writer.Write(data.Length);
+                    writer.Write(offset);
+                    offset += data.Length;
+                }
+
+                pictures.ForEach(p => writer.Write(p.Data));
+                return ico.ToArray();
             }
 
-            using var ico = new MemoryStream();
-            using var writer = new BinaryWriter(ico);
-            writer.Write((ushort)0);
-            writer.Write((ushort)1);
-            writer.Write((ushort)pictures.Count);
-            var offset = 6 + (pictures.Count * 16);
-            foreach (var (entry, data) in pictures)
-            {
-                writer.Write(entry);
-                writer.Write(data.Length);
-                writer.Write(offset);
-                offset += data.Length;
-            }
-
-            pictures.ForEach(p => writer.Write(p.Data));
-            return pictures.Count == 0 ? null : ico.ToArray();
+            return null;
         }
         catch (Exception ex) when (ex is BadImageFormatException or IOException or ArgumentException or OverflowException)
         {
@@ -669,8 +689,13 @@ public sealed class PeInfo
         }
 
         var length = BitConverter.ToUInt16(data, pos);
+        if (length < 6)
+        {
+            return (string.Empty, pos, 0, pos, pos);
+        }
+
         var valueLength = BitConverter.ToUInt16(data, pos + 2);
-        var end = Math.Min(pos + Math.Max((int)length, 6), data.Length);
+        var end = Math.Min(pos + length, data.Length);
         var keyStart = pos + 6;
         var keyEnd = keyStart;
         while (keyEnd + 1 < end && (data[keyEnd] != 0 || data[keyEnd + 1] != 0))

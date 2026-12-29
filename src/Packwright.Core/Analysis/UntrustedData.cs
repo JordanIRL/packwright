@@ -21,12 +21,12 @@ internal static class UntrustedData
     /// </summary>
     public static LzmaStream OpenLzma(byte[] properties, Stream packed, long packedSize, int unpackedSize)
     {
-        if (properties[0] >= 9 * 5 * 5)
+        if (properties.Length < 5 || properties[0] >= 9 * 5 * 5 || packedSize < 0 || unpackedSize <= 0)
         {
             throw new InvalidDataException("The LZMA settings aren't valid.");
         }
 
-        var needed = Math.Max(4096u, System.Numerics.BitOperations.RoundUpToPowerOf2((uint)unpackedSize));
+        var needed = (uint)unpackedSize >= 0x80000000u ? 0x80000000u : Math.Max(4096u, System.Numerics.BitOperations.RoundUpToPowerOf2((uint)unpackedSize));
         var dictionary = Math.Clamp(BitConverter.ToUInt32(properties, 1), 4096u, needed);
         return new LzmaStream([properties[0], .. BitConverter.GetBytes(dictionary)], packed, packedSize, -1);
     }
@@ -44,7 +44,7 @@ internal static class UntrustedData
     public static Dictionary<string, string> Settings(string text)
     {
         var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in text.AsSpan().EnumerateLines())
+        foreach (var line in (text ?? string.Empty).AsSpan().TrimStart('\uFEFF').EnumerateLines())
         {
             if (line.IndexOf('=') is > 0 and var at)
             {
@@ -80,6 +80,11 @@ internal sealed class LimitedStream(Stream source, long limit, bool leaveOpen = 
 
     public override int Read(Span<byte> buffer)
     {
+        if (limit < 0 || _read > limit)
+        {
+            throw new InvalidDataException("The data is larger than it should be.");
+        }
+
         if (buffer.Length == 0)
         {
             return 0;

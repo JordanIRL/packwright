@@ -19,12 +19,12 @@ public static class InstallerSwitches
         ChooseApp(project.Files.Where(f => ProjectFactory.HasDetails(f.Analysis)).ToList(), f => f.Analysis!, project.App.Name);
 
     /// <summary>The one that's named like the app, or else the only one that isn't for a shared runtime.</summary>
-    internal static T? ChooseApp<T>(IReadOnlyList<T> installers, Func<T, InstallerAnalysis> read, string app)
+    internal static T? ChooseApp<T>(IReadOnlyList<T> installers, Func<T, InstallerAnalysis> read, string? app)
         where T : class
     {
         static bool Holds(string text, string part) => part.Length > 0
             && Regex.IsMatch(text, $@"(?<![\p{{L}}\d]){Regex.Escape(part)}(?![\p{{L}}\d])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        var name = app.Trim();
+        var name = (app ?? string.Empty).Trim();
         return installers.Count == 1 ? installers[0]
             : installers.FirstOrDefault(i => read(i).BestName.Trim() is var own && (Holds(own, name) || Holds(name, own)))
                 ?? (installers.Where(i => !InstalledAppNames.IsPrerequisite(read(i).BestName)).DistinctBy(i => read(i).FileName, StringComparer.OrdinalIgnoreCase).ToList() is [var only] ? only : null);
@@ -37,6 +37,9 @@ public static class InstallerSwitches
     /// <summary>The uninstall step that removes the app by its Installed apps entry.</summary>
     public static Step? UninstallStep(PackageProject project) =>
         project.Uninstall.Main.FirstOrDefault(s => s.Type == "uninstall-app");
+
+    private static Step? UninstallStepFor(PackageProject project, PackageFile installer) =>
+        UninstallStep(project) ?? project.Uninstall.Main.FirstOrDefault(s => s.Type == "exe" && IsSameFile(s.Get("FilePath"), installer));
 
     /// <summary>Installer options are added on top of the silent switches and don't invalidate a match.</summary>
     public static HashSet<SwitchCandidate> MatchingCandidates(InstallerAnalysis? analysis, string arguments)
@@ -67,7 +70,7 @@ public static class InstallerSwitches
             repair.Set("ArgumentList", best.Install);
         }
 
-        if (UninstallStep(project) is { } uninstall && !string.IsNullOrWhiteSpace(best.Uninstall)
+        if (UninstallStepFor(project, installer) is { } uninstall && !string.IsNullOrWhiteSpace(best.Uninstall)
             && !string.Equals(uninstall.Get("ApplicationType"), "MSI", StringComparison.OrdinalIgnoreCase)
             && uninstall.Get("ArgumentList").Trim() == previous.Uninstall.Trim())
         {
@@ -81,7 +84,7 @@ public static class InstallerSwitches
     public static void Use(PackageProject project, PackageFile installer, SwitchCandidate candidate)
     {
         SetInstallArguments(project, installer, candidate.Install);
-        if (UninstallStep(project) is { } uninstall
+        if (UninstallStepFor(project, installer) is { } uninstall
             && !string.Equals(uninstall.Get("ApplicationType"), "MSI", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(candidate.Uninstall))
         {
@@ -118,7 +121,7 @@ public static class InstallerSwitches
 
         var step = StepCatalog.Create("exe", new Dictionary<string, string>
         {
-            ["FilePath"] = installer.RelativeTarget,
+            ["FilePath"] = Generation.Ps.EscapeVariables(installer.RelativeTarget),
             ["ArgumentList"] = installer.Analysis?.SilentInstallArgs ?? string.Empty,
         });
         project.Install.Main.Insert(0, step);
@@ -126,5 +129,17 @@ public static class InstallerSwitches
     }
 
     public static bool IsSameFile(string stepPath, PackageFile file) =>
-        string.Equals(stepPath.Trim().Replace('/', '\\'), file.RelativeTarget, StringComparison.OrdinalIgnoreCase);
+        IsSameTarget(stepPath, file.RelativeTarget);
+
+    internal static bool IsSameTarget(string? stepPath, string? relativeTarget)
+    {
+        if (string.IsNullOrWhiteSpace(stepPath) || string.IsNullOrWhiteSpace(relativeTarget))
+        {
+            return false;
+        }
+
+        var trimmed = stepPath.Trim();
+        var plain = Generation.Ps.ContainsVariable(trimmed) ? trimmed : Generation.Ps.UnescapeVariables(trimmed);
+        return string.Equals(plain.Replace('/', '\\'), relativeTarget.Trim().Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
+    }
 }

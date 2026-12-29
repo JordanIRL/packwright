@@ -105,7 +105,10 @@ internal static partial class InstallerIcon
             (manifest.Descendants().FirstOrDefault(e => e.Name.LocalName == "Properties")?.Elements().FirstOrDefault(e => e.Name.LocalName == "Logo")?.Value, 50),
         ];
 
-        var best = logos.Where(l => !string.IsNullOrWhiteSpace(l.Name)).Select(l => (Name: l.Name!.Trim().Replace('\\', '/'), l.Size)).DistinctBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
+        var best = logos.Where(l => !string.IsNullOrWhiteSpace(l.Name))
+            .Select(l => (Name: NormaliseLogoPath(l.Name!), l.Size))
+            .Where(l => l.Name.Length > 0)
+            .DistinctBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
             .SelectMany(l => LogoFiles(package, l.Name, l.Size))
             .OrderByDescending(f => Math.Min(IconImage.MaxSize, f.Size)).ThenBy(f => f.Rank).Take(MaxPictures)
             .Select(f => (Image: ReadLogo(f.Entry), f.Rank))
@@ -124,13 +127,33 @@ internal static partial class InstallerIcon
         return best.Image.OnBackground(red, green, blue);
     });
 
+    private static string NormaliseLogoPath(string name)
+    {
+        var path = Uri.UnescapeDataString(name.Trim()).Replace('\\', '/').TrimStart('/');
+        while (path.StartsWith("./", StringComparison.Ordinal))
+        {
+            path = path[2..].TrimStart('/');
+        }
+
+        return path;
+    }
+
     /// <summary>The files a logo of the manifest stands for: Assets/Logo.png can be Assets/Logo.targetsize-256_altform-unplated.png.</summary>
     /// <param name="size">The logo's size at 100%.</param>
     private static IEnumerable<(ZipArchiveEntry Entry, int Size, int Rank)> LogoFiles(ZipArchive package, string name, int size)
     {
         var folder = name[..(name.LastIndexOf('/') + 1)];
         var extension = Path.GetExtension(name);
+        if (extension.Length == 0)
+        {
+            yield break;
+        }
+
         var stem = name[..^extension.Length][folder.Length..];
+        if (stem.Length == 0)
+        {
+            yield break;
+        }
         foreach (var entry in package.Entries)
         {
             var path = Uri.UnescapeDataString(entry.FullName).Replace('\\', '/');

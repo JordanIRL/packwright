@@ -329,14 +329,20 @@ public static class ProjectLinks
     {
         foreach (var step in project.Uninstall.Main.Where(s => s.Type == "uninstall-app"))
         {
-            var name = step.Get("Name");
-            if (name == before)
+            var raw = step.Get("Name");
+            if (Generation.Ps.ContainsVariable(raw))
             {
-                step.Set("Name", after);
+                continue;
             }
-            else if (!string.IsNullOrEmpty(vendor) && name == vendor + " " + before)
+
+            var plain = Generation.Ps.UnescapeVariables(raw);
+            if (plain == before)
             {
-                step.Set("Name", vendor + " " + after);
+                step.Set("Name", Generation.Ps.EscapeVariables(after));
+            }
+            else if (!string.IsNullOrEmpty(vendor) && plain == vendor + " " + before)
+            {
+                step.Set("Name", Generation.Ps.EscapeVariables(vendor + " " + after));
             }
         }
     }

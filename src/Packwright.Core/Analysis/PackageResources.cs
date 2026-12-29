@@ -41,7 +41,8 @@ internal static class PackageResources
             {
                 if (SHLoadIndirectString($"@{{{file}?{Scheme}{address}}}", buffer, buffer.Length, IntPtr.Zero) == 0)
                 {
-                    var text = new string(buffer, 0, Math.Max(0, Array.IndexOf(buffer, '\0'))).Trim();
+                    var nul = Array.IndexOf(buffer, '\0');
+                    var text = new string(buffer, 0, nul < 0 ? buffer.Length : nul).Trim();
                     if (text.Length > 0 && !IsReference(text))
                     {
                         return text;

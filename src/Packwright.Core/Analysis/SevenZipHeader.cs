@@ -173,6 +173,7 @@ internal static class SevenZipHeader
 
                 // LZMA says how much memory it needs. LZMA2 has one byte for it.
                 var dictionary = method is [3, 1, 1] && settings.Length == 5 ? BinaryPrimitives.ReadUInt32LittleEndian(settings.AsSpan(1))
+                    : method is [3, 1, 1] ? uint.MaxValue
                     : method is [0x21] && settings is [< 40 and var bits] ? (2u | (bits & 1u)) << ((bits / 2) + 11)
                     : method is [0x21] ? uint.MaxValue : 0;
                 if (dictionary > MaxDictionaryBytes)
@@ -208,9 +209,15 @@ internal static class SevenZipHeader
                 switch (id)
                 {
                     case 0x0D:
+                        var total = 0L;
                         for (var i = 0; i < counts.Length; i++)
                         {
                             counts[i] = Count();
+                            total += counts[i];
+                            if (total > data.Length)
+                            {
+                                throw new InvalidDataException();
+                            }
                         }
 
                         break;

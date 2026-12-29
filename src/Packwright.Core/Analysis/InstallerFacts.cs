@@ -196,8 +196,9 @@ internal sealed partial record InstallerFacts
         var data = new byte[found.Size];
         stream.Position = found.Offset;
         stream.ReadExactly(data);
-        return data[0] == 0xFF && data[1] == 0xFE ? Encoding.Unicode.GetString(data, 2, (data.Length - 2) & ~1)
+        return (data[0] == 0xFF && data[1] == 0xFE ? Encoding.Unicode.GetString(data, 2, (data.Length - 2) & ~1)
+            : data[0] == 0xFE && data[1] == 0xFF ? Encoding.BigEndianUnicode.GetString(data, 2, (data.Length - 2) & ~1)
             : data[1] == 0 ? Encoding.Unicode.GetString(data, 0, data.Length & ~1)
-            : Encoding.UTF8.GetString(data);
+            : Encoding.UTF8.GetString(data)).TrimStart('\uFEFF');
     }
 }

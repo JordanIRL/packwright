@@ -111,14 +111,14 @@ public static class KnownInstallers
             return FindByApp(analysis.KnownApp) ?? Find(analysis);
         }
 
-        var name = project.App.Name.Trim();
+        var name = (project.App.Name ?? string.Empty).Trim();
         var title = project.App.DisplayTitle.Trim();
         if (name.Length == 0 && title.Length == 0)
         {
             return null;
         }
 
-        var vendor = project.App.Vendor.Trim();
+        var vendor = (project.App.Vendor ?? string.Empty).Trim();
         foreach (var entry in All)
         {
             var nameMatches = string.Equals(entry.App, name, StringComparison.OrdinalIgnoreCase)

@@ -23,7 +23,7 @@ public sealed class MsiReader
     /// </summary>
     internal List<(string Name, string Icon, string File)> Shortcuts { get; } = [];
 
-    /// <summary>The streams of the Icon table by the name of the picture.</summary>
+    /// <summary>The streams of the Icon table by the name of the picture. Names are case-sensitive, as in Windows Installer.</summary>
     private readonly Dictionary<string, string> _icons = new(StringComparer.Ordinal);
 
     /// <summary>The streams that don't belong to a table, which is where a package keeps its cabinets.</summary>
@@ -154,9 +154,14 @@ public sealed class MsiReader
     /// <summary>A picture of the Icon table, which is an .ico file or a program with icons in it. Null when it isn't there.</summary>
     internal byte[]? ReadIcon(Stream stream, string name)
     {
+        // An exact match first. Some authoring tools change the case of one side, so another case is the fallback.
         if (!_icons.TryGetValue(name, out var entry))
         {
-            return null;
+            entry = _icons.FirstOrDefault(i => string.Equals(i.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+            if (entry is null)
+            {
+                return null;
+            }
         }
 
         stream.Position = 0;
@@ -183,7 +188,9 @@ public sealed class MsiReader
         foreach (var name in _packed)
         {
             using var packed = root.OpenStream(name);
-            if (Cabinet.TryOpen(packed, 0) is not { } cabinet || cabinet.Files.FirstOrDefault(f => f.Name == key) is not { } file)
+            if (Cabinet.TryOpen(packed, 0) is not { } cabinet
+                || (cabinet.Files.FirstOrDefault(f => string.Equals(f.Name, key, StringComparison.Ordinal))
+                    ?? cabinet.Files.FirstOrDefault(f => string.Equals(f.Name, key, StringComparison.OrdinalIgnoreCase))) is not { } file)
             {
                 continue;
             }
@@ -251,7 +258,7 @@ public sealed class MsiReader
         {
             row++;
             // Advertised shortcuts target a feature and launch the component's key file.
-            var id = (target.StartsWith("[#") || target.StartsWith("[!")) && target.EndsWith(']') ? target[2..^1]
+            var id = (target.StartsWith("[#", StringComparison.Ordinal) || target.StartsWith("[!", StringComparison.Ordinal)) && target.EndsWith(']') ? target[2..^1]
                 : target.Length > 0 && !target.Contains('[') ? components.GetValueOrDefault(component) : null;
             var program = id != null ? files.GetValueOrDefault(id) : target[(target.LastIndexOf(']') + 1)..].Split('\\', '/')[^1];
             var isProgram = program?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true;
@@ -263,7 +270,7 @@ public sealed class MsiReader
 
     private static int ReadRef(byte[] table, int offset, int size)
     {
-        if (offset + size > table.Length)
+        if (offset < 0 || offset > table.Length - size)
         {
             return 0;
         }

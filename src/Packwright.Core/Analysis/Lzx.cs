@@ -299,6 +299,11 @@ public sealed class LzxDecoder
             {
                 var y = _bits.Read(1) + 4;
                 z = _pretree.Decode(_bits);
+                if (z > 16)
+                {
+                    throw new CompressedDataException("An invalid LZX tree length code was found.");
+                }
+
                 z = lens[x] - z;
                 if (z < 0)
                 {
@@ -459,7 +464,7 @@ public sealed class LzxDecoder
         }
 
         _window.AsSpan(_framePosn, frameSize).CopyTo(output);
-        if (_frame++ < 32768 && _intelFileSize != 0)
+        if (_frame++ < 32768 && _intelFileSize > 0)
         {
             if (frameSize > 10 && _intelStarted)
             {

@@ -355,7 +355,7 @@ public static partial class ProjectFactory
 
     private static void AddStepsTo(PackageProject project, PackageFile file, InstallerAnalysis analysis, string appName)
     {
-        var fileRef = file.RelativeTarget;
+        var fileRef = Ps.EscapeVariables(file.RelativeTarget);
         switch (analysis.Kind)
         {
             case InstallerKind.Msi:
@@ -388,7 +388,7 @@ public static partial class ProjectFactory
 
             case InstallerKind.Msix:
                 project.Install.Main.Add(StepCatalog.Create("msix-install", new Dictionary<string, string> { ["PackagePath"] = fileRef }));
-                project.Uninstall.Main.Add(StepCatalog.Create("msix-remove", new Dictionary<string, string> { ["PackageName"] = analysis.PackageIdentityName }));
+                project.Uninstall.Main.Add(StepCatalog.Create("msix-remove", new Dictionary<string, string> { ["PackageName"] = Ps.EscapeVariables(analysis.PackageIdentityName) }));
                 project.Repair.Main.Add(StepCatalog.Create("msix-install", new Dictionary<string, string> { ["PackagePath"] = fileRef }));
                 break;
 
@@ -468,7 +468,7 @@ public static partial class ProjectFactory
             // 32-bit installer's files for that account in another folder. The installer finds its own copy.
             : StepCatalog.Create("exe", new Dictionary<string, string>
             {
-                ["FilePath"] = file.RelativeTarget,
+                ["FilePath"] = Ps.EscapeVariables(file.RelativeTarget),
                 ["ArgumentList"] = analysis.SilentUninstallArgs,
             });
 
@@ -483,9 +483,10 @@ public static partial class ProjectFactory
 
         // The product code finds this app only. Adobe's Reader and Acrobat, for one, share a name.
         var code = reader > 0 && analysis.Entry is { WindowsInstaller: true } entry && DetectionSuggestions.IsProductCode(entry.Key) ? entry.Key : string.Empty;
+        var targetName = code.Length > 0 ? string.Empty : Ps.EscapeVariables(string.IsNullOrWhiteSpace(name) ? appName ?? string.Empty : name);
         return StepCatalog.Create("uninstall-app", new Dictionary<string, string>
         {
-            ["Name"] = code.Length > 0 ? string.Empty : string.IsNullOrWhiteSpace(name) ? appName : name,
+            ["Name"] = targetName,
             ["NameMatch"] = code.Length > 0 ? string.Empty : match,
             ["ProductCode"] = code,
             ["ApplicationType"] = uninstallMsi ? "MSI" : "EXE",
@@ -536,8 +537,13 @@ public static partial class ProjectFactory
         "windows", "workplace", "workspace",
     };
 
-    public static string CleanVendor(string vendor)
+    public static string CleanVendor(string? vendor)
     {
+        if (string.IsNullOrWhiteSpace(vendor))
+        {
+            return string.Empty;
+        }
+
         var v = ContactDetails().Replace(vendor, string.Empty).Trim().TrimEnd(',');
         for (var i = 0; i < 3; i++)
         {
@@ -557,11 +563,14 @@ public static partial class ProjectFactory
     /// Removes the vendor prefix, version and architecture from a product name. The vendor stays when what's left wouldn't
     /// say which app it is.
     /// </summary>
-    public static string CleanProductName(string name, string vendor, string version) => CleanProductName(name, vendor, version, InstallerAnalysis.CurrentReader);
+    public static string CleanProductName(string? name, string? vendor, string? version) => CleanProductName(name, vendor, version, InstallerAnalysis.CurrentReader);
 
     /// <param name="reader">The <see cref="InstallerAnalysis.Reader"/> of the release whose name this is.</param>
-    internal static string CleanProductName(string name, string vendor, string version, int reader)
+    internal static string CleanProductName(string? name, string? vendor, string? version, int reader)
     {
+        name ??= string.Empty;
+        vendor ??= string.Empty;
+        version ??= string.Empty;
         var n = WebAddress().Replace(name, string.Empty).Trim();
 
         // The series of a .NET runtime is part of its name, as 8.0 and 9.0 are installed side by side.

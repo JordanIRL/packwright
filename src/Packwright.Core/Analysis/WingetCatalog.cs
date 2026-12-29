@@ -55,7 +55,9 @@ public sealed class GitHubWingetRepository(HttpClient http) : IWingetRepository
 
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
         {
-            var reset = response.Headers.TryGetValues("X-RateLimit-Reset", out var values) && long.TryParse(values.FirstOrDefault(), out var epoch)
+            var reset = response.Headers.TryGetValues("X-RateLimit-Reset", out var values)
+                && long.TryParse(values.FirstOrDefault(), out var epoch)
+                && epoch is >= 0 and <= 253402300799L
                 ? DateTimeOffset.FromUnixTimeSeconds(epoch).ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
                 : null;
             throw new WingetUnavailableException(reset is null
@@ -533,6 +535,7 @@ public static partial class WingetCatalog
         var which = finding.ExactFile
             ? $"{finding.Id} {finding.Version}, the exact file you have"
             : finding.VersionMatched ? $"{finding.Id} {finding.Version}" : $"{finding.Id} {finding.Version} (yours is {analysis.BestVersion})";
+        var safeSilent = Generation.Ps.EscapeVariables(finding.Silent);
         var uninstall = finding.InstallerType switch
         {
             "inno" => "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
@@ -541,7 +544,7 @@ public static partial class WingetCatalog
 
             // Windows Installer removes the app, so the setup program's switches have no part in it.
             _ when string.Equals(analysis.KnownUninstallType, "MSI", StringComparison.OrdinalIgnoreCase) => string.Empty,
-            _ => string.IsNullOrWhiteSpace(analysis.SilentUninstallArgs) ? finding.Silent : analysis.SilentUninstallArgs,
+            _ => string.IsNullOrWhiteSpace(analysis.SilentUninstallArgs) ? safeSilent : analysis.SilentUninstallArgs,
         };
 
         var reason = finding.SwitchesListed
@@ -550,7 +553,7 @@ public static partial class WingetCatalog
         SwitchSuggestions.Add(analysis, new SwitchCandidate
         {
             Label = "winget catalogue",
-            Install = finding.Silent,
+            Install = safeSilent,
             Uninstall = uninstall,
 
             // Switches for one user don't replace the ones the installer surely takes for the whole device.
@@ -1128,9 +1131,11 @@ public static partial class WingetCatalog
             timeout.CancelAfter(TimeSpan.FromSeconds(45));
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var error = process.StandardError.ReadToEndAsync(timeout.Token);
+            string text;
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
+                text = await output;
             }
             catch (OperationCanceledException)
             {
@@ -1149,7 +1154,6 @@ public static partial class WingetCatalog
                 return [];
             }
 
-            var text = await output;
             await error.ContinueWith(_ => { }, TaskContinuationOptions.ExecuteSynchronously);
             var ids = ParseSearchOutput(text);
             var company = CompanyWords(a.BestPublisher);

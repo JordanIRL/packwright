@@ -27,61 +27,74 @@ internal static partial class SelfExtractor
     /// <summary>The app inside the self-extractor, or null when it starts no program or its details are too far in.</summary>
     public static PackedApp? TryRead(Stream stream, long offset)
     {
-        if (offset <= 0 || offset >= stream.Length)
+        try
         {
-            return null;
-        }
-
-        var head = new byte[(int)Math.Min(MaxSettingsBytes, stream.Length - offset)];
-        stream.Position = offset;
-        stream.ReadExactly(head);
-        var archiveAt = head.AsSpan().IndexOf(Signature);
-        if (archiveAt <= 0)
-        {
-            return null;
-        }
-
-        var settings = UntrustedData.Settings(Encoding.UTF8.GetString(head, 0, archiveAt));
-        var command = settings.GetValueOrDefault("RunProgram") ?? settings.GetValueOrDefault("ExecuteFile") ?? string.Empty;
-        if (Program().Match(command.Replace("\\\"", string.Empty, StringComparison.Ordinal).Replace(@"\\", @"\", StringComparison.Ordinal)) is not { Success: true } program)
-        {
-            return null;
-        }
-
-        var packed = new SubStream(stream, offset + archiveAt, stream.Length - offset - archiveAt);
-        if (!SevenZipHeader.IsPlausible(packed))
-        {
-            return null;
-        }
-
-        packed.Position = 0;
-        using var archive = SevenZipArchive.Open(packed);
-        var wanted = program.Groups["file"].Value.Replace('\\', '/').TrimStart('.', '/');
-        long before = 0;
-        foreach (var entry in archive.Entries)
-        {
-            before += Math.Max(0, entry.Size);
-            if (before > MaxUnpackedBytes)
+            if (offset <= 0 || offset >= stream.Length)
             {
                 return null;
             }
 
-            var name = entry.Key?.Replace('\\', '/') ?? string.Empty;
-            if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+            var head = new byte[(int)Math.Min(MaxSettingsBytes, stream.Length - offset)];
+            stream.Position = offset;
+            stream.ReadExactly(head);
+            var archiveAt = head.AsSpan().IndexOf(Signature);
+            if (archiveAt <= 0)
             {
-                return PeInfo.Read(Unpack(entry)) is { } pe
-                    ? new PackedApp(pe.Get("ProductName"), pe.Get("ProductVersion") is { Length: > 0 } version ? version : pe.Get("FileVersion"), pe.Get("CompanyName"))
-                    : null;
+                return null;
             }
 
-            // Mozilla's apps say what they are in application.ini, which comes long before their setup program.
-            if (name.EndsWith("/application.ini", StringComparison.OrdinalIgnoreCase) && Mozilla(Encoding.UTF8.GetString(Unpack(entry).ToArray())) is { } app)
+            var settings = UntrustedData.Settings(Encoding.UTF8.GetString(head, 0, archiveAt));
+            var command = settings.GetValueOrDefault("RunProgram") ?? settings.GetValueOrDefault("ExecuteFile") ?? string.Empty;
+            if (Program().Match(command.Replace("\\\"", string.Empty, StringComparison.Ordinal).Replace(@"\\", @"\", StringComparison.Ordinal)) is not { Success: true } program)
             {
-                return app;
+                return null;
             }
+
+            var packed = new SubStream(stream, offset + archiveAt, stream.Length - offset - archiveAt);
+            if (!SevenZipHeader.IsPlausible(packed))
+            {
+                return null;
+            }
+
+            packed.Position = 0;
+            using var archive = SevenZipArchive.Open(packed);
+            var wanted = program.Groups["file"].Value.Replace('\\', '/').TrimStart('.', '/');
+            long before = 0;
+            foreach (var entry in archive.Entries)
+            {
+                before += Math.Max(0, entry.Size);
+                if (before > MaxUnpackedBytes)
+                {
+                    return null;
+                }
+
+                var name = entry.Key?.Replace('\\', '/') ?? string.Empty;
+                if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    using var unpacked = Unpack(entry);
+                    return PeInfo.Read(unpacked) is { } pe
+                        ? new PackedApp(pe.Get("ProductName"), pe.Get("ProductVersion") is { Length: > 0 } version ? version : pe.Get("FileVersion"), pe.Get("CompanyName"))
+                        : null;
+                }
+
+                // Mozilla's apps say what they are in application.ini, which comes long before their setup program.
+                if (name.Equals("application.ini", StringComparison.OrdinalIgnoreCase) || name.EndsWith("/application.ini", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var unpacked = Unpack(entry);
+                    if (Mozilla(Encoding.UTF8.GetString(unpacked.ToArray())) is { } app)
+                    {
+                        return app;
+                    }
+                }
+            }
+
+            return null;
         }
-
-        return null;
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException
+            or NullReferenceException or InvalidOperationException or SharpCompress.Common.SharpCompressException or OverflowException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

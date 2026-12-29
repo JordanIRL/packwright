@@ -199,14 +199,19 @@ public static class InstallerAnalyzer
             var bundle = FindZipEntry(zip, "AppxMetadata/AppxBundleManifest.xml");
             if (bundle is not null)
             {
-                using var bs = bundle.Open();
+                using var bs = new LimitedStream(bundle.Open(), MaxManifestBytes);
                 var bdoc = XDocument.Load(bs);
                 var bid = bdoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Identity");
                 result.PackageIdentityName = (string?)bid?.Attribute("Name") ?? string.Empty;
                 result.PackagePublisher = (string?)bid?.Attribute("Publisher") ?? string.Empty;
                 result.ProductVersion = (string?)bid?.Attribute("Version") ?? string.Empty;
                 result.BundleVersion = result.ProductVersion;
-                var archs = bdoc.Descendants().Where(e => e.Name.LocalName == "Package")
+
+                // The app's own version is the one of the package for this architecture, and its display name is in that package.
+                var apps = bdoc.Descendants().Where(e => e.Name.LocalName == "Package" && string.Equals((string?)e.Attribute("Type"), "application", StringComparison.OrdinalIgnoreCase)
+                    && e.Attribute("FileName") is not null).ToList();
+                var archPackages = apps.Count > 0 ? apps : bdoc.Descendants().Where(e => e.Name.LocalName == "Package").ToList();
+                var archs = archPackages
                     .Select(e => ((string?)e.Attribute("Architecture") ?? string.Empty).ToLowerInvariant())
                     .Where(a => a.Length > 0)
                     .Select(a => a == "neutral" ? "x64" : a)
@@ -216,10 +221,9 @@ public static class InstallerAnalyzer
                 result.ProductName = result.PackageIdentityName;
                 result.Manufacturer = PublisherDisplay(result.PackagePublisher);
 
-                // The app's own version is the one of the package for this architecture, and its display name is in that package.
-                var apps = bdoc.Descendants().Where(e => e.Name.LocalName == "Package" && string.Equals((string?)e.Attribute("Type"), "application", StringComparison.OrdinalIgnoreCase)
-                    && e.Attribute("FileName") is not null).ToList();
-                var app = apps.FirstOrDefault(e => string.Equals((string?)e.Attribute("Architecture"), result.Architecture, StringComparison.OrdinalIgnoreCase)) ?? apps.FirstOrDefault();
+                var app = apps.FirstOrDefault(e => string.Equals((string?)e.Attribute("Architecture"), result.Architecture, StringComparison.OrdinalIgnoreCase))
+                    ?? (result.Architecture == "x64" ? apps.FirstOrDefault(e => string.Equals((string?)e.Attribute("Architecture"), "neutral", StringComparison.OrdinalIgnoreCase)) : null)
+                    ?? apps.FirstOrDefault();
                 if ((string?)app?.Attribute("Version") is { Length: > 0 } appVersion)
                 {
                     result.ProductVersion = appVersion;
@@ -287,13 +291,15 @@ public static class InstallerAnalyzer
         }
     }
 
+    private const long MaxManifestBytes = 16L * 1024 * 1024;
     private const long MaxInMemoryInnerMsixBytes = 32L * 1024 * 1024;
+    private const long MaxDiskInnerMsixBytes = 2L * 1024 * 1024 * 1024;
 
     private static void ReadInnerAppxManifest(ZipArchiveEntry innerEntry, InstallerAnalysis result)
     {
         if (innerEntry.Length <= MaxInMemoryInnerMsixBytes)
         {
-            using var innerStream = innerEntry.Open();
+            using var innerStream = new LimitedStream(innerEntry.Open(), MaxInMemoryInnerMsixBytes);
             using var ms = new MemoryStream();
             innerStream.CopyTo(ms);
             ms.Position = 0;
@@ -309,7 +315,7 @@ public static class InstallerAnalyzer
         var temp = Path.Combine(Path.GetTempPath(), "packwright-msix-" + Guid.NewGuid().ToString("N") + ".msix");
         try
         {
-            using (var innerStream = innerEntry.Open())
+            using (var innerStream = new LimitedStream(innerEntry.Open(), MaxDiskInnerMsixBytes))
             using (var tempStream = File.Create(temp))
             {
                 innerStream.CopyTo(tempStream);
@@ -341,7 +347,7 @@ public static class InstallerAnalyzer
 
     private static void ReadAppxManifest(ZipArchive package, ZipArchiveEntry entry, InstallerAnalysis result, bool keepIdentity)
     {
-        using var s = entry.Open();
+        using var s = new LimitedStream(entry.Open(), MaxManifestBytes);
         var doc = XDocument.Load(s);
         result.Icon = InstallerIcon.FromPackage(package, doc);
         var identity = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Identity");

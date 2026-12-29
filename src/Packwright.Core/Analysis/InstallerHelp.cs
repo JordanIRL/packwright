@@ -12,6 +12,9 @@ public static class InstallerHelp
     /// <summary>How long the installer gets to show its help before Packwright closes it.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(12);
 
+    /// <summary>How long to wait for the last lines the installer printed once it has been closed.</summary>
+    private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// The switch that asks this installer for its help, or null with a reason when running it would be pointless
     /// or unsafe: some installers install straight away whatever they're given.
@@ -199,8 +202,14 @@ public static class InstallerHelp
 
                     try
                     {
-                        // Drain asynchronous OutputDataReceived/ErrorDataReceived callbacks after exit.
-                        process.WaitForExit(1000);
+                        // Drain asynchronous OutputDataReceived/ErrorDataReceived callbacks after exit. A process the installer
+                        // started can keep the output open, so the wait has a limit.
+                        using var drain = new CancellationTokenSource(DrainTimeout);
+                        await process.WaitForExitAsync(drain.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Something still holds the output open. What arrived so far is enough.
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
                     {

@@ -82,7 +82,7 @@ public sealed class RemediationBatchPublishTests
     }
 
     private static async Task<(IReadOnlyList<PublishResult> Results, string[] Calls)> PublishAsync(
-        string work, IReadOnlyList<(string Folder, IEnumerable<PublishedRemediation> Published)> remediations, bool refuses = false, Action? replaceScripts = null)
+        string work, IReadOnlyList<(string Folder, IEnumerable<PublishedRemediation> Published)> remediations, bool refuses = false, Action? replaceScripts = null, bool alone = false)
     {
         var modules = AddGraphModule(Path.Combine(work, "Modules"));
         var log = Path.Combine(work, "graph.log");
@@ -99,13 +99,16 @@ public sealed class RemediationBatchPublishTests
         replaceScripts?.Invoke();
         try
         {
-            var results = await IntunePublisher.RunRemediationBatchAsync(copies, (launch, _) =>
+            var results = alone ? [await IntunePublisher.RunRemediationAsync(Assert.Single(copies), RunAsync)]
+                : await IntunePublisher.RunRemediationBatchAsync(copies, RunAsync);
+            return (results, File.ReadAllLines(log));
+
+            Task<int> RunAsync(PublishLaunch launch, CancellationToken ct)
             {
                 launch.Start.Environment["GRAPH_LOG"] = log;
                 launch.Start.Environment["GRAPH_REFUSES"] = refuses ? "1" : "0";
                 return StandInGraphModule.RunAsync(launch, modules, StandInGraphModule.FoldersIn(work));
-            });
-            return (results, File.ReadAllLines(log));
+            }
         }
         finally
         {
@@ -146,14 +149,16 @@ public sealed class RemediationBatchPublishTests
         Assert.All(results.Where(r => r.Succeeded), r => Assert.Equal("contoso-tenant", r.TenantId));
     }
 
-    [Fact]
-    public async Task ScriptsReplacedDuringABatchAreNotSentAndTheResultInTheLibrarySaysWhichOnesWere()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScriptsReplacedDuringAPublishAreNotSentAndTheResultInTheLibrarySaysWhichOnesWere(bool alone)
     {
         using var work = TestPaths.Temp();
         var folder = Remediation(work, "Contoso Agent");
         var sent = RemediationLibrary.ScriptsHash(folder);
 
-        var (results, calls) = await PublishAsync(work, [(folder, [])], replaceScripts: () =>
+        var (results, calls) = await PublishAsync(work, [(folder, [])], alone: alone, replaceScripts: () =>
         {
             var script = Path.Combine(folder, RemovalRemediation.PublishFile);
             File.WriteAllText(script, File.ReadAllText(script).Replace("Remove Contoso Agent", "Remove Something Else", StringComparison.Ordinal));
@@ -168,6 +173,20 @@ public sealed class RemediationBatchPublishTests
         var kept = Assert.Single(RemediationLibrary.ReadRecord(folder).Published);
         Assert.Equal((result.ScriptId, result.Published, sent), (kept.ScriptId, kept.PublishedAt, kept.ScriptsHash));
         Assert.NotEqual(sent, RemediationLibrary.ScriptsHash(folder));
+    }
+
+    [Fact]
+    public async Task AFailedPublishOfOneRemediationKeepsItsReasonInTheLibraryAndNoPublication()
+    {
+        using var work = TestPaths.Temp();
+        var folder = Remediation(work, "Contoso Agent");
+        File.WriteAllText(Path.Combine(folder, IntunePublisher.ResultName), """{"scriptId":"an earlier one","published":"2026-03-01T09:00:00Z"}""");
+
+        var (results, _) = await PublishAsync(work, [(folder, [])], refuses: true, alone: true);
+
+        Assert.Equal("User canceled authentication.", Assert.Single(results).Error);
+        Assert.Equal("User canceled authentication.", IntunePublisher.ReadManualResult(folder)!.Error);
+        Assert.DoesNotContain(RemediationLibrary.ReadRecord(folder).Published, p => p.PublishedAt > DateTimeOffset.UtcNow.AddHours(-1));
     }
 
     [Fact]
@@ -551,9 +570,11 @@ public sealed class PublishSelectedWorkflowTests : IDisposable
         build.PublishRemediationCommand.CanExecuteChanged += (_, _) => onBuild++;
         var launches = new List<PublishLaunch>();
         var window = new TaskCompletionSource<int>();
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _app.Vm.PublishRunner = (launch, _) =>
         {
             launches.Add(launch);
+            opened.TrySetResult();
             return window.Task;
         };
 
@@ -565,6 +586,8 @@ public sealed class PublishSelectedWorkflowTests : IDisposable
         await intune.PublishRemediationAsync(row.Folder);
         Assert.Equal("Wait until the Remediations page has finished publishing, then publish.", _app.Vm.Toast);
 
+        // The list of remediations is written before the window opens.
+        await opened.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Report(Assert.Single(Assert.Single(launches).Items));
         window.SetResult(0);
         await batch;
@@ -641,6 +664,35 @@ public sealed class PublishSelectedWorkflowTests : IDisposable
         };
         await Page.PublishCommand.ExecuteAsync(row);
         Assert.Contains("-UpdateScriptId 'new Agent'", command);
+    }
+
+    [Fact]
+    public async Task ExportingAProjectWhileItsRowIsPublishedKeepsTheResult()
+    {
+        var (intune, _, row) = await ProjectAsync();
+        var sent = RemediationLibrary.ScriptsHash(row.Folder);
+        var (copy, kept) = (string.Empty, Path.Combine(row.Folder, IntunePublisher.ResultName));
+        _app.Vm.PublishRunner = async (launch, _) =>
+        {
+            copy = Path.GetDirectoryName(launch.ResultPath)!;
+            var result = JsonSerializer.Serialize(new { scriptId = "new Agent", tenantId = "tenant-1", published = DateTime.UtcNow.ToString("o"), scriptsHash = sent });
+            File.WriteAllText(launch.ResultPath, result);
+            File.WriteAllText(kept, result);
+            await ExportNewScriptsAsync(intune, "ContosoAgent");
+            Assert.False(File.Exists(kept));
+            Assert.Equal(sent, RemediationLibrary.ScriptsHash(copy));
+            return 0;
+        };
+
+        await Page.PublishCommand.ExecuteAsync(row);
+
+        Assert.False(row.HasError);
+        Assert.StartsWith("Published ", _app.Vm.Toast);
+        var publication = Assert.Single(row.Record.Published);
+        Assert.Equal(("new Agent", sent), (publication.ScriptId, publication.ScriptsHash));
+        Assert.True(row.HasUnpublishedChanges);
+        Assert.Equal("Update in Intune", row.PublishLabel);
+        Assert.False(Directory.Exists(copy));
     }
 
     [Fact]

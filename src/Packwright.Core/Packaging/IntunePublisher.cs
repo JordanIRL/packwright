@@ -253,7 +253,7 @@ public static class IntunePublisher
         return start;
     }
 
-    internal static string WrapperScript(string scriptPath, string resultPath, IEnumerable<(string Name, string? Value)> parameters, string title) => $$"""
+    internal static string WrapperScript(string scriptPath, string resultPath, IEnumerable<(string Name, string? Value)> parameters, string title, string afterwards = "") => $$"""
         $ErrorActionPreference = 'Stop'
         $global:LASTEXITCODE = 0
         $resultPath = {{Ps.SingleQuote(resultPath)}}
@@ -280,7 +280,22 @@ public static class IntunePublisher
             }
 
             exit 1
+        }{{afterwards}}
+        """;
+
+    /// <summary>
+    /// PowerShell that puts the result a copy's script left beside it in the remediations folder too, where it reaches the
+    /// history even when Packwright closes meanwhile. The scripts there can be newer by then, so the result says which ones
+    /// it's about. Each argument is a PowerShell expression.
+    /// </summary>
+    private static string KeepResult(string ownResult, string resultPath, string scriptsHash) => $$"""
+        try
+        {
+            $result = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText({{ownResult}}))
+            Add-Member -InputObject $result -NotePropertyName 'scriptsHash' -NotePropertyValue {{scriptsHash}} -Force
+            [System.IO.File]::WriteAllText({{resultPath}}, (ConvertTo-Json -InputObject $result -Depth 5), [System.Text.UTF8Encoding]::new($false))
         }
+        catch { Write-Warning "Couldn't write the result to $({{resultPath}}): $($_.Exception.Message)" }
         """;
 
     /// <summary>
@@ -382,14 +397,7 @@ public static class IntunePublisher
                 Write-BatchFailure $ownResult $_.Exception.Message
             }
 
-            # The scripts in the remediations folder can be newer by now, so the result says which ones it's about.
-            try
-            {
-                $result = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($ownResult))
-                Add-Member -InputObject $result -NotePropertyName 'scriptsHash' -NotePropertyValue $entry.scriptsHash -Force
-                [System.IO.File]::WriteAllText($entry.resultPath, (ConvertTo-Json -InputObject $result -Depth 5), [System.Text.UTF8Encoding]::new($false))
-            }
-            catch { Write-Warning "Couldn't write the result to $($entry.resultPath): $($_.Exception.Message)" }
+            {{KeepResult("$ownResult", "$entry.resultPath", "$entry.scriptsHash")}}
         }
 
         if ($failed) { exit 1 }
@@ -460,11 +468,35 @@ public static class IntunePublisher
     public static Task<PublishResult> RunRemediationAsync(string remediationFolder, PackageProject project, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default) =>
         RunAsync(remediationFolder, path => CreateRemediationLaunch(remediationFolder, project, path), run, ct);
 
-    /// <summary>Publishes a remediation in the library, updating the latest one in each tenant of <paramref name="published"/>.</summary>
-    public static Task<PublishResult> RunRemediationAsync(string remediationFolder, IEnumerable<PublishedRemediation> published, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default)
+    /// <summary>
+    /// Publishes a remediation from the library, updating the latest one in each tenant of its history. It sends the copy,
+    /// whatever happens to the library meanwhile.
+    /// </summary>
+    public static async Task<PublishResult> RunRemediationAsync(RemediationSnapshot remediation, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default)
     {
-        var parameters = RemediationParameters(published);
-        return RunAsync(remediationFolder, path => CreateRemediationLaunch(remediationFolder, parameters, path), run, ct);
+        // An earlier result in the library isn't this one's.
+        var (keptPath, isTemporary) = ResultFile(remediation.Folder);
+        try
+        {
+            return await RunAsync(remediation.Copy, ownPath => CreateRemediationLaunch(remediation, ownPath, keptPath), run, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (isTemporary)
+            {
+                TryDelete(keptPath);
+            }
+        }
+    }
+
+    /// <param name="ownPath">Where the script writes its result, beside the copy.</param>
+    /// <param name="keptPath">Where the result goes in the library.</param>
+    internal static PublishLaunch CreateRemediationLaunch(RemediationSnapshot remediation, string ownPath, string keptPath)
+    {
+        var script = Path.Combine(remediation.Copy, RemovalRemediation.PublishFile);
+        var command = WrapperScript(script, ownPath, RemediationParameters(remediation.Published), RemediationTitle,
+            $" finally {{ {KeepResult("$resultPath", Ps.SingleQuote(keptPath), Ps.SingleQuote(remediation.ScriptsHash))} }}");
+        return new PublishLaunch(StartInfo(command, Environment.SystemDirectory), script, ownPath, command);
     }
 
     /// <summary>The command to run from a remediation's folder in the library.</summary>

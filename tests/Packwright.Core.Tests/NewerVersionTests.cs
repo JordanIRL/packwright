@@ -92,6 +92,10 @@ public sealed class NewerVersionTests
     [InlineData("2.5.1", "2.5.0-windows.1", VersionCheckOutcome.UpToDate)]
     [InlineData("2.4.1", "2.5.0-1a2b3c4", VersionCheckOutcome.PerhapsNewer)]
     [InlineData("17.0.9+8", "17.0.9+9", VersionCheckOutcome.PerhapsNewer)]
+    [InlineData("21.0.5+11-LTS", "21.0.5+12-LTS", VersionCheckOutcome.PerhapsNewer)]
+    [InlineData("21.0.5+12-LTS", "21.0.5+11-LTS", VersionCheckOutcome.UpToDate)]
+    [InlineData("1.2.3+build.4", "1.2.3+build.5", VersionCheckOutcome.PerhapsNewer)]
+    [InlineData("1.2.3+3f2c", "1.2.3+9ab1", VersionCheckOutcome.UpToDate)]
     // Pre-releases only count for a package that is one.
     [InlineData("2.4.1", "2.5.0-beta.1", VersionCheckOutcome.UpToDate)]
     [InlineData("2.4.1", "2.5.0-rc1", VersionCheckOutcome.UpToDate)]

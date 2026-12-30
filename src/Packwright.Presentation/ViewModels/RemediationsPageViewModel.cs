@@ -762,9 +762,10 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         entry.Warnings = string.Empty;
         try
         {
-            var scriptsHash = RemediationLibrary.ScriptsHash(entry.Folder);
-            var result = await IntunePublisher.RunRemediationAsync(entry.Folder, entry.Record.Published, _main.PublishRunner);
-            if (RecordResult(entry, result, scriptsHash) is { } publication)
+            // A build or export can replace the scripts, and move the result to the history, before the window closes.
+            using var copy = RemediationSnapshot.Take([entry.Folder])[0];
+            var result = await IntunePublisher.RunRemediationAsync(copy, _main.PublishRunner);
+            if (RecordResult(entry, result, copy.ScriptsHash) is { } publication)
             {
                 _main.ShowToast(publication.Updated ? $"Updated {entry.DisplayName} in Intune." : $"Published {entry.DisplayName} to Intune.");
             }
@@ -775,6 +776,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         }
         finally
         {
+            entry.Reload();
             entry.IsPublishing = false;
             entry.IsSelected = false;
         }

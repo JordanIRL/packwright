@@ -88,8 +88,9 @@ internal sealed partial class ReleaseNumber : IComparable<ReleaseNumber>
                 > 0 => Later.Yes,
                 < 0 => Later.No,
 
-                // What follows a plus sign isn't meant to count, but some publishers put a build number there.
-                _ => Compare(NumbersIn(_metadata), NumbersIn(other._metadata)) > 0 && !_metadata.Concat(other._metadata).Any(IsWord) ? Later.Perhaps : Later.No,
+                // What follows a plus sign isn't meant to count, but some publishers put a build number there. A commit's ID
+                // has other letters each time.
+                _ => Compare(NumbersIn(_metadata), NumbersIn(other._metadata)) > 0 && Labels(_metadata).SequenceEqual(Labels(other._metadata)) ? Later.Perhaps : Later.No,
             };
         }
 
@@ -146,6 +147,9 @@ internal sealed partial class ReleaseNumber : IComparable<ReleaseNumber>
     private static string[] Tokens(string text) => [.. Token().Matches(text).Select(m => m.Value)];
 
     private static string[] NumbersIn(string[] tokens) => [.. tokens.Where(t => !IsWord(t))];
+
+    /// <summary>The words that say more than that it's a release.</summary>
+    private static string[] Labels(string[] tokens) => [.. tokens.Where(t => IsWord(t) && !ReleaseWords.Contains(t))];
 
     private static bool IsWord(string token) => !char.IsAsciiDigit(token[0]);
 

@@ -66,6 +66,8 @@ For a package-owned registry marker, choose **Registry**, enter a dedicated key 
 
 Open **Packages** from **Start** or the side menu. It lists the projects directly inside your Projects folder, and any of the last 12 projects you opened or saved that are kept elsewhere. Each shows its latest build, test and publish as the project recorded them. Removal remediation projects are labelled.
 
+![Five sample projects on Packages, showing which are published, tested, built, failed their test or not built](images/packages.png)
+
 - Search by app, publisher or file name, and sort by date or name.
 - **Not tested** shows packages whose latest build hasn't passed a Sandbox test, including failed ones. **Not published** shows projects whose latest build or remediation isn't in Intune.
 - The list doesn't check whether settings or source files changed after the build. Open the project to see that.

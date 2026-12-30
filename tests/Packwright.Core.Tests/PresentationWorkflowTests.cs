@@ -720,7 +720,7 @@ public sealed class PresentationWorkflowTests
                 return Task.FromResult(0);
             };
             await page.PublishCommand.ExecuteAsync(entry);
-            Assert.Equal(Path.Combine(entry.Folder, Core.Generation.RemovalRemediation.PublishFile), Assert.Single(launches).ScriptPath);
+            Assert.Equal(Core.Generation.RemovalRemediation.PublishFile, Path.GetFileName(Assert.Single(launches).ScriptPath));
             Assert.StartsWith("Published in Intune on ", entry.PublishedText);
             Assert.Equal("Update in Intune", entry.PublishLabel);
             Assert.Equal($".\\Publish-Remediation.ps1 -UpdateScriptId '{published}'", entry.CommandText);

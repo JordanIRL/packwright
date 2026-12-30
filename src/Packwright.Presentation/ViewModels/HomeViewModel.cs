@@ -150,6 +150,9 @@ public sealed partial class HomeViewModel : PageViewModel
     private void Settings() => _main.Navigate<SettingsPageViewModel>();
 
     [RelayCommand]
+    private void Packages() => _main.GoToSection("packages");
+
+    [RelayCommand]
     private void Remediations() => _main.GoToSection("remediations");
 
     [RelayCommand]

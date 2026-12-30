@@ -16,6 +16,9 @@ public sealed class PublishResult
     /// <summary>The removal remediation's ID in Intune, when the remediation was published.</summary>
     public string ScriptId { get; init; } = string.Empty;
 
+    /// <summary>The hash of the scripts that were sent, when the publish was one of several. The folder can have newer scripts since.</summary>
+    public string ScriptsHash { get; init; } = string.Empty;
+
     /// <summary>True when the remediation published before was updated rather than a new one added.</summary>
     public bool Updated { get; init; }
     public string DisplayName { get; init; } = string.Empty;
@@ -41,6 +44,7 @@ public sealed class PublishResult
             : DisplayName.Length > 0 ? nameof(RemovalScope.Everywhere) : string.Empty),
         PublishedAt = Published ?? DateTimeOffset.Now,
         Updated = Updated,
+        ScriptsHash = ScriptsHash,
     };
 
     public PublishedApp ToPublishedApp() => new()
@@ -96,6 +100,7 @@ public sealed class PublishResult
             TenantId = Text("tenantId"),
             AppId = Text("appId"),
             ScriptId = Text("scriptId"),
+            ScriptsHash = Text("scriptsHash"),
             Updated = root.TryGetProperty("updated", out var updated) && updated.ValueKind == JsonValueKind.True,
             DisplayName = Text("displayName"),
             Version = Text("version"),
@@ -114,7 +119,18 @@ public sealed class PublishResult
 }
 
 /// <summary>How Packwright starts Publish-IntuneApp.ps1, and where the script writes its result.</summary>
-public sealed record PublishLaunch(ProcessStartInfo Start, string ScriptPath, string ResultPath, string Command);
+public sealed record PublishLaunch(ProcessStartInfo Start, string ScriptPath, string ResultPath, string Command)
+{
+    /// <summary>The remediations of a batch, which each have a script and a result file of their own. Empty for one publish.</summary>
+    public IReadOnlyList<RemediationBatchItem> Items { get; init; } = [];
+}
+
+/// <summary>One remediation of a batch.</summary>
+/// <param name="ScriptPath">The script in the private copy. It leaves its result beside it.</param>
+/// <param name="ResultPath">Where the result goes in the library, so it reaches the history even when Packwright closes meanwhile.</param>
+/// <param name="UpdateScriptId">The IDs of the remediations to update, one per tenant, separated by commas. Empty adds a new one.</param>
+/// <param name="ScriptsHash">The hash of the scripts that are sent.</param>
+public sealed record RemediationBatchItem(string Name, string ScriptPath, string ResultPath, string UpdateScriptId, string ScriptsHash);
 
 /// <summary>Runs Publish-IntuneApp.ps1 for a project and reads what it published.</summary>
 public static class IntunePublisher
@@ -216,11 +232,16 @@ public static class IntunePublisher
     {
         var script = Path.Combine(folder, scriptName);
         var command = WrapperScript(script, resultPath, parameters, title);
+        return new PublishLaunch(StartInfo(command, folder), script, resultPath, command);
+    }
+
+    private static ProcessStartInfo StartInfo(string command, string workingDirectory)
+    {
         var start = new ProcessStartInfo(Validation.WindowsPowerShell.ExePath())
         {
             UseShellExecute = false,
             CreateNoWindow = false,
-            WorkingDirectory = folder,
+            WorkingDirectory = workingDirectory,
         };
         foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) })
         {
@@ -229,7 +250,7 @@ public static class IntunePublisher
 
         // Started from PowerShell 7, Packwright has that version's module folders, and Windows PowerShell can't load those modules.
         start.Environment.Remove("PSModulePath");
-        return new PublishLaunch(start, script, resultPath, command);
+        return start;
     }
 
     internal static string WrapperScript(string scriptPath, string resultPath, IEnumerable<(string Name, string? Value)> parameters, string title) => $$"""
@@ -263,6 +284,171 @@ public static class IntunePublisher
         """;
 
     /// <summary>
+    /// Starts one window that publishes every item in turn and signs in once. <paramref name="listPath"/> holds the items,
+    /// as a long list doesn't fit on a command line.
+    /// </summary>
+    internal static PublishLaunch CreateRemediationBatchLaunch(IReadOnlyList<RemediationBatchItem> items, string listPath)
+    {
+        var command = BatchWrapperScript(listPath, BatchPermissions(items.Select(i => i.ScriptPath)));
+        return new PublishLaunch(StartInfo(command, Environment.SystemDirectory), string.Empty, string.Empty, command) { Items = items };
+    }
+
+    /// <summary>What the scripts ask for together. Only those with scope tags need to read them.</summary>
+    private static string[] BatchPermissions(IEnumerable<string> scripts)
+    {
+        bool ReadsScopeTags(string path)
+        {
+            try
+            {
+                return File.ReadAllText(path).Contains(Ps.SingleQuote(IntuneArtifacts.ScopeTagPermission), StringComparison.Ordinal);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        return scripts.Any(ReadsScopeTags) ? [RemovalRemediation.Permission, IntuneArtifacts.ScopeTagPermission] : [RemovalRemediation.Permission];
+    }
+
+    internal static string BatchWrapperScript(string listPath, IReadOnlyList<string> permissions) => $$"""
+        $ErrorActionPreference = 'Stop'
+        try { $Host.UI.RawUI.WindowTitle = 'Publishing removal remediations to Intune' } catch { }
+
+        {{GraphSignIn.ImportModuleFunction}}
+
+        function Write-BatchFailure([System.String]$ResultPath, [System.String]$Message)
+        {
+            if (Test-Path -LiteralPath $ResultPath) { return }
+            try
+            {
+                $failure = [ordered]@{ error = $Message }
+                [System.IO.File]::WriteAllText($ResultPath, (ConvertTo-Json -InputObject $failure), [System.Text.UTF8Encoding]::new($false))
+            }
+            catch { Write-Warning "Couldn't write the result to ${ResultPath}: $($_.Exception.Message)" }
+        }
+
+        $global:packwrightSignedIn = $false
+        $batch = @((ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText({{Ps.SingleQuote(listPath)}}))).items)
+        try
+        {
+            Import-PackwrightGraphModule
+
+            # Each publish script signs in. This function comes before the command of that name, so they share one sign-in.
+            function global:Connect-MgGraph
+            {
+                param ([System.String[]]$Scopes)
+                $own = @($args | Where-Object { $_ -is [System.String] -and $_ -like '-*' -and $_.TrimEnd(':') -notin '-ContextScope', '-NoWelcome' }).Count -gt 0
+                $context = Get-MgContext
+                if (!$own -and $global:packwrightSignedIn -and $context -and !($Scopes | Where-Object { $_ -notin $context.Scopes })) { return }
+
+                # A script that was changed to sign in to another tenant or app doesn't share that with the next one.
+                $global:packwrightSignedIn = $false
+                if ($Scopes) { Microsoft.Graph.Authentication\Connect-MgGraph -Scopes $Scopes @args } else { Microsoft.Graph.Authentication\Connect-MgGraph @args }
+                $global:packwrightSignedIn = !$own
+            }
+
+            Connect-MgGraph -Scopes {{string.Join(", ", permissions.Select(Ps.SingleQuote))}} -ContextScope Process -NoWelcome
+        }
+        catch
+        {
+            Write-Host ''
+            Write-Host $_.Exception.Message -ForegroundColor Red
+            foreach ($entry in $batch) { Write-BatchFailure $entry.resultPath $_.Exception.Message }
+            exit 1
+        }
+
+        $number = 0
+        $failed = 0
+        foreach ($entry in $batch)
+        {
+            $number++
+            Write-Host ''
+            Write-Host "$number of $($batch.Count): $($entry.name)" -ForegroundColor Cyan
+            $ownResult = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($entry.scriptPath), '{{ResultName}}')
+            try
+            {
+                $global:LASTEXITCODE = 0
+                $parameters = @{ ResultPath = $ownResult }
+                if ($entry.updateScriptId) { $parameters.UpdateScriptId = $entry.updateScriptId }
+                & $entry.scriptPath @parameters
+                if ($LASTEXITCODE) { throw "The publish script stopped with exit code $LASTEXITCODE." }
+                if (!(Test-Path -LiteralPath $ownResult)) { throw 'Publishing finished without saying which remediation it created. Check Intune.' }
+            }
+            catch
+            {
+                $failed++
+                Write-Host $_.Exception.Message -ForegroundColor Red
+                Write-BatchFailure $ownResult $_.Exception.Message
+            }
+
+            # The scripts in the remediations folder can be newer by now, so the result says which ones it's about.
+            try
+            {
+                $result = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($ownResult))
+                Add-Member -InputObject $result -NotePropertyName 'scriptsHash' -NotePropertyValue $entry.scriptsHash -Force
+                [System.IO.File]::WriteAllText($entry.resultPath, (ConvertTo-Json -InputObject $result -Depth 5), [System.Text.UTF8Encoding]::new($false))
+            }
+            catch { Write-Warning "Couldn't write the result to $($entry.resultPath): $($_.Exception.Message)" }
+        }
+
+        if ($failed) { exit 1 }
+        """;
+
+    /// <summary>
+    /// Publishes several remediations from the library in one window with one sign-in, and returns a result for each, in the
+    /// same order. It sends the copies, whatever happens to the library meanwhile. One that fails doesn't stop the others.
+    /// Each updates the latest one in each tenant of its own history.
+    /// </summary>
+    public static async Task<IReadOnlyList<PublishResult>> RunRemediationBatchAsync(IReadOnlyList<RemediationSnapshot> remediations, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct = default)
+    {
+        var listPath = Path.Combine(Path.GetTempPath(), $"packwright-publish-{Guid.NewGuid():N}.json");
+        var results = remediations.Select(r => ResultFile(r.Folder)).ToList();
+        try
+        {
+            var items = remediations.Select((r, i) => new RemediationBatchItem(
+                Path.GetFileName(Path.TrimEndingDirectorySeparator(r.Folder)),
+                Path.Combine(r.Copy, RemovalRemediation.PublishFile),
+                results[i].Path,
+                RemediationParameters(r.Published).FirstOrDefault().Value ?? string.Empty,
+                r.ScriptsHash)).ToList();
+            await File.WriteAllTextAsync(listPath, JsonSerializer.Serialize(new { items }, BatchListOptions), ct).ConfigureAwait(false);
+            var started = DateTimeOffset.UtcNow;
+            await run(CreateRemediationBatchLaunch(items, listPath), ct).ConfigureAwait(false);
+            return remediations.Select((r, i) => PublishResult.Read(Path.Combine(r.Copy, ResultName)) ?? PublishResult.Read(results[i].Path)
+                ?? RecordedSince(r, started) ?? new PublishResult
+                {
+                    Error = "The PowerShell window closed before this remediation reported a result. Check Intune before you publish it again.",
+                }).ToList();
+        }
+        finally
+        {
+            TryDelete(listPath);
+            foreach (var (path, _) in results.Where(r => r.IsTemporary))
+            {
+                TryDelete(path);
+            }
+        }
+    }
+
+    /// <summary>A build or export that replaces the scripts in the library moves the result there into the history first.</summary>
+    private static PublishResult? RecordedSince(RemediationSnapshot remediation, DateTimeOffset started) =>
+        RemediationLibrary.ReadRecord(remediation.Folder).Published
+            .Where(p => p.PublishedAt >= started.AddSeconds(-1) && !remediation.Published.Any(earlier => RemediationLibrary.Same(earlier, p)))
+            .MaxBy(p => p.PublishedAt) is { } publication
+                ? new PublishResult
+                {
+                    TenantId = publication.TenantId,
+                    ScriptId = publication.ScriptId,
+                    DisplayName = publication.DisplayName,
+                    Updated = publication.Updated,
+                    Published = publication.PublishedAt,
+                }
+                : null;
+
+    private static readonly JsonSerializerOptions BatchListOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    /// <summary>
     /// Publishes the built package with <paramref name="run"/> starting PowerShell, and returns what it reported.
     /// The script writes its result to the Intune folder, as when someone runs it themselves, so a publish that
     /// outlives Packwright is still recorded the next time the project opens.
@@ -287,14 +473,7 @@ public static class IntunePublisher
 
     private static async Task<PublishResult> RunAsync(string folder, Func<string, PublishLaunch> launch, Func<PublishLaunch, CancellationToken, Task<int>> run, CancellationToken ct)
     {
-        var resultPath = Path.Combine(folder, ResultName);
-        var usingTemp = false;
-        if (!TryDelete(resultPath))
-        {
-            resultPath = Path.Combine(Path.GetTempPath(), $"packwright-publish-{Guid.NewGuid():N}.json");
-            usingTemp = true;
-        }
-
+        var (resultPath, usingTemp) = ResultFile(folder);
         try
         {
             var exitCode = await run(launch(resultPath), ct).ConfigureAwait(false);
@@ -312,6 +491,13 @@ public static class IntunePublisher
                 TryDelete(resultPath);
             }
         }
+    }
+
+    /// <summary>Where a publish from <paramref name="folder"/> writes its result, without an earlier result in it.</summary>
+    private static (string Path, bool IsTemporary) ResultFile(string folder)
+    {
+        var path = Path.Combine(folder, ResultName);
+        return TryDelete(path) ? (path, false) : (Path.Combine(Path.GetTempPath(), $"packwright-publish-{Guid.NewGuid():N}.json"), true);
     }
 
     private static bool TryDelete(string path)

@@ -327,6 +327,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             SnippetPickerViewModel picker => new SnippetPickerView(picker),
             SnippetEditorViewModel editor => new SnippetEditorView(editor),
             BulkRemediationDialogViewModel bulk => new BulkRemediationDialogView(bulk),
+            PublishSelectedDialogViewModel publish => new PublishSelectedDialogView(publish),
             _ => throw new ArgumentException($"There's no dialog for {model.GetType().Name}.", nameof(model)),
         };
         if (CreateDialog(model.Title, view) is not { } dialog)

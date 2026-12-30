@@ -127,6 +127,43 @@
                             <TextBlock Style="{StaticResource WarningTextStyle}" Margin="0,-4,0,0"
                                        Text="{x:Bind Vm.AppIcon.ProblemText, Mode=OneWay}"
                                        Visibility="{x:Bind local:Bind.Visible(Vm.AppIcon.HasProblem), Mode=OneWay}" />
+
+                            <!-- Looks for a later release only when asked -->
+                            <Grid ColumnSpacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.Build.Installer.CanCheckVersion), Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button VerticalAlignment="Top" Command="{x:Bind Vm.Build.Installer.CheckVersionCommand}"
+                                        ToolTipService.ToolTip="Compares this package with the winget catalogue on GitHub. Nothing is downloaded."
+                                        AutomationProperties.Name="Check for a newer version">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <c:GlyphIcon IconKey="search" GlyphSize="14" Tone="Accent" />
+                                        <TextBlock Text="Check for a newer version" FontSize="13" />
+                                    </StackPanel>
+                                </Button>
+                                <ProgressRing Grid.Column="1" Width="18" Height="18" HorizontalAlignment="Left"
+                                              IsActive="{x:Bind Vm.Build.Installer.IsCheckingVersion, Mode=OneWay}"
+                                              Visibility="{x:Bind local:Bind.Visible(Vm.Build.Installer.IsCheckingVersion), Mode=OneWay}"
+                                              AutomationProperties.Name="Checking for a newer version" />
+                                <Grid Grid.Column="1" ColumnSpacing="8" VerticalAlignment="Center"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.Build.Installer.HasVersionCheck), Mode=OneWay}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:GlyphIcon IconKey="{x:Bind Vm.Build.Installer.VersionCheckIcon, Mode=OneWay}" GlyphSize="15"
+                                                 Tone="{x:Bind Vm.Build.Installer.VersionCheckTone, Mode=OneWay}"
+                                                 VerticalAlignment="Top" Margin="0,2,0,0" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{x:Bind Vm.Build.Installer.VersionCheckText, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                                   AutomationProperties.LiveSetting="Polite" />
+                                        <HyperlinkButton Content="View it in the catalogue" Padding="0,4" FontSize="13"
+                                                         Command="{x:Bind Vm.Build.Installer.OpenNewerVersionCommand}"
+                                                         Visibility="{x:Bind local:Bind.Visible(Vm.Build.Installer.HasListedVersion), Mode=OneWay}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
                         </StackPanel>
                     </Border>
 

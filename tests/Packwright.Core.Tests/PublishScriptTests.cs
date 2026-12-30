@@ -1,5 +1,6 @@
 using System.Collections;
 using System.IO.Compression;
+using System.IO.Pipes;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Text;
@@ -536,7 +537,7 @@ public class PublishScriptTests
     }
 
     [Fact]
-    public void ThePublishWindowRecordsWhyTheScriptCouldNotRun()
+    public async Task ThePublishWindowRecordsWhyTheScriptCouldNotRun()
     {
         var folder = TestPaths.NewTempDirectory();
         File.WriteAllText(Path.Combine(folder, IntunePublisher.ScriptName), """
@@ -550,15 +551,10 @@ public class PublishScriptTests
 
         var launch = IntunePublisher.CreateLaunch(folder, project, resultPath);
         Assert.Empty(ScriptAnalyzer.SyntaxErrors(launch.Command));
-        var state = InitialSessionState.CreateDefault2();
-        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        var work = TestPaths.NewTempDirectory();
+        StandInGraphModule.AddTo(work, GraphSignIn.ModuleVersion);
 
-        using (var ps = PowerShell.Create(state))
-        {
-            ps.AddScript($"Import-Module -Name '{StandInGraphModule.AddTo(TestPaths.NewTempDirectory(), GraphSignIn.ModuleVersion)}'").AddStatement().AddScript(launch.Command);
-            ps.Invoke();
-        }
-
+        Assert.Equal(1, await StandInGraphModule.RunAsync(launch, work, StandInGraphModule.FoldersIn(work)));
         var result = PublishResult.Read(resultPath)!;
         Assert.False(result.Succeeded);
         Assert.Equal("The script stopped. Packwright passed: 5aebf22d-5389-427e-b2a2-a47f3947287a True", result.Error);
@@ -601,49 +597,47 @@ public class PublishScriptTests
     }
 
     /// <summary>Publishes on a PC without a working copy of the module, where installing and loading one do what the arguments say.</summary>
-    private static (PublishResult? Result, List<string> Calls, List<string> Searched) PublishWithoutTheGraphModule(string installModule = "", string importModule = "", bool hasCopy = false)
+    private static async Task<(PublishResult? Result, string[] Calls, string[] Searched)> PublishWithoutTheGraphModuleAsync(string installModule = "", string importModule = "", bool hasCopy = false)
     {
         var folder = TestPaths.NewTempDirectory();
+        var (calls, searched) = (Path.Combine(folder, "calls.txt"), Path.Combine(folder, "searched.txt"));
         File.WriteAllText(Path.Combine(folder, RemovalRemediation.PublishFile), """
             param([string]$ResultPath)
-            $global:calls.Add('publish')
+            Add-Call 'publish'
             [System.IO.File]::WriteAllText($ResultPath, '{"scriptId":"rem-1"}')
             """);
         var resultPath = Path.Combine(folder, "result.json");
         var launch = IntunePublisher.CreateRemediationLaunch(folder, new PackageProject(), resultPath);
-        var state = InitialSessionState.CreateDefault2();
-        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-        var calls = new List<string>();
-        var searched = new List<string>();
+        launch = launch with
+        {
+            Command = $$"""
+                $global:hasCopy = ${{hasCopy}}
+                function global:Add-Call([string]$Call) { [System.IO.File]::AppendAllText('{{calls}}', "$Call`n") }
+                function global:Get-Module
+                {
+                    if ($args -notcontains '-ListAvailable') { return }
+                    [System.IO.File]::AppendAllText('{{searched}}', $env:PSModulePath.Replace(';', "`n") + "`n")
+                    if ($global:hasCopy) { [pscustomobject]@{ Version = [version]'2.40.0'; Path = 'C:\Modules\Graph.psd1'; ModuleBase = 'C:\Modules' } }
+                }
 
-        using var ps = PowerShell.Create(state);
-        ps.Runspace.SessionStateProxy.SetVariable("calls", calls);
-        ps.Runspace.SessionStateProxy.SetVariable("searched", searched);
-        ps.Runspace.SessionStateProxy.SetVariable("hasCopy", hasCopy);
-        ps.AddScript($$"""
-            function global:Get-Module
-            {
-                if ($args -notcontains '-ListAvailable') { return }
-                $global:searched.AddRange([string[]]$env:PSModulePath.Split(';'))
-                if ($global:hasCopy) { [pscustomobject]@{ Version = [version]'2.40.0'; Path = 'C:\Modules\Graph.psd1'; ModuleBase = 'C:\Modules' } }
-            }
+                function global:Get-PackageProvider { }
+                function global:Install-PackageProvider { Add-Call "provider $args" }
+                function global:Install-Module { Add-Call "module $args"; {{installModule}}; $global:hasCopy = $true }
+                function global:Import-Module { Add-Call 'import'; {{importModule}} }
 
-            function global:Get-PackageProvider { }
-            function global:Install-PackageProvider { $global:calls.Add("provider $args") }
-            function global:Install-Module { $global:calls.Add("module $args"); {{installModule}}; $global:hasCopy = $true }
-            function global:Import-Module { $global:calls.Add('import'); {{importModule}} }
-            """).AddStatement().AddScript(launch.Command);
-        ps.Invoke();
-        return (PublishResult.Read(resultPath), calls, searched);
+                """ + launch.Command,
+        };
+        await StandInGraphModule.RunAsync(launch, Path.Combine(folder, "Modules"), StandInGraphModule.FoldersIn(folder));
+        return (PublishResult.Read(resultPath), File.ReadAllLines(calls), File.ReadAllLines(searched));
     }
 
     [Fact]
-    public void PublishingInstallsTheGraphModuleForTheUserWhenThePcHasNoCopy()
+    public async Task PublishingInstallsTheGraphModuleForTheUserWhenThePcHasNoCopy()
     {
-        var (result, calls, searched) = PublishWithoutTheGraphModule();
+        var (result, calls, searched) = await PublishWithoutTheGraphModuleAsync();
 
         Assert.True(result!.Succeeded);
-        Assert.Equal(4, calls.Count);
+        Assert.Equal(4, calls.Length);
         Assert.StartsWith("provider -Name NuGet", calls[0]);
         Assert.StartsWith("module -Name Microsoft.Graph.Authentication", calls[1]);
         Assert.All(calls.Take(2), call => Assert.Contains("-Scope CurrentUser -Force", call));
@@ -652,9 +646,9 @@ public class PublishScriptTests
     }
 
     [Fact]
-    public void PublishingSaysWhatToDoWhenTheGraphModuleCannotBeInstalled()
+    public async Task PublishingSaysWhatToDoWhenTheGraphModuleCannotBeInstalled()
     {
-        var (result, calls, _) = PublishWithoutTheGraphModule(installModule: "throw 'The PowerShell Gallery is not available.'");
+        var (result, calls, _) = await PublishWithoutTheGraphModuleAsync(installModule: "throw 'The PowerShell Gallery is not available.'");
 
         Assert.DoesNotContain("publish", calls);
         Assert.False(result!.Succeeded);
@@ -665,9 +659,9 @@ public class PublishScriptTests
     [Theory]
     [InlineData("throw 'The PowerShell Gallery is not available.'", "Couldn't install the Microsoft.Graph.Authentication module")]
     [InlineData("", "is installed, but Windows PowerShell can't load it")]
-    public void PublishingSaysWhyACopyOfTheGraphModuleDoesNotLoad(string installModule, string problem)
+    public async Task PublishingSaysWhyACopyOfTheGraphModuleDoesNotLoad(string installModule, string problem)
     {
-        var (result, calls, _) = PublishWithoutTheGraphModule(installModule, importModule: "throw 'Blocked by your organisation.'", hasCopy: true);
+        var (result, calls, _) = await PublishWithoutTheGraphModuleAsync(installModule, importModule: "throw 'Blocked by your organisation.'", hasCopy: true);
 
         Assert.DoesNotContain("publish", calls);
         Assert.Contains(problem, result!.Error);
@@ -781,43 +775,109 @@ public class PublishScriptTests
 
     private static void Run(FakeGraph graph, string script, string arguments = "", string? workingDirectory = null)
     {
-        var module = Path.Combine(TestPaths.NewTempDirectory(), "Microsoft.Graph.Authentication");
-        Directory.CreateDirectory(module);
-        File.WriteAllText(Path.Combine(module, "Microsoft.Graph.Authentication.psd1"), $$"""
-            @{ RootModule = 'Microsoft.Graph.Authentication.psm1'; ModuleVersion = '{{GraphSignIn.ModuleVersion}}'; FunctionsToExport = '*' }
-            """);
-        File.WriteAllText(Path.Combine(module, "Microsoft.Graph.Authentication.psm1"), """
-            function Connect-MgGraph([string[]]$Scopes, [string]$TenantId, [string]$ClientId, [string]$ContextScope, [switch]$UseDeviceCode, [switch]$NoWelcome)
+        // Windows PowerShell sends each call through a pipe as a line of JSON, and gets the answer the same way.
+        var name = $"packwright-tests-{Guid.NewGuid():N}";
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var finished = new CancellationTokenSource();
+        var answering = Task.Run(() => AnswerAsync(graph, pipe, finished.Token));
+        try
+        {
+            StandInGraphModule.RunScript(script, arguments, $$"""
+                $pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', '{{name}}', [System.IO.Pipes.PipeDirection]::InOut)
+                $pipe.Connect(30000)
+                $reader = [System.IO.StreamReader]::new($pipe)
+                $writer = [System.IO.StreamWriter]::new($pipe)
+                $writer.AutoFlush = $true
+                Add-Type -AssemblyName System.Web.Extensions
+                $json = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
+
+                # The real module answers with hashtables.
+                function ConvertTo-Answer($Value)
+                {
+                    if ($Value -is [System.Collections.IDictionary])
+                    {
+                        $table = @{}
+                        foreach ($key in $Value.Keys) { $table[$key] = ConvertTo-Answer $Value[$key] }
+                        return $table
+                    }
+
+                    if ($Value -is [array]) { return , @($Value | ForEach-Object { ConvertTo-Answer $_ }) }
+                    $Value
+                }
+
+                function Send-Call($Call)
+                {
+                    $writer.WriteLine((ConvertTo-Json -InputObject $Call -Compress))
+                    $answer = $json.DeserializeObject($reader.ReadLine())
+                    if ($answer['error']) { throw $answer['error'] }
+                    ConvertTo-Answer $answer['value']
+                }
+
+                function Connect-MgGraph([string[]]$Scopes, [string]$TenantId, [string]$ClientId, [string]$ContextScope, [switch]$UseDeviceCode, [switch]$NoWelcome)
+                {
+                    Send-Call @{ call = 'signIn'; scopes = $Scopes; parameters = [string[]]$PSBoundParameters.Keys }
+                }
+
+                function Get-MgContext { [pscustomobject]@{ Account = 'admin@contoso.onmicrosoft.com'; TenantId = 'tenant-1' } }
+
+                function Invoke-MgGraphRequest([string]$Method, [string]$Uri, $Body, [string]$ContentType)
+                {
+                    Send-Call @{ call = 'request'; method = $Method; uri = $Uri; body = [string]$Body }
+                }
+
+                function Invoke-WebRequest([string]$Uri, [string]$Method, [hashtable]$Headers, [byte[]]$Body, [string]$ContentType, [switch]$UseBasicParsing)
+                {
+                    $file = "$PSScriptRoot\block.bin"
+                    [System.IO.File]::WriteAllBytes($file, $Body)
+                    Send-Call @{ call = 'blob'; uri = $Uri; file = $file }
+                }
+
+                function Start-Sleep([int]$Seconds) { }
+                """, workingDirectory: workingDirectory);
+        }
+        finally
+        {
+            finished.Cancel();
+            Task.WaitAny(answering);
+        }
+    }
+
+    private static async Task AnswerAsync(FakeGraph graph, NamedPipeServerStream pipe, CancellationToken finished)
+    {
+        await pipe.WaitForConnectionAsync(finished);
+        using var reader = new StreamReader(pipe, leaveOpen: true);
+        await using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
+        while (await reader.ReadLineAsync(finished) is { } line)
+        {
+            object answer;
+            try
             {
-                $global:graph.SignIn($Scopes, [string[]]$PSBoundParameters.Keys)
+                using var sent = JsonDocument.Parse(line);
+                string Text(string name) => sent.RootElement.GetProperty(name).GetString()!;
+                string[] List(string name) => sent.RootElement.GetProperty(name).EnumerateArray().Select(v => v.GetString()!).ToArray();
+                object? value = null;
+                switch (Text("call"))
+                {
+                    case "signIn":
+                        graph.SignIn(List("scopes"), List("parameters"));
+                        break;
+                    case "blob":
+                        graph.Blob(Text("uri"), File.ReadAllBytes(Text("file")));
+                        break;
+                    default:
+                        value = graph.Request(Text("method"), Text("uri"), Text("body"));
+                        break;
+                }
+
+                answer = new { value };
+            }
+            catch (Exception ex)
+            {
+                answer = new { error = ex.Message };
             }
 
-            function Get-MgContext { [pscustomobject]@{ Account = 'admin@contoso.onmicrosoft.com'; TenantId = 'tenant-1' } }
-
-            function Invoke-MgGraphRequest([string]$Method, [string]$Uri, $Body, [string]$ContentType)
-            {
-                $global:graph.Request($Method, $Uri, [string]$Body)
-            }
-            """);
-
-        var state = InitialSessionState.CreateDefault2();
-        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-
-        using var ps = PowerShell.Create(state);
-        ps.Runspace.SessionStateProxy.SetVariable("graph", graph);
-        var cd = workingDirectory is not null ? $"Set-Location -LiteralPath '{workingDirectory}'\r\n" : string.Empty;
-        ps.AddScript($$"""
-            Import-Module -Name '{{Path.Combine(module, "Microsoft.Graph.Authentication.psd1")}}'
-            function global:Invoke-WebRequest([string]$Uri, [string]$Method, [hashtable]$Headers, [byte[]]$Body, [string]$ContentType, [switch]$UseBasicParsing)
-            {
-                $global:graph.Blob($Uri, $Body)
-            }
-
-            function global:Start-Sleep([int]$Seconds) {}
-            {{cd}}& '{{script}}' {{arguments}}
-            """);
-        ps.Invoke();
-        Assert.Empty(ps.Streams.Error.Select(e => e.ToString()));
+            await writer.WriteLineAsync(JsonSerializer.Serialize(answer));
+        }
     }
 
     /// <summary>Answers the requests the publish scripts make, as Intune does, and keeps what they send.</summary>

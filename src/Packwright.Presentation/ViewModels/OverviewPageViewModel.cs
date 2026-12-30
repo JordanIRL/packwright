@@ -172,6 +172,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
 
     internal void Refresh()
     {
+        Build.Installer.DropOldVersionCheck();
         if (Session.Workflow is not { } state)
         {
             return;

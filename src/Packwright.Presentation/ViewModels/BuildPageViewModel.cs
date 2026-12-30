@@ -1132,7 +1132,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         ? Path.Combine(Project.Status.LastBuildOutput, RemovalRemediation.FolderName)
         : null;
 
-    private bool CanPublishRemediationNow() => CanPublishRemediation && !Intune.IsPublishingRemediation;
+    private bool CanPublishRemediationNow() => CanPublishRemediation && !Intune.IsPublishingRemediation && !Intune.WaitsForRemediationsPage;
 
     /// <summary>Publishes the current build's remediation, or the scripts exported for the current version.</summary>
     [RelayCommand(CanExecute = nameof(CanPublishRemediationNow))]

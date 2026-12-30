@@ -264,4 +264,34 @@ public sealed class BulkRemediationSafetyTests
         Assert.Equal(1, publishes);
         Assert.NotEqual(sent, RemediationLibrary.ScriptsHash(folder));
     }
+
+    [Fact]
+    public async Task ARowCannotBePublishedWhileAProjectPublishes()
+    {
+        using var app = new AppHarness();
+        app.Vm.SettingsPage.RemediationsFolder = Path.Combine(app.Work, "Library");
+        await app.CreateAsync(TestPaths.Msi);
+        app.Vm.GoToSection("remediation");
+        var intune = Assert.IsType<IntuneHubViewModel>(app.Vm.CurrentPage).Intune;
+        await intune.ExportRemediationCommand.ExecuteAsync(null);
+        app.Vm.GoToSection("remediations");
+        var page = app.Vm.RemediationsPage;
+        var entry = Assert.Single(page.Entries);
+        var (publishes, couldChange) = (0, true);
+        app.Vm.PublishRunner = async (_, _) =>
+        {
+            if (++publishes == 1)
+            {
+                couldChange = entry.CanChange;
+                await page.PublishCommand.ExecuteAsync(entry);
+            }
+
+            return 1;
+        };
+
+        await intune.PublishRemediationAsync(intune.ExportedRemediationPath);
+
+        Assert.Equal((1, false), (publishes, couldChange));
+        Assert.True(Assert.Single(page.Entries).CanChange);
+    }
 }

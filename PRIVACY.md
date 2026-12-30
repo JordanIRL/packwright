@@ -13,6 +13,7 @@ Packwright sends no telemetry or usage analytics to its developers.
 
 - **Toolkit downloads** use GitHub to list and fetch PSAppDeployToolkit releases. You can import a local copy instead.
 - **Installer checks** can use publisher and app names to query the winget community repository on GitHub and search through the local `winget` command. These checks can start automatically to find descriptions, links and silent switches. They do not upload the installer. **Skip checks** stops waiting for results.
+- **Check for a newer version** on **Overview** makes the same kind of lookup, and reads the app's versions from the winget community repository on GitHub. It runs only when you select it and downloads no installer. The project saves the app's winget package identifier.
 - **Script signing** can contact the timestamp service you specify. The project saves the certificate thumbprint. The private key stays in Windows.
 - **Publishing** runs `Publish-IntuneApp.ps1` or `Publish-Remediation.ps1` in PowerShell. If `Microsoft.Graph.Authentication` 2.34.0 or later is not installed, the first publish installs it for your user account from the PowerShell Gallery. These scripts use your Microsoft sign-in to upload the app or scripts to Intune through Microsoft Graph. Packwright does not receive your credentials. The scripts run only when you select a publish button, unless you turn on [automatic updates](docs/removal.md#automatic-updates) for remediations you've already published.
 

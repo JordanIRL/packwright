@@ -184,6 +184,14 @@ public sealed partial class InstallerAnalysis
     /// <summary>What the winget community catalogue says about the app, once it has been checked.</summary>
     public WingetFinding? Winget { get; set; }
 
+    /// <summary>The app's package identifier in the catalogue, once a check for a newer version has settled which one it is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WingetId { get; set; }
+
+    /// <summary>What the catalogue calls this installer's version, when that isn't <see cref="BestVersion"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WingetVersion { get; set; }
+
     /// <summary>What the installer printed or showed when run with /?, once it has been read.</summary>
     public HelpFinding? Help { get; set; }
 
@@ -387,6 +395,10 @@ public sealed class WingetFinding
 
     /// <summary>Why the lookup found nothing or failed, in plain words.</summary>
     public string Problem { get; set; } = string.Empty;
+
+    /// <summary>True when the lookup couldn't be finished, so finding nothing says nothing.</summary>
+    [JsonIgnore]
+    public bool Failed { get; set; }
 
     /// <summary>
     /// The product code the manifest gives: an MSI product code, or the name of the app's key under the Uninstall

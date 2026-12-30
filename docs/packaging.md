@@ -19,6 +19,12 @@ Under **Settings → Toolkits**, download a release or import a `.zip`, `.7z` or
 
 When opening an older project, **Read again** refreshes installer details you haven’t customised. Keep the installer and supporting files beside the project when sharing it. **Save as…** still references the original files.
 
+### Check for a newer version
+
+On **Overview**, select **Check for a newer version** to compare the package with the winget catalogue. If there is a later release, get its installer from the vendor and choose **Update installer…**. Packwright downloads nothing and never checks on its own. Pre-releases are left out, unless your installer is one. When the numbers don't settle which version is newer, as with `2.5.0-windows.1`, it says so.
+
+Packwright only compares when it is sure which entry is the app: the catalogue has to list your installer's version, with the same file, product code, or publisher and name. Otherwise it says that it can't tell. The project remembers the entry for the next check, which doesn't make a build out of date.
+
 ## Edit the deployment
 
 Open **Deployment** and select **Install**, **Uninstall** or **Repair**. Choose **Add step** in the phase where it should run. Select a step to edit it, set **When to run** or adjust **Failure handling & retries**. Use **Script** to review the generated PowerShell.
@@ -55,6 +61,15 @@ After a full lifecycle test of an EXE installer, the results can offer the app's
 Use **+** to combine MSI, file and registry rules. Every rule must match. Installed apps and custom script detection each work alone.
 
 For a package-owned registry marker, choose **Registry**, enter a dedicated key such as `HKLM\Software\Contoso\Agent` and a value such as `InstalledVersion`, then select **Create this entry after installation**. Use HKCU for a per-user package. Keep the same rule across updates so uninstall can recognise and remove its own unchanged entry.
+
+## Find a package again
+
+Open **Packages** from **Start** or the side menu. It lists the projects directly inside your Projects folder, and any of the last 12 projects you opened or saved that are kept elsewhere. Each shows its latest build, test and publish as the project recorded them. Removal remediation projects are labelled.
+
+- Search by app, publisher or file name, and sort by date or name.
+- **Not tested** shows packages whose latest build hasn't passed a Sandbox test, including failed ones. **Not published** shows projects whose latest build or remediation isn't in Intune.
+- The list doesn't check whether settings or source files changed after the build. Open the project to see that.
+- A project that can't be read is listed with the reason. Listing projects never changes them.
 
 ## Reuse your work
 

@@ -38,6 +38,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
             _installer.PropertyChanged += OnInstallerPropertyChanged;
         }
 
+        _main.RemediationsPage.PropertyChanged += OnRemediationsPagePropertyChanged;
         SyncInlineFieldsFromModel();
         IsCatalogueDetailsExpanded = HasCatalogueDetails;
         IsRuntimeOverridesExpanded = HasRuntimeOverrides;
@@ -50,9 +51,18 @@ public sealed partial class IntunePageViewModel : PageViewModel
         Intune.ReturnCodes.CollectionChanged -= OnReturnCodesCollectionChanged;
         Project.App.PropertyChanged -= OnAppPropertyChanged;
         _session.PropertyChanged -= OnSessionPropertyChanged;
+        _main.RemediationsPage.PropertyChanged -= OnRemediationsPagePropertyChanged;
         if (_installer is not null)
         {
             _installer.PropertyChanged -= OnInstallerPropertyChanged;
+        }
+    }
+
+    private void OnRemediationsPagePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(RemediationsPageViewModel.IsPublishingFromList))
+        {
+            RaiseRemediationPublishing();
         }
     }
 
@@ -1019,7 +1029,10 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
     public string PublishRemediationLabel => HasPreviousRemediation && UpdateRemediation ? "Update in Intune" : "Publish to Intune";
 
-    public bool CanPublishExportedRemediation => ExportedMatchesCurrent && !IsPublishingRemediation;
+    /// <summary>The Remediations page can be publishing this app too. A second publish would add another one to Intune.</summary>
+    internal bool WaitsForRemediationsPage => _main.RemediationsPage.IsPublishingFromList;
+
+    public bool CanPublishExportedRemediation => ExportedMatchesCurrent && !IsPublishingRemediation && !WaitsForRemediationsPage;
 
     private static string Describe(PublishedRemediation remediation) => remediation.Updated
         ? $"Updated {remediation.DisplayName} on {remediation.PublishedAt.ToLocalTime():d MMM yyyy 'at' HH:mm}. It keeps its assignments, so devices run the new scripts at their next check."
@@ -1046,6 +1059,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
         if (_main.RemediationsPage.IsGenerating)
         {
             _main.ShowToast("Wait for the bulk run to finish, then publish.");
+            return;
+        }
+
+        if (WaitsForRemediationsPage)
+        {
+            _main.ShowToast("Wait until the Remediations page has finished publishing, then publish.");
             return;
         }
 
@@ -1094,9 +1113,13 @@ public sealed partial class IntunePageViewModel : PageViewModel
     {
         if (!string.IsNullOrEmpty(folder) && Packwright.Core.Packaging.IntunePublisher.ReadManualResult(folder) is { Succeeded: true, ScriptId.Length: > 0 } result)
         {
-            // Writing new scripts drops the result, so the scripts beside it are the ones it published.
+            // Writing new scripts drops the result, so the scripts beside it are the ones it published unless it says otherwise.
             var record = result.ToPublishedRemediation(string.IsNullOrWhiteSpace(result.DisplayName) ? Intune.RemovalScope : null);
-            record.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
+            if (record.ScriptsHash.Length == 0)
+            {
+                record.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
+            }
+
             _main.RecordRemediationPublication(_session, record);
             RaiseRemediationPublishing();
         }
@@ -1131,6 +1154,12 @@ public sealed partial class IntunePageViewModel : PageViewModel
             && RemediationLibrary.ScriptsHash(folder) is { Length: > 0 } hash
             && hash != last.ScriptsHash)
         {
+            if (WaitsForRemediationsPage)
+            {
+                _main.ShowToast("The Remediations page is publishing, so this one wasn't updated. Intune has the earlier scripts until you publish these.");
+                return;
+            }
+
             _main.ShowToast("The remediation's scripts changed. Updating it in Intune.");
             await PublishRemediationAsync(folder);
         }

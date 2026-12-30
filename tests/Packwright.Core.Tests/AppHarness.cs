@@ -16,7 +16,11 @@ internal sealed class AppHarness : IDisposable
         AddToolkit(toolkits, "4.1.8");
         AddToolkit(toolkits, "4.2.0");
         Settings = new AppSettings { StorageFolder = Work, DefaultToolkitVersion = "4.1.8", Author = "Packaging team", Company = "Contoso IT" };
-        Vm = new MainWindowViewModel(Dialogs, Settings, toolkits);
+        Vm = new MainWindowViewModel(Dialogs, Settings, toolkits)
+        {
+            // The app's own opens a PowerShell window that signs in to Intune.
+            PublishRunner = (_, _) => throw new InvalidOperationException("The test doesn't say what publishing does."),
+        };
     }
 
     public TestPaths.TempDirectory Work { get; } = TestPaths.Temp();

@@ -292,6 +292,7 @@ public sealed partial class MainWindow : Window
         FlowPageViewModel flow => new FlowPage(flow),
         BuildPageViewModel build => new BuildPage(build),
         SettingsPageViewModel settings => new SettingsPage(settings),
+        PackagesPageViewModel packages => new PackagesPage(packages),
         RemediationsPageViewModel remediations => new RemediationsPage(remediations),
         _ => null,
     };

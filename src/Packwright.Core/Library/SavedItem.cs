@@ -188,7 +188,8 @@ public static class SavedNames
 /// <summary>Replaces a file in one step, so a failed write leaves the previous contents in place.</summary>
 public static class AtomicFile
 {
-    public static void WriteAllText(string path, string text, bool overwriteReadOnly = false)
+    /// <param name="beforeReplacing">Runs last, just before the new contents take the file's place. It can throw to keep the file.</param>
+    public static void WriteAllText(string path, string text, bool overwriteReadOnly = false, Action? beforeReplacing = null)
     {
         var full = Path.GetFullPath(path);
         var folder = Path.GetDirectoryName(full)!;
@@ -211,6 +212,7 @@ public static class AtomicFile
                 }
             }
 
+            beforeReplacing?.Invoke();
             File.Move(temporary, full, overwrite: true);
         }
         catch

@@ -6,7 +6,7 @@ For a new package, [check the build settings](#check-the-build-settings) first. 
 
 ## Replace an installer
 
-1. Open the saved `.pwproj`. On **Overview**, select **Update installer…** and choose the same installer type. The original file can be missing.
+1. Open the saved `.pwproj`. [**Check for a newer version**](packaging.md#check-for-a-newer-version) says whether the winget catalogue has one. On **Overview**, select **Update installer…** and choose the same installer type. The original file can be missing.
 2. Compare paths, versions and MSI product codes. Review any warnings about old references, especially in custom scripts. Existing switches and prompts carry over.
 3. Leave **Keep 2.3.0 and save 2.4.1 as a new project** ticked to keep both versions. **Apply update** then saves the new version as its own project, in your Projects folder or beside the earlier one. It builds to the default output folder, and the earlier project and package stay as they are. The upgrade test already has the earlier package selected. Clear the box to change the open project instead. Saving then replaces the earlier version, and the next build replaces its package.
 4. Under **Deployment → Upgrade**, decide what happens on the device. By default the installer handles older and newer versions.

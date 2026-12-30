@@ -56,6 +56,15 @@
                                    Tone="{x:Bind Vm.ToolkitStatusTone, Mode=OneWay}" />
                 </Button>
                 <Button Style="{StaticResource SubtleButtonStyle}"
+                        Command="{x:Bind Vm.PackagesCommand}"
+                        AutomationProperties.Name="Packages"
+                        Visibility="{x:Bind local:Bind.Collapsed(Vm.HasOpenProject), Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <c:GlyphIcon IconKey="archive" GlyphSize="15" />
+                        <TextBlock Text="Packages" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource SubtleButtonStyle}"
                         Command="{x:Bind Vm.RemediationsCommand}"
                         AutomationProperties.Name="Remediations"
                         Visibility="{x:Bind local:Bind.Collapsed(Vm.HasOpenProject), Mode=OneWay}">
@@ -307,7 +316,14 @@
                         <Border Style="{StaticResource CardStyle}" Padding="16,16,16,12"
                                 Visibility="{x:Bind local:Bind.Visible(Vm.HasRecent), Mode=OneWay}">
                             <StackPanel Spacing="10">
-                                <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Recent packages" Margin="4,0,0,2" />
+                                <Grid ColumnSpacing="8" Margin="4,0,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Recent packages" VerticalAlignment="Center" />
+                                    <HyperlinkButton Grid.Column="1" Content="See all packages" Padding="6,4" Command="{x:Bind Vm.PackagesCommand}" />
+                                </Grid>
                                 <ItemsRepeater ItemsSource="{x:Bind Vm.Recent}">
                                     <ItemsRepeater.Layout>
                                         <StackLayout Spacing="4" />

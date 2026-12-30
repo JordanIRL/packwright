@@ -69,6 +69,10 @@ public partial class PackageProject : ObservableObject
     [JsonIgnore]
     public string? FilePath { get; set; }
 
+    /// <summary>The SHA-256 of the project file as it was last read or written here. Null when that isn't known. Not serialized.</summary>
+    [JsonIgnore]
+    public string? FileHash { get; set; }
+
     [JsonIgnore]
     public string? ProjectDirectory => FilePath is null ? null : Path.GetDirectoryName(FilePath);
 

@@ -142,6 +142,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Spacing="1" VerticalAlignment="Center">
                                                     <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13"
@@ -162,7 +163,13 @@
                                                         Visibility="{x:Bind local:Bind.Visible(HasProject)}"
                                                         Content="Open project"
                                                         AutomationProperties.Name="{x:Bind OpenProjectAutomationName}" />
-                                                <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
+                                                <Button Grid.Column="3" VerticalAlignment="Center"
+                                                        Command="{x:Bind Page.CustomiseBulkItemCommand}" CommandParameter="{x:Bind}"
+                                                        Visibility="{x:Bind local:Bind.Visible(CanCustomise), Mode=OneWay}"
+                                                        Content="Customise…"
+                                                        ToolTipService.ToolTip="Open its installer as a project with the choices of this run"
+                                                        AutomationProperties.Name="{x:Bind CustomiseAutomationName}" />
+                                                <Button Grid.Column="4" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
                                                         Command="{x:Bind Page.OpenBulkItemFolderCommand}" CommandParameter="{x:Bind}"
                                                         Visibility="{x:Bind local:Bind.Visible(HasOutputFolder)}"
                                                         ToolTipService.ToolTip="Open folder"
@@ -209,6 +216,54 @@
                          Visibility="{x:Bind local:Bind.Visible(Vm.HasFolder), Mode=OneWay}"
                          AutomationProperties.Name="Search remediations" />
 
+                <!-- Publish several at once -->
+                <Grid ColumnSpacing="12" Visibility="{x:Bind local:Bind.Visible(Vm.HasEntries), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" TextWrapping="Wrap"
+                               Text="{x:Bind Vm.SelectionText, Mode=OneWay}"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.SelectAllShownCommand}" Content="Select all shown" />
+                        <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Vm.ClearSelectionCommand}" Content="Clear selection" />
+                        <Button Command="{x:Bind Vm.PublishSelectedCommand}"
+                                AutomationProperties.Name="{x:Bind Vm.PublishSelectedLabel, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <c:GlyphIcon IconKey="cloud-upload" />
+                                <TextBlock Text="{x:Bind Vm.PublishSelectedLabel, Mode=OneWay}" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <Border Style="{StaticResource CardStyle}" Padding="20,14"
+                        Visibility="{x:Bind local:Bind.Visible(Vm.HasPublishSummary), Mode=OneWay}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <c:ToneBorder Width="34" Height="34" CornerRadius="8" VerticalAlignment="Center"
+                                      Tone="{x:Bind local:Bind.SoftTone(Vm.PublishSummaryTone), Mode=OneWay}">
+                            <c:GlyphIcon IconKey="{x:Bind local:Bind.StatusIcon(Vm.PublishSummaryTone), Mode=OneWay}" GlyphSize="16"
+                                         Tone="{x:Bind Vm.PublishSummaryTone, Mode=OneWay}" />
+                        </c:ToneBorder>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" Text="{x:Bind Vm.PublishSummary, Mode=OneWay}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Text="{x:Bind Vm.PublishSummaryDetails, Mode=OneWay}"
+                                       Visibility="{x:Bind local:Bind.Visible(Vm.HasPublishSummaryDetails), Mode=OneWay}" />
+                        </StackPanel>
+                        <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
+                                Command="{x:Bind Vm.DismissPublishSummaryCommand}"
+                                ToolTipService.ToolTip="Dismiss summary" AutomationProperties.Name="Dismiss publish summary">
+                            <c:GlyphIcon IconKey="x" GlyphSize="14" />
+                        </Button>
+                    </Grid>
+                </Border>
+
                 <Border Style="{StaticResource CardStyle}" Padding="22,18"
                         Visibility="{x:Bind local:Bind.Visible(Vm.ShowEmpty), Mode=OneWay}">
                     <TextBlock TextWrapping="Wrap"
@@ -226,12 +281,17 @@
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <c:ToneBorder Width="36" Height="36" CornerRadius="8" VerticalAlignment="Center">
+                                        <CheckBox MinWidth="0" VerticalAlignment="Center"
+                                                  IsChecked="{x:Bind IsSelected, Mode=TwoWay, Converter={StaticResource NullableBool}}"
+                                                  IsEnabled="{x:Bind CanChange, Mode=OneWay}"
+                                                  AutomationProperties.Name="{x:Bind SelectAutomationName, Mode=OneWay}" />
+                                        <c:ToneBorder Grid.Column="1" Width="36" Height="36" CornerRadius="8" VerticalAlignment="Center">
                                             <c:GlyphIcon IconKey="shield-check" GlyphSize="16" Tone="Accent" />
                                         </c:ToneBorder>
-                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                                             <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
                                                        TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{x:Bind Details, Mode=OneWay}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" />
@@ -265,6 +325,15 @@
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <c:GlyphIcon IconKey="package" />
                                                 <TextBlock Text="Open project" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Command="{x:Bind Page.CustomiseCommand}" CommandParameter="{x:Bind}"
+                                                Visibility="{x:Bind local:Bind.Visible(CanCustomise), Mode=OneWay}"
+                                                ToolTipService.ToolTip="Open its installer as a project to change what it removes"
+                                                AutomationProperties.Name="{x:Bind CustomiseAutomationName, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <c:GlyphIcon IconKey="sliders-horizontal" />
+                                                <TextBlock Text="Customise…" />
                                             </StackPanel>
                                         </Button>
                                         <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Page.CopyCommand}" CommandParameter="{x:Bind}"

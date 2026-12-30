@@ -46,6 +46,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SettingsPage = new SettingsPageViewModel(this);
         Recovery = new RecoveryStore(Path.Combine(settings.StorageFolder, "Recovery"), settings.PersistChanges);
         Home = new HomeViewModel(this);
+        PackagesPage = new PackagesPageViewModel(this);
         RemediationsPage = new RemediationsPageViewModel(this);
         SettingsPage.PropertyChanged += OnSettingsPagePropertyChanged;
         RebuildNavigation();
@@ -92,6 +93,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         Session?.Dispose();
         Home.Dispose();
         SettingsPage.Dispose();
+        PackagesPage.Dispose();
         RemediationsPage.Dispose();
     }
 
@@ -136,6 +138,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             _buildPage?.NotifyOutputDefaultsChanged();
             _overviewPage?.Refresh();
+            if (e.PropertyName == nameof(SettingsPage.ProjectsFolder) && CurrentPage == PackagesPage)
+            {
+                PackagesPage.Refresh();
+            }
         }
         else if (e.PropertyName == nameof(SettingsPage.RemediationsFolder))
         {
@@ -202,7 +208,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     private bool IsPersistentPage(PageViewModel page) =>
-        page == Home || page == SettingsPage || page == RemediationsPage;
+        page == Home || page == SettingsPage || page == PackagesPage || page == RemediationsPage;
 
     private void DisposeSessionPages()
     {
@@ -288,6 +294,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public HomeViewModel Home { get; }
 
     public SettingsPageViewModel SettingsPage { get; }
+
+    /// <summary>Every project in the Projects folder set in Settings, and others opened lately.</summary>
+    public PackagesPageViewModel PackagesPage { get; }
 
     /// <summary>Every app's removal remediation, kept in the remediations folder set in Settings.</summary>
     public RemediationsPageViewModel RemediationsPage { get; }
@@ -514,6 +523,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 NavItems.Add(new NavItem(remediation, NavGroup.Package, IssueArea.Intune, IssueArea.Detection, IssueArea.Application, IssueArea.Experience, IssueArea.Signing));
                 NavItems.Add(new NavItem(uninstall, NavGroup.Package, IssueArea.Uninstall));
                 NavItems.Add(new NavItem(Home, NavGroup.Tools));
+                NavItems.Add(new NavItem(PackagesPage, NavGroup.Tools));
                 NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
                 NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
             }
@@ -540,7 +550,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 overview.PropertyChanged += OnOverviewPagePropertyChanged;
                 installerHub.Installer.PropertyChanged += OnInstallerPropertyChanged;
 
-                // Fixed 6-Hub Workspace (Package: 5, Deliver: 1, Footer: Start + Settings)
+                // Fixed 6-Hub Workspace (Package: 5, Deliver: 1, Footer: Start, Packages, Remediations and Settings)
                 NavItems.Add(new NavItem(overview, NavGroup.Package, IssueArea.Application, IssueArea.Toolkit));
                 NavItems.Add(new NavItem(installerHub, NavGroup.Package, IssueArea.Files));
                 NavItems.Add(new NavItem(deploymentHub, NavGroup.Package, IssueArea.Install, IssueArea.Uninstall, IssueArea.Repair, IssueArea.Upgrade, IssueArea.Script));
@@ -548,6 +558,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 NavItems.Add(new NavItem(intuneHub, NavGroup.Package, IssueArea.Detection, IssueArea.Intune));
                 NavItems.Add(new NavItem(build, NavGroup.Output, IssueArea.Signing));
                 NavItems.Add(new NavItem(Home, NavGroup.Tools));
+                NavItems.Add(new NavItem(PackagesPage, NavGroup.Tools));
                 NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
                 NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
             }
@@ -555,6 +566,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         else
         {
             NavItems.Add(new NavItem(Home, NavGroup.Start));
+            NavItems.Add(new NavItem(PackagesPage, NavGroup.Tools));
             NavItems.Add(new NavItem(RemediationsPage, NavGroup.Tools));
             NavItems.Add(new NavItem(SettingsPage, NavGroup.Tools));
         }
@@ -605,6 +617,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             case "settings-general":
                 SettingsPage.SelectGeneral();
                 Navigate(SettingsPage);
+                break;
+            case "packages":
+                Navigate(PackagesPage);
                 break;
             case "remediations":
                 Navigate(RemediationsPage);
@@ -764,6 +779,33 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 _ = AskSafeAsync("Couldn't save the package status", error);
             }
+        }
+        else
+        {
+            s.Refresh(force: true);
+        }
+
+        UpdateBadges();
+        CurrentPage?.OnProjectChanged();
+    }
+
+    /// <summary>
+    /// Keeps something in the project that is handy later but that nobody asked to save. It's saved straight away when the
+    /// project has no other unsaved changes and its file is still what this window last read or saved. When that can't be done,
+    /// it's dropped without a word and the project stays as it was. With other unsaved changes, it's saved with them.
+    /// </summary>
+    internal void RecordQuietly(ProjectSession s, Action update, Action undo)
+    {
+        if (!IsActiveSession(s))
+        {
+            return;
+        }
+
+        var clean = s.IsSavedAndClean;
+        update();
+        if (clean && s.FilePath is { } path)
+        {
+            TrySave(s, path, undo);
         }
         else
         {
@@ -2159,7 +2201,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    public async Task CreateRemediationFromInstallerAsync(string path)
+    public Task CreateRemediationFromInstallerAsync(string path) => CreateRemediationFromInstallerAsync(path, configure: null);
+
+    /// <param name="configure">Changes the new project before it opens.</param>
+    internal async Task CreateRemediationFromInstallerAsync(string path, Action<PackageProject>? configure)
     {
         if (_isOpeningProject || _disposed)
         {
@@ -2175,6 +2220,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 return;
             }
+
+            configure?.Invoke(project);
 
             if (await OpenSessionAsync(project, null) && !_disposed)
             {
@@ -2607,14 +2654,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    private string? TrySave(ProjectSession session, string path)
+    /// <param name="undo">For a save nobody asked for. It never replaces a file that something else wrote, and this takes back what it was to save.</param>
+    private string? TrySave(ProjectSession session, string path, Action? undo = null)
     {
         try
         {
-            session.Save(path, Settings.OutputsRoot);
+            session.Save(path, Settings.OutputsRoot, onlyIfUnchanged: undo is not null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            undo?.Invoke();
             session.Refresh(force: true);
             return $"Your changes are still open. Check the folder or use Save As to choose another location.\n\n{ex.Message}";
         }
@@ -2626,6 +2675,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         Settings.AddRecentProject(path);
         Home.RefreshRecent();
+        if (CurrentPage == PackagesPage)
+        {
+            // A save from the package menu, or a build that finishes, changes what its row says.
+            PackagesPage.Refresh();
+        }
+
         return null;
     }
 

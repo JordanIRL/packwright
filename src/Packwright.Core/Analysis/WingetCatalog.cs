@@ -32,15 +32,18 @@ public sealed class GitHubWingetRepository(HttpClient http) : IWingetRepository
 {
     private const string Api = "https://api.github.com/repos/microsoft/winget-pkgs/contents/";
     private const string Raw = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/";
-    private static readonly Dictionary<string, IReadOnlyList<string>> Listings = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, (long Read, IReadOnlyList<string> Names)> Listings = new(StringComparer.Ordinal);
+
+    /// <summary>How long a listing is used again. GitHub limits lookups, but new versions keep arriving while the app is open.</summary>
+    private static readonly TimeSpan ListingLifetime = TimeSpan.FromHours(1);
 
     public async Task<IReadOnlyList<string>> ListAsync(string path, CancellationToken ct)
     {
         lock (Listings)
         {
-            if (Listings.TryGetValue(path, out var cached))
+            if (Listings.TryGetValue(path, out var cached) && Stopwatch.GetElapsedTime(cached.Read) < ListingLifetime)
             {
-                return cached;
+                return cached.Names;
             }
         }
 
@@ -87,7 +90,7 @@ public sealed class GitHubWingetRepository(HttpClient http) : IWingetRepository
             : [];
         lock (Listings)
         {
-            Listings[path] = names;
+            Listings[path] = (Stopwatch.GetTimestamp(), names);
         }
 
         return names;
@@ -389,11 +392,11 @@ public static partial class WingetCatalog
         }
         catch (WingetUnavailableException ex)
         {
-            finding.Problem = ex.Message;
+            (finding.Problem, finding.Failed) = (ex.Message, true);
         }
         catch (YamlDotNet.Core.YamlException ex)
         {
-            finding.Problem = $"The catalogue's manifest couldn't be read: {ex.Message}";
+            (finding.Problem, finding.Failed) = ($"The catalogue's manifest couldn't be read: {ex.Message}", true);
         }
 
         return finding;
@@ -410,17 +413,9 @@ public static partial class WingetCatalog
             return new AppDetails();
         }
 
-        var file = $"{package}/{finding.Version}/{finding.Id}";
-        async Task<WingetLocale?> Read(string name) => await repo.ReadAsync(name, ct) is { } yaml ? WingetLocale.Parse(yaml) : null;
         try
         {
-            var english = await Read($"{file}.locale.en-US.yaml");
-            var main = english is { IsPartial: false } ? null : await Read($"{file}.yaml");
-            if (main is { DefaultLocale.Length: > 0, Details.IsEmpty: true })
-            {
-                main = await Read($"{file}.locale.{main.DefaultLocale}.yaml");
-            }
-
+            var (main, english) = await ReadLocalesAsync(package, finding, repo, ct);
             if ((main ?? english) is not { } named || !IsSameApp(named, analysis, finding))
             {
                 return new AppDetails();
@@ -440,6 +435,84 @@ public static partial class WingetCatalog
         {
             return new AppDetails();
         }
+    }
+
+    /// <summary>The entry in the language it was written in, unless that's English, and in English.</summary>
+    private static async Task<(WingetLocale? Main, WingetLocale? English)> ReadLocalesAsync(string package, WingetFinding finding, IWingetRepository repo, CancellationToken ct)
+    {
+        var file = $"{package}/{finding.Version}/{finding.Id}";
+        async Task<WingetLocale?> Read(string name) => await repo.ReadAsync(name, ct) is { } yaml ? WingetLocale.Parse(yaml) : null;
+        var english = await Read($"{file}.locale.en-US.yaml");
+        var main = english is { IsPartial: false } ? null : await Read($"{file}.yaml");
+        if (main is { DefaultLocale.Length: > 0, Details.IsEmpty: true })
+        {
+            main = await Read($"{file}.locale.{main.DefaultLocale}.yaml");
+        }
+
+        return (main, english);
+    }
+
+    /// <summary>
+    /// True when the entry is for the installer's own version and surely this app: the exact file, the same product code, or
+    /// the same publisher and name. Another app of the publisher can have the same version number.
+    /// </summary>
+    internal static async Task<bool> IsSurelyForAsync(InstallerAnalysis analysis, WingetFinding finding, IWingetRepository repo, CancellationToken ct = default)
+    {
+        if (!IsForInstaller(finding, analysis) || PathOf(finding.Id) is not { } package)
+        {
+            return false;
+        }
+
+        if (finding.ExactFile || (finding.ProductCode.Length > 0 && (string.Equals(finding.ProductCode, analysis.ProductCode, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(finding.ProductCode, analysis.Entry?.Key, StringComparison.OrdinalIgnoreCase))))
+        {
+            return true;
+        }
+
+        try
+        {
+            var (main, english) = await ReadLocalesAsync(package, finding, repo, ct);
+            return (main ?? english) is { } named && IsSameApp(named, analysis, finding);
+        }
+        catch (YamlDotNet.Core.YamlException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The newest release of a package after <paramref name="current"/>, or else one that may be later. Null when the catalogue
+    /// doesn't have the package, or there's no version to compare with.
+    /// </summary>
+    internal static async Task<VersionCheck?> FindNewerAsync(string id, string current, IWingetRepository repo, CancellationToken ct = default)
+    {
+        if (PathOf(id) is not { } package || string.IsNullOrWhiteSpace(current))
+        {
+            return null;
+        }
+
+        var versions = (await repo.ListAsync(package, ct)).Where(IsVersion).ToList();
+        if (versions.Count == 0)
+        {
+            return null;
+        }
+
+        var own = new ReleaseNumber(current);
+        var later = versions.Select(v => new ReleaseNumber(v)).Select(v => (Release: v, IsLater: v.IsAfter(own))).Where(v => v.IsLater != Later.No)
+            .OrderByDescending(v => v.IsLater).ThenBy(v => v.Release.IsPreRelease).ThenByDescending(v => v.Release);
+        foreach (var (release, isLater) in later)
+        {
+            // A folder with a bare number can hold a package of its own, such as PostgreSQL.17. The manifest tells them apart.
+            foreach (var file in new[] { $"{package}/{release.Text}/{id}.installer.yaml", $"{package}/{release.Text}/{id}.yaml" })
+            {
+                if (await repo.ReadAsync(file, ct) is not null)
+                {
+                    return new VersionCheck(isLater == Later.Yes ? VersionCheckOutcome.Newer : VersionCheckOutcome.PerhapsNewer, id, current, release.Text, repo.UrlOf(file));
+                }
+            }
+        }
+
+        return new VersionCheck(VersionCheckOutcome.UpToDate, id, current);
     }
 
     /// <summary>True for the exact file, or when both the publisher and the name of the app agree.</summary>

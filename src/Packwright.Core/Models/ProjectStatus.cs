@@ -141,6 +141,16 @@ public static class ProjectFingerprint
         node.Remove("notes");
         node.Remove("publishing");
 
+        // Which catalogue entry the app is doesn't change the package either.
+        foreach (var file in node["files"] as JsonArray ?? [])
+        {
+            if (file?["analysis"] is JsonObject analysis)
+            {
+                analysis.Remove("wingetId");
+                analysis.Remove("wingetVersion");
+            }
+        }
+
         // Upgrade rules that do nothing leave the package as it was, so builds from before they existed still count.
         if (!project.Upgrade.IsActive)
         {

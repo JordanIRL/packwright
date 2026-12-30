@@ -407,25 +407,17 @@ public class ScriptGenerationImprovementTests
         const string earlierId = "5aebf22d-5389-427e-b2a2-a47f3947287a";
 
         // 2a. Transient 503 on GET earlier app keeps the newly created appId and warns with ErrorDetails instead of claiming deletion.
-        var moduleDir = Path.Combine(TestPaths.NewTempDirectory(), "Microsoft.Graph.Authentication");
-        Directory.CreateDirectory(moduleDir);
-        File.WriteAllText(Path.Combine(moduleDir, "Microsoft.Graph.Authentication.psd1"),
-            $"@{{ RootModule = 'Microsoft.Graph.Authentication.psm1'; ModuleVersion = '{GraphSignIn.ModuleVersion}'; FunctionsToExport = '*' }}");
-        File.WriteAllText(Path.Combine(moduleDir, "Microsoft.Graph.Authentication.psm1"), """
+        const string moduleScript = """
             function Connect-MgGraph([string[]]$Scopes, [string]$ContextScope, [switch]$NoWelcome) { }
             function Get-MgContext { $global:mockContext }
             function Invoke-MgGraphRequest([string]$Method, [string]$Uri, $Body, [string]$ContentType) { & $global:mockHandler $Method $Uri $Body $ContentType }
-            """);
+            """;
 
         PublishResult RunMockPublish(string handlerBody, string args = "", string contextExpr = "[pscustomobject]@{ Account = 'admin@contoso.com'; TenantId = 'tenant-1' }", bool expectThrow = false)
         {
             var resultFile = Path.Combine(folder, $"res-{Guid.NewGuid():N}.json");
-            var state = InitialSessionState.CreateDefault2();
-            state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
-
-            using var ps = PowerShell.Create(state);
-            ps.AddScript($$"""
-                Import-Module -Name '{{Path.Combine(moduleDir, "Microsoft.Graph.Authentication.psd1")}}'
+            void Run() => StandInGraphModule.RunScript(publishPath, $"-ResultPath '{resultFile}' {args}", moduleScript, before: $$"""
+                Add-Type -AssemblyName System.Net.Http
                 $global:mockContext = {{contextExpr}}
                 $global:committed = $false
                 $global:assignPayloads = [System.Collections.Generic.List[string]]::new()
@@ -437,16 +429,14 @@ public class ScriptGenerationImprovementTests
                 }
                 function global:Invoke-WebRequest([string]$Uri, [string]$Method, [hashtable]$Headers, [byte[]]$Body, [string]$ContentType, [switch]$UseBasicParsing) { }
                 function global:Start-Sleep([int]$Seconds) { }
-                & '{{publishPath}}' -ResultPath '{{resultFile}}' {{args}}
                 """);
             if (expectThrow)
             {
-                Assert.ThrowsAny<RuntimeException>(() => ps.Invoke());
+                Assert.ThrowsAny<RuntimeException>(Run);
             }
             else
             {
-                ps.Invoke();
-                Assert.Empty(ps.Streams.Error.Select(e => e.ToString()));
+                Run();
             }
 
             return PublishResult.Read(resultFile)!;

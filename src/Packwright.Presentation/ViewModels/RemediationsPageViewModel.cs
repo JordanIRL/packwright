@@ -95,6 +95,8 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         OnPropertyChanged(nameof(CanStartBulk));
         GenerateFromFolderCommand.NotifyCanExecuteChanged();
         GenerateFromFilesCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanPublishSelected));
+        PublishSelectedCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The remediations being published. They count even when the list no longer shows them.</summary>
@@ -107,13 +109,28 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
     {
         _projectPublishes += started ? 1 : -1;
         NotifyCanStartBulk();
+        foreach (var entry in _all)
+        {
+            entry.NotifyCanChange();
+        }
     }
+
+    /// <summary>True while a project publishes from its own pages. It can be the app of a row here, which would make a second remediation.</summary>
+    internal bool IsProjectPublishing => _projectPublishes > 0;
+
+    /// <summary>True while this page publishes one or more remediations. A project's own publish waits, as it can be of the same app.</summary>
+    public bool IsPublishingFromList => _publishing.Count > 0;
 
     internal void OnPublishingChanged(RemediationEntryViewModel entry)
     {
+        var before = IsPublishingFromList;
         if (entry.IsPublishing ? _publishing.Add(entry) : _publishing.Remove(entry))
         {
             NotifyCanStartBulk();
+            if (IsPublishingFromList != before)
+            {
+                OnPropertyChanged(nameof(IsPublishingFromList));
+            }
         }
     }
 
@@ -213,6 +230,8 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
             return;
         }
 
+        // A tick stays while the scripts it was for do.
+        var ticked = _all.Where(e => e.IsSelected).ToDictionary(e => NormalizeFolder(e.Folder), e => e.Record.Saved, StringComparer.OrdinalIgnoreCase);
         var next = new List<RemediationEntryViewModel>(listed.Count);
         foreach (var item in listed)
         {
@@ -224,18 +243,13 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
                 continue;
             }
 
-            if (ImportManualResult(item.Folder))
-            {
-                next.Add(new RemediationEntryViewModel(new RemediationEntry(item.Folder, RemediationLibrary.ReadRecord(item.Folder)), this));
-            }
-            else
-            {
-                next.Add(new RemediationEntryViewModel(item, this));
-            }
+            var read = ImportManualResult(item.Folder) ? new RemediationEntry(item.Folder, RemediationLibrary.ReadRecord(item.Folder)) : item;
+            next.Add(new RemediationEntryViewModel(read, this, isSelected: ticked.TryGetValue(key, out var saved) && saved == read.Record.Saved));
         }
 
         _all = next;
         ApplyFilter();
+        InstallerSearch = FindInstallersAsync();
     }
 
     private static string NormalizeFolder(string path)
@@ -266,7 +280,11 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         {
             var record = RemediationLibrary.ReadRecord(folder);
             var publication = manual.ToPublishedRemediation(string.IsNullOrWhiteSpace(manual.DisplayName) ? FallbackScope(record) : null);
-            publication.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
+            if (publication.ScriptsHash.Length == 0)
+            {
+                publication.ScriptsHash = RemediationLibrary.ScriptsHash(folder);
+            }
+
             RemediationLibrary.AddPublication(folder, publication);
             SyncPublicationToOpenSession(folder, publication);
             return true;
@@ -287,14 +305,15 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         }
     }
 
+    private bool IsShown(RemediationEntryViewModel entry) => Filter.Trim() is var filter && (filter.Length == 0
+        || entry.AppName.Contains(filter, StringComparison.OrdinalIgnoreCase)
+        || entry.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase)
+        || entry.Record.Scope.Contains(filter, StringComparison.OrdinalIgnoreCase));
+
     private void ApplyFilter()
     {
-        var filter = Filter.Trim();
         Entries.Clear();
-        foreach (var entry in _all.Where(e => filter.Length == 0
-            || e.AppName.Contains(filter, StringComparison.OrdinalIgnoreCase)
-            || e.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase)
-            || e.Record.Scope.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+        foreach (var entry in _all.Where(IsShown))
         {
             Entries.Add(entry);
         }
@@ -305,6 +324,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         OnPropertyChanged(nameof(FolderText));
         OnPropertyChanged(nameof(CountText));
         OnPropertyChanged(nameof(EmptyText));
+        NotifySelection();
     }
 
     [RelayCommand]
@@ -552,17 +572,17 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 
         if (result is not null)
         {
-            ApplyBulkResult(result);
+            ApplyBulkResult(result, options);
             Refresh();
         }
     }
 
-    private void ApplyBulkResult(BulkRemediationResult result)
+    private void ApplyBulkResult(BulkRemediationResult result, BulkRemediationOptions options)
     {
         BulkResults.Clear();
         foreach (var item in result.Items)
         {
-            BulkResults.Add(new BulkRemediationItemViewModel(item, this));
+            BulkResults.Add(new BulkRemediationItemViewModel(item, this, options));
         }
 
         NotifyBulkResultsChanged();
@@ -717,6 +737,8 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         }
     }
 
+    private const string MadeByEarlierVersion = "These scripts were made by an earlier version of Packwright. Build or export the app's remediation again, then publish.";
+
     /// <summary>Publishes the remediation from its folder, updating the one published before in each tenant.</summary>
     [RelayCommand]
     private async Task Publish(RemediationEntryViewModel? entry)
@@ -728,15 +750,13 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 
         if (!IntunePublisher.CanReportResult(Path.Combine(entry.Folder, RemovalRemediation.PublishFile)))
         {
-            entry.Error = "These scripts were made by an earlier version of Packwright. Build or export the app's remediation again, then publish.";
+            entry.Error = MadeByEarlierVersion;
             return;
         }
 
-        if (ImportManualResult(entry.Folder))
-        {
-            entry.Reload();
-        }
-
+        // A build, an export or someone's own run can have added a publish since the list was read. It decides what to update.
+        ImportManualResult(entry.Folder);
+        entry.Reload();
         entry.IsPublishing = true;
         entry.Error = null;
         entry.Warnings = string.Empty;
@@ -744,31 +764,330 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         {
             var scriptsHash = RemediationLibrary.ScriptsHash(entry.Folder);
             var result = await IntunePublisher.RunRemediationAsync(entry.Folder, entry.Record.Published, _main.PublishRunner);
-            if (result.Succeeded && result.ScriptId.Length > 0)
+            if (RecordResult(entry, result, scriptsHash) is { } publication)
             {
-                var publication = result.ToPublishedRemediation(string.IsNullOrWhiteSpace(result.DisplayName) ? FallbackScope(entry.Record) : null);
-                publication.ScriptsHash = scriptsHash;
-                RemediationLibrary.AddPublication(entry.Folder, publication);
-
-                // The open project for this app keeps the same record.
-                SyncPublicationToOpenSession(entry.Folder, publication);
-
-                entry.Warnings = string.Join(Environment.NewLine, result.Warnings);
-                entry.Reload();
                 _main.ShowToast(publication.Updated ? $"Updated {entry.DisplayName} in Intune." : $"Published {entry.DisplayName} to Intune.");
             }
-            else
-            {
-                entry.Error = result.Error ?? "Publishing finished without saying which remediation it created. Check Intune.";
-            }
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsPublishProblem(ex))
         {
             entry.Error = $"Couldn't publish: {ex.Message}";
         }
         finally
         {
             entry.IsPublishing = false;
+            entry.IsSelected = false;
+        }
+    }
+
+    private static bool IsPublishProblem(Exception ex) =>
+        ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException;
+
+    /// <summary>Shows what publishing <paramref name="entry"/> did and keeps it in its history. Null when it failed.</summary>
+    private PublishedRemediation? RecordResult(RemediationEntryViewModel entry, PublishResult result, string scriptsHash)
+    {
+        if (!result.Succeeded || result.ScriptId.Length == 0)
+        {
+            entry.Error = result.Error ?? "Publishing finished without saying which remediation it created. Check Intune.";
+            return null;
+        }
+
+        var publication = result.ToPublishedRemediation(string.IsNullOrWhiteSpace(result.DisplayName) ? FallbackScope(entry.Record) : null);
+        publication.ScriptsHash = scriptsHash;
+        entry.Warnings = string.Join(Environment.NewLine, result.Warnings);
+        try
+        {
+            RemediationLibrary.AddPublication(entry.Folder, publication);
+
+            // The open project for this app keeps the same record.
+            SyncPublicationToOpenSession(entry.Folder, publication);
+            entry.Reload();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            entry.Error = $"It's in Intune with ID {publication.ScriptId}, but Packwright couldn't save that: {ex.Message}";
+        }
+
+        return publication;
+    }
+
+    // ------------------------------------------------------------------ several at once
+
+    /// <summary>The ticked remediations, also when the search hides them.</summary>
+    private IEnumerable<RemediationEntryViewModel> Selected => _all.Where(e => e.IsSelected);
+
+    public int SelectedCount => Selected.Count();
+
+    public bool HasSelection => SelectedCount > 0;
+
+    public string PublishSelectedLabel => HasSelection ? $"Publish selected ({SelectedCount})…" : "Publish selected…";
+
+    public string SelectionText
+    {
+        get
+        {
+            if (IsPublishingSelected)
+            {
+                return "Publishing. Sign in as an Intune administrator in the PowerShell window.";
+            }
+
+            var hidden = Selected.Count(e => !IsShown(e));
+            return !HasSelection ? "Tick remediations to publish them together."
+                : hidden == 0 ? $"{SelectedCount} selected"
+                : $"{SelectedCount} selected, {hidden} hidden by the search";
+        }
+    }
+
+    public bool CanPublishSelected => HasSelection && !IsGenerating && !IsPublishing;
+
+    [ObservableProperty] public partial bool IsPublishingSelected { get; private set; }
+
+    partial void OnIsPublishingSelectedChanged(bool value) => NotifySelection();
+
+    /// <summary>What the last publish of ticked remediations did, until the next one or until it's closed.</summary>
+    [ObservableProperty] public partial string PublishSummary { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string PublishSummaryDetails { get; private set; } = string.Empty;
+
+    [ObservableProperty] public partial string PublishSummaryTone { get; private set; } = "Success";
+
+    public bool HasPublishSummary => PublishSummary.Length > 0;
+
+    public bool HasPublishSummaryDetails => PublishSummaryDetails.Length > 0;
+
+    partial void OnPublishSummaryDetailsChanged(string value) => OnPropertyChanged(nameof(HasPublishSummaryDetails));
+
+    partial void OnPublishSummaryChanged(string value) => OnPropertyChanged(nameof(HasPublishSummary));
+
+    [RelayCommand]
+    private void DismissPublishSummary() => PublishSummary = PublishSummaryDetails = string.Empty;
+
+    internal void NotifySelection()
+    {
+        OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(PublishSelectedLabel));
+        OnPropertyChanged(nameof(SelectionText));
+        OnPropertyChanged(nameof(CanPublishSelected));
+        PublishSelectedCommand.NotifyCanExecuteChanged();
+        ClearSelectionCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>Ticks what the list shows now. A search leaves the others as they are.</summary>
+    [RelayCommand]
+    private void SelectAllShown()
+    {
+        foreach (var entry in Entries.Where(e => e.CanChange))
+        {
+            entry.IsSelected = true;
+        }
+    }
+
+    private bool CanClearSelection() => HasSelection && !IsPublishingSelected;
+
+    [RelayCommand(CanExecute = nameof(CanClearSelection))]
+    private void ClearSelection() => Untick(Selected.ToList());
+
+    private static void Untick(IEnumerable<RemediationEntryViewModel> entries)
+    {
+        foreach (var entry in entries)
+        {
+            entry.IsSelected = false;
+        }
+    }
+
+    /// <summary>Publishes the ticked remediations in one PowerShell window, after a question that names each of them.</summary>
+    [RelayCommand(CanExecute = nameof(CanPublishSelected))]
+    private async Task PublishSelected()
+    {
+        if (!CanPublishSelected || _disposed)
+        {
+            return;
+        }
+
+        var chosen = new List<RemediationEntryViewModel>();
+        var leftOut = new List<RemediationEntryViewModel>();
+        foreach (var entry in Selected.ToList())
+        {
+            // Someone may have run its script from PowerShell since the list was read.
+            ImportManualResult(entry.Folder);
+            entry.Reload();
+            (IntunePublisher.CanReportResult(Path.Combine(entry.Folder, RemovalRemediation.PublishFile)) ? chosen : leftOut).Add(entry);
+        }
+
+        if (chosen.Count == 0)
+        {
+            LeaveOut(leftOut);
+            _main.ShowToast("Nothing was published. Build or export the ticked remediations again first.");
+            return;
+        }
+
+        var shown = chosen.Select(e => RemediationSnapshot.FingerprintOf(e.Folder)).ToList();
+        var dialog = new PublishSelectedDialogViewModel(
+            chosen.Select(e => new PublishSelectedItem(e.DisplayName, e.Details, e.Record.Published)).ToList(),
+            leftOut.Select(e => e.DisplayName).ToList());
+        if (!await _main.Dialogs.ShowAsync(dialog) || _disposed || IsGenerating || WaitsForPublishing())
+        {
+            return;
+        }
+
+        IReadOnlyList<RemediationSnapshot> copies = [];
+        try
+        {
+            copies = RemediationSnapshot.Take(chosen.Select(e => e.Folder));
+
+            // A build that finished meanwhile can have replaced scripts, or published one of these.
+            if (!copies.Select(c => c.Fingerprint).SequenceEqual(shown))
+            {
+                Refresh();
+                _main.ShowToast("A ticked remediation changed in the meantime. Check the list and publish again.");
+                return;
+            }
+
+            DismissPublishSummary();
+            LeaveOut(leftOut);
+            await PublishCopiesAsync(chosen, copies);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Refresh();
+            _main.ShowToast($"Nothing was published. Couldn't copy the scripts: {ex.Message}");
+        }
+        finally
+        {
+            foreach (var copy in copies)
+            {
+                copy.Dispose();
+            }
+        }
+    }
+
+    private async Task PublishCopiesAsync(List<RemediationEntryViewModel> chosen, IReadOnlyList<RemediationSnapshot> copies)
+    {
+        IsPublishingSelected = true;
+        foreach (var entry in chosen)
+        {
+            entry.IsPublishing = true;
+            entry.Error = null;
+            entry.Warnings = string.Empty;
+        }
+
+        try
+        {
+            var results = await IntunePublisher.RunRemediationBatchAsync(copies, _main.PublishRunner);
+            var publications = chosen.Select((entry, i) => (Entry: entry, Publication: RecordResult(entry, results[i], copies[i].ScriptsHash))).ToList();
+            Summarise(publications);
+        }
+        catch (Exception ex) when (IsPublishProblem(ex))
+        {
+            foreach (var entry in chosen)
+            {
+                entry.Error = $"Couldn't publish: {ex.Message}";
+            }
+
+            Summarise(chosen.Select(e => (e, (PublishedRemediation?)null)).ToList());
+        }
+        finally
+        {
+            // Whatever the result was, a build or export can have changed the scripts and the history meanwhile.
+            foreach (var entry in chosen)
+            {
+                entry.Reload();
+                entry.IsPublishing = false;
+            }
+
+            Untick(chosen);
+            IsPublishingSelected = false;
+        }
+    }
+
+    private static void LeaveOut(List<RemediationEntryViewModel> entries)
+    {
+        foreach (var entry in entries)
+        {
+            entry.Error = MadeByEarlierVersion;
+        }
+
+        Untick(entries);
+    }
+
+    private void Summarise(IReadOnlyList<(RemediationEntryViewModel Entry, PublishedRemediation? Publication)> results)
+    {
+        var added = results.Count(r => r.Publication is { Updated: false });
+        var updated = results.Count(r => r.Publication is { Updated: true });
+        var failed = results.Where(r => r.Publication is null).Select(r => r.Entry.DisplayName).ToList();
+        PublishSummaryTone = failed.Count == 0 ? "Success" : failed.Count == results.Count ? "Error" : "Warning";
+        PublishSummaryDetails = string.Join(" ", new[]
+        {
+            failed.Count > 0 ? $"Failed: {string.Join(", ", failed)}. Each one says why in the list." : string.Empty,
+            added > 0 ? "Assign the new ones in the Intune admin center under Devices > Scripts and remediations." : string.Empty,
+        }.Where(t => t.Length > 0));
+        PublishSummary = string.Join(" · ", new[]
+        {
+            added > 0 ? $"{added} published" : string.Empty,
+            updated > 0 ? $"{updated} updated" : string.Empty,
+            failed.Count > 0 ? $"{failed.Count} failed" : string.Empty,
+        }.Where(t => t.Length > 0));
+        _main.ShowToast($"Finished publishing: {PublishSummary}.");
+    }
+
+    // ------------------------------------------------------------------ customise
+
+    /// <summary>Opens the installer of a remediation as a new, unsaved project. Exporting that project replaces the scripts here.</summary>
+    [RelayCommand]
+    private Task Customise(RemediationEntryViewModel? entry) => entry is null ? Task.CompletedTask
+        : CustomiseAsync(entry, project => project.Intune.RemovalScope = FallbackScope(entry.Record) ?? RemovalScope.Everywhere);
+
+    /// <summary>The same for a result of a bulk run, with the choices of that run.</summary>
+    [RelayCommand]
+    private Task CustomiseBulkItem(BulkRemediationItemViewModel? item) => item is null || EntryFor(item) is not { } entry ? Task.CompletedTask
+        : CustomiseAsync(entry, project => BulkRemediation.ApplyOptions(project, item.Options));
+
+    private async Task CustomiseAsync(RemediationEntryViewModel entry, Action<PackageProject> configure)
+    {
+        if (entry.Installer is not { } installer)
+        {
+            return;
+        }
+
+        if (!await Task.Run(() => File.Exists(installer)))
+        {
+            _main.ShowToast($"Couldn't find {Path.GetFileName(installer)}. It was moved, deleted or is out of reach.");
+            await FindInstallersAsync();
+            return;
+        }
+
+        await _main.CreateRemediationFromInstallerAsync(installer, configure);
+    }
+
+    private RemediationEntryViewModel? EntryFor(BulkRemediationItemViewModel item) =>
+        item.Outcome is BulkRemediationOutcome.Created or BulkRemediationOutcome.Updated or BulkRemediationOutcome.Unchanged && item.OutputFolder is { } folder
+            ? _all.FirstOrDefault(e => string.Equals(NormalizeFolder(e.Folder), NormalizeFolder(folder), StringComparison.OrdinalIgnoreCase))
+            : null;
+
+    /// <summary>The latest look for the installers in the list.</summary>
+    internal Task InstallerSearch { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Offers Customise where the installer is still there. An installer can be on a share that's slow or out of reach, so the window doesn't wait.</summary>
+    private async Task FindInstallersAsync()
+    {
+        var entries = _all;
+        var installers = entries.Select(e => e.Installer).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var found = installers.Count == 0 ? []
+            : await Task.Run(() => installers.Where(File.Exists).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (_disposed || !ReferenceEquals(entries, _all))
+        {
+            return;
+        }
+
+        foreach (var entry in entries)
+        {
+            entry.CanCustomise = entry.Installer is { } installer && found.Contains(installer);
+        }
+
+        foreach (var item in BulkResults)
+        {
+            item.CanCustomise = EntryFor(item) is { CanCustomise: true };
         }
     }
 
@@ -803,11 +1122,14 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 /// <summary>One app's remediation in the remediations folder.</summary>
 public sealed partial class RemediationEntryViewModel : ObservableObject
 {
-    public RemediationEntryViewModel(RemediationEntry entry, RemediationsPageViewModel page)
+    private bool _isSelected;
+
+    public RemediationEntryViewModel(RemediationEntry entry, RemediationsPageViewModel page, bool isSelected = false)
     {
         Folder = entry.Folder;
         Record = entry.Record;
         Page = page;
+        _isSelected = isSelected;
     }
 
     public RemediationsPageViewModel Page { get; }
@@ -858,6 +1180,29 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
 
     public string PublishLabel => IsPublished ? "Update in Intune" : "Publish to Intune";
 
+    /// <summary>Ticked to publish together with others. Only a person ticks it.</summary>
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (SetProperty(ref _isSelected, value))
+            {
+                Page.NotifySelection();
+            }
+        }
+    }
+
+    public string SelectAutomationName => $"Select {DisplayName}";
+
+    /// <summary>The one installer a bulk run made it from. A project from one of several would drop what the others added.</summary>
+    internal string? Installer => Record is { IsFromProject: false, SourcePaths: [var path] } ? path : null;
+
+    /// <summary>True when its installer is still there to open as a project.</summary>
+    [ObservableProperty] public partial bool CanCustomise { get; internal set; }
+
+    public string CustomiseAutomationName => $"Customise {DisplayName}";
+
     public string PublishAutomationName => $"{PublishLabel}: {DisplayName}";
 
     public string OpenFolderAutomationName => $"Open folder for {DisplayName}";
@@ -877,7 +1222,7 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
     [ObservableProperty] public partial bool IsPublishing { get; set; }
 
     /// <summary>Publishing and deleting wait for a bulk run, which can be replacing the same scripts.</summary>
-    public bool CanChange => !IsPublishing && !Page.IsGenerating;
+    public bool CanChange => !IsPublishing && !Page.IsGenerating && !Page.IsProjectPublishing;
 
     internal void NotifyCanChange() => OnPropertyChanged(nameof(CanChange));
 
@@ -911,6 +1256,8 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUnpublishedChanges));
         OnPropertyChanged(nameof(PublishLabel));
         OnPropertyChanged(nameof(PublishAutomationName));
+        OnPropertyChanged(nameof(SelectAutomationName));
+        OnPropertyChanged(nameof(CustomiseAutomationName));
         OnPropertyChanged(nameof(OpenFolderAutomationName));
         OnPropertyChanged(nameof(OpenProjectAutomationName));
         OnPropertyChanged(nameof(CopyAutomationName));
@@ -923,12 +1270,13 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
 }
 
 /// <summary>One installer's outcome from a bulk removal remediation run.</summary>
-public sealed class BulkRemediationItemViewModel
+public sealed partial class BulkRemediationItemViewModel : ObservableObject
 {
-    public BulkRemediationItemViewModel(BulkRemediationItemResult item, RemediationsPageViewModel page)
+    public BulkRemediationItemViewModel(BulkRemediationItemResult item, RemediationsPageViewModel page, BulkRemediationOptions options)
     {
         Item = item;
         Page = page;
+        Options = options;
         var paths = item.SourcePaths.Count > 0 ? item.SourcePaths : [item.SourcePath];
         var primaryName = Path.GetFileName(item.SourcePath);
         if (string.IsNullOrEmpty(primaryName))
@@ -964,6 +1312,14 @@ public sealed class BulkRemediationItemViewModel
     }
 
     public BulkRemediationItemResult Item { get; }
+
+    /// <summary>The choices of the run it's from.</summary>
+    internal BulkRemediationOptions Options { get; }
+
+    /// <summary>True when one installer made it, which is still there to open as a project.</summary>
+    [ObservableProperty] public partial bool CanCustomise { get; internal set; }
+
+    public string CustomiseAutomationName => $"Customise {Title}";
 
     public RemediationsPageViewModel Page { get; }
 

@@ -34,6 +34,9 @@ public sealed class RemediationRecord
     [JsonIgnore]
     public bool IsFromProject => FromProject || ProjectPath.Length > 0;
 
+    /// <summary>The installers a bulk run read to make the scripts. Null when they're from a project, and in older records.</summary>
+    public List<string>? SourcePaths { get; set; }
+
     public DateTimeOffset Saved { get; set; }
 
     /// <summary>Each publish to Intune, from a project or from the library, oldest first.</summary>
@@ -136,6 +139,7 @@ public static class RemediationLibrary
         record.DisplayName ??= string.Empty;
         record.Scope ??= string.Empty;
         record.ProjectPath ??= string.Empty;
+        record.SourcePaths = record.SourcePaths?.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         record.Published = (record.Published ?? [])
             .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.ScriptId))
             .Select(SanitizePublication)
@@ -543,10 +547,30 @@ public static class RemediationLibrary
         SaveRecord(target, record, plan, projectPath, published, fromProject: true);
     }
 
+    /// <summary>Notes the installers of scripts that a bulk run found unchanged, such as after they moved to another folder.</summary>
+    internal static void UpdateSourcePaths(string folder, IReadOnlyList<string> sourcePaths)
+    {
+        if (ReadSavedRecord(folder) is not { IsFromProject: false } record
+            || record.SourcePaths?.SequenceEqual(sourcePaths, StringComparer.OrdinalIgnoreCase) == true)
+        {
+            return;
+        }
+
+        try
+        {
+            record.SourcePaths = [.. sourcePaths];
+            WriteRecord(folder, record);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The scripts are up to date without it.
+        }
+    }
+
     internal static string ScopeLabel(RemovalScope scope) =>
         scope == RemovalScope.Everywhere ? "Removes every copy" : "Removes copies installed in user profiles";
 
-    internal static void SaveRecord(string target, RemediationRecord record, RemovalPlan plan, string? projectPath, IEnumerable<PublishedRemediation>? published, bool fromProject)
+    internal static void SaveRecord(string target, RemediationRecord record, RemovalPlan plan, string? projectPath, IEnumerable<PublishedRemediation>? published, bool fromProject, IReadOnlyList<string>? sourcePaths = null)
     {
         // The record keeps every publish for this scope, from the project and from the library.
         var scopeName = plan.Scope.ToString();
@@ -570,6 +594,7 @@ public static class RemediationLibrary
         record.Publisher = plan.Publisher;
         record.Codes = [.. plan.OwnCodes];
         record.FromProject = fromProject;
+        record.SourcePaths = sourcePaths?.ToList();
         record.Scope = ScopeLabel(plan.Scope);
         record.ProjectPath = projectPath ?? record.ProjectPath;
         record.Saved = DateTimeOffset.UtcNow;

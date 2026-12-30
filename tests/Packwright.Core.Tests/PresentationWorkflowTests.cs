@@ -148,7 +148,7 @@ public sealed class PresentationWorkflowTests
             var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);
             Assert.Equal(5, vm.PackageItems.Count());
             Assert.Single(vm.OutputItems);
-            Assert.Equal(3, vm.ToolItems.Count());
+            Assert.Equal(4, vm.ToolItems.Count());
             Assert.Equal("build", overview.Next.Key);
             Assert.Null(overview.Build.OutputPath);
 
@@ -2210,11 +2210,11 @@ public sealed class PresentationWorkflowTests
             vm.OpenSession(project, null);
             vm.Navigate<OverviewPageViewModel>();
 
-            // Stable 6-hub model: 5 Package + 1 Deliver + 2 Footer (Start, Settings).
+            // Stable 6-hub model: 5 Package + 1 Deliver + 4 Footer (Start, Packages, Remediations, Settings).
             Assert.Equal(["Overview", "Installer & files", "Deployment", "User experience", "Intune & detection"],
                 vm.PackageItems.Select(i => i.Title).ToArray());
             Assert.Equal(["Build & test"], vm.OutputItems.Select(i => i.Title).ToArray());
-            Assert.Equal(["Start", "Remediations", "Settings"], vm.ToolItems.Select(i => i.Title).ToArray());
+            Assert.Equal(["Start", "Packages", "Remediations", "Settings"], vm.ToolItems.Select(i => i.Title).ToArray());
 
             // Overview keeps stable PackageRow instances updated in-place across refreshes.
             var overview = Assert.IsType<OverviewPageViewModel>(vm.CurrentPage);

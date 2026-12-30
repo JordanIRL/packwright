@@ -313,7 +313,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         _checkScope = null;
         _optionScan = null;
         scope?.Retire();
-        IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = IsReadingIcon = IsFindingDetails = false;
+        IsCheckingWinget = IsScanningOptions = IsReadingHelp = IsReadingInstaller = IsReadingIcon = IsFindingDetails = IsCheckingVersion = false;
     }
 
     public override void Dispose() => StopChecks();
@@ -530,8 +530,113 @@ public sealed partial class InstallerPageViewModel : PageViewModel
     {
         if (Analysis?.Winget is { ManifestUrl.Length: > 0 } w)
         {
-            var url = w.ManifestUrl.Replace("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/", "https://github.com/microsoft/winget-pkgs/blob/master/", StringComparison.Ordinal);
-            Shell.OpenUrl(url);
+            Shell.OpenUrl(PageOf(w.ManifestUrl));
+        }
+    }
+
+    /// <summary>The page on GitHub that shows a manifest.</summary>
+    private static string PageOf(string manifestUrl) =>
+        manifestUrl.Replace("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/", "https://github.com/microsoft/winget-pkgs/blob/master/", StringComparison.Ordinal);
+
+    // ------------------------------------------------------------------ a newer version
+
+    /// <summary>The catalogue lists installers, not patches.</summary>
+    public bool CanCheckVersion => AppInstaller?.Analysis?.Kind is InstallerKind.Msi or InstallerKind.Exe or InstallerKind.Msix;
+
+    /// <summary>It isn't one of the checks a build waits for, as it changes nothing in the package.</summary>
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(CheckVersionCommand))]
+    public partial bool IsCheckingVersion { get; private set; }
+
+    /// <summary>What the last check found, or why it couldn't. Null before the first one.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasVersionCheck), nameof(HasListedVersion), nameof(VersionCheckText), nameof(VersionCheckTone), nameof(VersionCheckIcon))]
+    internal partial (VersionCheck? Found, string Problem)? VersionCheckResult { get; private set; }
+
+    /// <summary>The installer that <see cref="VersionCheckResult"/> is about.</summary>
+    private InstallerAnalysis? _versionCheckedFor;
+
+    public bool HasVersionCheck => VersionCheckResult is not null;
+
+    /// <summary>True when the check found a version that is or may be newer.</summary>
+    public bool HasListedVersion => VersionCheckResult?.Found?.Outcome is VersionCheckOutcome.Newer or VersionCheckOutcome.PerhapsNewer;
+
+    public string VersionCheckText => VersionCheckResult switch
+    {
+        null => string.Empty,
+        { Found: { Outcome: VersionCheckOutcome.Newer } newer } => $"Version {newer.Version} is in the winget catalogue. This package has {newer.Current}.",
+        { Found: { Outcome: VersionCheckOutcome.PerhapsNewer } other } => $"Version {other.Version} is in the winget catalogue. This package has {other.Current}. Packwright can't tell from the numbers which is newer.",
+        { Found: { Outcome: VersionCheckOutcome.UpToDate } same } => $"No newer version found in the winget catalogue. This package has {same.Current}.",
+        { Found: not null } => "Packwright can't tell which catalogue entry is this app.",
+        { Problem: var problem } => problem,
+    };
+
+    public string VersionCheckTone => VersionCheckResult?.Found?.Outcome switch
+    {
+        VersionCheckOutcome.Newer => "Accent",
+        VersionCheckOutcome.UpToDate => "Success",
+        _ => "Warning",
+    };
+
+    public string VersionCheckIcon => VersionCheckTone switch
+    {
+        "Accent" => "info",
+        "Success" => "circle-check",
+        _ => "triangle-alert",
+    };
+
+    /// <summary>Looks in the catalogue for a later release of the app. Only the button on Overview starts it.</summary>
+    [RelayCommand(CanExecute = nameof(MayCheckVersion))]
+    private async Task CheckVersion()
+    {
+        if (!CanCheckVersion || IsCheckingVersion || AppInstaller is not { } f || f.Analysis is not { } a)
+        {
+            return;
+        }
+
+        VersionCheckResult = null;
+        _versionCheckedFor = a;
+        var (path, forOneUser) = (Project.ResolvePath(f.SourcePath), InstallsAsUser);
+        await RunCheckAsync(f, busy => IsCheckingVersion = busy,
+            token => Task.Run(() => _main.Winget.FindNewerAsync(a, File.Exists(path) ? path : null, forOneUser, token), token),
+            found =>
+            {
+                VersionCheckResult = (found, string.Empty);
+                RememberEntry(a, found);
+            },
+            error => VersionCheckResult = (null, error));
+    }
+
+    private bool MayCheckVersion() => !IsCheckingVersion;
+
+    /// <summary>
+    /// Keeps which entry is the app for the next check, by when the catalogue may have dropped this version. A project without
+    /// other changes is saved with it or left as it was, so checking never leaves something to save.
+    /// </summary>
+    private void RememberEntry(InstallerAnalysis analysis, VersionCheck found)
+    {
+        var version = found.Current == analysis.BestVersion ? null : found.Current;
+        if (found.Id.Length > 0 && (analysis.WingetId != found.Id || analysis.WingetVersion != version))
+        {
+            var before = (analysis.WingetId, analysis.WingetVersion);
+            _main.RecordQuietly(_session, () => (analysis.WingetId, analysis.WingetVersion) = (found.Id, version),
+                undo: () => (analysis.WingetId, analysis.WingetVersion) = before);
+        }
+    }
+
+    /// <summary>Clears the last answer once the app has another installer, which it says nothing about.</summary>
+    internal void DropOldVersionCheck()
+    {
+        if (VersionCheckResult is not null && AppInstaller?.Analysis != _versionCheckedFor)
+        {
+            VersionCheckResult = null;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenNewerVersion()
+    {
+        if (VersionCheckResult?.Found is { ManifestUrl.Length: > 0 } found)
+        {
+            Shell.OpenUrl(PageOf(found.ManifestUrl));
         }
     }
 
@@ -676,6 +781,7 @@ public sealed partial class InstallerPageViewModel : PageViewModel
         }
 
         fresh.InstalledApp = old.InstalledApp;
+        (fresh.WingetId, fresh.WingetVersion) = (old.WingetId, old.WingetVersion);
 
         // A rule nobody changed follows what the installer says now.
         var defaultDetection = DetectionSuggestions.HasDefaultRule(Project);
@@ -1003,10 +1109,11 @@ public sealed partial class InstallerPageViewModel : PageViewModel
 
     private void Refresh()
     {
+        DropOldVersionCheck();
         foreach (var name in new[]
         {
             nameof(Installer), nameof(Analysis), nameof(HasInstaller), nameof(SupportsUpdate), nameof(IsEmpty), nameof(FileName), nameof(FileDetail),
-            nameof(Framework), nameof(KnownApp),
+            nameof(Framework), nameof(KnownApp), nameof(CanCheckVersion),
             nameof(HasKnownApp), nameof(Evidence), nameof(HasEvidence), nameof(ShowsEvidence), nameof(Notes), nameof(HasNotes), nameof(IsAlwaysSilent),
             nameof(NeedsSwitches), nameof(AlwaysSilentText), nameof(HasInstallStep), nameof(LacksInstallStep), nameof(InstallArguments),
             nameof(HasUninstallStep), nameof(UninstallUsesMsi), nameof(UninstallTakesSwitches), nameof(UninstallName),

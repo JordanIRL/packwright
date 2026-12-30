@@ -219,7 +219,6 @@ public static partial class BulkRemediation
             var (entry, immediateResult, hitRateLimit, cancelled) = await AnalyseInstallerAsync(
                 path,
                 options,
-                signingSettings,
                 winget,
                 wingetRateLimited,
                 cancellationToken).ConfigureAwait(false);
@@ -587,7 +586,6 @@ public static partial class BulkRemediation
     private static async Task<(AnalysedInstaller? Entry, BulkRemediationItemResult? Immediate, bool HitRateLimit, bool Cancelled)> AnalyseInstallerAsync(
         string path,
         BulkRemediationOptions options,
-        SigningSettings? signingSettings,
         WingetLookup winget,
         bool wingetRateLimited,
         CancellationToken cancellationToken)
@@ -639,17 +637,7 @@ public static partial class BulkRemediation
         }
 
         var project = ProjectFactory.CreateForRemovalFromInstaller(path, analysis, options.Author, options.Company);
-        project.Intune.RemovalScope = options.Scope;
-        project.Intune.RestartIntuneAfterRemoval = options.RestartIntuneAfterRemoval;
-        project.Intune.ScopeTags = options.ScopeTags ?? string.Empty;
-        if (signingSettings is not null)
-        {
-            project.Signing.Enabled = true;
-            project.Signing.Thumbprint = signingSettings.Thumbprint;
-            project.Signing.TimestampServer = signingSettings.TimestampServer;
-            project.Signing.Remediation = true;
-            project.Signing.PublishScripts = signingSettings.PublishScripts;
-        }
+        ApplyOptions(project, options);
 
         var file = project.Files[0];
 
@@ -733,6 +721,22 @@ public static partial class BulkRemediation
         }
 
         return (new AnalysedInstaller(path, analysis, project, plan, itemWarnings), null, hitRateLimit, false);
+    }
+
+    /// <summary>Gives a project made from an installer the scope, Intune and signing choices of a run.</summary>
+    public static void ApplyOptions(PackageProject project, BulkRemediationOptions options)
+    {
+        project.Intune.RemovalScope = options.Scope;
+        project.Intune.RestartIntuneAfterRemoval = options.RestartIntuneAfterRemoval;
+        project.Intune.ScopeTags = options.ScopeTags ?? string.Empty;
+        if (options.Signing is { Enabled: true } signing)
+        {
+            project.Signing.Enabled = true;
+            project.Signing.Thumbprint = signing.Thumbprint;
+            project.Signing.TimestampServer = signing.TimestampServer;
+            project.Signing.Remediation = true;
+            project.Signing.PublishScripts = signing.PublishScripts;
+        }
     }
 
     private static bool IsWingetRateLimit(string message) =>
@@ -843,6 +847,7 @@ public static partial class BulkRemediation
 
             if (existedBefore && IsUnchanged(target, stage, plan, project.Signing, toSign, certificate, signer, cancellationToken))
             {
+                RemediationLibrary.UpdateSourcePaths(target, sourcePaths);
                 return Result(BulkRemediationOutcome.Unchanged, FormatOutcomeMessage(BulkRemediationOutcome.Unchanged, sourcePaths), target);
             }
 
@@ -892,7 +897,7 @@ public static partial class BulkRemediation
             FileTree.DeleteFile(Path.Combine(target, IntunePublisher.ResultName));
 
             // Scripts that were chosen to replace a project's no longer come from it.
-            RemediationLibrary.SaveRecord(target, record, plan, projectPath: replaceProjectRemediations ? string.Empty : null, published: null, fromProject: false);
+            RemediationLibrary.SaveRecord(target, record, plan, projectPath: replaceProjectRemediations ? string.Empty : null, published: null, fromProject: false, sourcePaths);
 
             var outcome = existedBefore ? BulkRemediationOutcome.Updated : BulkRemediationOutcome.Created;
             return Result(outcome, FormatOutcomeMessage(outcome, sourcePaths), target);

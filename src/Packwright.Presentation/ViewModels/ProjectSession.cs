@@ -363,6 +363,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
             _isRestored = this._isRestored,
             FileTime = FileTime,
         };
+        updated.FileHash = Project.FileHash;
         session.StepsToReview.UnionWith(StepsToReview);
         return session;
     }
@@ -945,7 +946,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         }
     }
 
-    public void Save(string path, string? outputsRoot = null)
+    /// <param name="onlyIfUnchanged">True to throw, and write nothing, when the file isn't what this session last read or saved.</param>
+    public void Save(string path, string? outputsRoot = null, bool onlyIfUnchanged = false)
     {
         var folder = Project.Intune.OutputFolder;
         var newFile = FilePath is null || !string.Equals(FilePath, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
@@ -956,7 +958,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
 
         try
         {
-            ProjectSerializer.Save(Project, path);
+            ProjectSerializer.Save(Project, path, onlyIfUnchanged);
         }
         catch
         {

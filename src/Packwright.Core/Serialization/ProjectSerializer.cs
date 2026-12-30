@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Packwright.Core.Analysis;
@@ -27,10 +29,20 @@ public static class ProjectSerializer
 
     public static PackageProject Deserialize(string json)
     {
-        var project = JsonSerializer.Deserialize<PackageProject>(json, Options) ?? new PackageProject();
+        PackageProject project;
+        try
+        {
+            project = JsonSerializer.Deserialize<PackageProject>(json, Options) ?? new PackageProject();
+        }
+        catch (JsonException) when (IsJson(json, out var schema) && schema > PackageProject.CurrentSchemaVersion)
+        {
+            // A newer project can hold values this version doesn't know, which is no reason to call it damaged.
+            throw SavedByNewerVersion(schema);
+        }
+
         if (project.SchemaVersion > PackageProject.CurrentSchemaVersion)
         {
-            throw new NotSupportedException($"This project was saved by a newer version of Packwright (schema {project.SchemaVersion}).");
+            throw SavedByNewerVersion(project.SchemaVersion);
         }
 
         SanitizeDeserialized(project);
@@ -93,6 +105,31 @@ public static class ProjectSerializer
         }
 
         return project;
+    }
+
+    private static NotSupportedException SavedByNewerVersion(int schema) =>
+        new($"This project was saved by a newer version of Packwright (schema {schema}).");
+
+    /// <summary>True when the text is complete JSON, whether or not it can be read as a project.</summary>
+    /// <param name="schema">The schema version it gives, or 0.</param>
+    internal static bool IsJson(string text, out int schema)
+    {
+        schema = 0;
+        try
+        {
+            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("schemaVersion", out var version)
+                && version.ValueKind == JsonValueKind.Number)
+            {
+                _ = version.TryGetInt32(out schema);
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static void SanitizeDeserialized(PackageProject project)
@@ -337,9 +374,24 @@ public static class ProjectSerializer
 
     public static PackageProject Load(string path)
     {
-        var project = Deserialize(File.ReadAllText(path));
+        var content = File.ReadAllBytes(path);
+        using var reader = new StreamReader(new MemoryStream(content));
+        var project = Deserialize(reader.ReadToEnd());
         project.FilePath = Path.GetFullPath(path);
+        project.FileHash = HashOf(content);
         return project;
+    }
+
+    private static string HashOf(byte[] content) => Convert.ToHexString(SHA256.HashData(content));
+
+    /// <summary>Throws unless the file at <paramref name="path"/> is still exactly what the project was last read from or saved as.</summary>
+    private static void EnsureUnchanged(PackageProject project, string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (project.FileHash is null || Convert.ToHexString(SHA256.HashData(stream)) != project.FileHash)
+        {
+            throw new IOException("The project file was changed since it was opened.");
+        }
     }
 
     /// <summary>Take an independent copy while retaining the base for relative paths.</summary>
@@ -351,9 +403,15 @@ public static class ProjectSerializer
     }
 
     /// <summary>Saves the project. Files inside the project folder are stored with relative paths.</summary>
-    public static void Save(PackageProject project, string path)
+    /// <param name="onlyIfUnchanged">True to throw, and write nothing, when the file isn't what this project last read or saved.</param>
+    public static void Save(PackageProject project, string path, bool onlyIfUnchanged = false)
     {
         var full = Path.GetFullPath(path);
+        if (onlyIfUnchanged)
+        {
+            EnsureUnchanged(project, full);
+        }
+
         var dir = Path.GetDirectoryName(full)!;
         Directory.CreateDirectory(dir);
 
@@ -385,9 +443,11 @@ public static class ProjectSerializer
             }
         }
 
-        AtomicFile.WriteAllText(full, Serialize(saved));
+        var text = Serialize(saved);
+        AtomicFile.WriteAllText(full, text, beforeReplacing: onlyIfUnchanged ? () => EnsureUnchanged(project, full) : null);
 
         project.FilePath = full;
+        project.FileHash = HashOf(Encoding.UTF8.GetBytes(text));
         for (var i = 0; i < project.Files.Count; i++)
         {
             project.Files[i].SourcePath = saved.Files[i].SourcePath;

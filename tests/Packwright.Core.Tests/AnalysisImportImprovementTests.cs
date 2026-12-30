@@ -658,7 +658,7 @@ public class AnalysisImportImprovementTests
         return bytes;
     }
 
-    private static byte[] BuildSimpleResourcePe(byte[] versionResource, byte[] manifestResource)
+    internal static byte[] BuildSimpleResourcePe(byte[] versionResource, byte[] manifestResource)
     {
         const uint rsrcRva = 0x2000;
         const int rsrcFileOffset = 0x400;

@@ -58,7 +58,10 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 
     [ObservableProperty] public partial bool IsBulkResultsExpanded { get; set; } = true;
 
-    public bool CanStartBulk => !IsGenerating;
+    /// <summary>A run can replace scripts that are being sent to Intune, so it waits for a publish to finish.</summary>
+    public bool CanStartBulk => !IsGenerating && !IsPublishing;
+
+    private bool IsPublishing => _publishing.Count > 0 || _projectPublishes > 0;
 
     public bool HasBulkLiveCounts => BulkLiveCountsText.Length > 0;
 
@@ -78,11 +81,52 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
 
     partial void OnIsGeneratingChanged(bool value)
     {
-        OnPropertyChanged(nameof(CanStartBulk));
+        NotifyCanStartBulk();
         OnPropertyChanged(nameof(ShowBulkSummary));
+        CancelBulkCommand.NotifyCanExecuteChanged();
+        foreach (var entry in _all)
+        {
+            entry.NotifyCanChange();
+        }
+    }
+
+    private void NotifyCanStartBulk()
+    {
+        OnPropertyChanged(nameof(CanStartBulk));
         GenerateFromFolderCommand.NotifyCanExecuteChanged();
         GenerateFromFilesCommand.NotifyCanExecuteChanged();
-        CancelBulkCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>The remediations being published. They count even when the list no longer shows them.</summary>
+    private readonly HashSet<RemediationEntryViewModel> _publishing = [];
+
+    /// <summary>Publishes that a project's own pages started. They go on when that project is closed.</summary>
+    private int _projectPublishes;
+
+    internal void OnProjectPublishing(bool started)
+    {
+        _projectPublishes += started ? 1 : -1;
+        NotifyCanStartBulk();
+    }
+
+    internal void OnPublishingChanged(RemediationEntryViewModel entry)
+    {
+        if (entry.IsPublishing ? _publishing.Add(entry) : _publishing.Remove(entry))
+        {
+            NotifyCanStartBulk();
+        }
+    }
+
+    /// <summary>Says why a bulk run has to wait when a remediation is being published.</summary>
+    private bool WaitsForPublishing()
+    {
+        if (!IsPublishing)
+        {
+            return false;
+        }
+
+        _main.ShowToast("Wait for publishing to finish, then try again.");
+        return true;
     }
 
     partial void OnBulkLiveCountsTextChanged(string value) => OnPropertyChanged(nameof(HasBulkLiveCounts));
@@ -321,7 +365,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         }
 
         var clean = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
-        if (clean.Count == 0)
+        if (clean.Count == 0 || WaitsForPublishing())
         {
             return;
         }
@@ -352,6 +396,11 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
             }
 
             break;
+        }
+
+        if (WaitsForPublishing())
+        {
+            return;
         }
 
         dialog.SavePreferences(_bulkPreferences);
@@ -632,6 +681,15 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
     }
 
     [RelayCommand]
+    private async Task OpenBulkItemProject(BulkRemediationItemViewModel? item)
+    {
+        if (item is { HasProject: true, ProjectPath: { } path })
+        {
+            await _main.OpenProjectAsync(path);
+        }
+    }
+
+    [RelayCommand]
     private void OpenFolder(RemediationEntryViewModel? entry)
     {
         if (entry is not null)
@@ -663,7 +721,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
     [RelayCommand]
     private async Task Publish(RemediationEntryViewModel? entry)
     {
-        if (entry is null || entry.IsPublishing)
+        if (entry is null || !entry.CanChange)
         {
             return;
         }
@@ -717,7 +775,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
     [RelayCommand]
     private async Task Delete(RemediationEntryViewModel? entry)
     {
-        if (entry is null || entry.IsPublishing || Root is not { } root)
+        if (entry is null || !entry.CanChange || Root is not { } root)
         {
             return;
         }
@@ -725,7 +783,7 @@ public sealed partial class RemediationsPageViewModel(MainWindowViewModel main) 
         var answer = await _main.Dialogs.AskAsync("Delete this remediation from the folder?",
             $"Deletes {entry.AppName} and its scripts from the remediations folder. It stays in Intune and in its project, and the next build or export adds it here again.\n\n{entry.Folder}",
             "Delete", "Cancel");
-        if (answer != 0 || entry.IsPublishing)
+        if (answer != 0 || !entry.CanChange)
         {
             return;
         }
@@ -767,6 +825,11 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
         get
         {
             var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(Record.Publisher))
+            {
+                parts.Add(Record.Publisher);
+            }
+
             if (Record.Scope.Length > 0)
             {
                 parts.Add(Record.Scope);
@@ -812,6 +875,17 @@ public sealed partial class RemediationEntryViewModel : ObservableObject
     public string ProjectPath => Record.ProjectPath;
 
     [ObservableProperty] public partial bool IsPublishing { get; set; }
+
+    /// <summary>Publishing and deleting wait for a bulk run, which can be replacing the same scripts.</summary>
+    public bool CanChange => !IsPublishing && !Page.IsGenerating;
+
+    internal void NotifyCanChange() => OnPropertyChanged(nameof(CanChange));
+
+    partial void OnIsPublishingChanged(bool value)
+    {
+        NotifyCanChange();
+        Page.OnPublishingChanged(this);
+    }
 
     [ObservableProperty] public partial string? Error { get; set; }
 
@@ -869,7 +943,8 @@ public sealed class BulkRemediationItemViewModel
             : !string.IsNullOrWhiteSpace(item.AppName)
                 ? item.AppName
                 : FileName;
-        ShowFileNameSubtitle = !string.Equals(Title, FileName, StringComparison.OrdinalIgnoreCase);
+        Subtitle = string.Join("  ·  ", new[] { item.Publisher.Trim(), string.Equals(Title, FileName, StringComparison.OrdinalIgnoreCase) ? string.Empty : FileName }
+            .Where(p => p.Length > 0));
 
         var detailParts = new List<string>();
         if (!string.IsNullOrWhiteSpace(item.Message))
@@ -896,7 +971,10 @@ public sealed class BulkRemediationItemViewModel
 
     public string FileName { get; }
 
-    public bool ShowFileNameSubtitle { get; }
+    /// <summary>The app's publisher, and the file unless it's the title.</summary>
+    public string Subtitle { get; }
+
+    public bool HasSubtitle => Subtitle.Length > 0;
 
     public string SourceTooltip { get; }
 
@@ -907,6 +985,13 @@ public sealed class BulkRemediationItemViewModel
     public string? OutputFolder => Item.OutputFolder;
 
     public bool HasOutputFolder => !string.IsNullOrEmpty(OutputFolder) && Directory.Exists(OutputFolder);
+
+    /// <summary>The project whose scripts were kept.</summary>
+    public string? ProjectPath => Item.ProjectPath;
+
+    public bool HasProject => !string.IsNullOrEmpty(ProjectPath) && File.Exists(ProjectPath);
+
+    public string OpenProjectAutomationName => $"Open project for {Title}";
 
     public BulkRemediationOutcome Outcome => Item.Outcome;
 

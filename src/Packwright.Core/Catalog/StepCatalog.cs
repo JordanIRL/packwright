@@ -1274,13 +1274,13 @@ public static class StepCatalog
             Category = StepCategories.UserInterface,
             Icon = "chat",
             Command = "Show-ADTInstallationPrompt",
-            Description = "Prompt the user to type a value (such as a server name, licence key or password). Read the answer from $promptResult in a Custom PowerShell step.",
+            Description = "Prompt the user to type a value (such as a server name, licence key or password). In a Custom PowerShell step, $promptResult.Text is what they typed and $promptResult.Result is the button they chose.",
             Keywords = "input prompt text password ask licence key question",
             Fields =
             [
                 Multi("Message", "Message", required: true, placeholder: "Enter the server name to connect to:"),
                 Text("DefaultValue", "Default text", placeholder: "Optional pre-filled value", help: "Leave empty when using masked password input."),
-                Switch("SecureInput", "Mask input (password)", minToolkitVersion: "4.2", help: "Hides typed characters as dots. Cannot be combined with Default text."),
+                Switch("SecureInput", "Mask input (password)", minToolkitVersion: "4.2", help: "Hides typed characters as dots. Cannot be combined with Default text. The answer is a SecureString: to use it as text, write [System.Net.NetworkCredential]::new('', $promptResult.Text).Password, and keep it out of the log."),
                 Text("ButtonRightText", "Right button", defaultValue: "OK"),
                 Text("ButtonLeftText", "Left button", defaultValue: "Cancel"),
                 Text("ButtonMiddleText", "Middle button", advanced: true),

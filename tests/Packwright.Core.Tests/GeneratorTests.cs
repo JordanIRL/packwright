@@ -143,7 +143,7 @@ public class GeneratorTests
     public void EveryPackageNeedsWindows11Version24H2On64BitWindows()
     {
         Assert.Equal("x64", new RequirementSettings().Architecture);
-        Assert.Equal(["x64", "arm64"], RequirementSettings.Architectures);
+        Assert.Equal(["x64", "arm64", "x64,arm64"], RequirementSettings.Architectures);
         Assert.Equal("Windows 11 24H2", RequirementSettings.MinimumWindows);
         Assert.Equal(26100, RequirementSettings.MinimumWindowsBuild);
     }

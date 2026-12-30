@@ -200,7 +200,17 @@ internal sealed class FakeDialogs : IDialogs
         return Task.FromResult(Answer);
     }
 
-    public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(true);
+    /// <summary>The answer to an installer update.</summary>
+    public InstallerUpdateChoice UpdateChoice { get; set; } = InstallerUpdateChoice.Apply;
+
+    /// <summary>The offer to keep the previous version that came with the last installer update.</summary>
+    public KeepPreviousOffer? KeepOffer { get; private set; }
+
+    public Task<InstallerUpdateChoice> ConfirmInstallerUpdateAsync(InstallerUpdate update, KeepPreviousOffer? keep)
+    {
+        KeepOffer = keep;
+        return Task.FromResult(UpdateChoice);
+    }
 
     public Task<bool> ShowAsync(DialogViewModel dialog)
     {

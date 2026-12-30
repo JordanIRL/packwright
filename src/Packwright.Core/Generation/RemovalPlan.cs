@@ -13,7 +13,9 @@ namespace Packwright.Core.Generation;
 /// <param name="Arguments">Arguments that replace or augment the EXE uninstaller's own, as the package's uninstall step uses them. Null keeps the uninstaller's.</param>
 /// <param name="AdditionalArguments">Arguments added after the uninstaller's.</param>
 /// <param name="MsiAdditionalArguments">Arguments added to msiexec when uninstalling an MSI copy.</param>
-public sealed record RemovalNameRule(string Pattern, string Label, string Publisher, string Type, string? Arguments, string AdditionalArguments, string MsiAdditionalArguments = "");
+/// <param name="OtherArguments">Arguments for the app's other installers, when several with different switches share the rule. The script picks the set that suits each copy.</param>
+public sealed record RemovalNameRule(string Pattern, string Label, string Publisher, string Type, string? Arguments, string AdditionalArguments, string MsiAdditionalArguments = "",
+    IReadOnlyList<string>? OtherArguments = null);
 
 /// <summary>What the removal remediation deletes after the uninstall, as the cleanup step lists it.</summary>
 public sealed class RemovalCleanup
@@ -145,10 +147,23 @@ public sealed partial class RemovalPlan
 
     private string Vendor { get; init; } = string.Empty;
 
-    internal string BundleFile { get; private init; } = string.Empty;
+    /// <summary>The app's own publisher without its legal form. Empty when nothing says it. A plug-in's publisher is only in the plug-in's rule.</summary>
+    public string Publisher { get; private init; } = string.Empty;
 
-    /// <summary>The app's own key under Uninstall, when its installer writes no publisher there.</summary>
-    public string EntryKey { get; init; } = string.Empty;
+    /// <summary>
+    /// The product codes and packed upgrade codes that the app's own installers have. The plan can also remove plug-ins and
+    /// other apps by their codes, which say nothing about which app this is.
+    /// </summary>
+    internal List<string> OwnCodes { get; } = [];
+
+    /// <summary>The package names of the app's own MSIX installers.</summary>
+    internal List<string> OwnMsixPackages { get; } = [];
+
+    /// <summary>File names of the app's WiX bundles, which Windows keeps in the Package Cache.</summary>
+    internal List<string> BundleFiles { get; } = [];
+
+    /// <summary>The app's own keys under Uninstall, for its installers that write no publisher there.</summary>
+    public List<string> EntryKeys { get; } = [];
 
     public string AppName { get; private init; } = string.Empty;
 
@@ -215,12 +230,17 @@ public sealed partial class RemovalPlan
         {
             AppName = AppNameOf(project),
             Vendor = ProjectFactory.CleanVendor(vendorName),
-            BundleFile = installer is { Framework: InstallerFramework.WixBurn } ? Path.GetFileName(installer.FileName) : "",
-            EntryKey = KeyWithoutPublisher(installer),
+            Publisher = ProjectFactory.CleanVendor(string.IsNullOrWhiteSpace(vendorName) ? known?.Publishers.FirstOrDefault() : vendorName),
             Scope = project.Intune.RemovalScope,
             RestartIntuneAfterRemoval = project.Intune.RestartIntuneAfterRemoval,
             Test = test,
         };
+        AddDistinct(plan.BundleFiles, [installer is { Framework: InstallerFramework.WixBurn } ? Path.GetFileName(installer.FileName) : string.Empty]);
+        AddDistinct(plan.EntryKeys, [KeyWithoutPublisher(installer)]);
+        if (installer?.Entry is { WindowsInstaller: true } declared)
+        {
+            plan.AddOwnCodes(declared.Key, string.Empty);
+        }
 
         var publishers = new List<string>();
         if (!string.IsNullOrWhiteSpace(vendorName))
@@ -314,6 +334,7 @@ public sealed partial class RemovalPlan
             if (includeMsiMetadata)
             {
                 plan.AddProductCode(installer.ProductCode);
+                plan.AddOwnCodes(installer.ProductCode, installer.UpgradeCode);
                 plan.AddMsi(installer.ProductName, installer.ProductVersion, installer.Manufacturer, installer.UpgradeCode, vendor, knownExeArgs);
             }
         }
@@ -322,6 +343,7 @@ public sealed partial class RemovalPlan
             if (!project.RemediationOnly || plan.MsixPackages.Contains(installer.PackageIdentityName.Trim(), StringComparer.OrdinalIgnoreCase))
             {
                 plan.AddMsixPackage(installer.PackageIdentityName);
+                AddDistinct(plan.OwnMsixPackages, [installer.PackageIdentityName.Trim()]);
             }
         }
         else if (installer?.InstalledApp is { } seen)
@@ -329,6 +351,7 @@ public sealed partial class RemovalPlan
             if (seen.WindowsInstaller)
             {
                 plan.AddProductCode(seen.ProductCode);
+                plan.AddOwnCodes(seen.ProductCode, string.Empty);
             }
 
             var publisher = ResolveObservedPublisher(seen.Publisher, vendor);
@@ -386,6 +409,14 @@ public sealed partial class RemovalPlan
                     plan.AddProductCode(formatted);
                 }
 
+                // An MSI in the installer can also be another company's plug-in, which is still an app of its own.
+                if (known?.PlugIns.Any(p => p.Name.Equals(msi.ProductName.Trim(), StringComparison.OrdinalIgnoreCase)) != true
+                    && (plan.Publisher.Length == 0 || KnownCompanies.Same(plan.Publisher, msi.Manufacturer))
+                    && MatchesProductName(msi.ProductName, project, installer, plan))
+                {
+                    plan.AddOwnCodes(formatted, msi.UpgradeCode);
+                }
+
                 plan.AddMsi(msi.ProductName, msi.ProductVersion, msi.Manufacturer, msi.UpgradeCode, vendor, knownExeArgs);
             }
         }
@@ -431,8 +462,36 @@ public sealed partial class RemovalPlan
     }
 
     /// <summary>
+    /// True when both plans are for one app: they have its name, and either its publisher or a code only it can have. Different
+    /// companies use the same short names, so when that isn't sure they are two apps. Plug-ins that the app carries, and
+    /// their publishers, don't count.
+    /// </summary>
+    internal static bool SameApp(RemovalPlan a, RemovalPlan b) =>
+        a.AppName.Trim().Equals(b.AppName.Trim(), StringComparison.OrdinalIgnoreCase)
+        && (SamePublisher(a.Publisher, b.Publisher)
+            || a.OwnCodes.Intersect(b.OwnCodes, StringComparer.OrdinalIgnoreCase).Any()
+
+            // Two companies can give their packages the same name, so it only fills in for a publisher that's missing.
+            || ((a.Publisher.Length == 0 || b.Publisher.Length == 0) && a.OwnMsixPackages.Intersect(b.OwnMsixPackages, StringComparer.OrdinalIgnoreCase).Any()));
+
+    /// <summary>True for two names of one company, and when neither app has a publisher. One with a publisher and one without aren't known to be the same.</summary>
+    internal static bool SamePublisher(string a, string b) =>
+        string.IsNullOrWhiteSpace(a) ? string.IsNullOrWhiteSpace(b) : KnownCompanies.Same(a, b);
+
+    private static void AddDistinct(List<string> target, IEnumerable<string> source)
+    {
+        foreach (var item in source)
+        {
+            if (!string.IsNullOrWhiteSpace(item) && !target.Contains(item, StringComparer.OrdinalIgnoreCase))
+            {
+                target.Add(item);
+            }
+        }
+    }
+
+    /// <summary>
     /// Combines several plans for the same app (such as x64 and x86 installers, multiple versions, or an MSI and EXE)
-    /// into one plan that removes every copy any of them recognises.
+    /// into one plan that removes every copy any of them recognises. <see cref="SameApp"/> says which belong together.
     /// </summary>
     public static RemovalPlan Merge(IReadOnlyList<RemovalPlan> plans)
     {
@@ -452,23 +511,11 @@ public sealed partial class RemovalPlan
         {
             AppName = primary.AppName,
             Vendor = primary.Vendor,
-            BundleFile = plans.Select(p => p.BundleFile).FirstOrDefault(b => !string.IsNullOrWhiteSpace(b)) ?? string.Empty,
-            EntryKey = plans.Select(p => p.EntryKey).FirstOrDefault(k => !string.IsNullOrWhiteSpace(k)) ?? string.Empty,
+            Publisher = plans.Select(p => p.Publisher).FirstOrDefault(p => p.Length > 0) ?? string.Empty,
             Scope = primary.Scope,
             RestartIntuneAfterRemoval = plans.Any(p => p.RestartIntuneAfterRemoval),
             Test = primary.Test,
         };
-
-        static void AddDistinct(List<string> target, IEnumerable<string> source)
-        {
-            foreach (var item in source)
-            {
-                if (!string.IsNullOrWhiteSpace(item) && !target.Contains(item, StringComparer.OrdinalIgnoreCase))
-                {
-                    target.Add(item);
-                }
-            }
-        }
 
         foreach (var plan in plans)
         {
@@ -477,6 +524,10 @@ public sealed partial class RemovalPlan
                 merged.MergeNameRule(rule);
             }
 
+            AddDistinct(merged.OwnCodes, plan.OwnCodes);
+            AddDistinct(merged.OwnMsixPackages, plan.OwnMsixPackages);
+            AddDistinct(merged.BundleFiles, plan.BundleFiles);
+            AddDistinct(merged.EntryKeys, plan.EntryKeys);
             AddDistinct(merged.ProductCodes, plan.ProductCodes);
             AddDistinct(merged.UpgradeCodes, plan.UpgradeCodes);
             AddDistinct(merged.MsixPackages, plan.MsixPackages);
@@ -529,10 +580,16 @@ public sealed partial class RemovalPlan
         var nextArgs = existing.Arguments ?? incoming.Arguments;
         var nextExtra = existing.AdditionalArguments.Length > 0 ? existing.AdditionalArguments : incoming.AdditionalArguments;
         var nextMsiExtra = existing.MsiAdditionalArguments.Length > 0 ? existing.MsiAdditionalArguments : incoming.MsiAdditionalArguments;
-        if (nextType != existing.Type || nextArgs != existing.Arguments || nextExtra != existing.AdditionalArguments || nextMsiExtra != existing.MsiAdditionalArguments)
+
+        // An NSIS and an Inno Setup installer of one app need different switches, so every set is kept.
+        // NSIS tells /S from /s.
+        var others = (existing.OtherArguments ?? []).Append(incoming.Arguments ?? string.Empty).Concat(incoming.OtherArguments ?? [])
+            .Where(a => !string.IsNullOrWhiteSpace(a) && a != nextArgs).Distinct(StringComparer.Ordinal).ToList();
+        Names[existingIndex] = existing with
         {
-            Names[existingIndex] = existing with { Type = nextType, Arguments = nextArgs, AdditionalArguments = nextExtra, MsiAdditionalArguments = nextMsiExtra };
-        }
+            Type = nextType, Arguments = nextArgs, AdditionalArguments = nextExtra, MsiAdditionalArguments = nextMsiExtra,
+            OtherArguments = others.Count > 0 ? others : null,
+        };
     }
 
     /// <summary>The newest finished full lifecycle test in <paramref name="sandboxDir"/> that uninstalled the package.</summary>
@@ -636,7 +693,7 @@ public sealed partial class RemovalPlan
         {
             lines.Add("For a copy in someone's profile, also deletes its folder, shortcuts and startup entry if the uninstall left them");
         }
-        else if (BundleFile.Length > 0)
+        else if (BundleFiles.Count > 0)
         {
             lines.Add("Removes each PC-wide installer's Package Cache folder only if it is empty");
         }
@@ -842,6 +899,15 @@ public sealed partial class RemovalPlan
                 ProductCodes.Add(text);
             }
         }
+    }
+
+    private void AddOwnCodes(string? productCode, string? upgradeCode)
+    {
+        AddDistinct(OwnCodes,
+        [
+            Guid.TryParse(productCode?.Trim(), out var product) ? product.ToString("B").ToUpperInvariant() : string.Empty,
+            Guid.TryParse(upgradeCode?.Trim(), out var upgrade) ? PackGuid(upgrade) : string.Empty,
+        ]);
     }
 
     private void AddCleanup(Step step)
@@ -1070,13 +1136,13 @@ public sealed partial class RemovalPlan
         return !item.Contains("$(", StringComparison.Ordinal) && !item.Contains("${", StringComparison.Ordinal);
     }
 
-    private static bool Matches(string pattern, string text)
+    internal static bool Matches(string pattern, string text)
     {
         try
         {
             return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or RegexMatchTimeoutException)
         {
             return false;
         }

@@ -23,7 +23,7 @@ public class RemovalExecutionTests
         Run(ps, """
             $ErrorActionPreference = 'Stop'
             $elevated = $true
-            $bundleFile = 'Example.exe'
+            $bundleFiles = @('Example.exe')
             $copy = [pscustomobject]@{
                 Key = 'Registry::Example'
                 Code = '{abcdef01-2222-3333-4444-123456789abc}'

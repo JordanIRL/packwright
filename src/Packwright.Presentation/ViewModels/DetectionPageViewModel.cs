@@ -153,10 +153,7 @@ public sealed partial class DetectionPageViewModel : PageViewModel
     public bool CanRefill => SelectedRule is not null && SelectedRule.Rule.Kind != DetectionKind.Script;
 
     public IReadOnlyList<ChoiceItem> Architectures { get; } =
-    [
-        new("x64", "x64"),
-        new("arm64", "ARM64"),
-    ];
+        [.. RequirementSettings.Architectures.Select(a => new ChoiceItem(a, RequirementSettings.ArchitectureName(a)))];
 
     public string MinimumWindows => RequirementSettings.MinimumWindows + " or later";
 

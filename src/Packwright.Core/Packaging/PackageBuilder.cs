@@ -399,7 +399,12 @@ public static partial class PackageBuilder
 
         result.IntuneWinFile = Path.Combine(result.IntunePath, intunewinName);
         var packageMac = Convert.ToBase64String(IntuneWinPacker.ReadMetadata(archivePath).Encryption.Mac);
-        Report($"Created {intunewinName} ({new FileInfo(archivePath).Length / 1024.0 / 1024.0:0.0} MB)");
+        var archiveBytes = new FileInfo(archivePath).Length;
+        Report($"Created {intunewinName} ({archiveBytes / 1024.0 / 1024.0:0.0} MB)");
+        if (IntuneArtifacts.SizeProblem(archiveBytes) is { } sizeProblem)
+        {
+            result.Warnings.Add(sizeProblem);
+        }
 
         var definition = IntuneArtifacts.AppDefinitionJson(project, intunewinName, detectionFile, result.BuildId, packageMac, iconFile);
         await File.WriteAllTextAsync(Path.Combine(intuneDir, "IntuneApp.json"), definition, new UTF8Encoding(false), ct).ConfigureAwait(false);
@@ -555,7 +560,7 @@ public static partial class PackageBuilder
 
         sb.AppendLine();
         var requirements = project.Detection.Requirements;
-        sb.AppendLine($"Requirements: {requirements.Architecture}, {RequirementSettings.MinimumWindows} or later");
+        sb.AppendLine($"Requirements: {RequirementSettings.ArchitectureName(requirements.Architecture)}, {RequirementSettings.MinimumWindows} or later");
         sb.AppendLine($"  {IntuneArtifacts.WindowsBuildScriptName} checks for build {RequirementSettings.MinimumWindowsBuild} or later during deployment.");
         void Minimum(string label, int? value, string units = "")
         {
@@ -597,7 +602,7 @@ public static partial class PackageBuilder
 
         if (project.Experience.RestartPrompt.Enabled)
         {
-            var (dialogParams, silentParams) = ScriptGenerator.RestartPromptParameters(project.Experience.RestartPrompt);
+            var (dialogParams, silentParams) = ScriptGenerator.RestartPromptParameters(project.Experience.RestartPrompt, catalog.ToolkitVersion);
             foreach (var callParams in new[] { silentParams is null || dialogParams.Count > 0 ? dialogParams : null, silentParams }.Where(p => p is not null))
             {
                 var check = catalog.Check("Show-ADTInstallationRestartPrompt", callParams!.Select(p => p.Name));

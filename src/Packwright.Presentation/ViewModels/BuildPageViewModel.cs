@@ -1258,6 +1258,9 @@ public sealed partial class BuildPageViewModel : PageViewModel
 
     public string PublishedText => CurrentPublication is { } app ? Describe(app) : string.Empty;
 
+    /// <summary>The day the current build was published, such as "12 Dec 2026". Empty when it wasn't.</summary>
+    public string PublishedOn => CurrentPublication is { } app ? $"{app.PublishedAt.ToLocalTime():d MMM yyyy}" : string.Empty;
+
     public string PublishButtonLabel => IsPublished ? "Publish again" : "Publish to Intune";
 
     public bool ShowPublishReadyBadge => CanPublish && !IsPublished;
@@ -1423,6 +1426,7 @@ public sealed partial class BuildPageViewModel : PageViewModel
         OnPropertyChanged(nameof(IsPublished));
         OnPropertyChanged(nameof(PublishedAppId));
         OnPropertyChanged(nameof(PublishedText));
+        OnPropertyChanged(nameof(PublishedOn));
         OnPropertyChanged(nameof(PublishButtonLabel));
         OnPropertyChanged(nameof(ShowPublishReadyBadge));
         OnPropertyChanged(nameof(ShowPublishedBadge));

@@ -66,7 +66,7 @@ public sealed partial class OverviewPageViewModel : PageViewModel
     private void OnBuildPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(Build.IsBuilding) or nameof(Build.HasToolkits) or nameof(Build.IsGettingToolkit)
-            or nameof(Build.HasPublishFiles) or nameof(Build.HasSandboxFiles) or nameof(Build.OutputPath))
+            or nameof(Build.HasPublishFiles) or nameof(Build.HasSandboxFiles) or nameof(Build.OutputPath) or nameof(Build.IsPublishing))
         {
             Refresh();
         }
@@ -262,9 +262,13 @@ public sealed partial class OverviewPageViewModel : PageViewModel
             testFailed ? "Error" : tested ? "Success" : built ? "Accent" : "Default",
             testFailed ? "Checks failed" : tested ? "Passed in Sandbox" : built ? "Ready to test" : "Build first");
 
+        var published = Build.CanPublish && Build.IsPublished;
         _publishStage.Update(
-            tested && Build.CanPublish ? "Accent" : "Default",
-            Build.CanPublish ? "Publish-IntuneApp.ps1 ready" : "Build first");
+            published ? "Success" : Build.IsPublishing || (tested && Build.CanPublish) ? "Accent" : "Default",
+            Build.IsPublishing ? "Publishing…"
+                : published ? $"Published on {Build.PublishedOn}"
+                : Build.CanPublish ? "Publish-IntuneApp.ps1 ready"
+                : "Build first");
 
         // Actionable attention list (errors + warnings other than inline-guided Publisher/Version).
         AttentionIssues = ValidationIssueView.From(

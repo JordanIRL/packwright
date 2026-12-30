@@ -786,7 +786,8 @@ public static class RemovalRemediation
             foreach (var rule in plan.Names)
             {
                 var arguments = rule.Arguments is null ? "$null" : Lit(Ps.UnescapeVariables(rule.Arguments));
-                s.Line($"    @{{ Pattern = {Lit(rule.Pattern)}; Publisher = {Lit(rule.Publisher)}; Type = {Lit(rule.Type)}; Arguments = {arguments}; AdditionalArguments = {Lit(Ps.UnescapeVariables(rule.AdditionalArguments))}; MsiAdditionalArguments = {Lit(Ps.UnescapeVariables(rule.MsiAdditionalArguments))} }}");
+                var others = rule.OtherArguments is { Count: > 0 } sets ? $"; OtherArguments = {List([.. sets.Select(Ps.UnescapeVariables)])}" : string.Empty;
+                s.Line($"    @{{ Pattern = {Lit(rule.Pattern)}; Publisher = {Lit(rule.Publisher)}; Type = {Lit(rule.Type)}; Arguments = {arguments}; AdditionalArguments = {Lit(Ps.UnescapeVariables(rule.AdditionalArguments))}; MsiAdditionalArguments = {Lit(Ps.UnescapeVariables(rule.MsiAdditionalArguments))}{others} }}");
             }
 
             s.Line(")");
@@ -797,9 +798,9 @@ public static class RemovalRemediation
         s.Line($"$productCodes = {List(plan.ProductCodes)}");
         s.Line($"$upgradeCodes = {List(plan.UpgradeCodes)}");
         s.Line($"$msixPackages = {List(plan.MsixPackages)}");
-        s.Line($"$bundleFile = {Lit(plan.BundleFile)}");
-        s.Line("# The app's own key under Uninstall, when its installer writes no publisher there. Empty otherwise.");
-        s.Line($"$entryKey = {Lit(plan.EntryKey)}");
+        s.Line($"$bundleFiles = {List(plan.BundleFiles)}");
+        s.Line("# The app's own keys under Uninstall, for installers that write no publisher there.");
+        s.Line($"$entryKeys = {List(plan.EntryKeys)}");
         s.Line("$scanProblems = [System.Collections.Generic.List[string]]::new()");
         if (remediation)
         {
@@ -1457,12 +1458,15 @@ public static class RemovalRemediation
         {
             # Some bundles omit Publisher. Require a signed installer for this product instead.
             $isProfileTask = [bool](Get-Variable -Name ProfileOwner -ValueOnly -ErrorAction SilentlyContinue)
-            foreach ($field in 'BundleCachePath', 'QuietUninstallString', 'UninstallString', 'CachedInstaller')
+            $commands = @(foreach ($field in 'BundleCachePath', 'QuietUninstallString', 'UninstallString')
             {
-                $command = if ($field -eq 'CachedInstaller')
+                Get-RegistryStringValue -Key $Key -Name $field -DoNotExpand:([bool]$Hive)
+            })
+            if ($Key.PSChildName -match '^\{[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\}$')
+            {
+                foreach ($bundleFile in $bundleFiles)
                 {
-                    if (!$bundleFile -or $Key.PSChildName -notmatch '^\{[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\}$') { continue }
-                    if ($Hive)
+                    $commands += if ($Hive)
                     {
                         Join-Path -Path $Hive.ProfilePath -ChildPath "AppData\Local\Package Cache\$($Key.PSChildName)\$bundleFile"
                     }
@@ -1471,10 +1475,9 @@ public static class RemovalRemediation
                         "$env:ProgramData\Package Cache\$($Key.PSChildName)\$bundleFile"
                     }
                 }
-                else
-                {
-                    Get-RegistryStringValue -Key $Key -Name $field -DoNotExpand:([bool]$Hive)
-                }
+            }
+            foreach ($command in $commands)
+            {
                 $command = Expand-CopyPath -Path $command -Hive $Hive
                 if ($command -notmatch '^\s*"?([a-z]:\\[^":]+?\.exe)(?:"|\s|/|-|$)') { continue }
                 $file = $Matches[1]
@@ -1574,7 +1577,7 @@ public static class RemovalRemediation
                                         if (!$matchedByCode -and $candidate.Publisher)
                                         {
                                             if ($publisher -and $publisher -notmatch $candidate.Publisher) { continue }
-                                            if (!$publisher -and !($entryKey -and $key.PSChildName -eq $entryKey) -and !(Test-PublisherEvidence $key $candidate $hive)) { continue }
+                                            if (!$publisher -and $entryKeys -notcontains $key.PSChildName -and !(Test-PublisherEvidence $key $candidate $hive)) { continue }
                                         }
                                         $rule = $candidate
                                         break
@@ -2154,6 +2157,36 @@ public static class RemovalRemediation
             }
         }
 
+        function Select-RuleArguments($Copy)
+        {
+            # Installers of different kinds can share a rule. A copy gets the switches its own uninstaller knows, because one
+            # that ignores them shows a window nobody sees and runs until the time is up.
+            if (!$Copy.Rule) { return '' }
+            $sets = @(@($Copy.Rule.Arguments) + @($Copy.Rule.OtherArguments) | Where-Object { ![string]::IsNullOrWhiteSpace([string]$_) })
+            if ($sets.Count -eq 0) { return '' }
+            if ($sets.Count -eq 1) { return [string]$sets[0] }
+            $commandLine = if ($Copy.UninstallString) { [string]$Copy.UninstallString } else { [string]$Copy.QuietUninstallString }
+            $command = Split-Command $commandLine
+            $inno = '(?i)(?:^|\s)/VERYSILENT(?=\s|$)'
+            $suited = if ($Copy.BundleCachePath -or !$commandLine -or $command.FilePath -match '\\Package Cache\\')
+            {
+                @($sets | Where-Object { $_ -match '(?i)(?:^|\s)[/-](?:quiet|uninstall)(?=\s|$)' })
+            }
+            elseif ($command.FilePath -match '(?:^|\\)unins\d{3}\.exe$')
+            {
+                @($sets | Where-Object { $_ -match $inno })
+            }
+            else
+            {
+                # A setup program is registered with a word such as /uninstall. An uninstaller doesn't need one.
+                $hasVerb = Test-HasUninstallVerb $command.Arguments
+                $others = @($sets | Where-Object { $_ -notmatch $inno })
+                @($others | Where-Object { (Test-HasUninstallVerb $_) -eq $hasVerb }) + $others
+            }
+            if (@($suited).Count) { return [string]@($suited)[0] }
+            return [string]$sets[0]
+        }
+
         function Invoke-Uninstall($Copy)
         {
             if ($Copy.Hive)
@@ -2162,6 +2195,7 @@ public static class RemovalRemediation
             }
             elseif ($ProfileOwner) { throw 'A profile task cannot uninstall a machine installation.' }
 
+            $ruleArguments = Select-RuleArguments $Copy
             $additional = if ($Copy.Rule) { [string]$Copy.Rule.AdditionalArguments } else { '' }
             if ($Copy.Hive -and $additional)
             {
@@ -2196,18 +2230,18 @@ public static class RemovalRemediation
             if ($Copy.UninstallString)
             {
                 $candidates.Add([pscustomobject]@{ CommandLine = [string]$Copy.UninstallString; Mode = 'Merge' })
-                if ($Copy.Rule -and $Copy.Rule.Arguments)
+                if ($ruleArguments)
                 {
                     $uninstCmd = Split-Command ([string]$Copy.UninstallString)
-                    if (!(Test-HasUninstallVerb $uninstCmd.Arguments) -or (Test-HasUninstallVerb ([string]$Copy.Rule.Arguments)))
+                    if (!(Test-HasUninstallVerb $uninstCmd.Arguments) -or (Test-HasUninstallVerb $ruleArguments))
                     {
                         $candidates.Add([pscustomobject]@{ CommandLine = [string]$Copy.UninstallString; Mode = 'Replace' })
                     }
                 }
             }
-            if ($Copy.Rule -and $Copy.Rule.Arguments)
+            if ($ruleArguments)
             {
-                $ruleHasVerb = Test-HasUninstallVerb ([string]$Copy.Rule.Arguments)
+                $ruleHasVerb = Test-HasUninstallVerb $ruleArguments
                 if ($Copy.BundleCachePath)
                 {
                     $bundleLine = '"' + $Copy.BundleCachePath.Trim('"') + '"'
@@ -2222,7 +2256,10 @@ public static class RemovalRemediation
                     }
                 }
                 $cache = Get-BundleFolder $Copy
-                if ($cache -and $bundleFile -match '^[^\\/:]+\.exe$' -and $ruleHasVerb) { $candidates.Add([pscustomobject]@{ CommandLine = '"' + $cache + '\' + $bundleFile + '"'; Mode = 'Replace' }) }
+                foreach ($bundleFile in $bundleFiles)
+                {
+                    if ($cache -and $bundleFile -match '^[^\\/:]+\.exe$' -and $ruleHasVerb) { $candidates.Add([pscustomobject]@{ CommandLine = '"' + $cache + '\' + $bundleFile + '"'; Mode = 'Replace' }) }
+                }
             }
             $attempted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             $last = $null
@@ -2257,7 +2294,7 @@ public static class RemovalRemediation
                     }
 
                     $isRundll = $file -match '(^|\\)rundll32\.exe$'
-                    $hasRuleArgs = $Copy.Rule -and $null -ne $Copy.Rule.Arguments -and ![string]::IsNullOrWhiteSpace([string]$Copy.Rule.Arguments)
+                    $hasRuleArgs = [bool]$ruleArguments
                     if ($candidate.Mode -eq 'Quiet' -or $isRundll)
                     {
                         $baseArgs = $command.Arguments
@@ -2273,7 +2310,7 @@ public static class RemovalRemediation
                             if (!$hasRestartSwitch)
                             {
                                 $isBurnQuiet = ($baseArgs -match '(?i)(?:^|\s)/uninstall(?:\s|$)') -and ($baseArgs -match '(?i)(?:^|\s)/q(?:uiet)?(?:\s|$)')
-                                $ruleWantsNoRestart = $hasRuleArgs -and ([string]$Copy.Rule.Arguments -match '(?i)(?:^|\s)/norestart(?:\s|$)')
+                                $ruleWantsNoRestart = $hasRuleArgs -and ($ruleArguments -match '(?i)(?:^|\s)/norestart(?:\s|$)')
                                 if ($isBurnQuiet -or $ruleWantsNoRestart)
                                 {
                                     $baseArgs = "$baseArgs /norestart".Trim()
@@ -2283,7 +2320,7 @@ public static class RemovalRemediation
                     }
                     elseif ($hasRuleArgs)
                     {
-                        $merged = Merge-UninstallArguments -ExistingArgs $command.Arguments -RuleArgs ([string]$Copy.Rule.Arguments) -UserScope:([bool]$Copy.Hive)
+                        $merged = Merge-UninstallArguments -ExistingArgs $command.Arguments -RuleArgs $ruleArguments -UserScope:([bool]$Copy.Hive)
                         $baseArgs = if ($candidate.Mode -eq 'Merge') { $merged.Merged } else { $merged.PlainRule }
                     }
                     else
@@ -2755,7 +2792,7 @@ public static class RemovalRemediation
             if (!$Copy.Msi) { Start-Sleep -Seconds 2 }
 
             $cache = Get-BundleFolder $Copy
-            if ($cache -and ($bundleFile -or $Copy.BundleCachePath)) { Remove-EmptyDirectory -Path $cache }
+            if ($cache -and ($bundleFiles -or $Copy.BundleCachePath)) { Remove-EmptyDirectory -Path $cache }
             Write-Log "Removed $(Get-CopyName $Copy)"
             return $true
         }

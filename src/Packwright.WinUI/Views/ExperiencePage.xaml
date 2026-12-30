@@ -541,6 +541,7 @@
                                     </Grid>
                                     <CheckBox IsChecked="{x:Bind Vm.Restart.SilentRestart, Mode=TwoWay, Converter={StaticResource NullableBool}}"
                                               Content="Restart automatically when the deployment runs silently" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" Text="With toolkit 4.2 or later, this includes non-interactive deployments." />
                                     <StackPanel Visibility="{x:Bind local:Bind.Visible(Vm.Restart.SilentRestart), Mode=OneWay}">
                                         <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Silent restart delay" />
                                         <Grid ColumnSpacing="10">

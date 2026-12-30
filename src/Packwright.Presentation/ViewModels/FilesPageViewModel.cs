@@ -7,6 +7,7 @@ using Packwright.Core.Analysis;
 using Packwright.Core.Models;
 using Packwright.Core.Packaging;
 using Packwright.Core.Validation;
+using Packwright.Core.Workflow;
 
 namespace Packwright.App.ViewModels;
 
@@ -155,10 +156,16 @@ public sealed partial class FilesPageViewModel : PageViewModel
             return;
         }
 
+        var sources = SourceRelocation.Capture(Session.Project);
         string? problem;
+        IReadOnlyList<SourceLocation> moved = [];
         try
         {
             problem = await Task.Run(() => ProjectValidator.CheckRelocation(item.File, path));
+            if (problem is null)
+            {
+                moved = await Task.Run(() => SourceRelocation.FindMoved(sources, item.File, path));
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -177,8 +184,21 @@ public sealed partial class FilesPageViewModel : PageViewModel
         }
 
         item.SetSource(path);
+        var others = 0;
+        foreach (var (file, newPath) in moved)
+        {
+            // It can have been removed or located by hand while the others were looked for.
+            if (Files.FirstOrDefault(f => f.File == file) is { } other && other.SourcePath == sources.First(s => s.File == file).Path)
+            {
+                other.SetSource(newPath);
+                others++;
+            }
+        }
+
         Recheck();
-        _main.ShowToast($"Located {item.Name}.");
+        var text = others == 0 ? $"Located {item.Name}." : $"Located {item.Name} and {PackageWorkflow.Plural(others, "other item")}.";
+        var missing = Files.Count(f => !f.Exists);
+        _main.ShowToast(missing == 0 ? text : $"{text} {missing} {(missing == 1 ? "is" : "are")} still missing.");
     }
 
     [RelayCommand]

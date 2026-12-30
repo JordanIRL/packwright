@@ -668,9 +668,9 @@ public class InstallerIdentityTests
         });
         project.Upgrade.Older = OlderVersionAction.Remove;
 
-        Assert.Equal(expected, RemovalPlan.For(project).EntryKey);
+        Assert.Equal(expected.Length > 0 ? [expected] : [], RemovalPlan.For(project).EntryKeys);
         Assert.Equal(expected, Assert.Single(UpgradePlan.For(project).Rules).EntryKey);
-        Assert.Contains($"$entryKey = '{expected}'", RemovalRemediation.DetectionScript(project, RemovalPlan.For(project)), StringComparison.Ordinal);
+        Assert.Contains(expected.Length > 0 ? $"$entryKeys = @('{expected}')" : "$entryKeys = @()", RemovalRemediation.DetectionScript(project, RemovalPlan.For(project)), StringComparison.Ordinal);
     }
 
     [Fact]

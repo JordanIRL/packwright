@@ -111,7 +111,7 @@ public class RegressionTests
                 SilentCountdownSeconds = silentCountdown ? 30 : null,
             };
 
-            var script = string.Join("\n", ScriptGenerator.RestartPromptLines(r));
+            var script = string.Join("\n", ScriptGenerator.RestartPromptLines(r, "4.1.8"));
 
             Assert.Empty(ScriptAnalyzer.Analyze(script));
             if (silentRestart && (noCountdown || countdown is not null))

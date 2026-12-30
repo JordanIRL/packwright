@@ -279,7 +279,7 @@ public class CoreAuditRegressionTests
         var script = RemovalRemediation.RemediationScript(project, plan);
 
         Assert.Contains("$remaining = @()", script);
-        Assert.Contains("if ($Copy.Rule -and $Copy.Rule.Arguments)", script);
+        Assert.Contains("if (!$Copy.Rule) { return '' }", script);
         Assert.Contains("$shortcut = $shell.CreateShortcut($link.FullName)", script);
         Assert.Contains("FinalReleaseComObject($shortcut)", script);
         Assert.Contains("finally { $runKey.Close() }", script);

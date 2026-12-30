@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Packwright.Core.Analysis;
 using Packwright.Core.Generation;
 using Packwright.Core.Models;
 
@@ -13,11 +16,23 @@ public sealed class RemediationRecord
 
     public string DisplayName { get; set; } = string.Empty;
 
+    /// <summary>The app's own publisher, which tells it from another company's app with the same name. Null in older records.</summary>
+    public string? Publisher { get; set; }
+
+    /// <summary>The MSI codes of the app's own installers. Its scripts can list more, such as a plug-in's. Null in older records.</summary>
+    public List<string>? Codes { get; set; }
+
     /// <summary>Which copies it removes, as Packwright describes them.</summary>
     public string Scope { get; set; } = string.Empty;
 
     /// <summary>The project it was last built or exported from, when it was saved.</summary>
     public string ProjectPath { get; set; } = string.Empty;
+
+    /// <summary>True when the scripts were built or exported from a project, saved or not. Older records only have its path.</summary>
+    public bool FromProject { get; set; }
+
+    [JsonIgnore]
+    public bool IsFromProject => FromProject || ProjectPath.Length > 0;
 
     public DateTimeOffset Saved { get; set; }
 
@@ -243,6 +258,14 @@ public static class RemediationLibrary
 
         var changed = MergePublication(record.Published, publication);
         var alreadyPersisted = saved is not null && saved.Published.Any(p => Same(p, publication));
+        if (!alreadyPersisted && publication.ScriptsHash.Length > 0
+            && record.Published.FirstOrDefault(p => Same(p, publication)) is { } added && added.ScriptsHash != publication.ScriptsHash)
+        {
+            // The record took the hash of the scripts in the folder now. They can have changed since these were sent.
+            added.ScriptsHash = publication.ScriptsHash;
+            changed = true;
+        }
+
         if (changed || !alreadyPersisted)
         {
             record.Published = record.Published.OrderBy(p => p.PublishedAt).ToList();
@@ -289,34 +312,132 @@ public static class RemediationLibrary
         }
     }
 
-    /// <summary>The app's folder in the library, separated by scope so user-only and PC-wide scripts stay distinct.</summary>
-    public static string FolderFor(string root, RemovalPlan plan) => FolderFor(root, plan, batchFolders: null);
+    /// <summary>
+    /// The app's folder in the library, separated by scope so user-only and PC-wide scripts stay distinct. Another app with
+    /// the same name keeps its own folder, as its scripts can be assigned in Intune.
+    /// </summary>
+    /// <param name="projectPath">The project the plan is from, when it's saved. It keeps its folder when its publisher is corrected.</param>
+    public static string FolderFor(string root, RemovalPlan plan, string? projectPath = null) => FolderFor(root, plan, projectPath, claimed: null);
 
-    internal static string FolderFor(string root, RemovalPlan plan, IReadOnlyDictionary<string, string>? batchFolders)
+    /// <param name="claimed">Folders other apps in the same run already have.</param>
+    internal static string FolderFor(string root, RemovalPlan plan, string? projectPath, IReadOnlySet<string>? claimed)
     {
-        var baseName = PackageBuilder.SafeFileName(plan.AppName) is { Length: > 0 } name ? name : "Remediation";
-        var targetApp = EffectiveAppName(plan);
+        bool IsClaimed(string folder) => claimed?.Contains(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder))) == true;
+
+        // The app's folder can come after one that has been deleted since, so look at all of them before taking a free name.
+        var saved = SavedFolders(root, plan).Where(f => !IsClaimed(f)).ToList();
+        if ((saved.FirstOrDefault(f => IsFromProject(f, plan, projectPath)) ?? saved.FirstOrDefault(f => HasPublisherOf(f, plan))
+            ?? saved.FirstOrDefault(f => IsFor(f, plan))) is { } existing)
+        {
+            return existing;
+        }
+
         for (var index = 1; ; index++)
         {
-            var stem = index == 1 ? baseName : $"{baseName} ({index})";
-            var folderName = plan.Scope == RemovalScope.InstalledByUsers ? $"{stem} (User profiles)" : stem;
-            var candidate = Path.Combine(root, folderName);
-            if (batchFolders is not null)
-            {
-                var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
-                if (batchFolders.TryGetValue(normalized, out var claimedApp)
-                    && !string.Equals(claimedApp, targetApp, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-            }
-
-            if (ReadSavedRecord(candidate) is not { AppName.Length: > 0 } existing
-                || string.Equals(existing.AppName.Trim(), targetApp, StringComparison.OrdinalIgnoreCase))
+            var candidate = NumberedFolder(root, plan, index);
+            if (!IsClaimed(candidate) && ReadSavedRecord(candidate) is null && !File.Exists(Path.Combine(candidate, RemovalRemediation.DetectionFile)))
             {
                 return candidate;
             }
         }
+    }
+
+    /// <summary>The folder the app gets when no other app has its name.</summary>
+    internal static string NumberedFolder(string root, RemovalPlan plan, int index = 1)
+    {
+        var name = BaseName(plan);
+        var stem = index == 1 ? name : $"{name} ({index})";
+        return Path.Combine(root, plan.Scope == RemovalScope.InstalledByUsers ? $"{stem} (User profiles)" : stem);
+    }
+
+    private static string BaseName(RemovalPlan plan) =>
+        PackageBuilder.SafeFileName(plan.AppName) is { Length: > 0 } name ? name : "Remediation";
+
+    /// <summary>The folders in the library with the app's name, whichever company's app they're for.</summary>
+    private static List<string> SavedFolders(string root, RemovalPlan plan)
+    {
+        var suffix = plan.Scope == RemovalScope.InstalledByUsers ? Regex.Escape(" (User profiles)") : string.Empty;
+        var pattern = $@"^{Regex.Escape(BaseName(plan))}(?: \((?<index>[2-9]|[1-9]\d{{1,5}})\))?{suffix}$";
+        try
+        {
+            return !Directory.Exists(root) ? [] : Directory.EnumerateDirectories(root)
+                .Select(f => Regex.Match(Path.GetFileName(f), pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                .Where(m => m.Success)
+                .Select(m => m.Groups["index"].Success ? int.Parse(m.Groups["index"].Value) : 1)
+                .Order()
+                .Select(index => NumberedFolder(root, plan, index))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static bool IsFromProject(string folder, RemovalPlan plan, string? projectPath) =>
+        !string.IsNullOrWhiteSpace(projectPath) && ReadSavedRecord(folder) is { } record && IsNamed(record.AppName, plan)
+        && string.Equals(record.ProjectPath, projectPath, StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasPublisherOf(string folder, RemovalPlan plan) =>
+        ReadSavedRecord(folder) is { Publisher: { } publisher } record && IsNamed(record.AppName, plan)
+        && RemovalPlan.SamePublisher(publisher, plan.Publisher);
+
+    private static bool IsNamed(string appName, RemovalPlan plan) =>
+        string.Equals(appName.Trim(), EffectiveAppName(plan), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the remediation in <paramref name="folder"/> is for the plan's app: it has the same name, and the same
+    /// publisher or one of the app's own codes. When that can't be told it's false, because replacing another app's scripts
+    /// would make a remediation that's assigned in Intune remove the wrong app.
+    /// </summary>
+    private static bool IsFor(string folder, RemovalPlan plan)
+    {
+        if (HasPublisherOf(folder, plan))
+        {
+            return true;
+        }
+
+        var record = ReadSavedRecord(folder);
+        if (record is not null && !IsNamed(record.AppName, plan))
+        {
+            return false;
+        }
+
+        if (record?.Codes is { } own && plan.OwnCodes.Intersect(own, StringComparer.OrdinalIgnoreCase).Any())
+        {
+            return true;
+        }
+
+        if (SavedRemovalScript.Read(folder) is not { } script || (record is null && !IsNamed(script.AppName, plan)))
+        {
+            return false;
+        }
+
+        // Older records don't name the publisher, but the rule that finds the app does. The rules for its plug-ins name
+        // the companies that make those.
+        var companies = KnownCompanies.NamesOf(plan.Publisher);
+        bool IsPublisher(string pattern) => companies.Count == 0
+            ? pattern.Length == 0
+            : pattern.Length > 0 && companies.Any(c => RemovalPlan.Matches(pattern, c));
+        var patterns = plan.Names.Where(r => IsPublisher(r.Publisher)).Select(r => r.Pattern).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = companies.Select(c => $"{c} {plan.AppName}").Prepend(plan.AppName).ToList();
+        var ownRules = script.Rules.Where(r => patterns.Contains(r.Pattern) || names.Any(n => RemovalPlan.Matches(r.Pattern, n))).ToList();
+        if (record?.Publisher is null && ownRules.Any(r => IsPublisher(r.Publisher)))
+        {
+            return true;
+        }
+
+        // An older script lists its app's codes together with those of other apps it removes. They only count when it doesn't
+        // name another company.
+        var savedPublisherIsKnown = record?.Publisher is { Length: > 0 } || ownRules.Any(r => r.Publisher.Length > 0);
+        if (record?.Codes is null && !savedPublisherIsKnown && plan.OwnCodes.Intersect(script.Codes, StringComparer.OrdinalIgnoreCase).Any())
+        {
+            return true;
+        }
+
+        // Two companies can give their MSIX packages the same name, so it only counts when a publisher is missing.
+        return (companies.Count == 0 || !savedPublisherIsKnown)
+            && plan.OwnMsixPackages.Intersect(script.MsixPackages, StringComparer.OrdinalIgnoreCase).Any();
     }
 
     /// <summary>
@@ -326,7 +447,7 @@ public static class RemediationLibrary
     public static string? Save(string root, string source, RemovalPlan plan, string? projectPath = null, IEnumerable<PublishedRemediation>? published = null)
     {
         var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(FolderFor(fullRoot, plan)));
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(FolderFor(fullRoot, plan, projectPath)));
         if (!string.Equals(Path.GetDirectoryName(target), fullRoot, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("The remediation folder must be directly inside the remediations folder.");
@@ -387,7 +508,7 @@ public static class RemediationLibrary
         // A result from publishing the copy that was here before doesn't belong to these scripts.
         FileTree.DeleteFile(Path.Combine(target, IntunePublisher.ResultName));
 
-        SaveRecord(target, record, plan, projectPath, published);
+        SaveRecord(target, record, plan, projectPath, published, fromProject: true);
         return target;
     }
 
@@ -419,13 +540,13 @@ public static class RemediationLibrary
         }
 
         var record = Directory.Exists(target) ? ReadRecord(target) : new RemediationRecord();
-        SaveRecord(target, record, plan, projectPath, published);
+        SaveRecord(target, record, plan, projectPath, published, fromProject: true);
     }
 
     internal static string ScopeLabel(RemovalScope scope) =>
         scope == RemovalScope.Everywhere ? "Removes every copy" : "Removes copies installed in user profiles";
 
-    internal static void SaveRecord(string target, RemediationRecord record, RemovalPlan plan, string? projectPath, IEnumerable<PublishedRemediation>? published)
+    internal static void SaveRecord(string target, RemediationRecord record, RemovalPlan plan, string? projectPath, IEnumerable<PublishedRemediation>? published, bool fromProject)
     {
         // The record keeps every publish for this scope, from the project and from the library.
         var scopeName = plan.Scope.ToString();
@@ -446,6 +567,9 @@ public static class RemediationLibrary
         record.Published = record.Published.OrderBy(p => p.PublishedAt).ToList();
         record.AppName = EffectiveAppName(plan);
         record.DisplayName = plan.DisplayName;
+        record.Publisher = plan.Publisher;
+        record.Codes = [.. plan.OwnCodes];
+        record.FromProject = fromProject;
         record.Scope = ScopeLabel(plan.Scope);
         record.ProjectPath = projectPath ?? record.ProjectPath;
         record.Saved = DateTimeOffset.UtcNow;

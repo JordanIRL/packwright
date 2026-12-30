@@ -243,6 +243,39 @@
 
                     <!-- Right: Recent packages OR First-run workflow guide -->
                     <StackPanel Grid.Column="1" Spacing="16" VerticalAlignment="Top">
+                        <!-- Unsaved work left behind by a window that stopped -->
+                        <c:ToneBorder Tone="WarningSoft" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="18,16"
+                                      Visibility="{x:Bind local:Bind.Visible(Vm.HasRecovered), Mode=OneWay}">
+                            <ItemsRepeater ItemsSource="{x:Bind Vm.Recovered}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="16" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:RecoveredWorkViewModel">
+                                        <StackPanel Spacing="10">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <c:GlyphIcon IconKey="rotate-ccw" GlyphSize="16" Tone="Warning" VerticalAlignment="Top" Margin="0,2,0,0" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            </Grid>
+                                            <TextBlock Style="{StaticResource CaptionStyle}" Text="{x:Bind Detail}" TextWrapping="Wrap" />
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Button Style="{StaticResource AccentButtonStyle}" Content="Restore"
+                                                        Command="{x:Bind Home.RestoreRecoveredCommand}" CommandParameter="{x:Bind}"
+                                                        AutomationProperties.Name="{x:Bind RestoreLabel}" />
+                                                <Button Style="{StaticResource SubtleButtonStyle}" Content="Delete"
+                                                        Command="{x:Bind Home.DeleteRecoveredCommand}" CommandParameter="{x:Bind}"
+                                                        AutomationProperties.Name="{x:Bind DeleteLabel}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </c:ToneBorder>
+
                         <!-- Toolkit onboarding banner if PSADT isn't installed yet -->
                         <c:ToneBorder Tone="WarningSoft" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="18,16"
                                       Visibility="{x:Bind local:Bind.Collapsed(Vm.HasToolkits), Mode=OneWay}">

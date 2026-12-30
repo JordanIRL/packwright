@@ -53,7 +53,7 @@ public sealed record IssueFix(string Label, string Done, Action<PackageProject, 
 }
 
 /// <summary>Checks a project for problems before it is built.</summary>
-public static class ProjectValidator
+public static partial class ProjectValidator
 {
     private static readonly RecentResults<(string Detect, string Remediate, string Publish), IReadOnlyList<ValidationIssue>> RecentRemediation = new(capacity: 8, maxLength: 1_000_000);
 
@@ -178,6 +178,9 @@ public static class ProjectValidator
             return ValidateRemediation(project, activeCatalog, checkGeneratedScript, signer);
         }
 
+        var version = string.IsNullOrWhiteSpace(toolkitVersion)
+            ? (activeCatalog.IsFromToolkit ? activeCatalog.ToolkitVersion : ScriptGeneratorOptions.DefaultToolkitVersion)
+            : toolkitVersion;
         var issues = new List<ValidationIssue>();
         ValidateApp(project, issues, checkFilesOnDisk, extensionLibraryRoot);
         ValidateFiles(project, issues, checkFilesOnDisk);
@@ -186,15 +189,12 @@ public static class ProjectValidator
         UpgradeChecks.Validate(project, issues);
         EarlierProjectChecks.Validate(project, issues, checkFilesOnDisk);
         ValidateDetection(project, issues);
-        ValidateIntune(project, issues);
+        ValidateIntune(project, issues, version);
         ValidateSigning(project, issues, signer);
         ValidateRemediationOutput(project, RemovalPlan.For(project), issues, checkScripts: checkGeneratedScript);
 
         if (checkGeneratedScript)
         {
-            var version = string.IsNullOrWhiteSpace(toolkitVersion)
-                ? (activeCatalog.IsFromToolkit ? activeCatalog.ToolkitVersion : ScriptGeneratorOptions.DefaultToolkitVersion)
-                : toolkitVersion;
             var script = ScriptSyntax.Parse(ScriptGenerator.Generate(project, new ScriptGeneratorOptions { ToolkitVersion = version }));
             foreach (var problem in script.Problems.Where(p => !p.IsWarning))
             {
@@ -552,7 +552,7 @@ public static class ProjectValidator
                     "Restart prompt 'keep visible' time can't be longer than the restart countdown."));
             }
 
-            var (dialogParams, silentParams) = ScriptGenerator.RestartPromptParameters(ux.RestartPrompt);
+            var (dialogParams, silentParams) = ScriptGenerator.RestartPromptParameters(ux.RestartPrompt, catalog.ToolkitVersion);
             var checks = new List<List<(string Name, string Value)>>();
             if (silentParams is null || dialogParams.Count > 0)
             {
@@ -1256,7 +1256,14 @@ public static class ProjectValidator
     private static bool IsWholeNumber(string value) => long.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out _);
 
 
-    private static void ValidateIntune(PackageProject project, List<ValidationIssue> issues)
+    /// <summary>
+    /// A command that starts with Windows PowerShell, by its name or from the 64-bit or 32-bit system folder. Intune runs
+    /// commands from a 32-bit process, which gets the 32-bit one each time. Only the Sysnative folder leads to the other.
+    /// </summary>
+    [GeneratedRegex(@"^""?(?:[^""\s]*\\(?:System32|SysWOW64)\\WindowsPowerShell\\v1\.0\\)?powershell(?:\.exe)?(?=[""\s]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Runs32BitPowerShell();
+
+    private static void ValidateIntune(PackageProject project, List<ValidationIssue> issues, string toolkitVersion)
     {
         var i = project.Intune;
         foreach (var (label, url) in new[] { ("Information URL", i.InformationUrl), ("Privacy URL", i.PrivacyUrl) })
@@ -1283,7 +1290,29 @@ public static class ProjectValidator
             issues.Add(new(IssueSeverity.Error, IssueArea.Intune, "Deploy mode must be Auto, Interactive, NonInteractive or Silent."));
         }
 
+        foreach (var (label, command) in new[] { ("Install command", i.InstallCommandOverride), ("Uninstall command", i.UninstallCommandOverride) })
+        {
+            // Another script may well be meant for 32-bit PowerShell. The deployment script isn't, unless the command hands it on
+            // to the 64-bit one.
+            if (command.Contains(IntuneArtifacts.ScriptFile, StringComparison.OrdinalIgnoreCase) && Runs32BitPowerShell().IsMatch(command.Trim())
+                && !command.Contains(@"\Sysnative\", StringComparison.OrdinalIgnoreCase))
+            {
+                var refused = ToolkitLibrary.MeetsMinimumVersion(toolkitVersion, "4.2");
+                issues.Add(new(refused ? IssueSeverity.Error : IssueSeverity.Warning, IssueArea.Intune,
+                    $"{label}: Intune starts powershell.exe as a 32-bit process, "
+                    + (refused ? "which PSAppDeployToolkit 4.2 refuses." : "so the deployment runs in 32-bit PowerShell.")
+                    + $" Use {IntuneArtifacts.SetupFile} instead."));
+            }
+        }
+
         var req = project.Detection.Requirements;
+        if (req.Architecture.Contains("x64", StringComparison.Ordinal)
+            && InstallerSwitches.MainInstaller(project) is { Analysis.Architecture: "arm64" }
+            && !project.Files.Any(f => f.Analysis is { Architecture: "x64" or "x86" }))
+        {
+            issues.Add(new(IssueSeverity.Warning, IssueArea.Detection, "The installer is for ARM64 devices only. Choose ARM64 as the architecture, or Intune also offers the app to x64 devices."));
+        }
+
         foreach (var (reqLabel, reqVal) in new (string, int?)[]
         {
             ("Minimum free disk space", req.MinimumFreeDiskSpaceMB),

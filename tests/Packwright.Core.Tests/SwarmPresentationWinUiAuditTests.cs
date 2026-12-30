@@ -598,7 +598,7 @@ public sealed class SwarmPresentationWinUiAuditTests
 
         public Task<int> AskAsync(string title, string message, params string[] buttons) => Task.FromResult(0);
 
-        public Task<bool> ConfirmInstallerUpdateAsync(Core.InstallerUpdate update) => Task.FromResult(false);
+        public Task<InstallerUpdateChoice> ConfirmInstallerUpdateAsync(Core.InstallerUpdate update, KeepPreviousOffer? keep) => Task.FromResult(InstallerUpdateChoice.Cancel);
 
         public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
 

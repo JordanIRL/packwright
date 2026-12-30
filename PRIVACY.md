@@ -7,6 +7,7 @@ Packwright sends no telemetry or usage analytics to its developers.
 - The portable app stores settings, recent project paths, toolkits, saved templates, step groups, snippets, extensions and crash logs under `%LOCALAPPDATA%\Packwright`. The MSIX version uses the app’s local storage.
 - Projects and builds default to `Documents\Packwright\Projects` and `Documents\Packwright\Outputs`, or go where you choose. They can contain source paths, scripts, app details and publishing records, including tenant and Intune object IDs. Review these files before sharing them.
 - Packwright keeps the latest removal scripts and publication record for each app and scope under `Documents\Packwright\Remediations` by default. Change or clear these locations in **Settings → General**.
+- While a project has unsaved changes, Packwright keeps a copy of it in the `Recovery` folder beside its settings. The copy holds what the project file would. It is deleted when you save or discard the changes. If Packwright stops before then, **Start** offers to restore or delete them.
 
 ## Network access
 

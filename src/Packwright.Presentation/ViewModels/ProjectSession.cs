@@ -40,6 +40,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     private int _changes;
     private int _changesSeen;
     private bool _disposed;
+    private bool _isRestored;
 
     public ProjectSession(
         PackageProject project,
@@ -61,6 +62,7 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         Project.FilePath = NormalizeFilePath(path);
         _savedSnapshot = Project.FilePath is null ? string.Empty : ProjectSerializer.Serialize(project);
         _lastSnapshot = string.Empty;
+        FileTime = ReadFileTime();
 
         // Values filled in from the app's details follow them when they change.
         project.App.PropertyChanging += OnAppPropertyChanging;
@@ -355,9 +357,49 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
     /// <summary>Rebind the editors to a reviewed copy, keeping the original on-disk baseline for Save and Discard.</summary>
     public ProjectSession WithChanges(PackageProject updated)
     {
-        var session = new ProjectSession(updated, FilePath, _getToolkit, _getDefaultLogo, _getDefaultDarkLogo, _getDefaultTaskbarIcon, _getExtensionLibraryRoot, _getSigner) { _savedSnapshot = this._savedSnapshot };
+        var session = new ProjectSession(updated, FilePath, _getToolkit, _getDefaultLogo, _getDefaultDarkLogo, _getDefaultTaskbarIcon, _getExtensionLibraryRoot, _getSigner)
+        {
+            _savedSnapshot = this._savedSnapshot,
+            _isRestored = this._isRestored,
+            FileTime = FileTime,
+        };
         session.StepsToReview.UnionWith(StepsToReview);
         return session;
+    }
+
+    /// <summary>When the project file was written, as far as this session knows. Null when there was no file.</summary>
+    internal DateTime? FileTime { get; private set; }
+
+    /// <summary>The project as it was last checked, the way <see cref="ProjectSerializer.Serialize"/> writes it.</summary>
+    internal string LastSnapshot => _lastSnapshot;
+
+    /// <summary>
+    /// Compares restored work with what the project file holds now, so all that isn't in the file counts as unsaved.
+    /// </summary>
+    /// <param name="onDisk">The project file as a snapshot, or empty when there's none to compare with.</param>
+    /// <param name="fileTime">When the project file was written that the restored work started from.</param>
+    internal void StartFromRecovery(string onDisk, DateTime? fileTime)
+    {
+        _savedSnapshot = onDisk;
+        _isRestored = true;
+        FileTime = fileTime;
+    }
+
+    /// <summary>True when saving restored work would replace a project file that was written after that work began.</summary>
+    internal bool WouldReplaceNewerFile => _isRestored && ReadFileTime() is { } now && now != FileTime;
+
+    private DateTime? ReadFileTime() => ReadFileTime(FilePath);
+
+    internal static DateTime? ReadFileTime(string? path)
+    {
+        try
+        {
+            return path is not null && new FileInfo(path) is { Exists: true } file ? file.LastWriteTimeUtc : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Optional test hook to intercept validation in unit tests.</summary>
@@ -690,12 +732,12 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         _getExtensionLibraryRoot?.Invoke());
 
     /// <summary>True when the project file holds every change, so status updates can be saved without asking.</summary>
-    public bool IsSavedAndClean => FilePath is not null && MatchesSavedSnapshot(ProjectSerializer.Serialize(Project));
+    public bool IsSavedAndClean => FilePath is not null && !WouldReplaceNewerFile && MatchesSavedSnapshot(ProjectSerializer.Serialize(Project));
 
     /// <summary>
     /// True when the only unsaved changes are publishing choices, so a publish can save them with its record.
     /// </summary>
-    public bool IsSavedApartFromPublishing => FilePath is not null
+    public bool IsSavedApartFromPublishing => FilePath is not null && !WouldReplaceNewerFile
         && SnapshotsMatch(WithoutPublishing(ProjectSerializer.Serialize(Project)), WithoutPublishing(_savedSnapshot));
 
     private bool MatchesSavedSnapshot(string snapshot) =>
@@ -856,7 +898,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         }
     }
 
-    private static bool IsDefaultOutput(string folder, string? currentFilePath, string? outputsRoot)
+    /// <summary>True when <paramref name="folder"/> is where <paramref name="currentFilePath"/> builds unless someone chose another folder.</summary>
+    internal static bool IsDefaultOutput(string folder, string? currentFilePath, string? outputsRoot)
     {
         if (IsDefaultOutputMarker(folder))
         {
@@ -924,6 +967,8 @@ public sealed partial class ProjectSession : ObservableObject, IDisposable
         _savedSnapshot = ProjectSerializer.Serialize(Project);
         _lastSnapshot = string.Empty;
         _modelDirty = true;
+        _isRestored = false;
+        FileTime = ReadFileTime();
         OnPropertyChanged(nameof(FilePath));
         Refresh(force: true);
     }

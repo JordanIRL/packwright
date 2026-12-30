@@ -101,7 +101,8 @@ public sealed class PresentationWorkflowTests
             return Task.FromResult(AskResult);
         }
 
-        public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update) => Task.FromResult(Review?.Invoke(update) ?? false);
+        public Task<InstallerUpdateChoice> ConfirmInstallerUpdateAsync(InstallerUpdate update, KeepPreviousOffer? keep) =>
+            Task.FromResult(Review?.Invoke(update) == true ? InstallerUpdateChoice.Apply : InstallerUpdateChoice.Cancel);
 
         public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
 
@@ -703,7 +704,7 @@ public sealed class PresentationWorkflowTests
             var entry = Assert.Single(page.Entries);
             Assert.Equal("1 remediation", page.CountText);
             Assert.Equal("Remove Agent", entry.DisplayName);
-            Assert.StartsWith("Removes every copy  ·  Updated ", entry.Details);
+            Assert.StartsWith("Contoso  ·  Removes every copy  ·  Updated ", entry.Details);
             Assert.Equal("Not published to Intune", entry.PublishedText);
             Assert.Equal("Publish to Intune", entry.PublishLabel);
             Assert.True(entry.HasProject);
@@ -1120,7 +1121,10 @@ public sealed class PresentationWorkflowTests
             var detectionHub = Assert.IsType<IntuneHubViewModel>(vm.CurrentPage);
             Assert.Equal(IntuneHubTab.Detection, detectionHub.SelectedTab);
             var detectionPage = detectionHub.Detection;
-            Assert.Equal(["x64", "arm64"], detectionPage.Architectures.Select(a => a.Value).ToArray());
+            Assert.Equal(["x64", "ARM64", "x64 and ARM64"], detectionPage.Architectures.Select(a => a.Display).ToArray());
+            detectionPage.SelectedArchitecture = detectionPage.Architectures[2];
+            Assert.Equal("x64,arm64", vm.Session!.Project.Detection.Requirements.Architecture);
+            Assert.Same(detectionPage.Architectures[2], detectionPage.SelectedArchitecture);
             Assert.Equal("Windows 11 24H2 or later", detectionPage.MinimumWindows);
         }
         finally

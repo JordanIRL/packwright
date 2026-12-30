@@ -33,7 +33,7 @@
                         <StackPanel Spacing="3" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource SectionHeadingStyle}" Text="Generate in bulk" />
                             <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
-                                       Text="Drop installers or a folder anywhere on this page. Existing remediations are updated automatically." />
+                                       Text="Drop installers or a folder anywhere on this page. Existing remediations are updated, except ones made from a project." />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <Button Style="{StaticResource AccentButtonStyle}"
@@ -141,22 +141,28 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Spacing="1" VerticalAlignment="Center">
                                                     <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="13"
                                                                TextTrimming="CharacterEllipsis"
                                                                ToolTipService.ToolTip="{x:Bind SourceTooltip}" />
                                                     <TextBlock Style="{StaticResource CaptionStyle}"
-                                                               Text="{x:Bind FileName}"
+                                                               Text="{x:Bind Subtitle}"
                                                                TextTrimming="CharacterEllipsis"
-                                                               Visibility="{x:Bind local:Bind.Visible(ShowFileNameSubtitle)}" />
+                                                               Visibility="{x:Bind local:Bind.Visible(HasSubtitle)}" />
                                                     <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap"
                                                                Text="{x:Bind DetailText}"
                                                                Visibility="{x:Bind local:Bind.Visible(HasDetail)}" />
                                                 </StackPanel>
                                                 <c:StatusBadge Grid.Column="1" Text="{x:Bind OutcomeLabel}" Tone="{x:Bind OutcomeTone}"
                                                                VerticalAlignment="Center" />
-                                                <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
+                                                <Button Grid.Column="2" VerticalAlignment="Center"
+                                                        Command="{x:Bind Page.OpenBulkItemProjectCommand}" CommandParameter="{x:Bind}"
+                                                        Visibility="{x:Bind local:Bind.Visible(HasProject)}"
+                                                        Content="Open project"
+                                                        AutomationProperties.Name="{x:Bind OpenProjectAutomationName}" />
+                                                <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" VerticalAlignment="Center"
                                                         Command="{x:Bind Page.OpenBulkItemFolderCommand}" CommandParameter="{x:Bind}"
                                                         Visibility="{x:Bind local:Bind.Visible(HasOutputFolder)}"
                                                         ToolTipService.ToolTip="Open folder"
@@ -239,7 +245,7 @@
                                     <c:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                         <Button Style="{StaticResource AccentButtonStyle}"
                                                 Command="{x:Bind Page.PublishCommand}" CommandParameter="{x:Bind}"
-                                                IsEnabled="{x:Bind local:Bind.Not(IsPublishing), Mode=OneWay}"
+                                                IsEnabled="{x:Bind CanChange, Mode=OneWay}"
                                                 AutomationProperties.Name="{x:Bind PublishAutomationName, Mode=OneWay}">
                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                 <c:GlyphIcon IconKey="cloud-upload" />
@@ -269,7 +275,7 @@
                                             </StackPanel>
                                         </Button>
                                         <Button Style="{StaticResource SubtleButtonStyle}" Command="{x:Bind Page.DeleteCommand}" CommandParameter="{x:Bind}"
-                                                IsEnabled="{x:Bind local:Bind.Not(IsPublishing), Mode=OneWay}"
+                                                IsEnabled="{x:Bind CanChange, Mode=OneWay}"
                                                 AutomationProperties.Name="{x:Bind DeleteAutomationName, Mode=OneWay}">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <c:GlyphIcon IconKey="trash" GlyphSize="14" />

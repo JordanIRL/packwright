@@ -41,6 +41,9 @@ public sealed class BulkRemediationOptions
     /// <summary>When true, EXE installers that may contain an MSI or lack recognised switches are unpacked to read options and embedded MSI codes.</summary>
     public bool ScanPackedContents { get; init; }
 
+    /// <summary>When true, remediations built or exported from a project are replaced too. Otherwise they stay as they are.</summary>
+    public bool ReplaceProjectRemediations { get; init; }
+
     /// <summary>Script author written to projects used during generation.</summary>
     public string Author { get; init; } = string.Empty;
 
@@ -69,6 +72,8 @@ public sealed record BulkRemediationProgress(
     BulkRemediationItemResult? LatestResult = null);
 
 /// <summary>Result for one generated remediation (possibly combined from multiple installers) or one skipped/failed input.</summary>
+/// <param name="Publisher">The app's publisher, which tells it from another company's app with the same name.</param>
+/// <param name="ProjectPath">The project whose scripts were kept, when there is one to open.</param>
 public sealed record BulkRemediationItemResult(
     string SourcePath,
     IReadOnlyList<string> SourcePaths,
@@ -77,7 +82,9 @@ public sealed record BulkRemediationItemResult(
     string? OutputFolder,
     BulkRemediationOutcome Outcome,
     string Message,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    string Publisher = "",
+    string? ProjectPath = null);
 
 /// <summary>Preview of installer files found across a set of input files and folders.</summary>
 public sealed record BulkRemediationDiscovery(
@@ -148,7 +155,7 @@ public static partial class BulkRemediation
     /// <summary>
     /// Generates or updates removal remediations in <paramref name="outputRoot"/> for every supported installer in
     /// <paramref name="inputPaths"/>. Existing remediations for the same app and scope are updated in place while
-    /// preserving Intune publish history and any saved project link.
+    /// preserving Intune publish history, except ones made from a project, which stay unless the options say otherwise.
     /// </summary>
     public static async Task<BulkRemediationResult> GenerateAsync(
         IReadOnlyList<string> inputPaths,
@@ -239,24 +246,39 @@ public static partial class BulkRemediation
             }
         }
 
-        // Stage 3: Group analysed installers by (EffectiveAppName, Scope) so multiple installers for the same app merge cleanly.
+        // Stage 3: Group analysed installers of the same app so they merge cleanly. Two companies' apps can share a name.
         var groups = new List<List<AnalysedInstaller>>();
-        var groupIndex = new Dictionary<(string AppName, RemovalScope Scope), int>();
+        var groupsByName = new Dictionary<(string AppName, RemovalScope Scope), List<List<AnalysedInstaller>>>();
         foreach (var entry in analysed)
         {
             var key = (RemediationLibrary.EffectiveAppName(entry.Plan).ToLowerInvariant(), entry.Plan.Scope);
-            if (!groupIndex.TryGetValue(key, out var idx))
+            if (!groupsByName.TryGetValue(key, out var named))
             {
-                idx = groups.Count;
-                groupIndex[key] = idx;
-                groups.Add([]);
+                groupsByName[key] = named = [];
             }
 
-            groups[idx].Add(entry);
+            var matching = named.Where(g => g.Any(e => RemovalPlan.SameApp(e.Plan, entry.Plan))).ToList();
+            var group = matching.FirstOrDefault();
+            if (group is null)
+            {
+                group = [];
+                named.Add(group);
+                groups.Add(group);
+            }
+
+            // One installer can show that two groups are the same app, whichever order the files come in.
+            foreach (var other in matching.Skip(1))
+            {
+                group.AddRange(other);
+                named.Remove(other);
+                groups.Remove(other);
+            }
+
+            group.Add(entry);
         }
 
         // Stage 4: Generate, compare, sign and atomically write each remediation.
-        var allocatedFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var allocatedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var totalGroups = groups.Count;
 
         for (var g = 0; g < totalGroups; g++)
@@ -292,6 +314,7 @@ public static partial class BulkRemediation
                         sourcePaths,
                         combinedWarnings,
                         allocatedFolders,
+                        options.ReplaceProjectRemediations,
                         certificate,
                         signer,
                         cancellationToken),
@@ -630,7 +653,7 @@ public static partial class BulkRemediation
 
         var file = project.Files[0];
 
-        if (options.UseWingetLookup && analysis.Kind == InstallerKind.Exe && !wingetRateLimited)
+        if (options.UseWingetLookup && analysis.Kind == InstallerKind.Exe && analysis.Confidence < Confidence.High && !wingetRateLimited)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -769,50 +792,40 @@ public static partial class BulkRemediation
         RemovalPlan plan,
         IReadOnlyList<string> sourcePaths,
         IReadOnlyList<string> warnings,
-        Dictionary<string, string> allocatedFolders,
+        HashSet<string> allocatedFolders,
+        bool replaceProjectRemediations,
         SigningCertificate? certificate,
         IScriptSigner signer,
         CancellationToken cancellationToken)
     {
         var primarySource = sourcePaths[0];
-        var appName = RemediationLibrary.EffectiveAppName(plan);
+        var itemWarnings = warnings.ToList();
+        BulkRemediationItemResult Result(BulkRemediationOutcome outcome, string message, string? folder, string? projectPath = null) =>
+            new(primarySource, sourcePaths, RemediationLibrary.EffectiveAppName(plan), plan.DisplayName, folder, outcome, message, itemWarnings, plan.Publisher, projectPath);
+
         string target;
+        string firstChoice;
         try
         {
-            target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(RemediationLibrary.FolderFor(fullRoot, plan, allocatedFolders)));
+            target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(RemediationLibrary.FolderFor(fullRoot, plan, projectPath: null, allocatedFolders)));
+            firstChoice = Path.TrimEndingDirectorySeparator(Path.GetFullPath(RemediationLibrary.NumberedFolder(fullRoot, plan)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {
-            return new BulkRemediationItemResult(primarySource, sourcePaths, appName, plan.DisplayName, null, BulkRemediationOutcome.Failed, ex.Message, warnings);
+            return Result(BulkRemediationOutcome.Failed, ex.Message, null);
         }
 
         if (!string.Equals(Path.GetDirectoryName(target), fullRoot, StringComparison.OrdinalIgnoreCase))
         {
-            return new BulkRemediationItemResult(
-                primarySource,
-                sourcePaths,
-                appName,
-                plan.DisplayName,
-                null,
-                BulkRemediationOutcome.Failed,
-                "The remediation folder must be directly inside the remediations folder.",
-                warnings);
+            return Result(BulkRemediationOutcome.Failed, "The remediation folder must be directly inside the remediations folder.", null);
         }
 
         if (RemediationLibrary.IsReparsePoint(new DirectoryInfo(target)))
         {
-            return new BulkRemediationItemResult(
-                primarySource,
-                sourcePaths,
-                appName,
-                plan.DisplayName,
-                target,
-                BulkRemediationOutcome.Failed,
-                $"'{target}' is a link. Choose another remediations folder.",
-                warnings);
+            return Result(BulkRemediationOutcome.Failed, $"'{target}' is a link. Choose another remediations folder.", target);
         }
 
-        allocatedFolders[target] = appName;
+        allocatedFolders.Add(target);
 
         var existedBefore = Directory.Exists(target)
             && File.Exists(Path.Combine(target, RemovalRemediation.DetectionFile))
@@ -830,15 +843,26 @@ public static partial class BulkRemediation
 
             if (existedBefore && IsUnchanged(target, stage, plan, project.Signing, toSign, certificate, signer, cancellationToken))
             {
-                return new BulkRemediationItemResult(
-                    primarySource,
-                    sourcePaths,
-                    appName,
-                    plan.DisplayName,
-                    target,
-                    BulkRemediationOutcome.Unchanged,
-                    FormatOutcomeMessage(BulkRemediationOutcome.Unchanged, sourcePaths),
-                    warnings);
+                return Result(BulkRemediationOutcome.Unchanged, FormatOutcomeMessage(BulkRemediationOutcome.Unchanged, sourcePaths), target);
+            }
+
+            if (existedBefore && RemediationLibrary.ReadSavedRecord(target) is { IsFromProject: true } made)
+            {
+                if (!replaceProjectRemediations)
+                {
+                    var projectName = Path.GetFileName(made.ProjectPath);
+                    return Result(BulkRemediationOutcome.Skipped,
+                        projectName.Length == 0 ? "Kept the scripts exported from a project."
+                            : File.Exists(made.ProjectPath) ? $"Kept the scripts from {projectName}. Open the project to change them."
+                            : $"Kept the scripts from {projectName}, which was moved or deleted.",
+                        target, projectName.Length == 0 ? null : made.ProjectPath);
+                }
+
+                itemWarnings.Add("The project's own cleanup, processes and scope tags aren't in the new scripts.");
+            }
+            else if (!existedBefore && !string.Equals(target, firstChoice, StringComparison.OrdinalIgnoreCase))
+            {
+                itemWarnings.Add($"Saved in '{Path.GetFileName(target)}', as '{Path.GetFileName(firstChoice)}' isn't known to be for the same app.");
             }
 
             if (certificate is not null && toSign.Count > 0)
@@ -867,19 +891,11 @@ public static partial class BulkRemediation
             // A result from publishing the previous scripts doesn't belong to these scripts.
             FileTree.DeleteFile(Path.Combine(target, IntunePublisher.ResultName));
 
-            // Pass projectPath: null so any existing .pwproj link on the record is preserved.
-            RemediationLibrary.SaveRecord(target, record, plan, projectPath: null, published: null);
+            // Scripts that were chosen to replace a project's no longer come from it.
+            RemediationLibrary.SaveRecord(target, record, plan, projectPath: replaceProjectRemediations ? string.Empty : null, published: null, fromProject: false);
 
             var outcome = existedBefore ? BulkRemediationOutcome.Updated : BulkRemediationOutcome.Created;
-            return new BulkRemediationItemResult(
-                primarySource,
-                sourcePaths,
-                appName,
-                plan.DisplayName,
-                target,
-                outcome,
-                FormatOutcomeMessage(outcome, sourcePaths),
-                warnings);
+            return Result(outcome, FormatOutcomeMessage(outcome, sourcePaths), target);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -887,15 +903,7 @@ public static partial class BulkRemediation
         }
         catch (Exception ex) when (ex is SigningException or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return new BulkRemediationItemResult(
-                primarySource,
-                sourcePaths,
-                appName,
-                plan.DisplayName,
-                target,
-                BulkRemediationOutcome.Failed,
-                ex.Message,
-                warnings);
+            return Result(BulkRemediationOutcome.Failed, ex.Message, target);
         }
         finally
         {

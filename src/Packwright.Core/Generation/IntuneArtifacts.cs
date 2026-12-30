@@ -23,6 +23,13 @@ public static class IntuneArtifacts
     /// </summary>
     public const string WindowsBuildScript = @"(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuild).CurrentBuild";
 
+    /// <summary>The largest Win32 app Intune takes.</summary>
+    public const long MaxAppBytes = 30L * 1024 * 1024 * 1024;
+
+    /// <summary>Why Intune won't take a package of this size, or null when it will. The publish script says the same.</summary>
+    public static string? SizeProblem(long bytes) => bytes <= MaxAppBytes ? null
+        : $"This package is {(Math.Ceiling(bytes / 1024.0 / 1024 / 1024 * 10) / 10).ToString(CultureInfo.InvariantCulture)} GB. Intune takes 30 GB at most, so it can't be published.";
+
     public static string InstallCommand(PackageProject project) =>
         !string.IsNullOrWhiteSpace(project.Intune.InstallCommandOverride)
             ? project.Intune.InstallCommandOverride.Trim()
@@ -588,6 +595,10 @@ public static class IntuneArtifacts
                 if (!$metadataEntry -or !$content)
                 {
                     throw "$packageFile isn't an .intunewin package."
+                }
+                if ($content.Length -gt 30GB)
+                {
+                    throw "This package is $([System.Math]::Ceiling($content.Length / 1GB * 10) / 10) GB. Intune takes 30 GB at most, so it can't be published."
                 }
 
                 $reader = [System.IO.StreamReader]::new($metadataEntry.Open())

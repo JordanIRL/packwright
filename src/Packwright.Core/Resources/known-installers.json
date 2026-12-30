@@ -1,7 +1,7 @@
 [
   { "app": "7-Zip", "product": "^7-Zip", "install": "/S", "uninstall": "/S" },
   { "app": "Notepad++", "product": "^Notepad\\+\\+", "install": "/S", "uninstall": "/S",
-    "publishers": [ "Notepad++ Team", "Notepad++ team (MSI installer)" ],
+    "publishers": [ "Notepad++ Team", "Notepad++ team (MSI installer)", "Don HO" ],
     "processes": [ "notepad++" ] },
   { "app": "VLC media player", "product": "^VLC media player", "install": "/L=1033 /S", "uninstall": "/S",
     "processes": [ "vlc" ],

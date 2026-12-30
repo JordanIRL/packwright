@@ -473,6 +473,8 @@
                                     <ComboBox ItemsSource="{x:Bind Vm.Architectures}"
                                               SelectedItem="{x:Bind Vm.SelectedArchitecture, Mode=TwoWay}"
                                               HorizontalAlignment="Stretch" AutomationProperties.Name="Architecture" />
+                                    <TextBlock Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,4,0,0"
+                                               Text="Choose both if the x64 app also works on ARM devices. Drivers and some security or VPN apps don't." />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Style="{StaticResource FieldLabelStyle}" Text="Minimum Windows version" />

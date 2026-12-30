@@ -166,12 +166,15 @@ public partial class DetectionSettings : ObservableObject
 
 public partial class RequirementSettings : ObservableObject
 {
-    /// <summary>x64 or arm64. Packages are for 64-bit Windows only, so a 32-bit choice saved by an earlier version opens as x64.</summary>
+    /// <summary>
+    /// One of <see cref="Architectures"/>, as Intune takes it. Packages are for 64-bit Windows only, so a 32-bit choice saved
+    /// by an earlier version opens as x64.
+    /// </summary>
     [ObservableProperty] public partial string Architecture { get; set; } = "x64";
 
     partial void OnArchitectureChanged(string value)
     {
-        var match = Array.Find(Architectures, a => string.Equals(a, value?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "x64";
+        var match = Array.Find(Architectures, a => string.Equals(a, value?.Replace(" ", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase)) ?? "x64";
         if (!string.Equals(value, match, StringComparison.Ordinal))
         {
             Architecture = match;
@@ -183,7 +186,15 @@ public partial class RequirementSettings : ObservableObject
     [ObservableProperty] public partial int? MinimumProcessors { get; set; }
     [ObservableProperty] public partial int? MinimumCpuSpeedMHz { get; set; }
 
-    public static readonly string[] Architectures = ["x64", "arm64"];
+    public static readonly string[] Architectures = ["x64", "arm64", "x64,arm64"];
+
+    /// <summary>An architecture as people read it, such as "x64 and ARM64".</summary>
+    public static string ArchitectureName(string architecture) => architecture switch
+    {
+        "arm64" => "ARM64",
+        "x64,arm64" => "x64 and ARM64",
+        _ => architecture,
+    };
 
     /// <summary>The Windows every package needs.</summary>
     public const string MinimumWindows = "Windows 11 24H2";

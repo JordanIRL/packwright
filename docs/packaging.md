@@ -15,7 +15,7 @@ Under **Settings → Toolkits**, download a release or import a `.zip`, `.7z` or
 - **Overview** shows the app details used in Company Portal. Review the description and links suggested from the winget catalogue. Drop a PNG or JPG on the icon to replace it. **App details** lets you restore the installer’s icon or look up missing details.
 - **Install as** defaults to System for most installers. Check per-user apps carefully. A signed-in user installation can conflict with an MSI step that specifies `ALLUSERS=1`.
 - **Installer & files → Installer & switches** shows the evidence for EXE switches. Review any extra installer options. **Skip checks** keeps the current settings. **Read its help** runs the installer under your account, so use it only with a trusted file.
-- **Package files** lists `Files` and `SupportFiles`. If a source moves, select it and choose **Locate file** or **Locate folder**. Pick the same name to preserve existing steps.
+- **Package files** lists `Files` and `SupportFiles`. If a source moves, select it and choose **Locate file** or **Locate folder**. Pick the same name to preserve existing steps. Packwright then reconnects every other missing item that moved with it, such as when a folder, drive or share was renamed. A file with different installer details stays missing.
 
 When opening an older project, **Read again** refreshes installer details you haven’t customised. Keep the installer and supporting files beside the project when sharing it. **Save as…** still references the original files.
 
@@ -39,7 +39,7 @@ The progress window is off in a new package. Turn it on under **Progress & finis
 
 ## Set detection and requirements
 
-Open **Intune & detection → Detection & requirements**. Choose the target architecture (x64 or ARM64). Published packages require Windows 11 24H2 or later.
+Open **Intune & detection → Detection & requirements**. Choose the target architecture: x64, ARM64 or both. Choose both if the x64 app also works on ARM devices. Drivers and some security or VPN apps don't. Published packages require Windows 11 24H2 or later.
 
 | Detection method | What to verify |
 | --- | --- |

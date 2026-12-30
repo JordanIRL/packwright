@@ -66,7 +66,7 @@ public static class ScriptGenerator
 
         foreach (var type in Enum.GetValues<DeploymentType>())
         {
-            WriteDeploymentFunction(w, project, type);
+            WriteDeploymentFunction(w, project, type, options.ToolkitVersion);
             w.Line();
         }
 
@@ -337,7 +337,7 @@ public static class ScriptGenerator
         _ => "## <Perform Post-Repair tasks here>",
     };
 
-    private static void WriteDeploymentFunction(ScriptWriter w, PackageProject project, DeploymentType type)
+    private static void WriteDeploymentFunction(ScriptWriter w, PackageProject project, DeploymentType type, string toolkitVersion)
     {
         var flow = project.GetFlow(type);
         var progress = project.Experience.GetProgress(type);
@@ -472,7 +472,7 @@ public static class ScriptGenerator
 
             if (phase == Phase.Post && type == DeploymentType.Install)
             {
-                wroteSomething |= WriteCompletion(w, project.Experience);
+                wroteSomething |= WriteCompletion(w, project.Experience, toolkitVersion);
             }
 
             if (!wroteSomething)
@@ -840,7 +840,7 @@ public static class ScriptGenerator
         return true;
     }
 
-    private static bool WriteCompletion(ScriptWriter w, UserExperience ux)
+    private static bool WriteCompletion(ScriptWriter w, UserExperience ux, string toolkitVersion)
     {
         var wrote = false;
         if (ux.CompletionPrompt.Enabled && !string.IsNullOrWhiteSpace(ux.CompletionPrompt.Message))
@@ -868,7 +868,7 @@ public static class ScriptGenerator
         if (ux.RestartPrompt.Enabled)
         {
             w.Line("    ## Prompt the user to restart the device.");
-            foreach (var line in RestartPromptLines(ux.RestartPrompt))
+            foreach (var line in RestartPromptLines(ux.RestartPrompt, toolkitVersion))
             {
                 w.Line("    " + line);
             }
@@ -880,8 +880,12 @@ public static class ScriptGenerator
         return wrote;
     }
 
-    /// <summary>The parameter lists for the interactive and optional silent restart prompt calls.</summary>
-    public static (List<(string Name, string Value)> Dialog, List<(string Name, string Value)>? Silent) RestartPromptParameters(RestartPromptOptions r)
+    /// <summary>
+    /// The parameters of the restart prompt call. On PSADT 4.1, a silent restart is a parameter set of its own, without the
+    /// dialog's countdown, so it gets a second list. From 4.2 one call takes both, and it restarts by itself whenever the
+    /// deployment can't show the dialog: in silent and non-interactive mode, and when nobody is signed in.
+    /// </summary>
+    public static (List<(string Name, string Value)> Dialog, List<(string Name, string Value)>? Silent) RestartPromptParameters(RestartPromptOptions r, string toolkitVersion)
     {
         var inv = CultureInfo.InvariantCulture;
         var dialog = new List<(string, string)>();
@@ -933,6 +937,11 @@ public static class ScriptGenerator
             silent.Add(("SilentCountdownSeconds", r.SilentCountdownSeconds.Value.ToString(inv)));
         }
 
+        if (IsV42OrLater(toolkitVersion))
+        {
+            return ([.. dialog, .. silent], null);
+        }
+
         if (r.NoForceCloseApps)
         {
             silent.Add(("NoForceCloseApps", string.Empty));
@@ -947,12 +956,12 @@ public static class ScriptGenerator
     }
 
     /// <summary>
-    /// The restart prompt call. A silent restart is a parameter set of its own on PSADT 4.1, without the dialog's
-    /// countdown, so a package that restarts silently and shows a countdown otherwise needs one call for each case.
+    /// The restart prompt call. On PSADT 4.1, a package that restarts silently and shows a countdown otherwise needs one
+    /// call for each case.
     /// </summary>
-    public static IReadOnlyList<string> RestartPromptLines(RestartPromptOptions r)
+    public static IReadOnlyList<string> RestartPromptLines(RestartPromptOptions r, string toolkitVersion)
     {
-        var (dialog, silent) = RestartPromptParameters(r);
+        var (dialog, silent) = RestartPromptParameters(r, toolkitVersion);
         var shownLines = StepEmitter.FormatCall("Show-ADTInstallationRestartPrompt", dialog, "restartParams");
         if (silent is null)
         {

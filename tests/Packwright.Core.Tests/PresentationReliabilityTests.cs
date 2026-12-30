@@ -33,7 +33,7 @@ public sealed class PresentationReliabilityTests
             return Task.FromResult(0);
         }
 
-        public Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate plan) => Task.FromResult(false);
+        public Task<InstallerUpdateChoice> ConfirmInstallerUpdateAsync(InstallerUpdate plan, KeepPreviousOffer? keep) => Task.FromResult(InstallerUpdateChoice.Cancel);
 
         public Task<bool> ShowAsync(DialogViewModel dialog) => Task.FromResult(false);
 

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Packwright.App.Services;
@@ -43,6 +44,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StepGroups = new StepGroupLibraryViewModel(this);
         Snippets = new SnippetLibraryViewModel(this);
         SettingsPage = new SettingsPageViewModel(this);
+        Recovery = new RecoveryStore(Path.Combine(settings.StorageFolder, "Recovery"), settings.PersistChanges);
         Home = new HomeViewModel(this);
         RemediationsPage = new RemediationsPageViewModel(this);
         SettingsPage.PropertyChanged += OnSettingsPagePropertyChanged;
@@ -59,6 +61,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _timer = UiPlatform.Current.CreateTimer(TimeSpan.FromMilliseconds(900), () =>
         {
             _ = RefreshWhenPausedSafeAsync();
+            _ = SaveRecoveryCopySafeAsync();
             if (++ticks % 6 == 0 && Session is { } session)
             {
                 _ = VerifySourcesSafeAsync(session, full: false);
@@ -78,6 +81,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _timer.Stop();
         _toastTimer.Stop();
         SettingsPage.PropertyChanged -= OnSettingsPagePropertyChanged;
+        // Without an answer to "Save changes?", such as when Windows shuts down, the copy stays for the next start.
+        if (_discarded is { } discarded && discarded.Session == Session && discarded.Snapshot == Session.LastSnapshot)
+        {
+            ClearRecovery();
+        }
+
         DisposeSessionPages();
         DialogPreviewRenderer.Dispose();
         Session?.Dispose();
@@ -156,7 +165,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (sender is BuildPageViewModel build && build == _buildPage && Session == build.Session
             && e.PropertyName is nameof(build.CanUseBuild) or nameof(build.IsBuilding) or nameof(build.IsGettingToolkit)
-                or nameof(build.HasPublishFiles) or nameof(build.HasSandboxFiles) or nameof(build.BuildError))
+                or nameof(build.HasPublishFiles) or nameof(build.HasSandboxFiles) or nameof(build.BuildError) or nameof(build.IsPublishing))
         {
             RefreshWorkspaceHeader();
         }
@@ -806,7 +815,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         try
         {
-            var folder = RemediationLibrary.FolderFor(root, Core.Generation.RemovalPlan.For(s.Project));
+            var folder = RemediationLibrary.FolderFor(root, Core.Generation.RemovalPlan.For(s.Project), s.FilePath);
             return Directory.Exists(folder) ? folder : null;
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
@@ -1276,6 +1285,147 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    // ------------------------------------------------------------------ recovery of unsaved work
+
+    private (ProjectSession Session, string Snapshot)? _discarded;
+    private string? _recoverySnapshot;
+    private long? _recoveryWritten;
+    private bool _isWritingRecovery;
+
+    internal RecoveryStore Recovery { get; }
+
+    /// <summary>The least time between two recovery copies of the same work.</summary>
+    internal TimeSpan RecoveryInterval { get; set; } = TimeSpan.FromSeconds(30);
+
+    private async Task SaveRecoveryCopySafeAsync()
+    {
+        try
+        {
+            await SaveRecoveryCopyAsync();
+        }
+        catch (Exception)
+        {
+            // The copy is a safety net, and errors in it must not crash the UI timer.
+        }
+    }
+
+    /// <summary>Copies unsaved work to the recovery folder when it has changed since the last copy. Never touches the project file.</summary>
+    internal async Task SaveRecoveryCopyAsync()
+    {
+        if (_disposed || _isWritingRecovery || Session is not { LastSnapshot: { Length: > 0 } snapshot } s)
+        {
+            return;
+        }
+
+        if (!s.IsDirty)
+        {
+            ClearRecovery();
+            return;
+        }
+
+        if (snapshot == _recoverySnapshot
+            || (_discarded is { } discarded && discarded.Session == s && discarded.Snapshot == snapshot)
+            || (_recoveryWritten is { } written && Stopwatch.GetElapsedTime(written) < RecoveryInterval))
+        {
+            return;
+        }
+
+        _discarded = null;
+        _isWritingRecovery = true;
+        _recoveryWritten = Stopwatch.GetTimestamp();
+        try
+        {
+            var (ticket, path, fileTime) = (Recovery.Ticket, s.FilePath, s.FileTime);
+            if (await Task.Run(() => Recovery.Write(ticket, snapshot, path, fileTime)) && ticket == Recovery.Ticket)
+            {
+                _recoverySnapshot = snapshot;
+            }
+        }
+        finally
+        {
+            _isWritingRecovery = false;
+        }
+    }
+
+    /// <summary>Deletes the recovery copy of the open work. Only for work that has just been saved or discarded.</summary>
+    private void ClearRecovery()
+    {
+        _discarded = null;
+        _recoverySnapshot = null;
+        _recoveryWritten = null;
+        Recovery.Clear();
+    }
+
+    /// <summary>
+    /// Opens work that an earlier window left unsaved. It stays unsaved, and its copy stays until it's saved or discarded.
+    /// </summary>
+    internal async Task RestoreAsync(string id)
+    {
+        if (_isOpeningProject || _disposed)
+        {
+            return;
+        }
+
+        _isOpeningProject = true;
+        using var _ = Home.EnterBusy();
+        try
+        {
+            var copy = await Task.Run(() => Recovery.Find(id));
+            var onDisk = await Task.Run(() => SnapshotOnDisk(copy?.ProjectPath));
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (copy is not null)
+            {
+                var replacesSameFile = Session?.FilePath is { } open && string.Equals(open, copy.ProjectPath, StringComparison.OrdinalIgnoreCase);
+                if (!await ConfirmCloseCurrentSessionAsync() || _disposed)
+                {
+                    return;
+                }
+
+                // Answering "Save" to that wrote the file again.
+                if (replacesSameFile)
+                {
+                    onDisk = SnapshotOnDisk(copy.ProjectPath);
+                }
+            }
+
+            // Nothing may wait between claiming the copy and opening it, or the work that was open could change unnoticed.
+            if (copy is null || !Recovery.Claim(id))
+            {
+                _discarded = null;
+                await Dialogs.AskAsync("Couldn't restore the changes", "Another Packwright window has them open, or the copy can't be read any more.", "OK");
+                return;
+            }
+
+            OpenSession(copy.Project, copy.ProjectPath, recovered: (onDisk, copy.FileTime));
+            Recovery.Adopt(id);
+            ReturnToProject();
+            ShowToast("Restored your unsaved changes. Save the project to keep them.");
+        }
+        finally
+        {
+            _isOpeningProject = false;
+            Home.RefreshRecovered();
+        }
+    }
+
+    /// <summary>The project file as a session would compare with. Empty when there's none, or it can't be read.</summary>
+    private static string SnapshotOnDisk(string? path)
+    {
+        try
+        {
+            return path is null ? string.Empty : ProjectSerializer.Serialize(ProjectSerializer.Load(path));
+        }
+        catch (Exception)
+        {
+            // Everything in the restored work counts as unsaved then.
+            return string.Empty;
+        }
+    }
+
     private async Task RefreshWhenPausedSafeAsync()
     {
         try
@@ -1502,7 +1652,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else if (tested)
         {
-            StagePillText = "Tested";
+            StagePillText = build.IsPublished ? "Published" : "Tested";
             StagePillTone = "Success";
         }
         else if (built)
@@ -1554,12 +1704,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             PrimaryCtaIcon = "triangle-alert";
             PrimaryCtaAccent = true;
         }
-        else if (tested && !testFailed && build.CanPublish)
+        else if (tested && !testFailed && (build.CanPublish || build.IsPublishing))
         {
+            // Publishing the same build again makes another app, so that isn't the next step once it's in Intune.
+            var published = build.IsPublished && !build.IsPublishing;
             ShowPrimaryCta = true;
-            PrimaryCtaLabel = "Publish to Intune";
-            PrimaryCtaIcon = "cloud-upload";
-            PrimaryCtaAccent = true;
+            PrimaryCtaLabel = published ? "View publish details" : "Publish to Intune";
+            PrimaryCtaIcon = published ? "circle-check" : "cloud-upload";
+            PrimaryCtaAccent = !published;
         }
         else if (built && !tested)
         {
@@ -1615,15 +1767,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Replaces the open project without asking.</summary>
-    public void OpenSession(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null)
+    public void OpenSession(PackageProject project, string? path, IEnumerable<Guid>? stepsToReview = null) =>
+        OpenSession(project, path, recovered: null, stepsToReview);
+
+    /// <param name="recovered">For restored work, the project file as it is now and when it was written that the work started from.</param>
+    private void OpenSession(PackageProject project, string? path, (string OnDisk, DateTime? FileTime)? recovered, IEnumerable<Guid>? stepsToReview = null)
     {
         if (_disposed)
         {
             return;
         }
 
+        ClearRecovery();
         DisposeSessionPages();
-        Session = new ProjectSession(
+        var session = new ProjectSession(
             project,
             path,
             () => SettingsPage.DefaultToolkit,
@@ -1632,6 +1789,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             () => Settings.DefaultTaskbarIconPath,
             () => Extensions.Root,
             () => Signer);
+        if (recovered is { } baseline)
+        {
+            session.StartFromRecovery(baseline.OnDisk, baseline.FileTime);
+        }
+
+        Session = session;
         foreach (var id in stepsToReview ?? [])
         {
             Session.StepsToReview.Add(id);
@@ -1681,15 +1844,61 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         CheckSourcesInBackground(s, full: true);
     }
 
+    /// <summary>Takes in what's in the output folder of the last build, such as the record of a publish from PowerShell.</summary>
+    internal void ReadBuildOutput() => _buildPage?.RefreshOutputs();
+
     public void ApplyInstallerUpdate(InstallerUpdate update)
     {
-        var nextSession = Session!.WithChanges(update.Updated);
+        ShowUpdated(Session!.WithChanges(update.Updated));
+        ShowToast("Installer updated. Review the package before saving.");
+    }
+
+    /// <summary>
+    /// Saves an installer update as a project of its own and opens that. The project it came from keeps its file and output.
+    /// Throws when the new project can't be saved, with the open one as it was.
+    /// </summary>
+    /// <param name="previousPackage">The package of the last build, to test the upgrade from.</param>
+    internal void ApplyInstallerUpdateAsNewProject(InstallerUpdate update, string? previousPackage)
+    {
+        var current = Session!;
+        var project = update.Updated;
+        var hadOwnOutput = !ProjectSession.IsDefaultOutput(project.Intune.OutputFolder, current.FilePath, Settings.OutputsRoot);
+        project.Intune.OutputFolder = "Output";
+
+        // The last build and its tests are the other project's. What was published goes along, for the next version to replace.
+        project.Status = new ProjectStatus { PreviousPackage = previousPackage ?? project.Status.PreviousPackage };
+        if (!TryResolveAutomaticProjectPath(project, out var path, out _))
+        {
+            path = FreeProjectPath(current.Project.ProjectDirectory!, project);
+        }
+
+        var next = current.WithChanges(project);
+        try
+        {
+            next.Save(path, Settings.OutputsRoot);
+        }
+        catch
+        {
+            next.Dispose();
+            throw;
+        }
+
+        ClearRecovery();
+        Settings.AddRecentProject(path);
+        Home.RefreshRecent();
+        var kept = current.Project.App.Version.Trim();
+        ShowUpdated(next);
+        ShowToast($"Saved {Path.GetFileName(path)} as a new project. {kept} is still in its own."
+            + (hadOwnOutput ? " The new one builds to the default output folder." : string.Empty));
+    }
+
+    private void ShowUpdated(ProjectSession session)
+    {
         DisposeSessionPages();
-        Session = nextSession;
+        Session = session;
         RebuildNavigation();
         Navigate<OverviewPageViewModel>();
         _installerHub?.Installer.StartChecks();
-        ShowToast("Installer updated. Review the package before saving.");
     }
 
     /// <summary>Asks to stop any active build and save unsaved changes before closing or replacing the session.</summary>
@@ -1720,10 +1929,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         s.Refresh();
         if (!s.IsDirty)
         {
+            ClearRecovery();
             return true;
         }
 
         var choice = await Dialogs.AskAsync("Save changes?", $"{s.DisplayName} has changes that haven't been saved.", "Save", "Don't save", "Cancel");
+        if (choice == 1)
+        {
+            // The recovery copy goes when the project does. Until then, something can still keep it open.
+            _discarded = (s, s.LastSnapshot);
+        }
+
         return choice switch
         {
             0 => await SaveAsync(),
@@ -1786,7 +2002,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var tested = wf?.Stage == WorkflowStage.Tested && built;
         var testFailed = built && wf?.Steps.FirstOrDefault(st => st.Key == "test")?.State == GuideState.Attention;
 
-        if (tested && !testFailed && _buildPage.CanPublish)
+        if (tested && !testFailed && (_buildPage.CanPublish || _buildPage.IsPublishing))
         {
             GoToSection("publish");
             return;
@@ -1840,7 +2056,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             GoToSection("remediation");
         }
-        else if (Session.Workflow?.Stage == WorkflowStage.Tested && _buildPage?.CanPublish == true)
+        else if (Session.Workflow?.Stage == WorkflowStage.Tested && _buildPage is { CanPublish: true } or { IsPublishing: true })
         {
             GoToSection("publish");
         }
@@ -2261,12 +2477,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return false;
         }
 
+        path = FreeProjectPath(fullRoot, project);
+        return true;
+    }
+
+    /// <summary>A path in <paramref name="folder"/> named after the project, which neither another project nor its build output uses.</summary>
+    private string FreeProjectPath(string folder, PackageProject project)
+    {
         var stem = SuggestedProjectStem(project);
         var usesDefaultOutput = !project.RemediationOnly && ProjectSession.IsDefaultOutputMarker(project.Intune.OutputFolder);
         for (var index = 1; ; index++)
         {
             var candidateStem = index == 1 ? stem : $"{stem} ({index})";
-            var candidatePath = Path.Combine(fullRoot, candidateStem + ProjectSerializer.Extension);
+            var candidatePath = Path.Combine(folder, candidateStem + ProjectSerializer.Extension);
             if (File.Exists(candidatePath) || Directory.Exists(candidatePath))
             {
                 continue;
@@ -2281,8 +2504,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
             }
 
-            path = candidatePath;
-            return true;
+            return candidatePath;
         }
     }
 
@@ -2333,6 +2555,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return await SaveAsAsync();
         }
 
+        if (s.WouldReplaceNewerFile)
+        {
+            var answer = await Dialogs.AskAsync("Replace the changed project file?",
+                $"{Path.GetFileName(s.FilePath)} was saved again after the changes you restored were made. Saving here replaces that version.",
+                "Save as…", "Replace", "Cancel");
+            if (answer is not (0 or 1) || Session != s)
+            {
+                return false;
+            }
+
+            if (answer == 0)
+            {
+                return await SaveAsAsync();
+            }
+        }
+
         return await SaveToAsync(s, s.FilePath);
     }
 
@@ -2381,6 +2619,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return $"Your changes are still open. Check the folder or use Save As to choose another location.\n\n{ex.Message}";
         }
 
+        if (session == Session)
+        {
+            ClearRecovery();
+        }
+
         Settings.AddRecentProject(path);
         Home.RefreshRecent();
         return null;
@@ -2394,6 +2637,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
+        ClearRecovery();
         DisposeSessionPages();
         Session = null;
         RebuildNavigation();

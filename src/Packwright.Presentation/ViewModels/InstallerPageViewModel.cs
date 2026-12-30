@@ -6,6 +6,7 @@ using Packwright.App.Services;
 using Packwright.Core;
 using Packwright.Core.Analysis;
 using Packwright.Core.Models;
+using Packwright.Core.Packaging;
 using Packwright.Core.Serialization;
 
 namespace Packwright.App.ViewModels;
@@ -879,9 +880,22 @@ public sealed partial class InstallerPageViewModel : PageViewModel
                 return;
             }
 
+            // What someone's own run of the publish script did with the last build goes along to the next version.
+            _main.ReadBuildOutput();
             var before = ProjectSerializer.Serialize(Project);
             var update = InstallerUpdate.Preview(Project, path, fresh);
-            if (!await _main.Dialogs.ConfirmInstallerUpdateAsync(update) || !IsCurrent())
+            var offer = KeepPreviousOffer.For(_session, update);
+            var choice = await _main.Dialogs.ConfirmInstallerUpdateAsync(update, offer);
+            if (choice == InstallerUpdateChoice.Cancel || !IsCurrent())
+            {
+                return;
+            }
+
+            var keep = choice == InstallerUpdateChoice.KeepPrevious && offer is not null;
+            var status = Project.Status;
+            var (output, build) = (status.LastBuildOutput, status.LastBuildId);
+            var previous = keep ? await Task.Run(() => PreviousBuild(output, build)) : null;
+            if (!IsCurrent())
             {
                 return;
             }
@@ -893,7 +907,14 @@ public sealed partial class InstallerPageViewModel : PageViewModel
                 return;
             }
 
-            _main.ApplyInstallerUpdate(update);
+            if (keep)
+            {
+                _main.ApplyInstallerUpdateAsNewProject(update, previous);
+            }
+            else
+            {
+                _main.ApplyInstallerUpdate(update);
+            }
         }
         catch (Exception ex)
         {
@@ -901,6 +922,25 @@ public sealed partial class InstallerPageViewModel : PageViewModel
             {
                 await _main.Dialogs.AskAsync("Couldn't update the installer", ex.Message, "OK");
             }
+        }
+    }
+
+    /// <summary>The package of the last build, to test the next version's upgrade from. Null when it's gone or another build replaced it.</summary>
+    private static string? PreviousBuild(string output, Guid? build)
+    {
+        if (build is null || string.IsNullOrWhiteSpace(output))
+        {
+            return null;
+        }
+
+        try
+        {
+            var previous = PreviousPackage.Read(output);
+            return previous.BuildId is { } id && id != build ? null : previous.Folder;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
         }
     }
 

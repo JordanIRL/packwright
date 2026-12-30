@@ -7,8 +7,10 @@ A removal remediation looks for **all matching versions** in the selected scope.
 ## Create the scripts
 
 - **Without a package**, select **Start → Removal remediation** and choose **Choose installers…** (or drop an installer onto the tile). You can also choose **Create without an installer** and enter the matching details yourself. No toolkit is required.
-- **In bulk from installers or a folder**, select **Start → Removal remediation** and choose **Choose a folder…** or **Choose installers…** (picking two or more), or open **Remediations** (from **Start** or the sidebar) and use **From folder…**, **Select installers…**, or drag and drop onto either page. Choose the removal scope, whether to include subfolders, and optional script signing. Packwright creates new remediations and updates existing ones in your Remediations folder while keeping their Intune publish history.
+- **In bulk from installers or a folder**, select **Start → Removal remediation** and choose **Choose a folder…** or **Choose installers…** (picking two or more), or open **Remediations** (from **Start** or the sidebar) and use **From folder…**, **Select installers…**, or drag and drop onto either page. Choose the removal scope, whether to include subfolders, and optional script signing. Packwright creates new remediations and updates existing ones in your Remediations folder while keeping their Intune publish history. Remediations built or exported from a project stay as they are, because the project has its own cleanup, processes and scope tags. Turn on **Replace remediations made from a project** to replace those too.
 - **In a package**, open **Intune & detection → Removal remediation**. Every build writes the files to `Remediation`. Choose **Export scripts** to write them straight to your Remediations folder, or **Export to another folder…** to pick a destination.
+
+Installers of the same app are combined into one remediation. Apps count as the same when they share a name and a publisher, or a name and an MSI product or upgrade code. A company's earlier name counts when Packwright knows it, as with Zoom and Citrix. Another company's app with the same name gets its own remediation and folder, such as `Notes (2)`, and never replaces the first one. A plug-in from another company that a package removes along with its app keeps its own publisher and doesn't make it a different app. Citrix Workspace can carry plug-ins from Zoom and Microsoft, for example.
 
 ## Check what will be removed
 
@@ -51,4 +53,4 @@ To update published remediations without selecting the button each time, turn on
 
 A per-user uninstaller needs the profile owner signed in. If the script reports it is waiting, run it again while that user is signed in. Windows can accept MSIX removal immediately and finish it at the next sign-in.
 
-Open **Remediations** from **Start** or the sidebar for the latest scripts, bulk generation and publication status. Packwright keeps a copy per app and scope in `Documents\Packwright\Remediations` by default. Change the folder under **Settings → General**.
+Open **Remediations** from **Start** or the sidebar for the latest scripts, bulk generation and publication status. You can't start a bulk run while a remediation is being published, or publish and delete while a bulk run is working. Packwright keeps a copy per app and scope in `Documents\Packwright\Remediations` by default. Change the folder under **Settings → General**.

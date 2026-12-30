@@ -48,8 +48,8 @@ public sealed partial class BulkRemediationDialogViewModel : DialogViewModel
         HasFolders = folderCount > 0;
         SourceSummary = BuildSourceSummary(inputPaths, folderCount, fileCount);
         SourceDetail = HasFolders
-            ? "Reads each MSI, EXE and MSIX/APPX installer without running it. Existing remediations are updated."
-            : "Reads each selected installer without running it. Existing remediations are updated.";
+            ? "Reads each MSI, EXE and MSIX/APPX installer without running it. Existing remediations are updated, except ones made from a project."
+            : "Reads each selected installer without running it. Existing remediations are updated, except ones made from a project.";
 
         _scope = preferences.Scope;
         _includeSubfolders = preferences.IncludeSubfolders;
@@ -217,6 +217,9 @@ public sealed partial class BulkRemediationDialogViewModel : DialogViewModel
         set => SetProperty(ref _useWingetLookup, value);
     }
 
+    /// <summary>Also replaces scripts built or exported from a project. Off each time, as it isn't remembered.</summary>
+    [ObservableProperty] public partial bool ReplaceProjectRemediations { get; set; }
+
     // ------------------------------------------------------------------ optional script signing
 
     private bool _signScripts;
@@ -368,6 +371,7 @@ public sealed partial class BulkRemediationDialogViewModel : DialogViewModel
         IncludeSubfolders = HasFolders && IncludeSubfolders,
         RestartIntuneAfterRemoval = RestartIntuneAfterRemoval,
         UseWingetLookup = UseWingetLookup,
+        ReplaceProjectRemediations = ReplaceProjectRemediations,
         Author = _main.Settings.Author,
         Company = _main.Settings.Company,
         Signing = BuildSigningSettings(),

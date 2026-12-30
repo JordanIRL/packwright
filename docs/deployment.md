@@ -6,9 +6,9 @@ For a new package, [check the build settings](#check-the-build-settings) first. 
 
 ## Replace an installer
 
-1. Open the saved `.pwproj`. Use **Save as…** to keep both versions. Check **Build & test → Build & outputs** if you use a custom destination. Rebuilding in the old folder replaces the previous package.
-2. On **Overview**, select **Update installer…** and choose the same installer type. The original file can be missing.
-3. Compare paths, versions and MSI product codes. **Apply update** changes the open project. Review any warnings about old references, especially in custom scripts. Existing switches and prompts carry over.
+1. Open the saved `.pwproj`. On **Overview**, select **Update installer…** and choose the same installer type. The original file can be missing.
+2. Compare paths, versions and MSI product codes. Review any warnings about old references, especially in custom scripts. Existing switches and prompts carry over.
+3. Leave **Keep 2.3.0 and save 2.4.1 as a new project** ticked to keep both versions. **Apply update** then saves the new version as its own project, in your Projects folder or beside the earlier one. It builds to the default output folder, and the earlier project and package stay as they are. The upgrade test already has the earlier package selected. Clear the box to change the open project instead. Saving then replaces the earlier version, and the next build replaces its package.
 4. Under **Deployment → Upgrade**, decide what happens on the device. By default the installer handles older and newer versions.
 
 Use **Uninstall older versions first** only when needed. A failed install can leave the device without the app. **Apps this one replaces** targets other products. If you choose **Leave it and finish** for newer versions, make sure detection accepts them. An MSI product code can change across releases.
@@ -53,5 +53,7 @@ Publishing requires an Intune administrator sign-in. Packwright signs in with th
 3. Select **Publish to Intune** and sign in through the PowerShell window. Each upload creates a **new app**, unassigned unless you copied assignments. Check the tenant, app ID, warnings, detection and assignments in Intune.
 
 ![Separate publishing controls for the Win32 app on the left and removal scripts on the right](images/publish.png)
+
+If your tenant protects apps or scripts with [Multi Admin Approval](https://learn.microsoft.com/intune/fundamentals/role-based-access-control/multi-admin-approval), publishing stops and says so, because Packwright can't request the approval. Add the app or the scripts in the Intune admin center with the files in the `Intune` or `Remediation` folder, where you can enter a reason for the approver.
 
 To publish manually, run `Install-Module Microsoft.Graph.Authentication -Scope CurrentUser` once in the PowerShell you use, then `.\Publish-IntuneApp.ps1` in the `Intune` folder. For supersedence, copy the command from **Publish** to include the selected options. Reopen the tab before rebuilding so Packwright can record the result.

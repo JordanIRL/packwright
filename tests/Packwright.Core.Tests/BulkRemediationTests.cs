@@ -235,7 +235,7 @@ public class BulkRemediationTests
     }
 
     [Fact]
-    public async Task UpdatingExistingRemediationPreservesPublishedHistoryAndProjectPathAndClearsStaleManualResult()
+    public async Task ReplacingAProjectsRemediationKeepsItsPublishHistoryAndClearsAStaleManualResult()
     {
         using var work = TestPaths.Temp();
         var inputDir = Directory.CreateDirectory(Path.Combine(work, "Installers")).FullName;
@@ -287,7 +287,7 @@ public class BulkRemediationTests
         }
 
         // Update with v2 via bulk generation.
-        var result = await BulkRemediation.GenerateAsync([v2], outputRoot);
+        var result = await BulkRemediation.GenerateAsync([v2], outputRoot, new BulkRemediationOptions { ReplaceProjectRemediations = true });
         var updated = Assert.Single(result.Items);
 
         Assert.Equal(BulkRemediationOutcome.Updated, updated.Outcome);
@@ -295,7 +295,8 @@ public class BulkRemediationTests
         Assert.False(File.Exists(manualResult));
 
         var record = RemediationLibrary.ReadRecord(savedFolder);
-        Assert.Equal(existingProjectPath, record.ProjectPath);
+        Assert.Contains(updated.Warnings, w => w.Contains("project's own cleanup", StringComparison.Ordinal));
+        Assert.Empty(record.ProjectPath);
         Assert.Equal(2, record.Published.Count);
         Assert.Contains(record.Published, p => p.ScriptId == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         Assert.Contains(record.Published, p => p.ScriptId == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
@@ -523,8 +524,10 @@ public class BulkRemediationTests
         var outOff = Path.Combine(work, "OutOff");
         var outOn = Path.Combine(work, "OutOn");
 
-        var exe1 = WriteInnoExe(inputDir, "AlphaApp-1.0.exe", "Alpha App", "Contoso", "1.0");
-        var exe2 = WriteInnoExe(inputDir, "BetaApp-1.0.exe", "Beta App", "Contoso", "1.0");
+        var exe1 = Path.Combine(inputDir, "AlphaApp-1.0.exe");
+        var exe2 = Path.Combine(inputDir, "BetaApp-1.0.exe");
+        File.WriteAllBytes(exe1, IconWriter.Program());
+        File.WriteAllBytes(exe2, IconWriter.Program());
 
         var repo = new FakeWingetRepo
         {
@@ -545,6 +548,36 @@ public class BulkRemediationTests
         Assert.Equal(2, onResult.CreatedCount);
         Assert.Equal(1, repo.ListCalls);
         Assert.Contains(onResult.Warnings, w => w.Contains("limit", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ARecognisedInstallerIsNeverLookedUpInWinget()
+    {
+        using var work = TestPaths.Temp();
+        var nsis = Path.Combine(work, "FabrikamNotes-5.2.0-setup.exe");
+        File.Copy(TestPaths.NsisExe, nsis);
+        var inno = WriteInnoExe(work, "AlphaApp-1.0.exe", "Alpha App", "Contoso", "1.0");
+        var unknown = Path.Combine(work, "BetaApp-1.0.exe");
+        File.WriteAllBytes(unknown, IconWriter.Program());
+        var repo = new FakeWingetRepo();
+        var searched = new List<string>();
+        var options = new BulkRemediationOptions
+        {
+            UseWingetLookup = true,
+            Winget = new WingetLookup(repo, (analysis, _) =>
+            {
+                searched.Add(analysis.FileName);
+                return Task.FromResult(new List<string>());
+            }),
+        };
+
+        var known = await BulkRemediation.GenerateAsync([nsis, inno], Path.Combine(work, "Known"), options);
+        Assert.Equal(2, known.CreatedCount);
+        Assert.Empty(searched);
+        Assert.Equal(0, repo.ListCalls);
+
+        await BulkRemediation.GenerateAsync([unknown], Path.Combine(work, "Unknown"), options);
+        Assert.Equal("BetaApp-1.0.exe", Assert.Single(searched));
     }
 
     // ------------------------------------------------------------------ reparse-point safety & cancellation

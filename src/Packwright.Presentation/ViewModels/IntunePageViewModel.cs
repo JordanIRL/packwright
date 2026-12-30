@@ -862,7 +862,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
 
             try
             {
-                folder = RemediationLibrary.FolderFor(Path.GetFullPath(root), RemovalPlan.For(Project, _latestTest));
+                folder = RemediationLibrary.FolderFor(Path.GetFullPath(root), RemovalPlan.For(Project, _latestTest), _session.FilePath);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
             {
@@ -1042,12 +1042,20 @@ public sealed partial class IntunePageViewModel : PageViewModel
             return;
         }
 
+        // A bulk run can be replacing them.
+        if (_main.RemediationsPage.IsGenerating)
+        {
+            _main.ShowToast("Wait for the bulk run to finish, then publish.");
+            return;
+        }
+
         // A run from PowerShell may have published these scripts already.
         ImportManualRemediationResult(folder);
         var scriptsHash = RemediationLibrary.ScriptsHash(folder);
         IsPublishingRemediation = true;
         RemediationPublishError = null;
         RemediationPublishWarnings = string.Empty;
+        _main.RemediationsPage.OnProjectPublishing(started: true);
         try
         {
             var result = await Packwright.Core.Packaging.IntunePublisher.RunRemediationAsync(folder, Project, _main.PublishRunner);
@@ -1075,6 +1083,7 @@ public sealed partial class IntunePageViewModel : PageViewModel
         }
         finally
         {
+            _main.RemediationsPage.OnProjectPublishing(started: false);
             IsPublishingRemediation = false;
             RaiseRemediationPublishing();
         }

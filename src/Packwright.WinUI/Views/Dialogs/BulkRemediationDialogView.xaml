@@ -83,6 +83,10 @@
                 <InfoBar IsOpen="True" IsClosable="False" Severity="Warning"
                          Visibility="{x:Bind local:Bind.Visible(Vm.ShowImeRestartConflictWarning), Mode=OneWay}"
                          Message="{x:Bind Vm.ImeRestartConflictWarningText}" />
+                <CheckBox Content="Replace remediations made from a project"
+                          IsChecked="{x:Bind Vm.ReplaceProjectRemediations, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
+                <TextBlock Style="{StaticResource CaptionStyle}" Margin="28,-4,0,0" TextWrapping="Wrap"
+                           Text="The new scripts leave out the project's own cleanup, processes and scope tags. The project itself doesn't change." />
                 <CheckBox Content="Look up unrecognised installers in winget"
                           IsChecked="{x:Bind Vm.UseWingetLookup, Mode=TwoWay, Converter={StaticResource NullableBool}}" />
                 <TextBlock Style="{StaticResource CaptionStyle}" Margin="28,-4,0,0" TextWrapping="Wrap"

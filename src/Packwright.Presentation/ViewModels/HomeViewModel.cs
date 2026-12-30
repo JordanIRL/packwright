@@ -17,6 +17,8 @@ public sealed partial class HomeViewModel : PageViewModel
     private bool _disposed;
     private bool _isPickingRemediation;
     private Task _recentTask = Task.CompletedTask;
+    private int _recoveredVersion;
+    private Task _recoveredTask = Task.CompletedTask;
 
     public HomeViewModel(MainWindowViewModel main)
     {
@@ -24,6 +26,7 @@ public sealed partial class HomeViewModel : PageViewModel
         _main.PropertyChanged += OnMainPropertyChanged;
         _main.SettingsPage.PropertyChanged += OnSettingsPropertyChanged;
         RefreshRecent();
+        RefreshRecovered();
     }
 
     public override void Dispose()
@@ -71,7 +74,16 @@ public sealed partial class HomeViewModel : PageViewModel
 
     public TemplateLibraryViewModel Templates => _main.Templates;
 
-    public override void OnShown() => Templates.Refresh();
+    /// <summary>Unsaved work left behind by a window that stopped without closing its project.</summary>
+    public ObservableCollection<RecoveredWorkViewModel> Recovered { get; } = [];
+
+    public bool HasRecovered => Recovered.Count > 0;
+
+    public override void OnShown()
+    {
+        Templates.Refresh();
+        RefreshRecovered();
+    }
 
     public bool HasToolkits => _main.SettingsPage.HasToolkits;
 
@@ -238,6 +250,72 @@ public sealed partial class HomeViewModel : PageViewModel
         {
             _main.SettingsPage.ExitBusy();
         }
+    }
+
+    internal Task WaitForRecoveredRefreshAsync() => _recoveredTask;
+
+    public void RefreshRecovered() => _recoveredTask = RefreshRecoveredAsync();
+
+    private async Task RefreshRecoveredAsync()
+    {
+        var version = ++_recoveredVersion;
+        List<RecoveredWorkViewModel> found;
+        try
+        {
+            found = await Task.Run(() => _main.Recovery.List().Select(c => new RecoveredWorkViewModel(c, this)).ToList());
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        UiPlatform.Current.Post(() =>
+        {
+            if (_disposed || version != _recoveredVersion
+                || Recovered.Select(r => (r.Id, r.Title, r.Detail)).SequenceEqual(found.Select(r => (r.Id, r.Title, r.Detail))))
+            {
+                return;
+            }
+
+            Recovered.Clear();
+            foreach (var work in found)
+            {
+                Recovered.Add(work);
+            }
+
+            OnPropertyChanged(nameof(HasRecovered));
+        });
+    }
+
+    [RelayCommand]
+    private async Task RestoreRecovered(RecoveredWorkViewModel? item)
+    {
+        if (!IsBusy && item is not null)
+        {
+            await _main.RestoreAsync(item.Id);
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteRecovered(RecoveredWorkViewModel? item)
+    {
+        if (IsBusy || item is null)
+        {
+            return;
+        }
+
+        var answer = await _main.Dialogs.AskAsync("Delete the unsaved changes?", $"{item.Title} can't be restored after this.", "Delete", "Keep");
+        if (answer != 0 || _disposed)
+        {
+            return;
+        }
+
+        if (!await Task.Run(() => _main.Recovery.Delete(item.Id)))
+        {
+            _main.ShowToast("Couldn't delete the changes. Another Packwright window may have them open.");
+        }
+
+        RefreshRecovered();
     }
 
     internal Task WaitForRecentRefreshAsync() => _recentTask;
@@ -477,6 +555,44 @@ public sealed partial class RecentProjectViewModel(string path, HomeViewModel ho
     public string Folder => System.IO.Path.GetDirectoryName(Path) ?? string.Empty;
 
     [ObservableProperty] public partial string Modified { get; internal set; } = modified;
+}
+
+/// <summary>Unsaved work on Start, to restore or delete.</summary>
+public sealed class RecoveredWorkViewModel
+{
+    internal RecoveredWorkViewModel(RecoveryCopy copy, HomeViewModel home)
+    {
+        Id = copy.Id;
+        Home = home;
+        var name = copy.Project.App.NameWithVersion;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = copy.ProjectPath is { } file ? Path.GetFileNameWithoutExtension(file)
+                : copy.Project.RemediationOnly ? "a new remediation" : "a new package";
+        }
+
+        var saved = copy.SavedAt.ToLocalTime();
+        Title = $"Unsaved changes to {name} from {(saved.Date == DateTime.Today ? $"{saved:HH:mm}" : $"{saved:d MMM, HH:mm}")}";
+        var fileTime = ProjectSession.ReadFileTime(copy.ProjectPath);
+        Detail = copy.ProjectPath is not { } path ? "This was never saved as a project."
+            : fileTime is null ? $"The project file isn't at {path} any more."
+            : fileTime != copy.FileTime ? $"{path} has been saved again since then."
+            : path;
+    }
+
+    public string Id { get; }
+
+    public HomeViewModel Home { get; }
+
+    /// <summary>Such as "Unsaved changes to Contoso Agent 2.4.1 from 14:05".</summary>
+    public string Title { get; }
+
+    /// <summary>Which project file the work belongs to, and whether that has changed.</summary>
+    public string Detail { get; }
+
+    public string RestoreLabel => $"Restore: {Title}";
+
+    public string DeleteLabel => $"Delete: {Title}";
 }
 
 /// <summary>What happened when a script was imported, shown above the steps until dismissed.</summary>

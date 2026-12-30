@@ -30,7 +30,7 @@ public sealed class ProductionHardeningCoreTests
         var calls = Run(ps, """
             $ErrorActionPreference = 'Stop'
             $elevated = $true
-            $bundleFile = 'ExampleSetup.exe'
+            $bundleFiles = @('ExampleSetup.exe')
             $calls = [System.Collections.Generic.List[string]]::new()
             function Test-MachineExecutable { $true }
             function Test-Path($LiteralPath, $PathType) { return $PathType -eq 'Leaf' }
@@ -51,7 +51,7 @@ public sealed class ProductionHardeningCoreTests
             $calls
             """);
 
-        // Burn BundleCachePath gets /uninstall merged in; raw $bundleFile without an uninstall verb is never invoked.
+        // Burn BundleCachePath gets /uninstall merged in; raw $bundleFiles name without an uninstall verb is never invoked.
         var call = Assert.Single(calls);
         Assert.Equal(@"C:\ProgramData\Package Cache\{abcdef01-2222-3333-4444-123456789abc}\BurnBundle.exe|/uninstall /quiet /norestart", call);
     }
@@ -75,7 +75,7 @@ public sealed class ProductionHardeningCoreTests
         var calls = Run(ps, """
             $ErrorActionPreference = 'Stop'
             $elevated = $true
-            $bundleFile = ''
+            $bundleFiles = @()
             $calls = [System.Collections.Generic.List[string]]::new()
             function Test-MachineExecutable { $true }
             function Test-Path($LiteralPath, $PathType) { return $PathType -eq 'Leaf' }
@@ -114,7 +114,7 @@ public sealed class ProductionHardeningCoreTests
             $ErrorActionPreference = 'Stop'
             $elevated = $false
             $ProfileOwner = 'S-1-5-21-1-2-3-1001'
-            $bundleFile = ''
+            $bundleFiles = @()
             $calls = [System.Collections.Generic.List[string]]::new()
             function Test-Path($LiteralPath, $PathType) { return $PathType -eq 'Leaf' }
             function Start-Uninstaller($FilePath, $Arguments) { $calls.Add("$FilePath|$Arguments"); return 0 }

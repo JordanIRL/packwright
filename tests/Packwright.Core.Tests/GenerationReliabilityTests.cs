@@ -173,7 +173,7 @@ public class GenerationReliabilityTests
         var output = Run(ps, """
             $ErrorActionPreference = 'Stop'
             $elevated = $true
-            $bundleFile = ''
+            $bundleFiles = @()
             $copy = [pscustomobject]@{
                 Key = 'Registry::Example'
                 Code = ''
@@ -207,7 +207,7 @@ public class GenerationReliabilityTests
         var output = Run(ps, """
             $ErrorActionPreference = 'Stop'
             $elevated = $true
-            $bundleFile = ''
+            $bundleFiles = @()
             $calls = [System.Collections.Generic.List[string]]::new()
             function Test-MachineExecutable { $true }
             function Test-Path($LiteralPath, $PathType) { return $PathType -eq 'Leaf' }

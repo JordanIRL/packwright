@@ -43,7 +43,11 @@ internal static class PublishResultScript
         {
             $detail = if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) { [System.String]$ErrorRecord.ErrorDetails.Message } else { '' }
             $message = [System.String]$ErrorRecord.Exception.Message
-            if ($detail -and $detail -ne $message -and !$message.Contains($detail)) { return "$message $detail".Trim() }
+            if ($detail -and $detail -ne $message -and !$message.Contains($detail)) { $message = "$message $detail".Trim() }
+            if ($message -match 'x-msft-approval-(justification|code)|Approval Required|Multi[- ]Admin Approval')
+            {
+                return "This tenant requires a second administrator to approve this change (Multi Admin Approval), which Packwright can't request. Add it in the Intune admin center with the files in this folder, where you can enter a reason for the approver. Intune's answer: $message"
+            }
             return $message
         }
 

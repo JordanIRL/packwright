@@ -217,7 +217,7 @@ public static class InstallerAnalyzer
                     .Select(a => a == "neutral" ? "x64" : a)
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
-                result.Architecture = archs.Contains("x64") ? "x64" : archs.FirstOrDefault() ?? string.Empty;
+                result.Architecture = archs.Contains("x64") ? "x64" : archs.Contains("x86") ? "x86" : archs.FirstOrDefault() ?? string.Empty;
                 result.ProductName = result.PackageIdentityName;
                 result.Manufacturer = PublisherDisplay(result.PackagePublisher);
 

@@ -182,7 +182,7 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
         };
     }
 
-    public async Task<bool> ConfirmInstallerUpdateAsync(InstallerUpdate update)
+    public async Task<InstallerUpdateChoice> ConfirmInstallerUpdateAsync(InstallerUpdate update, KeepPreviousOffer? keep)
     {
         var content = new StackPanel { Spacing = 14 };
         if (!string.IsNullOrWhiteSpace(update.Updated.App.NameWithVersion))
@@ -278,23 +278,43 @@ public sealed class WinUIDialogs(Func<Window?> window) : IDialogs
             content.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = warning });
         }
 
-        content.Children.Add(new TextBlock
+        var note = new TextBlock
         {
-            Text = "Changes stay in the open project until you save.",
+            Text = keep?.KeepNote ?? "Changes stay in the open project until you save.",
             TextWrapping = TextWrapping.Wrap,
             Style = (Style)Application.Current.Resources["CaptionStyle"],
-        });
+        };
+        CheckBox? keepBox = null;
+        if (keep is not null)
+        {
+            keepBox = new CheckBox { IsChecked = true, Content = new TextBlock { Text = keep.Label, TextWrapping = TextWrapping.Wrap } };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(keepBox, keep.Label);
+            keepBox.Checked += (_, _) => note.Text = keep.KeepNote;
+            keepBox.Unchecked += (_, _) => note.Text = keep.ReplaceNote;
+        }
 
-        var dialog = CreateDialog("Review installer update", new ScrollViewer { Content = content, MaxHeight = 420 });
+        // Outside the part that scrolls, as it decides which project the update goes into.
+        var layout = new StackPanel { Spacing = 12 };
+        layout.Children.Add(new ScrollViewer { Content = content, MaxHeight = 360 });
+        if (keepBox is not null)
+        {
+            layout.Children.Add(keepBox);
+        }
+
+        layout.Children.Add(note);
+
+        var dialog = CreateDialog("Review installer update", layout);
         if (dialog is null)
         {
-            return false;
+            return InstallerUpdateChoice.Cancel;
         }
 
         dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         dialog.PrimaryButtonText = "Apply update";
         dialog.CloseButtonText = "Cancel";
-        return await TryShowDialogAsync(dialog) == ContentDialogResult.Primary;
+        return await TryShowDialogAsync(dialog) != ContentDialogResult.Primary ? InstallerUpdateChoice.Cancel
+            : keepBox?.IsChecked == true ? InstallerUpdateChoice.KeepPrevious
+            : InstallerUpdateChoice.Apply;
     }
 
     public async Task<bool> ShowAsync(DialogViewModel model)

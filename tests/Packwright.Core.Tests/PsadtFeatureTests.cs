@@ -136,7 +136,7 @@ public class PsadtFeatureTests
             ShutdownReasonText = "Contoso installation requires a restart",
         };
 
-        var lines = ScriptGenerator.RestartPromptLines(project.Experience.RestartPrompt);
+        var lines = ScriptGenerator.RestartPromptLines(project.Experience.RestartPrompt, "4.2.0-rc2");
         var joined = string.Join("\n", lines);
         Assert.Contains("AllowCancel", joined);
         Assert.Contains("NoForceCloseApps", joined);
